@@ -154,9 +154,9 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       expect((await fs.readFile('linked.txt', {})).content).toBe('PUBLIC');
       expect(files).not.toContain('.relavium-diagnostics');
       expect(files).not.toContain('alias.txt');
-      expect(await mentions.list('.relavium-diagnostics').catch(() => [])).toEqual([]);
+      await expect(mentions.list('.relavium-diagnostics')).rejects.toThrow();
       rmSync(source);
-      await expect(fs.readFile('alias.txt', {})).rejects.toThrow();
+      await expect(fs.readFile('alias.txt', {})).rejects.toThrow('private diagnostic file');
     });
   },
 );

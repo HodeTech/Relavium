@@ -17,8 +17,8 @@ export function observeStream(source: object = {}) {
   // Keep only bounded numeric correlation, never a model or dispatch ID.
   const provisional = new Set<number>();
   // A failure while preparing or settling a run can name a node without a
-  // preceding node terminal. Remember only the observed product codes.
-  const failedCodes = new Set<Extract<RunEvent, { type: 'node:failed' }>['error']['code']>();
+  // preceding terminal. Keep a bounded correlation local to this reader.
+  const failures = new Map<string, Extract<RunEvent, { type: 'node:failed' }>['error']['code']>();
   return (event: Event): void => {
     try {
       switch (event.type) {
@@ -66,8 +66,10 @@ export function observeStream(source: object = {}) {
               event.error.code === 'budget_exceeded' ? 'budget_exhausted' : 'node_failed',
               detail,
             )
-          )
-            failedCodes.add(event.error.code);
+          ) {
+            if (failures.size < MAX_OPEN_RECEIPTS || failures.has(event.nodeId))
+              failures.set(event.nodeId, event.error.code);
+          }
           return;
         }
         case 'run:dispatch_blocked':
@@ -81,7 +83,8 @@ export function observeStream(source: object = {}) {
           // A typed root node already owns this occurrence. Do not merge
           // unrelated failures merely because they occurred close together.
           if (
-            (event.error.nodeId !== undefined && failedCodes.has(event.error.code)) ||
+            (event.error.nodeId !== undefined &&
+              failures.get(event.error.nodeId) === event.error.code) ||
             event.error.code === 'cancelled' ||
             (timedOut && event.error.code === 'run_timeout')
           )

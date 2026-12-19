@@ -16,6 +16,7 @@ recordingCase(
       [
         'node_retry',
         'node_failed',
+        'run_failed',
         'run_timeout',
         'run_failed',
         'budget_exhausted',
@@ -44,6 +45,15 @@ recordingCase(
             type: 'run:failed',
             partialOutputs: {},
             error: { ...error, nodeId: base.nodeId },
+          }),
+        );
+        send?.(
+          RunEventSchema.parse({
+            ...base,
+            sequenceNumber: 4,
+            type: 'run:failed',
+            partialOutputs: {},
+            error: { ...error, nodeId: 'PRIVATE_OTHER_NODE' },
           }),
         );
         const timeout = observeStream();
@@ -137,6 +147,7 @@ recordingCase(
     expect(rows.map((row) => [row.stream, row.sequence])).toEqual([
       [1, 1],
       [1, 2],
+      [1, 4],
       [2, 1],
       [3, 0],
       [4, 9],

@@ -253,6 +253,8 @@ export function participate(tx: Transaction, candidate: string) {
   check(current?.data.active && current.id === candidate, 'withdrawn');
   const grant = tx.grant(current.data.generation);
   const names = tx.attach(grant.destination);
-  new Library(tx, names);
+  // Bind participation to a validated, existing inventory.
+  const library = new Library(tx, names);
+  check(library.revision, 'unsafe');
   return grant;
 }

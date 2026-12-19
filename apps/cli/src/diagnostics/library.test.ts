@@ -20,6 +20,7 @@ import {
   noLoss,
   MAX_EVENTS,
   MAX_PART,
+  MAX_PARTS,
   MAX_STORE,
   type Destination,
   type Grant,
@@ -289,6 +290,15 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       });
       expect(body().startsWith(line(1) + '\n')).toBe(true);
     });
+    it('extends a live part at the slot bound without reserving it twice', () => {
+      use((lib) => {
+        lib.append(current, batch(1), 7);
+        for (let i = 1; i < MAX_PARTS; ++i) lib.tx.stage(true);
+        lib.append(current, batch(2), 7);
+        expect(lib.recording(current.recording).order).toBe(2);
+        expect(() => lib.cleanup(7, 1)).toThrow('quota');
+      });
+    }, 30000);
     it('rotates at the file bound and refuses a quota reservation that would evict live data', () => {
       let i = 1;
       use((lib) => {

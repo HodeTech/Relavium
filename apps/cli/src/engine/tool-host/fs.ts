@@ -511,6 +511,8 @@ async function readOne(
   if (result.kind === 'special') {
     throw new FsCapabilityError('read_file: the path is not a regular file');
   }
+  if (result.kind === 'private' || result.kind === 'unverified')
+    throw new FsScopeDeniedError(privateReadRefusal(result.kind));
   if (result.kind === 'aliased') {
     throw new FsScopeDeniedError(
       'read_file: refusing to read a hard-linked file — its content may be shared with a file outside the sandbox (only pnpm virtual-store links under node_modules/.pnpm are exempt)',
@@ -625,7 +627,13 @@ async function readGlob(
     // already filters to regular, in-scope, non-sensitive files — but it does NOT check nlink, so the
     // hard-link (`aliased`) skip is enforced HERE by readJailedFile's per-fd guard (the primary aliasing
     // filter for a glob read); `directory`/`special` are the belt-and-suspenders for a post-walk swap.
-    if (result.kind === 'directory' || result.kind === 'special' || result.kind === 'aliased')
+    if (
+      result.kind === 'directory' ||
+      result.kind === 'special' ||
+      result.kind === 'aliased' ||
+      result.kind === 'private' ||
+      result.kind === 'unverified'
+    )
       continue;
     if (result.kind === 'oversize') {
       throw new FsCapabilityError(
@@ -662,6 +670,8 @@ export type JailedRead =
   | { kind: 'directory' }
   | { kind: 'special' }
   | { kind: 'aliased' }
+  | { kind: 'private' }
+  | { kind: 'unverified' }
   | { kind: 'binary'; fullReadBytes: number }
   | { kind: 'oversize'; size: number }
   | {
@@ -827,8 +837,8 @@ export async function readJailedFile(
     // with a name outside the jail, so a jailed tier refuses it here — race-free on the OPENED fd, before any
     // byte is read. `full` (unjailed) passes `rejectAliased: false` so a benign in-scope hard link still reads.
     if (rejectAliased && st.nlink > 1) return { kind: 'aliased' };
-    if (await diagnosticObject(handle.fd, st.nlink > 1 || (st.mode & 0o777) === 0o600))
-      return { kind: 'aliased' };
+    const privacy = await diagnosticObject(handle.fd, st.nlink > 1 || (st.mode & 0o777) === 0o600);
+    if (privacy) return { kind: privacy };
     const probe = Buffer.allocUnsafe(Math.min(BINARY_PROBE_BYTES, st.size));
     const probed = probe.length > 0 ? await readChunk(probe, 0, probe.length, 0) : 0;
     if (probe.subarray(0, probed).includes(0)) return { kind: 'binary', fullReadBytes: 0 };
@@ -1333,13 +1343,19 @@ async function hiddenDiagnosticEntry(path: string, identity: BigIntStats): Promi
       const current = await handle.stat({ bigint: true });
       if (!current.isFile() || current.dev !== identity.dev || current.ino !== identity.ino)
         return true;
-      return await diagnosticObject(handle.fd, true);
+      return (await diagnosticObject(handle.fd, true)) !== false;
     } finally {
       await handle.close();
     }
   } catch {
     return true;
   }
+}
+
+function privateReadRefusal(reason: 'private' | 'unverified') {
+  return reason === 'private'
+    ? 'Refusing a private diagnostic file.'
+    : 'Cannot check file privacy. Verify the native filesystem component in this installation.';
 }
 
 async function openFileSnapshot(
@@ -1366,8 +1382,8 @@ async function openFileSnapshot(
     if (info.isDirectory()) throw new FsCapabilityError('the target is a directory');
     if (!info.isFile() || info.nlink !== 1n)
       throw new FsScopeDeniedError('refusing a non-regular or hard-linked file');
-    if (await diagnosticObject(handle.fd, (info.mode & 0o777n) === 0o600n))
-      throw new FsScopeDeniedError('refusing a private diagnostic file');
+    const privacy = await diagnosticObject(handle.fd, (info.mode & 0o777n) === 0o600n);
+    if (privacy) throw new FsScopeDeniedError(privateReadRefusal(privacy));
     if (info.size > BigInt(maxBytes)) {
       if (allowLarge) return { info, bytes: undefined };
       throw new ToolPreparationError('diff_limit');
@@ -2374,7 +2390,7 @@ async function prepareWrite(
       const length = process.platform === 'linux' ? Buffer.byteLength(name, 'utf8') : name.length;
       if (
         process.platform === 'win32' &&
-        (/[<>"|?*]|[. ]$/u.test(name) ||
+        (/(?:[<>"|?*]|[. ]$)/u.test(name) ||
           Array.from(name).some((character) => character.charCodeAt(0) < 32))
       )
         throw new HostDeniedError('The target name is unsupported.');
@@ -3172,6 +3188,10 @@ async function discover(
    * counts with the ones that vanished (MISC-2). Each is a file inside the searched scope that was never read, and `incomplete` says so.
    */
   const skippedFileKind = (read: JailedRead): boolean => {
+    if (read.kind === 'private' || read.kind === 'unverified') {
+      stats.unreadable++;
+      return true;
+    }
     if (read.kind === 'aliased') {
       stats.skippedHardLink++;
       return true;

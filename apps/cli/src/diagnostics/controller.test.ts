@@ -137,7 +137,7 @@ describe('per-invocation admission and drain', () => {
     f.controls.offline = false;
     await vi.advanceTimersByTimeAsync(1000);
     f.controller.observe({ site: 'worker_failed' });
-    expect(await f.controller.save()).toBe(true);
+    await vi.advanceTimersByTimeAsync(10000);
     expect(f.rows().map((row) => row?.site)).toEqual(['turn_failed', 'worker_failed']);
     expect(f.controller.status()).toBe('Diagnostics partial');
     expect(f.batches()[0]?.lost).toEqual({
@@ -291,6 +291,27 @@ describe('per-invocation admission and drain', () => {
     });
     expect(reads).toBe(0);
     expect(f.controller.health().lost.rejected).toBe(1);
+  });
+  it('resumes scheduled writes after a transient poll failure', async () => {
+    await f.join();
+    f.controller.observe({ site: 'worker_failed' });
+    f.controls.offline = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.controller.health().paused).toBe('unavailable');
+    f.controls.offline = false;
+    await vi.advanceTimersByTimeAsync(10001);
+    expect(f.controller.health()).toMatchObject({ saved: 1, pending: 0 });
+  });
+  it('keeps a failed publication paused across healthy polls and disconnects', async () => {
+    await f.join();
+    f.controller.observe({ site: 'worker_failed' });
+    f.controls.fail = 'uncertain';
+    expect(await f.controller.save()).toBe(false);
+    f.disconnect();
+    delete f.controls.fail;
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(f.controller.health().paused).toBe('uncertain');
+    expect(f.batches()).toHaveLength(1);
   });
   it('validates idle storage again before reporting a successful retry', async () => {
     f.controls.offline = true;

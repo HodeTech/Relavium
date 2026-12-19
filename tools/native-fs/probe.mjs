@@ -15,6 +15,10 @@ if (loaderMode) {
 } else addon = createRequire(import.meta.url)(process.argv[2]);
 assert.equal(typeof addon.protocolVersion, 'function');
 assert.equal(addon.protocolVersion(), 1);
+if (process.platform === 'darwin' || process.platform === 'linux') {
+  assert.equal(typeof addon.diagnoseMarked, 'function');
+  assert.throws(() => addon.diagnoseMarked(-1), /diagnostic storage unavailable/u);
+}
 let libc = 'none';
 if (process.platform === 'linux') {
   assert.equal(typeof addon.linuxOverlayEntryHasNoAttributes, 'function');

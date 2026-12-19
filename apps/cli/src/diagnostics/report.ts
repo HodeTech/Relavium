@@ -32,6 +32,9 @@ export function row(text: string) {
   check(record);
   return record;
 }
+export function deliveryWord(value: DiagnosticRecord['delivery']) {
+  return value === 'not_sent' ? 'not sent' : (value ?? 'unknown');
+}
 export function isError(record: DiagnosticRecord) {
   return DIAGNOSTIC_SITES[record.site][0] !== 'warn';
 }
@@ -99,7 +102,7 @@ export function reportText(input: Evidence) {
       details.push('Stream ' + String(number(streams, event.stream)) + ' · ' + event.event);
     if (event.recovery) details.push('Recovery ' + event.recovery);
     if (details.length) header.push(details.join(' · '));
-    header.push('Delivery ' + (event.delivery ?? 'unknown'));
+    header.push('Delivery ' + deliveryWord(event.delivery));
   }
   header.push('', 'Check existing work before repeating an operation.', '');
   const text = header.join('\n');

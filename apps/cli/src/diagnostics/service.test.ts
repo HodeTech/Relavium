@@ -49,6 +49,17 @@ function line(order: number, op?: number, recovered = false) {
   if (!row) throw new Error('bad fixture');
   return row;
 }
+it('uses readable delivery states and avoids claiming elapsed time across a backward clock step', () => {
+  const text = reportText({
+    lines: [line(1).replace('unknown', 'not_sent'), line(2).replace('01:00:02', '01:00:00')],
+    environment: false,
+    gaps: false,
+    unconfirmed: false,
+    omitted: 0,
+  });
+  expect(text).toContain('Delivery not sent');
+  expect(text).toContain('Time unknown');
+});
 describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
   'one-recording support',
   () => {

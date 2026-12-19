@@ -246,15 +246,18 @@ let marker: Promise<NativeMetadataProtocol['diagnoseMarked']> | undefined;
 
 /** A denial-only fact on the already open inode. Retain this check when
  * recording is Off, including aliases in the otherwise unjailed tier. */
-export async function diagnosticObject(fd: number, privateOrAliased: boolean): Promise<boolean> {
+export async function diagnosticObject(
+  fd: number,
+  privateOrAliased: boolean,
+): Promise<false | 'private' | 'unverified'> {
   if (process.platform !== 'darwin' && process.platform !== 'linux') return false;
   try {
     marker ??= loadNativeMetadataProtocol().then((addon) => addon.diagnoseMarked?.bind(addon));
     const check = await marker;
-    if (check === undefined) return privateOrAliased;
-    return check(fd) !== false;
+    if (check === undefined) return privateOrAliased ? 'unverified' : false;
+    return check(fd) === false ? false : 'private';
   } catch {
-    return privateOrAliased;
+    return privateOrAliased ? 'unverified' : false;
   }
 }
 

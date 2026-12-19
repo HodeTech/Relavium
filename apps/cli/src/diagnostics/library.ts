@@ -265,7 +265,7 @@ export class Library {
     this.#save();
     this.#completeRemoval(action);
   }
-  cleanup(days: number, additional = 0, opening = false) {
+  cleanup(days: number, additional = 0, opening = false, newPart = additional > 0) {
     this.reconcile();
     // A short-lived CLI polls before its first batch. Age-based work
     // belongs only to polls, and must yield both locks between slices.
@@ -276,7 +276,7 @@ export class Library {
     let { bytes, logs } = this.#reservation();
     const full = () =>
       bytes + additional > MAX_STORE ||
-      logs + (additional > 0 || opening ? 1 : 0) > MAX_PARTS ||
+      logs + (newPart || opening ? 1 : 0) > MAX_PARTS ||
       (opening && this.data.recordings.length >= MAX_PARTS);
     const oldest = [...this.data.recordings].sort((a, b) => a.last - b.last);
     for (const r of oldest) {
@@ -412,7 +412,8 @@ export class Library {
     const last = record.parts.at(-1);
     const replace = last && last.bytes + next.body.length <= MAX_PART ? last : undefined;
     const body = replace ? Buffer.concat([this.#checked(replace), next.body]) : next.body;
-    this.cleanup(days, body.length);
+    // #reservation already counts the part being extended.
+    this.cleanup(days, next.body.length, false, !replace);
     const current = this.tx.read(true, marker(record.id), false);
     check(current?.id === record.claim, 'closed');
     const name = replace?.name ?? 'log-' + nonce() + '.jsonl';

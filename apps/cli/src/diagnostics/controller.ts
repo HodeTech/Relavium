@@ -22,6 +22,7 @@ interface Running {
   lastWall: number;
   lastElapsed: number;
   paused?: Issue;
+  connectionPause?: true;
   saving?: Promise<boolean>;
   unconfirmed: number;
   previous: string | null;
@@ -287,18 +288,35 @@ export class DiagnosticController {
         const changed = s.active.interval !== answer.active.interval;
         if (s.active.revision !== answer.active.revision) this.#notify();
         s.active = answer.active;
-        if (changed) this.#schedule(s);
+        const resumed = s.connectionPause && !s.unconfirmed && !s.end && !s.saving && !s.unverified;
+        if (resumed) {
+          delete s.paused;
+          delete s.connectionPause;
+          this.#notify();
+        }
+        if (changed || resumed) this.#schedule(s);
       } else if (answer.kind === 'failed' && answer.reason !== 'busy')
-        this.#failed(s, answer.reason);
+        this.#failed(s, answer.reason, true);
     } finally {
       this.#checking = false;
     }
   }
-  #failed(s: Running, reason: Issue) {
+  #failed(s: Running, reason: Issue, connection = false) {
     if (reason === 'expired' || reason === 'withdrawn' || reason === 'authority') {
       this.#deactivate(s, reason);
       return;
     }
+    // Only a transport interruption can recover on a poll. A failed save
+    // or ambiguous publication still needs a reviewed, exact retry.
+    if (connection) {
+      if (s.paused && !s.connectionPause) return;
+      if (
+        !s.unconfirmed &&
+        !s.end &&
+        (reason === 'unavailable' || reason === 'uncertain' || reason === 'timeout')
+      )
+        s.connectionPause = true;
+    } else delete s.connectionPause;
     s.paused = reason;
     this.#schedule(s);
     this.#notify();
@@ -473,7 +491,7 @@ export class DiagnosticController {
           // Record only the break in coverage. Never count observations
           // during the suspension or mutate a batch already in flight.
           this.#session.queue.lost.interrupted = true;
-          this.#failed(this.#session, 'uncertain');
+          this.#failed(this.#session, 'uncertain', true);
         }
         void this.#close();
       },

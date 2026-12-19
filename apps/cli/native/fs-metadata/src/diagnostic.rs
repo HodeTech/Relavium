@@ -146,6 +146,9 @@ fn role(path: &Path, home: bool) -> Result<&Path> {
     Ok(parent)
 }
 fn open(dir: &File, name: &str) -> Result<Option<File>> {
+    open_mode(dir, name, libc::O_RDWR)
+}
+fn open_mode(dir: &File, name: &str, mode: i32) -> Result<Option<File>> {
     let name = text(OsStr::new(name))?;
     let mut info = std::mem::MaybeUninit::<libc::stat>::uninit();
     if unsafe {
@@ -169,7 +172,7 @@ fn open(dir: &File, name: &str) -> Result<Option<File>> {
         libc::openat(
             dir.as_raw_fd(),
             name.as_ptr(),
-            libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_RDWR | libc::O_NOCTTY,
+            libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK | mode | libc::O_NOCTTY,
         )
     };
     if fd < 0 {
@@ -247,12 +250,50 @@ fn claim(file: &File) -> Result<()> {
         _ => fault(),
     })
 }
+// Roll back only the empty object still held by this failed initialization.
+// Never adopt a pre-existing directory or unlink an entry by name alone.
+fn rollback_empty(dir: &File, name: &OsStr, owned: &File) -> Result<()> {
+    let m = owned.metadata().map_err(|_| fault())?;
+    let flags = if m.is_dir() {
+        libc::AT_REMOVEDIR
+    } else {
+        require(m.is_file() && m.nlink() == 1 && m.len() == 0)?;
+        claim(owned)?;
+        0
+    };
+    let leaf = text(name)?;
+    let mut info = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: dir and leaf are live, and a successful fstatat initializes info.
+    require(
+        unsafe {
+            libc::fstatat(
+                dir.as_raw_fd(),
+                leaf.as_ptr(),
+                info.as_mut_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        } == 0,
+    )?;
+    let current = unsafe { info.assume_init() };
+    require(current.st_dev as u64 == m.dev() && current.st_ino as u64 == m.ino())?;
+    // SAFETY: the same held parent and single name are used. The kernel
+    // refuses removal of a directory that acquired any children.
+    require(unsafe { libc::unlinkat(dir.as_raw_fd(), leaf.as_ptr(), flags) } == 0)?;
+    sync(dir)
+}
 fn create(dir: &File, name: &str) -> Result<File> {
+    initialize_file(dir, name, mark)
+}
+fn initialize_file(dir: &File, name: &str, stamp: fn(&File) -> Result<()>) -> Result<File> {
     let file = Platform::create_private_file(dir, OsStr::new(name)).map_err(|_| fault())?;
-    mark(&file)?;
-    verify(&file)?;
-    sync(&file)?;
-    sync(dir)?;
+    let ready = stamp(&file)
+        .and_then(|_| verify(&file))
+        .and_then(|_| sync(&file))
+        .and_then(|_| sync(dir));
+    if let Err(error) = ready {
+        let _ = rollback_empty(dir, OsStr::new(name), &file);
+        return Err(error);
+    }
     Ok(file)
 }
 
@@ -270,14 +311,26 @@ impl Folder {
         }
         let root = ancestry(parent)?;
         let fresh = init && missing(&path);
+        let leaf = path.file_name().ok_or_else(fault)?;
         if fresh {
-            mkdir(&root, path.file_name().ok_or_else(fault)?)?;
+            let name = text(leaf)?;
+            require(unsafe { libc::mkdirat(root.as_raw_fd(), name.as_ptr(), 0o700) } == 0)?;
         }
         let dir = ancestry(&path)?;
-        Platform::verify_private_directory(&path, &dir).map_err(|_| fault())?;
+        let verify_dir = || Platform::verify_private_directory(&path, &dir).map_err(|_| fault());
         let lock = if fresh {
-            create(&dir, LOCK)?
+            match verify_dir()
+                .and_then(|_| sync(&root))
+                .and_then(|_| create(&dir, LOCK))
+            {
+                Ok(lock) => lock,
+                Err(error) => {
+                    let _ = rollback_empty(&root, leaf, &dir);
+                    return Err(error);
+                }
+            }
         } else {
+            verify_dir()?;
             open(&dir, LOCK)?.ok_or_else(fault)?
         };
         claim(&lock)?;
@@ -490,7 +543,7 @@ pub fn diagnose_read(
     access(held, |g| {
         require(managed(target, &name) || stage(&name))?;
         let folder = g.check(target)?;
-        let Some(file) = open(&folder.dir, &name)? else {
+        let Some(file) = open_mode(&folder.dir, &name, libc::O_RDONLY)? else {
             return Ok(None);
         };
         let meta = file.metadata().map_err(|_| fault())?;
@@ -501,7 +554,9 @@ pub fn diagnose_read(
                 .read_to_end(&mut body)
                 .map_err(|_| fault())?;
             require(body.len() as u64 == meta.len())?;
-            let after = folder.exact(&name, &id)?.metadata().map_err(|_| fault())?;
+            let checked = open_mode(&folder.dir, &name, libc::O_RDONLY)?.ok_or_else(fault)?;
+            require(identity(&checked)? == id)?;
+            let after = checked.metadata().map_err(|_| fault())?;
             require(
                 after.ctime() == meta.ctime()
                     && after.ctime_nsec() == meta.ctime_nsec()
@@ -578,6 +633,7 @@ pub struct DiagnosticClock {
 #[napi]
 pub fn diagnose_clock() -> Result<DiagnosticClock> {
     #[cfg(target_os = "macos")]
+    // Darwin clock_gettime(3): only CLOCK_UPTIME_RAW excludes sleep.
     let clock = libc::CLOCK_MONOTONIC_RAW;
     #[cfg(target_os = "linux")]
     let clock = libc::CLOCK_BOOTTIME;
@@ -691,4 +747,42 @@ pub fn diagnose_confirm(held: Held, target: bool, name: String, id: String) -> R
         g.check(target)?.exact(&name, &id)?;
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, DirBuilderExt};
+
+    #[test]
+    fn failed_stamp_releases_only_its_own_empty_entry() {
+        let base = std::env::temp_dir().join(format!(
+            "relavium-diagnostic-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&base)
+            .unwrap();
+        let dir = File::open(&base).unwrap();
+        let path = base.join(LOCK);
+        assert!(initialize_file(&dir, LOCK, |_| Err(fault())).is_err());
+        assert!(!path.exists());
+        let file = create(&dir, LOCK).unwrap();
+        assert!(diagnose_marked(file.as_raw_fd()).unwrap());
+        let alias = base.join("alias");
+        std::fs::hard_link(&path, &alias).unwrap();
+        assert!(open(&dir, LOCK).is_err());
+        assert!(rollback_empty(&dir, OsStr::new(LOCK), &file).is_err());
+        std::fs::remove_file(&path).unwrap();
+        symlink(&alias, &path).unwrap();
+        assert!(open(&dir, LOCK).is_err());
+        assert!(rollback_empty(&dir, OsStr::new(LOCK), &file).is_err());
+        assert!(path.is_symlink());
+        std::fs::remove_dir_all(base).unwrap();
+    }
 }

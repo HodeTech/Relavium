@@ -143,8 +143,12 @@ export function installNativeInvocation(
     if (termination === undefined || hasExited() || disposed) return;
     // Report after terminal restoration. A best-effort writer may still
     // be draining or waiting for native exit under the same deadline.
-    await Promise.race([registry.beforeDiagnosticDrain(), termination]);
+    const closed = await Promise.race([registry.beforeDiagnosticDrain(), termination]);
     if (hasExited() || disposed) return;
+    if (closed?.kind === 'deadline' || registry.budget.remainingMs() === 0) {
+      exitNow();
+      return;
+    }
     registry.sampleWorkflowHealth();
     ordinaryRestored = true;
     await reportFailure();

@@ -1,3 +1,4 @@
+import type { DiagnosticSite } from '@relavium/shared';
 import { CliError } from './cli-error.js';
 import {
   ExitObservations,
@@ -112,12 +113,10 @@ export interface InvocationCloseResult {
   readonly unacknowledgedOwners: number;
 }
 
-type RuntimeIncident =
-  | 'cleanup_failed'
-  | 'process_fatal'
-  | 'background_failed'
-  | 'output_failed'
-  | 'unknown_failure';
+type RuntimeIncident = Extract<
+  DiagnosticSite,
+  'cleanup_failed' | 'process_fatal' | 'background_failed' | 'output_failed' | 'unknown_failure'
+>;
 
 interface Entry {
   readonly owner: InvocationOwner;
@@ -522,7 +521,8 @@ export class InvocationRegistry {
 
   #record(entry: Entry, stage: OwnerStage, code: OwnerFailureCode, observedAt?: number): void {
     if (!isOwnerFailureCode(code)) code = 'cli_internal';
-    this.incident(code === 'output_unavailable' ? 'output_failed' : 'cleanup_failed');
+    if (!isNativeOwner(entry.owner) || !entry.owner.diagnosticWriter)
+      this.incident(code === 'output_unavailable' ? 'output_failed' : 'cleanup_failed');
     this.#failures.add(`${entry.owner.kind}:${stage}:${code}`);
     this.observations.observeFailure(code);
     if (code === 'cli_internal' || code === 'output_unavailable') {
