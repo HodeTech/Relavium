@@ -3,6 +3,7 @@ import { fork } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -77,6 +78,13 @@ export async function verifyDiagnostics(entry) {
     const args = ['--json', 'run', canary + '.yaml'];
     const before = await cli(args);
     assert.equal(before.code, 2);
+    if (process.platform !== 'darwin' || process.arch !== 'arm64') {
+      const unavailable = await support.request({ kind: 'open', home }, 'failed');
+      assert.equal(unavailable.reason, 'unsupported');
+      assert.deepEqual(await cli(args), before);
+      assert.ok(!existsSync(join(home, '.relavium', 'diagnose-control')));
+      return;
+    }
     await support.request({ kind: 'open', home }, 'ready');
     const { state } = await support.request({ kind: 'state' }, 'view');
     assert.equal(state.active, null);
