@@ -3133,6 +3133,12 @@ export class AgentSession {
                   ? 'linked'
                   : 'review',
               discovery: llmTools.some((tool) => tool.name === 'delegation_status'),
+              reads: {
+                file: grantedToolIds.has('read_file'),
+                list: grantedToolIds.has('list_directory'),
+                find: grantedToolIds.has('find_files'),
+                search: grantedToolIds.has('search_files'),
+              },
               requiresSynthesis: dispatchContext.adaptive.requiresSynthesis === true,
             })
           : this.#systemPrompt(),

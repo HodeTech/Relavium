@@ -165,3 +165,33 @@ describe('§6.4 — the projection is pure', () => {
     expect(built[1]?.role).toBe('assistant');
   });
 });
+
+describe('workflow planning under restricted read grants', () => {
+  it.each(['file', 'list', 'find', 'search', 'none'])(
+    'teaches only permitted assignment tools for %s',
+    (kind) => {
+      const reads = {
+        file: kind === 'file',
+        list: kind === 'list',
+        find: kind === 'find',
+        search: kind === 'search',
+      };
+      const prompt = authoredSystemPrompt({
+        kind: 'project',
+        base: authoredSystemPrompt({ kind: 'session-agent', agent: AGENT }),
+        mode: 'review',
+        discovery: true,
+        reads,
+      });
+      for (const [key, name] of Object.entries({
+        file: 'read_file',
+        list: 'list_directory',
+        find: 'find_files',
+        search: 'search_files',
+      })) {
+        expect(prompt.includes(name)).toBe(kind === key);
+      }
+      expect(prompt.includes('Start with run_workflow')).toBe(kind !== 'none');
+    },
+  );
+});
