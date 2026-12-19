@@ -56,6 +56,19 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
     )
   )
     return 'review';
+  // An explicit delegation tool takes precedence over a description
+  // of parallel work. A named workflow or discovery followed by
+  // planning still needs the project review. Never lift a preview.
+  if (
+    !named &&
+    /^(?:(?:please|lütfen)\s+)?(?:(?:use|call|run|invoke)\s+)?(?:delegate_task|invoke_agent)\b/u.test(
+      text,
+    ) &&
+    !/\b(?:split|divide|fan out|plan|workflow|break down|subtasks)\b|iş akış|(?:böl|ayır)\b/u.test(
+      text,
+    )
+  )
+    return;
   // A substring cannot confer execution authority. Accept complete
   // requests only. Leave extra clauses for review of the actual plan.
   const brief = text
@@ -89,8 +102,10 @@ export function requestedRecipient(brief: string, role: 'scout' | 'synthesis' | 
   const text =
     role === 'review'
       ? normalized.replace(
-          /\b(?:split|divide|organize|group|separate|partition|arrange)\s+(?:the\s+)?(?:independent\s+)?reviews?\s+by\s+(?:topic|area|component|directory|module|subject|category|file|domain|concern|task|specialty|complexity|language|risk)s?\b/giu,
-          'group reviews',
+          // The grouping verb owns "by", whatever dimension follows.
+          // Do not discard later explicit recipient instructions.
+          /\b(?:split|divide|organi[sz]e|group|separate|partition|arrange|sort|break\s+down)(?:\s+up)?\s+(?:(?:the|these|our|my|all)\s+)?(?:(?:independent|parallel|project|code|peer)\s+)?(?:reviews?|reviewers?)\s+by\b/giu,
+          'grouped by',
         )
       : normalized;
   const capture =

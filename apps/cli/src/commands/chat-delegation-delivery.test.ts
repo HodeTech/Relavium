@@ -808,6 +808,42 @@ function launchRound(count: number, refuse = false): StreamChunk[] {
 }
 
 it.each([true, false])(
+  'preserves explicit direct tools for parallel project work (inline %s)',
+  async (inline) => {
+    const requests: LlmRequest[] = [];
+    const providers = scriptedResolver(
+      [textTurn('First.'), textTurn('Second.')],
+      'openai',
+      (request) => requests.push(request),
+    );
+    const { built, handler, persister, close } = await openChat(
+      providers,
+      false,
+      true,
+      { inline, adaptive: true, children: providers },
+      true,
+    );
+    const gate = vi.spyOn(planning, 'adaptiveEnabled').mockReturnValue(true);
+    try {
+      persister.start();
+      built.session.start();
+      for (const name of ['delegate_task', 'invoke_agent']) {
+        await handler.processLine(
+          'Use ' + name + ' to review the project with two independent workers.',
+        );
+        const request = requests.at(-1);
+        expect(request?.system).not.toContain('Project workflow instructions for this turn');
+        expect(request?.tools?.some((tool) => tool.name === name)).toBe(true);
+      }
+      expect(requests).toHaveLength(2);
+      expect(built.inlineWorkflows?.list()).toEqual([]);
+    } finally {
+      gate.mockRestore();
+      await close();
+    }
+  },
+);
+it.each([true, false])(
   'summarizes direct launches across tool rounds without changing results (inline %s)',
   async (inline) => {
     const agents = join(cwd, '.relavium', 'agents');
@@ -834,15 +870,25 @@ it.each([true, false])(
       Array.from({ length: 10 }, () => textTurn('ok')),
       'openai',
     );
-    const { chat, built, persister, handler, close } = await openChat(providers, false, false, {
-      inline,
-      children,
-    });
+    const { chat, built, persister, handler, close } = await openChat(
+      providers,
+      false,
+      false,
+      {
+        inline,
+        adaptive: true,
+        children,
+      },
+      true,
+    );
+    const gate = vi.spyOn(planning, 'adaptiveEnabled').mockReturnValue(true);
     try {
       persister.start();
       built.session.start();
-      await handler.processLine('first');
-      await handler.processLine('second');
+      await handler.processLine(
+        'Use delegate_task and invoke_agent to review the project with independent workers.',
+      );
+      await handler.processLine('Use invoke_agent to review the project with parallel reviewers.');
       const rows = chat.getSnapshot().state.transcript;
       const notices = rows.filter((row) => row.role === 'notice').map((row) => row.text);
       expect(notices.filter((line) => line.startsWith('Started '))).toEqual([
@@ -867,6 +913,7 @@ it.each([true, false])(
       expect(results).toHaveLength(10);
       expect(JSON.stringify(results)).toContain('refused');
     } finally {
+      gate.mockRestore();
       await close();
     }
   },
@@ -2199,7 +2246,12 @@ it.each(
       scenario: 'default' as const,
       earlier: inline,
     })),
-    ...[2, 4].map((count) => ({ inline, count, scenario: 'default' as const, earlier: !inline })),
+    ...[1, 2, 4].map((count) => ({
+      inline,
+      count,
+      scenario: 'default' as const,
+      earlier: !inline,
+    })),
     ...(
       [
         'question',
@@ -2305,7 +2357,9 @@ it.each(
           : scenario === 'preview'
             ? 'Translate the next sentence. Run an adaptive workflow.'
             : scenario === 'default' && count === 1
-              ? 'Run an adaptive project review. Inspect the repository, split the reviews by topic and combine the findings.'
+              ? earlier === inline
+                ? 'Run an adaptive project review. Inspect the repository, split the reviews by topic and combine the findings.'
+                : 'Run an adaptive project review. Inspect the repository, split the reviews by package and combine the findings.'
               : 'Inspect this project, divide the review into independent jobs and run them in parallel. Reconcile the evidence.',
       );
       const summary = built.inlineWorkflows?.list().at(-1);

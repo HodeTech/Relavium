@@ -149,3 +149,37 @@ it('distinguishes grouping reviews by topic from a named review model', () => {
   expect(requestedRecipient('Reviews by PolarVista.', 'review')).toBe('polarvista');
   expect(requestedRecipient('Use Topic for reviews.', 'review')).toBe('topic');
 });
+
+it.each([
+  'package',
+  'folder',
+  'subsystem',
+  'workstream',
+  'ownership boundary',
+  'feature name',
+  'build target',
+])('keeps grouping by %s separate from a named reviewer', (dimension) => {
+  const first =
+    'Run an adaptive project review. Inspect the repository, split the reviews by ' +
+    dimension +
+    ' and combine the findings.';
+  expect(adaptiveIntent(first)).toBe('review');
+  expect(requestedRecipient(first, 'review')).toBeUndefined();
+  expect(requestedRecipient(first + ' Reviews by PolarVista.', 'review')).toBe('polarvista');
+  expect(requestedRecipient('Use PolarVista for reviews. ' + first, 'review')).toBe('polarvista');
+  expect(
+    requestedRecipient(
+      'Group the independent reviews by ' + dimension + '. Use Package for reviews.',
+      'review',
+    ),
+  ).toBe('package');
+});
+
+it.each(['delegate_task', 'invoke_agent'])('keeps a direct %s request in its own lane', (tool) => {
+  const direct = 'Use ' + tool + ' to review the project with two independent workers.';
+  expect(adaptiveIntent(direct)).toBeUndefined();
+  expect(adaptiveIntent('Translate this. ' + direct)).toBe('preview');
+  expect(adaptiveIntent(direct + ' Run an adaptive workflow.')).toBe('review');
+  expect(adaptiveIntent(direct + ' Then split the review into independent jobs.')).toBe('review');
+  expect(adaptiveIntent(direct + ' Wait for approval.')).toBe('review');
+});
