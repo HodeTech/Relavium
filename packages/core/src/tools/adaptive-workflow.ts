@@ -197,7 +197,19 @@ function variant(preview: boolean, linked = false): ToolDef {
   const properties = preview
     ? { action: { type: 'string', enum: ['preview'] }, operation: id, plan }
     : {
-        ...fields,
+        ...(linked
+          ? {
+              operation: { ...id, description: 'Use a fresh ID for this follow-up action.' },
+              run: fields.run,
+              base: { ...integer, description: 'Copy the current revision after follow.' },
+              after: fields.after,
+              waitMs: fields.waitMs,
+              id: fields.id,
+              attempt: fields.attempt,
+              question: fields.question,
+              answer: fields.answer,
+            }
+          : fields),
         action: {
           type: 'string',
           enum: fields.action.enum.filter((action) =>

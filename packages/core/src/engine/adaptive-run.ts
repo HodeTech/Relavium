@@ -823,6 +823,9 @@ export class AdaptiveRun {
       if (!job) continue;
       if (!['unknown', 'cancelled', 'skipped'].includes(job.state)) {
         job.state = job.attempt ? 'stale' : 'blocked';
+        if (this.#linked)
+          job.reason =
+            'Follow-up input changed. Review the current files before starting another assignment.';
         if (job.assignment.role === 'synthesis' && key !== id) job.reason = frozenSource;
         delete job.question;
       }

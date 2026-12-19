@@ -111,6 +111,40 @@ function setup(
   return { project, live, choices, key, abort, execute, admit, release, retention };
 }
 describe('activity and recipient ownership', () => {
+  it.each(['match', 'wrong scout', 'wrong synthesis', 'qualifiers'])(
+    'checks explicit role assignments before the scope review (%s)',
+    async (mode) => {
+      const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
+      const { project, execute, key } = setup({
+        intent: 'review',
+        review,
+        brief:
+          mode === 'qualifiers'
+            ? 'Run an adaptive project review with high effort.'
+            : 'Run an adaptive project review with one for the scout and two for synthesis.',
+      });
+      try {
+        const choice = await key('workflow', mode === 'wrong scout' ? 'two' : 'one');
+        const synthesis = await key('synthesis', mode === 'wrong synthesis' ? 'one' : 'two');
+        const reply = await project.run(
+          { ...start, plan: { ...plan, scout: { ...plan.scout, choice }, synthesis } },
+          undefined,
+        );
+        if (mode === 'match' || mode === 'qualifiers') {
+          expect(reply.status, reply.reason).toBe('ok');
+          expect(review).toHaveBeenCalledOnce();
+          await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+        } else {
+          expect(reply.status).toBe('refused');
+          expect(review).not.toHaveBeenCalled();
+          expect(execute).not.toHaveBeenCalled();
+        }
+      } finally {
+        await project.close();
+      }
+    },
+  );
+
   it.each(['parent', 'two'])(
     'applies the actual reviewer requirement after a team size (%s)',
     async (model) => {
@@ -610,7 +644,7 @@ it('keeps a pinned report through idle pressure and expires its unpinned row', a
   expect(retention.usage.held).toBe(0);
 });
 
-function scheduling(large?: 'question' | 'report' | 'kind') {
+function scheduling(large?: 'question' | 'report' | 'kind' | 'linked') {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'adaptive-scheduling-')));
   const workspaceDir = join(home, 'project');
   mkdirSync(join(workspaceDir, 'docs'), { recursive: true });
@@ -618,7 +652,7 @@ function scheduling(large?: 'question' | 'report' | 'kind') {
   const tree = new DelegationTree(2);
   const retain = vi.fn<NonNullable<ProjectOptions['retain']>>();
   const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
-  const { project } = setup({
+  const { project, choices } = setup({
     review,
     slots: tree,
     retain,
@@ -628,7 +662,7 @@ function scheduling(large?: 'question' | 'report' | 'kind') {
     const packet = String(job.inputs['packet']);
     const scope = z.object({ jobId: z.string() }).parse(JSON.parse(packet)).jobId;
     const result =
-      scope === 'target' && large === 'question'
+      scope === 'target' && (large === 'question' || large === 'linked')
         ? { question: 'clarify', detail: 'Need direction' }
         : packet.includes('"jobId":"scout"')
           ? {
@@ -654,7 +688,7 @@ function scheduling(large?: 'question' | 'report' | 'kind') {
               uncertainty: [],
               omissions: [],
             };
-    const file = large === 'kind' && scope === 'reviewer';
+    const file = large === 'linked' || (large === 'kind' && scope === 'reviewer');
     return runInlineWorkflow({
       ...job,
       providers: scriptedResolver(
@@ -713,6 +747,7 @@ function scheduling(large?: 'question' | 'report' | 'kind') {
     if (observe) await send({ action: 'observe', operation: 'discover', after: 0, waitMs: 0 });
   };
   return {
+    choices,
     review,
     retain,
     workspaceDir,
@@ -730,6 +765,78 @@ function scheduling(large?: 'question' | 'report' | 'kind') {
     },
   };
 }
+it.each(['reset', 'answer'])(
+  'ends a linked question with changed evidence before another request (%s)',
+  async (mode) => {
+    const source = scheduling('linked');
+    const route = source.choices.admit(inherit, 'workflow', true, {});
+    if ('reason' in route) throw new Error(route.reason);
+    const finish = vi.fn();
+    const { project, abort } = setup({
+      choices: source.choices,
+      execute: source.execute,
+      selected: {
+        kind: 'follow',
+        independent: false,
+        instruction: 'Check a file under docs.',
+        owned: () => true,
+        finish,
+        context: {
+          history: [],
+          sources: [],
+          current: () => true,
+          route,
+          assignment: {
+            ...source.task('target'),
+            tools: ['list_directory', 'read_file'],
+            optional: false,
+            dependsOn: [],
+          },
+        },
+      },
+    });
+    try {
+      const reply = await project.run({ action: 'follow', operation: 'again' }, undefined);
+      expect(reply.status, reply.reason).toBe('ok');
+      await vi.waitFor(() => expect(project.view.observation.jobs[0]?.state).toBe('question'));
+      expect(project.view.questions).toHaveLength(1);
+      writeFileSync(join(source.workspaceDir, 'docs', 'file'), 'changed contents');
+      if (mode === 'reset')
+        await expect(project.attempts.resetPlanner?.()).rejects.toThrow('evidence unavailable');
+      else {
+        const { run, revision } = project.view.observation;
+        const answer = await project.run(
+          {
+            action: 'answer',
+            operation: 'reply',
+            id: 'target',
+            base: revision,
+            run,
+            attempt: 1,
+            question: 'clarify',
+            answer: 'Please check now.',
+          },
+          undefined,
+        );
+        expect(answer.status).toBe('refused');
+      }
+      expect(project.view.observation).toMatchObject({
+        status: 'failed',
+        jobs: [{ state: 'stale' }],
+      });
+      expect(project.view.observation.jobs[0]?.reason).toContain('Follow-up input changed');
+      expect(project.view.questions).toHaveLength(0);
+      expect(project.open()).toBe(false);
+      expect(project.attempts.reserve({}, root.provider, root.model, undefined)).toBe(false);
+      expect(source.execute).toHaveBeenCalledOnce();
+      expect(abort).toHaveBeenCalledOnce();
+    } finally {
+      await project.close();
+      await source.close();
+    }
+    expect(finish).toHaveBeenCalledExactlyOnceWith(false);
+  },
+);
 it('corrects a known input kind before a dispatch without repeating discovery', async () => {
   const { project, task, revise, begin, send, execute, settled, close } = scheduling('kind');
   try {

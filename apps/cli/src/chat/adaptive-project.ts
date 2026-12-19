@@ -772,6 +772,18 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         this.#questionEvidence.delete(job.id);
     }
   }
+  #invalidate(id: string) {
+    this.#state.invalidate(id);
+    this.#prune();
+    // A linked reviewer has no plan to rediscover or repair. End the
+    // affected follow-up before another request can use stale context.
+    if (this.linked) {
+      this.stop('failed');
+      return;
+    }
+    this.#stale = true;
+    this.#publish();
+  }
   async #refresh(
     signal: AbortSignalLike | undefined,
     dependencies?: readonly string[],
@@ -792,10 +804,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       if (relevant && !relevant.has(id)) continue;
       if (!(await reader.current(signal)) && this.#questionEvidence.get(id) === reader) {
         if (signal?.aborted || this.#state.terminal) return false;
-        this.#state.invalidate(id);
-        this.#stale = true;
-        this.#prune();
-        this.#publish();
+        this.#invalidate(id);
       }
     }
     for (const [id, record] of [...this.#receipts]) {
@@ -808,10 +817,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       if (signal?.aborted) return false;
       if (!fresh && this.#receipts.get(id) === record) {
         if (this.#state.terminal) return false;
-        this.#state.invalidate(id);
-        this.#stale = true;
-        this.#prune();
-        this.#publish();
+        this.#invalidate(id);
       }
     }
     return this.#valid();
