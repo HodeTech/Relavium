@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { expect, it } from 'vitest';
 
+import { createChatHistoryStore } from './chat-history-store.js';
+import { HistoryArchiveError } from './history-archive-store.js';
 import { createChatNameStore } from './chat-name-store.js';
 import { createClient, runMigrations } from './client.js';
 import { assertSessionUsageColumnInventory } from './fixtures/session-usage-column-inventory.js';
@@ -30,6 +32,10 @@ it('upgrades 0064 atomically without rewriting titles or granting title coverage
     addOwner.run('prior', 'Clipped text');
     addOwner.run('edited', null);
     addOwner.run('damaged-generation', null);
+    addOwner.run('legacy-model', null);
+    sqlite.exec(
+      "INSERT INTO session_names(session_id,seed,source,revision,value,comparison) VALUES ('legacy-model','legacy','model',1,'Old','Old')",
+    );
     sqlite.exec(`INSERT INTO session_names(session_id,seed,source,revision,value,comparison)
       VALUES ('edited','fixed','user',1,'Keep','Keep');
       INSERT INTO session_names(session_id,title_generation) VALUES ('damaged-generation','broken')`);
@@ -74,6 +80,16 @@ it('upgrades 0064 atomically without rewriting titles or granting title coverage
       { seed: 'legacy' },
     );
     const sessions = createSessionStore(db);
+    const malformed = sessions.listSessions().find((row) => row.id === 'legacy-model');
+    expect(malformed).toBeDefined();
+    expect(malformed?.title).toBeUndefined();
+    const maintenance = createChatHistoryStore(db, '/work', {
+      uuid: () => 'unused',
+      now: () => 3,
+      heldSessions: () => new Set(),
+      writerHeld: () => false,
+    });
+    expect(() => maintenance.list('move')).toThrow(HistoryArchiveError);
     for (const id of ['prior', 'damaged-generation']) {
       expect(
         sessions.loadSessionCostBreakdown(id, { includeTitles: true }).titles?.fromCreation,
