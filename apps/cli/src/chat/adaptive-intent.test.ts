@@ -220,6 +220,9 @@ it.each([
   'Run an adaptive workflow limited to docs/ only.',
   'Please run an adaptive read-only workflow.',
   'Launch a read only dynamic project review.',
+  'Run an adaptive project review and summarize the findings.',
+  'Run a read-only adaptive workflow limited to docs/ only, then explain the results.',
+  'Launch a dynamic workflow. Summarize its findings in one paragraph.',
   'Execute a multi-agent workflow restricted to docs/ only.',
 ])('keeps a scope restriction subject to explicit review · %s', (text) => {
   expect(adaptiveIntent(text)).toBe('review');
@@ -232,6 +235,9 @@ it.each([
   'Run a read-only adaptive workflow only as a simulation.',
   'Run an adaptive workflow limited to docs/ only if I ask.',
   'Run an adaptive workflow in preview only.',
+  'Run an adaptive project review and summarize the example.',
+  'Run an adaptive project review and summarize the findings only as a simulation.',
+  'Run an adaptive workflow and describe the results without starting it.',
 ])('keeps preview restrictions even with a read qualifier · %s', (text) =>
   expect(adaptiveIntent(text)).toBe('preview'),
 );

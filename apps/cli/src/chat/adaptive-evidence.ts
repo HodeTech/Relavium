@@ -5,9 +5,9 @@ import { isWorkspaceRelativeDelegationFile } from '@relavium/shared';
 import { untrustedSecretMaskRanges } from '../render/sanitize.js';
 
 type Signal = Parameters<FsCapability['readFile']>[2];
+export type ListedKind = (path: string, kind: 'file' | 'directory') => void;
 type Inspection = {
-  readonly repeat: (signal: Signal) => Promise<object>;
-  readonly digest: string;
+  readonly verify: (signal: Signal, listed?: ListedKind) => Promise<boolean>;
   readonly input?: string;
   readonly empty: boolean;
   seen: boolean;
@@ -15,6 +15,21 @@ type Inspection = {
 
 function fingerprint(value: object) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+// Keep the repeatable operation and its digest. A comparison may
+// consult a matching listing in this read only. Do not retain entries.
+function verifier<T extends object>(
+  read: (signal: Signal) => Promise<T>,
+  digest: string,
+  visit?: (value: T, listed: ListedKind) => void,
+): Inspection['verify'] {
+  return async (signal, listed) => {
+    const value = await read(signal);
+    if (signal?.aborted || fingerprint(value) !== digest) return false;
+    if (listed) visit?.(value, listed);
+    return true;
+  };
 }
 
 function relative(path: string) {
@@ -75,6 +90,7 @@ export class AdaptiveEvidence {
       read: (signal: Signal) => Promise<T>,
       complete: (result: T) => boolean,
       empty?: (result: T) => boolean,
+      visit?: (value: T, listed: ListedKind) => void,
     ): Promise<T> => {
       const kind = tool === 'read_file' ? 'file' : 'directory';
       const item = this.assignment.inputs.find(
@@ -95,8 +111,7 @@ export class AdaptiveEvidence {
       const value = await read(signal);
       if (!complete(value) || untrustedSecretMaskRanges(JSON.stringify(value)).length) refused();
       const receipt: Inspection = {
-        repeat: read,
-        digest: fingerprint(value),
+        verify: verifier(read, fingerprint(value), visit),
         seen: false,
         empty: empty?.(value) === true,
         ...(item ? { input: item.id } : {}),
@@ -128,6 +143,11 @@ export class AdaptiveEvidence {
           (s) => fs.listDirectory(path, opts, s),
           (value) => !value.incomplete && !value.truncated,
           (value) => !opts.glob && !value.entries.length,
+          (value, listed) => {
+            for (const entry of value.entries)
+              if (entry.type !== 'symlink')
+                listed(path === '.' ? entry.name : path + '/' + entry.name, entry.type);
+          },
         ),
       findFiles: (path, opts, signal) =>
         inspect(
@@ -166,15 +186,11 @@ export class AdaptiveEvidence {
       )
     );
   }
-  async current(signal: Signal): Promise<boolean> {
+  async current(signal: Signal, listed?: ListedKind): Promise<boolean> {
     try {
-      if (this.prior && !(await this.prior.current(signal))) return false;
+      if (this.prior && !(await this.prior.current(signal, listed))) return false;
       for (const receipt of this.#inspections) {
-        if (
-          signal?.aborted ||
-          !receipt.seen ||
-          fingerprint(await receipt.repeat(signal)) !== receipt.digest
-        )
+        if (signal?.aborted || !receipt.seen || !(await receipt.verify(signal, listed)))
           return false;
       }
       return !signal?.aborted;

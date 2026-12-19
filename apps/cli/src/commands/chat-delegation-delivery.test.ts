@@ -2425,7 +2425,7 @@ it.each(
         scenario === 'scope'
           ? earlier
             ? 'Run a read-only adaptive workflow limited to docs/ only.'
-            : 'Run an adaptive workflow limited to docs/.'
+            : 'Run an adaptive workflow limited to docs/ and summarize the findings.'
           : scenario === 'preview'
             ? earlier
               ? 'Only preview a read-only adaptive workflow.'

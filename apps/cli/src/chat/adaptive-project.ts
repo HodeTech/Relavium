@@ -27,7 +27,7 @@ import {
 import type { DelegationTree } from '../delegation/host.js';
 import type { WorkerRoute } from '../delegation/worker-choices.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
-import { AdaptiveEvidence, feasibleRead } from './adaptive-evidence.js';
+import { AdaptiveEvidence, feasibleRead, type ListedKind } from './adaptive-evidence.js';
 import { assessAssignment, assignmentPacket, type AcceptedReport } from './adaptive-report.js';
 import { AdaptiveRoutes, documentFor, type ChoiceHost } from './adaptive-routes.js';
 import type { RunAssignment } from './session-host.js';
@@ -110,6 +110,23 @@ function followAssignment(
       : 'Same reviewer. Includes prior instructions, reports and replies as historical data. Re-read current inputs.',
   };
 }
+// Match complete path references in the bounded JSON report.
+function mentionsPath(report: string, path: string) {
+  const token = JSON.stringify(path).slice(1, -1);
+  if (!token) return false;
+  for (let at = report.indexOf(token); at >= 0; at = report.indexOf(token, at + token.length)) {
+    const end = at + token.length;
+    if (at > 0 && !/[\s"'`(:[,=]/u.test(report.charAt(at - 1))) continue;
+    if (
+      end === report.length ||
+      /[\s"'`),:;\]]/u.test(report.charAt(end)) ||
+      (report.charAt(end) === '.' && /[\s"]/u.test(report.charAt(end + 1)))
+    )
+      return true;
+  }
+  return false;
+}
+
 // Paths are matched literally. Encode before the consent card folds
 // compatibility forms, blanks host glyphs and collapses whitespace.
 function exactPath(path: string) {
@@ -755,7 +772,11 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         this.#questionEvidence.delete(job.id);
     }
   }
-  async #refresh(signal: AbortSignalLike | undefined, dependencies?: readonly string[]) {
+  async #refresh(
+    signal: AbortSignalLike | undefined,
+    dependencies?: readonly string[],
+    listed?: ListedKind,
+  ) {
     // Account reads are synchronous. Let pending filesystem completions,
     // cancellation and operator input run between groups of live checks.
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -780,7 +801,10 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     for (const [id, record] of [...this.#receipts]) {
       if (relevant && !relevant.has(id)) continue;
       if (!this.#valid() || signal?.aborted) return false;
-      const fresh = await record.evidence.current(signal);
+      const fresh = await record.evidence.current(
+        signal,
+        id === 'scout' && this.#confirmed.has(record) ? listed : undefined,
+      );
       if (signal?.aborted) return false;
       if (!fresh && this.#receipts.get(id) === record) {
         if (this.#state.terminal) return false;
@@ -836,14 +860,41 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         this.options.live.protect([{ id: this.#id, revision: 1, source: 'workflow-report' }]);
         this.#prepared = true;
       }
+      // Check only paths already described to the planner. Reuse the
+      // authorized, acknowledged discovery read. No probing of proposed
+      // paths, extra reads or disclosure of missing entries.
+      const kinds = new Map<string, 'file' | 'directory' | 'conflict'>();
+      const discovery = this.#receipts.get('scout');
+      if (op.action === 'revise' && discovery && this.#confirmed.has(discovery)) {
+        for (const task of op.tasks)
+          for (const item of task.inputs) {
+            if (!mentionsPath(discovery.text, item.path)) continue;
+            const prior = kinds.get(item.path);
+            kinds.set(item.path, prior && prior !== item.kind ? 'conflict' : item.kind);
+          }
+      }
+      let mismatch = false;
+      const listed: ListedKind = (path, kind) => {
+        if (kinds.has(path) && kinds.get(path) !== kind) mismatch = true;
+      };
       if (
         (this.#started || op.action === 'follow') &&
         op.action !== 'stop' &&
-        !(await this.#refresh(signal))
+        !(await this.#refresh(signal, undefined, kinds.size ? listed : undefined))
       )
         return withhold('Evidence unavailable.');
       if (this.#stale && op.action !== 'stop')
         return withhold('Evidence changed. Refresh current tasks.');
+      if (
+        op.action === 'revise' &&
+        this.#receipts.has('scout') &&
+        (!discovery || !this.#confirmed.has(discovery))
+      )
+        return withhold('Call observe to read the discovery report before assigning reviewers.');
+      if (mismatch)
+        return withhold(
+          'Check the input kind against discovery. Use file with read_file for a file or directory with a permitted directory tool. Correct the revision with a fresh operation ID.',
+        );
       if (op.action === 'join' && [...this.#receipts.values()].some((r) => !this.#confirmed.has(r)))
         return withhold('Call observe to read remaining reports before joining.');
       if (op.action === 'answer' && this.options.selected?.independent)

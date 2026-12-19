@@ -610,7 +610,7 @@ it('keeps a pinned report through idle pressure and expires its unpinned row', a
   expect(retention.usage.held).toBe(0);
 });
 
-function scheduling(large?: 'question' | 'report') {
+function scheduling(large?: 'question' | 'report' | 'kind') {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'adaptive-scheduling-')));
   const workspaceDir = join(home, 'project');
   mkdirSync(join(workspaceDir, 'docs'), { recursive: true });
@@ -631,27 +631,41 @@ function scheduling(large?: 'question' | 'report') {
       scope === 'target' && large === 'question'
         ? { question: 'clarify', detail: 'Need direction' }
         : packet.includes('"jobId":"scout"')
-          ? { examined: ['folder'], areas: [{ input: 'folder', detail: 'docs' }], uncertainty: [] }
+          ? {
+              examined: ['folder'],
+              areas: [
+                {
+                  input: 'folder',
+                  detail: large === 'kind' ? 'Review docs/file for accuracy.' : 'docs',
+                },
+              ],
+              uncertainty: [],
+            }
           : {
               scope,
               examined: ['folder'],
               conclusion: {
                 kind: 'no-findings',
                 basis:
-                  large && scope !== 'target'
+                  (large === 'question' || large === 'report') && scope !== 'target'
                     ? 'Reviewed directory. '.repeat(1170)
                     : 'Checked the listing.',
               },
               uncertainty: [],
               omissions: [],
             };
+    const file = large === 'kind' && scope === 'reviewer';
     return runInlineWorkflow({
       ...job,
       providers: scriptedResolver(
         [
           [
-            { type: 'tool_call_start', name: 'list_directory', id: 'list' },
-            { type: 'tool_call_delta', id: 'list', argsJsonDelta: '{"path":"docs"}' },
+            { type: 'tool_call_start', name: file ? 'read_file' : 'list_directory', id: 'list' },
+            {
+              type: 'tool_call_delta',
+              id: 'list',
+              argsJsonDelta: file ? '{"path":"docs/file"}' : '{"path":"docs"}',
+            },
             { type: 'tool_call_end', id: 'list' },
             stop('tool_use'),
           ],
@@ -663,7 +677,7 @@ function scheduling(large?: 'question' | 'report') {
       workspaceDir,
       fsScopeTier: 'sandboxed',
       parentSpentMicrocents: () => 0,
-      parentTools: ['list_directory'],
+      parentTools: ['list_directory', 'read_file'],
     });
   });
   const task = (id: string) => ({
@@ -693,9 +707,10 @@ function scheduling(large?: 'question' | 'report') {
       { timeout: 4000 },
     );
   };
-  const begin = async () => {
+  const begin = async (observe = true) => {
     await project.run(start, undefined);
     await settled('scout');
+    if (observe) await send({ action: 'observe', operation: 'discover', after: 0, waitMs: 0 });
   };
   return {
     review,
@@ -715,6 +730,39 @@ function scheduling(large?: 'question' | 'report') {
     },
   };
 }
+it('corrects a known input kind before a dispatch without repeating discovery', async () => {
+  const { project, task, revise, begin, send, execute, settled, close } = scheduling('kind');
+  try {
+    await begin(false);
+    expect((await revise('early', [task('reviewer')])).reason).toContain('Call observe');
+    expect(execute).toHaveBeenCalledOnce();
+    await send({ action: 'observe', operation: 'discover', after: 0, waitMs: 0 });
+    const assignment = (kind: 'file' | 'directory') => ({
+      ...task('reviewer'),
+      inputs: [{ id: 'folder', path: 'docs/file', kind }],
+      tools: kind === 'file' ? ['read_file'] : ['list_directory'],
+    });
+    const wrong = await revise('wrong', [assignment('directory')]);
+    expect(wrong.reason).toContain('input kind');
+    expect(wrong.reason).not.toContain('docs/file');
+    const mixed = await revise('mixed', [
+      assignment('directory'),
+      { ...assignment('file'), id: 'other' },
+    ]);
+    expect(mixed.reason).toContain('input kind');
+    expect(project.view.observation.revision).toBe(1);
+    expect(execute).toHaveBeenCalledOnce();
+    expect((await revise('correct', [assignment('file')])).status).toBe('ok');
+    await settled('reviewer');
+    await send({ action: 'observe', operation: 'read', after: 0, waitMs: 0 });
+    expect(
+      (await send({ action: 'join', operation: 'finish', omissions: [] })).observation?.status,
+    ).toBe('complete');
+    expect(execute).toHaveBeenCalledTimes(2);
+  } finally {
+    await close();
+  }
+});
 it('keeps queued guidance through a conflicting edit and a fast reviewer return', async () => {
   const { project, tree, begin, execute, settled, task, revise, send, close } = scheduling();
   try {
@@ -1306,6 +1354,7 @@ it.each(['unchanged', 'changed', 'held', 'edited-while-held', 'cancel-while-held
     try {
       await project.run({ ...start, plan: { ...plan, synthesis: inherit } }, undefined);
       await settled('scout');
+      await send({ action: 'observe', operation: 'discover', after: 0, waitMs: 0 });
       await revise('initial', [task('a')]);
       await settled('a');
       await send({ action: 'observe', operation: 'read', after: 0, waitMs: 0 });

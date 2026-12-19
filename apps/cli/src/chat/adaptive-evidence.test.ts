@@ -111,9 +111,13 @@ describe('live read witnesses on the inline engine', () => {
     expect(sent).toHaveLength(2);
     expect(evidence.examined).toEqual(['sources']);
     expect(evidence.empty).toBe(false);
-    expect(await evidence.current(undefined)).toBe(true);
+    const listed = vi.fn();
+    expect(await evidence.current(undefined, listed)).toBe(true);
+    expect(listed.mock.calls).toEqual([['docs/item', 'file']]);
+    listed.mockClear();
     writeFileSync(join(dir, 'docs', 'added'), 'new file');
-    expect(await evidence.current(undefined)).toBe(false);
+    expect(await evidence.current(undefined, listed)).toBe(false);
+    expect(listed).not.toHaveBeenCalled();
   });
   it.each(['docs/link', 'other', 'docs/../other', 'docs//item'])(
     'holds reads outside a reviewed scope %s',

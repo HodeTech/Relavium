@@ -54,6 +54,12 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
   const scoped = /^(?:please\s+)?(?:run|execute|start|launch)\b/u.test(text)
     ? text
         .replace(/\bread[-‐\s]only\b/gu, 'read-restricted')
+        // A deliverable of this run still requires scope review. Keep
+        // unrelated examples, negations and preview qualifiers intact.
+        .replace(
+          /(?:,?\s+and\s+|[,.]\s+)(?:then\s+)?(?:summari[sz]e|describe|explain|document)\s+(?:(?:the|its|your|our|all)\s+)?(?:findings|results|reports|evidence|outcomes|recommendations|changes|conclusions)\b/u,
+          '',
+        )
         .replace(
           /(\b(?:limited to|restricted to|scoped to|confined to|on|in|under)\s+[\p{L}\p{N}_./-]+)\s+only(?=\s*[.!]?$)/u,
           '$1',
