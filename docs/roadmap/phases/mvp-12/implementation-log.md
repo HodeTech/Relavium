@@ -6383,3 +6383,59 @@ All 28 workspace tasks passed uncached. CLI passed 37,549 and
 skipped 84, the six libraries passed 14,055 and skipped 13. All seven
 builds passed, six cached. The 177 bootstrap controls and the closure
 check passed with 256 outputs, 1,219 inputs and 18 dependencies.
+
+### Step 8b · Eleventh cumulative D64 review
+
+At `eed055cb8` the independent general reviewer passed 913 tests in
+31 files and the compiled comparison. The separate defensive reviewer
+passed 329 in 21 files. A third reviewer followed adjacent history and
+permission owners. The reviews identified six groups of medium issues,
+combining the two independent reproductions of the same report paths.
+No high or blocker finding was reported.
+
+- A command invoked from the composer could reach a report port
+  without going through its line handler. Reproduce the difference
+  using the real popup host, an unreadable config and a failing cost
+  query. Exercise the confirmation and changed-target paths too.
+  Both Home catalogs have the same ownership split. Handle the
+  operation without classifying a display string.
+- A peer changed the duration while this CLI had a pending event.
+  The indicator said incomplete but the overview said zero pending
+  and Stop said this CLI was not participating. Show previous local
+  loss alongside current participation in both places. Reproduce
+  the switch with two native services.
+- A bad activity batch, an unavailable table and a failed settlement
+  could all disappear. Preserve one event per failed read or write.
+  The display still limits repeated warnings. Healthy empty history,
+  retained totals and pruning limits keep their meaning.
+- Refused database writes during idle skill activation and withdrawal
+  left no recording. Verify both under SQLite query-only mode, then
+  restore normal operation. The failed withdrawal leaves the skill
+  active until the later successful change.
+- A history operation can fail before publication or lose confirmation
+  during the refresh after a real change. Preserve that distinction
+  during move, restore and project maintenance. Review rename with a
+  stale revision and a busy writer separately.
+- A failed change to automatic titles or local Web permissions could
+  leave no evidence. Preserve the former grant on failed publication
+  and keep a stale comparison distinct from a store fault.
+
+The adjacent pass also covered clipboard failure and explicit Notes
+actions, without adding selected content to the log. See the
+[source register](diagnose-sources.md). The focused runs passed 339
+and 203 tests. The early Home test used a nonexistent display helper.
+Use the actual popup content and error state. Removed an unnecessary
+async test callback after lint. Tool checks passed.
+
+On the compiled `eed055cb8` terminal, Q18 and Q19 passed again. In
+a separate 100×30 standalone chat, invalidate the temp config after
+Start. The first attempt pressed Enter before the popup handoff
+settled. Repeat after the guard. The host stopped the draft before
+submission. Check again, return to the same draft, repair the file
+and Stop. One log contained just `budget_unverified`. No provider
+request or synthetic config content appeared.
+All 28 workspace tasks passed uncached. CLI passed 37,561 and
+skipped 84. All seven builds passed, six cached. All 177 bootstrap
+controls passed, with 256 outputs, 1,220 inputs and 18 dependencies
+in the closure check. All 23 usage and 141 secret control targets
+remained unique.

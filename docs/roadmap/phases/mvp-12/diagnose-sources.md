@@ -283,10 +283,60 @@ in coverage persists independently of numeric losses.
   keep losses separate from the number of pending events, including
   when that number is zero.
 
+### Report popups, settings and retained activity
+
+Observe actions at their owner. A live popup can handle a failure
+before the line handler sees it. Its displayed text is never evidence
+for the recording. [Popup work](../../../../apps/cli/src/popups/popup-work.ts)
+uses the same typed exit vocabulary as the command. Entered work can
+also reject with a storage or file access failure. Preserve an earlier
+classification of that object. Do not count an ordinary cancellation,
+a stale review, a redraw or an empty list.
+
+- [Interactive chat](../../../../apps/cli/src/commands/chat-auto-start-notice.test.ts)
+  covers report opening after changes to the config and the cost
+  store. Count one failure per requested read, including an unavailable
+  budget snapshot before submission. [Export](../../../../apps/cli/src/popups/export-session.test.ts)
+  rechecks the target and [cost](../../../../apps/cli/src/popups/cost-session.test.ts)
+  rechecks held estimates before a confirmed write. Failed comparison
+  reads and failed writes have distinct owners. Home
+  [agents](../../../../apps/cli/src/popups/home-agents-session.test.ts)
+  and [workflows](../../../../apps/cli/src/popups/home-workflows-session.test.ts)
+  use `invocation_refused` for a refused scan. Agent display, doctor,
+  context, skills and permissions surface handled faults in the same
+  closed vocabulary. These actions do not infer a failed request from
+  an optional capability being absent.
+- [Activity restoration](../../../../apps/cli/src/chat/session-activity.test.ts)
+  reports `history_partial` (W) once per damaged batch and `storage_failed`
+  for an unavailable read. Live settlements use `persistence_failed`
+  per failed operation even if the host shows only the first notice.
+  Do not count old failures again on resume. The active context and
+  pin owners also use `persistence_failed` for a failed change.
+  A failed skill withdrawal leaves the previous choice in effect.
+- [History maintenance](../../../../apps/cli/src/popups/chat-history-session.test.ts)
+  and [project archives](../../../../apps/cli/src/popups/operator-settings-session.test.ts)
+  use `storage_failed` for a lock or storage error. Use one
+  `history_refresh_failed` (W) if the operation committed and its
+  connection or display could not be rechecked. No replay. Rejected
+  stale choices and the smaller-group prompt are controls.
+  [Rename](../../../../apps/cli/src/home/resume-popup.test.ts) keeps a
+  busy writer separate from a changed name. A failed title permission
+  change is distinct from a replaced review. Do not count the immediate
+  refresh again.
+- A confirmed [project permission change](../../../../apps/cli/src/web/page-permissions.test.ts)
+  can fail in local storage. The owner preserves the original exception.
+  A refused admission, revision conflict and a successful retry stay
+  quiet. [Notes](../../../../apps/cli/src/popups/notes-session.test.ts)
+  keep explicit operator actions separate from model requests. A failed
+  save, unavailable read, partial read and uncertain write have
+  distinct outcomes. A [clipboard delivery](../../../../apps/cli/src/render/clipboard.test.ts)
+  failure uses `output_failed`. A refused empty selection is not a write.
+  Do not include a name, reference, destination, selection or content.
+
 ### Change scan and limits
 
 The TypeScript syntax scan of the seven source roots went from 1,332 to
-1,358 files, 2,039 to 2,085 catch clauses (907 to 929 without a binding)
+1,359 files, 2,039 to 2,087 catch clauses (907 to 916 without a binding)
 and 332 to 335 property calls to `catch`. Both scans saw 101 `writeErr`
 calls and zero direct console calls. Exclude test, spec and declaration
 suffixes, test and fixture directories and `test-support.ts`. Count
