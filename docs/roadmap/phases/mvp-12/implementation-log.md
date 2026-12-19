@@ -6799,3 +6799,45 @@ requested an explicit exception to successful-only folding. Restrict
 it to consecutive typed workflow receipts within one turn. Keep each
 outcome count, separate omissions and warnings, and test parity with
 Details. The reviewer confirmed the revised decision and its links.
+
+## Step 9 · Compact comparison, transcript and chat names
+
+The Models row identifies a model, provider and window. Routed choices
+remain distinguishable. Price status stays with the selection and the
+basis is available for review. The picker displays the eight exact
+Anthropic references separately from connection limits. An offline
+projection of all 30 bundled native choices with the official resolver
+showed no repeated tariff caveat. The Anthropic rows showed `1M ctx
+(catalog)`. DeepSeek Flash showed `1M ctx` and the Google and OpenAI
+examples showed `1M ctx` and `1.1M ctx` respectively. The built-in list
+and the operator's installed connections have different membership.
+There was no external catalog publication, account request or change
+to budget, admission, endpoint or runtime limits.
+
+In a screen with a retained viewport, the restore header and immediate
+retained-text boundary share a disclosure. The stopped turn keeps its
+reason, saved state and effect warning. The mounted 80×24 tests in both
+hosts expand and collapse the notes and workflow details by pointer
+and use Details by keyboard. Four accepted, two denied and one unknown
+remain distinguishable without expanding. Inline history keeps the
+text. The reading controls do not acknowledge an operation.
+
+An offline probe through the actual CLI title policy caught a rejected
+separator that the shared identity projection admitted. The reproduced
+test failed on the clipped first sentence. Use a plain hyphen. The
+Turkish launch now yields `Dinamik iş akışı - Projeyi incele` through
+the terminal and saved-title policies. The name, preview and persister
+suites passed all 99 tests. The database test fixes the initial export
+seed and preserves it through a later rename. No existing names were
+rewritten and automatic model titles still need a separate choice.
+
+The model matrix originally used a different name resolver for a
+standalone chat. Use the same provider display name function as the
+command. All 58 selected model, EVREN and interrupted-notice cases
+passed. Regenerated English and Turkish Docs passed the freshness
+check, six-language browser smoke, 18 templates and site type check.
+
+After the title correction, all 28 workspace lint, type and test tasks
+and all seven builds passed. The six libraries passed 14,059 tests
+with 13 skipped. CLI passed 37,659 with 84 skipped. The control anchors
+and relative links resolved.
