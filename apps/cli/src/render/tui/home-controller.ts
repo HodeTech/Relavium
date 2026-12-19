@@ -6792,6 +6792,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   return {
     refreshChatHistory: () => {
       if (exiting || state.mode !== 'home') return;
+      refreshHostedRun();
       applyStripRead({ snapshot: deps.homeStore.read(), parked: state.parkedRuns });
     },
     heldChatIds: () => [...recovered.keys(), ...(state.session ? [state.session.sessionId] : [])],

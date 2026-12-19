@@ -616,6 +616,14 @@ export class RunHost {
     }
   }
 
+  /** Drop only the display receipt. Exit safety stays with its own owner. */
+  forgetHistoryResult(id: string): void {
+    if (this.#last?.runId !== id || this.#last.retirement === 'retained' || this.#last.handedOff)
+      return;
+    this.#last = undefined;
+    this.#changed();
+  }
+
   snapshot(): RunHostSnapshot {
     const leg = this.#active;
     return Object.freeze({

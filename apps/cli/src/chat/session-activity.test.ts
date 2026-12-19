@@ -14,6 +14,7 @@ import { activityWithHistory } from '../home/activity-history.js';
 
 import type { InlineWorkflowSnapshot } from './inline-activity.js';
 import {
+  activityHistoryLabel,
   createActivityJournal,
   loadSessionActivity,
   loadSessionActivitySafe,
@@ -79,6 +80,13 @@ describe('the session activity journal', () => {
   it('round-trips a settled worker and inline run for a resumed chat', () => {
     recordWorkerActivity(client.db, 's1', { worker, result: 'found three issues' });
     recordInlineActivity(client.db, 's1', run);
+    const members = listSessionActivity(client.db, 's1');
+    expect(members.map(activityHistoryLabel).sort()).toEqual(['inline-review', 'reviewer']);
+    for (const member of members) {
+      expect(activityHistoryLabel({ ...member, refId: 'wrong' })).toBeUndefined();
+      expect(activityHistoryLabel({ ...member, status: 'running' })).toBeUndefined();
+      expect(activityHistoryLabel({ ...member, payloadJson: '{' })).toBeUndefined();
+    }
     const restored = loadSessionActivity(client.db, 's1');
     expect(restored.damaged).toBe(0);
     expect(restored.workers).toEqual([worker]);

@@ -12,14 +12,46 @@ import { clipLine } from '../render/tui/sheet-frame.js';
 import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
 import { concisePath, pathLines } from './settings-path.js';
 
-export const OPEN_DELETED = 'Open Deleted chats';
-export const SELECT_ALL = 'Select all eligible chats in this folder';
+export type HistoryKind = 'chats' | 'workflows' | 'activity';
 export const PAGE_SIZE = 6;
-const RETAINED = 'Chats stay on this device. No disk space is freed.';
-const RECOVERY = 'Restore them from Deleted chats.';
-const ACTIONS = { move: 'Move to Deleted chats', restore: 'Restore chats' };
+export const HISTORY = {
+  chats: {
+    title: 'Chat history',
+    item: 'chat',
+    plural: 'chats',
+    saved: 'Saved chats',
+    deleted: 'Deleted chats',
+    impact: '0 runs affected',
+    retained: 'Chats stay on this device. No disk space is freed.',
+    move: 'Hidden from Resume.',
+    restore: 'Return to Resume without opening a chat.',
+  },
+  workflows: {
+    title: 'Workflow runs',
+    item: 'workflow run',
+    plural: 'workflow runs',
+    saved: 'Workflow runs',
+    deleted: 'Deleted workflow runs',
+    impact: 'Chats and agent activity stay unchanged.',
+    retained: 'Runs and pins stay on disk. No disk space is freed.',
+    move: 'Hidden from History, run details and pins.',
+    restore: 'Return to History. No workflow restarts.',
+  },
+  activity: {
+    title: 'Agent & inline runs',
+    item: 'summary',
+    plural: 'summaries',
+    saved: 'Agent & inline runs',
+    deleted: 'Deleted summaries',
+    impact: 'Only Activity changes. Chats and run records stay.',
+    retained: 'Keep 32 summaries per chat, including deleted ones.',
+    move: 'Hidden from Activity. Older summaries can expire.',
+    restore: 'Return to Activity. No work restarts.',
+  },
+} as const;
 
 export interface HistoryList {
+  readonly kind: HistoryKind;
   readonly action: ChatHistoryAction;
   readonly query: string;
   readonly page: number;
@@ -27,8 +59,9 @@ export interface HistoryList {
   readonly selected: ReadonlyMap<string, ChatHistoryRow>;
 }
 
-function chats(count: number): string {
-  return String(count) + (count === 1 ? ' chat' : ' chats');
+function countOf(kind: HistoryKind, count: number): string {
+  const copy = HISTORY[kind];
+  return String(count) + ' ' + (count === 1 ? copy.item : copy.plural);
 }
 
 function name(row: ChatHistoryRow): string {
@@ -37,7 +70,12 @@ function name(row: ChatHistoryRow): string {
 }
 
 function agent(row: ChatHistoryRow): string {
-  return clipLine(flowLine(row.agentSlug), 23) || 'Unknown agent';
+  const who = clipLine(flowLine(row.agentSlug), 23) || 'Unknown agent';
+  return [
+    who,
+    ...(row.status ? [clipLine(flowLine(row.status), 18)] : []),
+    ...(row.parentId ? ['Chat #' + chatReference(row.parentId)] : []),
+  ].join(' · ');
 }
 
 function date(row: ChatHistoryRow): string {
@@ -49,15 +87,23 @@ function identity(row: ChatHistoryRow): string {
   return '#' + chatReference(row.id);
 }
 
-export function historyList({ action, query, page, data, selected }: HistoryList): PopupContent {
-  const label = action === 'move' ? 'Saved chats' : 'Deleted chats';
-  const scope = label + ' · This folder · ' + String(selected.size) + ' selected';
+export function historyList({
+  kind,
+  action,
+  query,
+  page,
+  data,
+  selected,
+}: HistoryList): PopupContent {
+  const copy = HISTORY[kind];
+  const label = action === 'move' ? copy.saved : copy.deleted;
+  const scope =
+    (label === copy.title ? 'This folder' : label) + ' · ' + String(selected.size) + ' selected';
   const navigation = [
     'Page ' + String(page),
     ...(page > 1 ? ['b newer'] : []),
     ...(data.next ? ['n older'] : []),
-    '/ search',
-    'a actions',
+    ...(kind === 'chats' ? ['/ search'] : []),
     ...(query ? ['Filter “' + clipLine(flowLine(query), 32) + '”'] : []),
   ].join(' · ');
   if (!data.rows.length) {
@@ -67,15 +113,19 @@ export function historyList({ action, query, page, data, selected }: HistoryList
         scope,
         ...(query
           ? ['No matching titles. Use / to change the filter.']
-          : [action === 'move' ? 'No saved chats here.' : 'No deleted chats here.']),
+          : ['No ' + label.toLowerCase() + ' here.']),
         'Press ' +
           keyToken('a') +
-          ' for actions, including ' +
-          (action === 'move' ? OPEN_DELETED : 'Open saved chats') +
+          ' for actions, including Open ' +
+          (action === 'move' ? copy.deleted : copy.saved.toLowerCase()) +
           '.',
+        ...(kind === 'activity'
+          ? ['Restore a deleted or archived parent chat first.', copy.retained]
+          : []),
       ],
     };
   }
+  const refresh = ' Press ' + keyToken('r') + ' to refresh.';
   return {
     kind: 'list',
     lead: scope + ' · ' + navigation,
@@ -86,6 +136,15 @@ export function historyList({ action, query, page, data, selected }: HistoryList
           : row.blocked === 'unsettled'
             ? 'Unsettled · kept'
             : undefined;
+      const verb = action === 'move' ? 'move' : 'restore';
+      const help =
+        row.blocked === 'inUse'
+          ? kind === 'workflows'
+            ? 'Finish or release the run.' + refresh
+            : 'Close the chat or finish its draft.' + refresh
+          : row.blocked === 'unsettled'
+            ? 'Check pending costs or effects.' + refresh
+            : undefined;
       return {
         id: String(index),
         label:
@@ -94,41 +153,70 @@ export function historyList({ action, query, page, data, selected }: HistoryList
           '  ' +
           name(row),
         tag: blocked ?? date(row),
-        effect: agent(row) + ' · ' + date(row) + (blocked ? ' · ' + blocked : ''),
-        enterVerb: selected.size ? 'review selected' : blocked ? false : 'review this chat',
+        effect:
+          help ??
+          agent(row) +
+            ' · ' +
+            (action === 'move' ? 'Move to ' + copy.deleted : 'Restore from ' + copy.deleted),
+        enterVerb: selected.size
+          ? 'review ' + verb + ' (' + selected.size + ')'
+          : blocked
+            ? false
+            : 'review ' + verb,
       };
     }),
   };
 }
 
-export function selectionActions({ action, data, selected, query }: HistoryList): PopupContent {
+export function selectionActions(
+  { kind, action, data, selected, query }: HistoryList,
+  target?: ChatHistoryRow,
+): PopupContent {
+  const copy = HISTORY[kind];
+  const eligible = selected.size > 0 || (target !== undefined && !target.blocked);
   return {
     kind: 'list',
     lead: String(selected.size) + ' selected · This folder',
-    focusRow: 'switch',
+    focusRow: eligible ? 'review' : 'switch',
     rows: [
-      { id: 'switch', label: action === 'move' ? OPEN_DELETED : 'Open saved chats' },
-      { id: 'search', label: 'Search titles' },
+      ...(eligible
+        ? [
+            {
+              id: 'review',
+              label:
+                (action === 'move' ? 'Review move to ' + copy.deleted : 'Review restore') +
+                ' · ' +
+                countOf(kind, selected.size || 1),
+              detail: selected.size ? '' : target ? identity(target) : '',
+            },
+          ]
+        : []),
+      {
+        id: 'switch',
+        label: action === 'move' ? 'Open ' + copy.deleted : 'Open ' + copy.saved.toLowerCase(),
+      },
+      ...(kind === 'chats' ? [{ id: 'search', label: 'Search titles' }] : []),
       ...(query ? [{ id: 'reset', label: 'Clear filter' }] : []),
       ...(data.rows.some((row) => !row.blocked)
-        ? [{ id: 'page', label: 'Select this page', detail: 'Eligible chats only' }]
+        ? [{ id: 'page', label: 'Select this page', detail: 'Eligible ' + copy.plural + ' only' }]
         : []),
       ...(!query && data.rows.length
         ? [
             {
               id: 'all',
-              label: SELECT_ALL,
-              effect: 'Review every eligible chat across all pages before confirming.',
+              label: 'Select all eligible ' + copy.plural + ' in this folder',
+              effect: 'Review every eligible ' + copy.item + ' across all pages before confirming.',
             },
           ]
         : []),
       ...(selected.size ? [{ id: 'clear', label: 'Clear selection' }] : []),
+      { id: 'refresh', label: 'Refresh history', detail: 'Check availability again' },
     ],
   };
 }
 
-function excluded(review: ChatHistoryReview): string {
-  if (review.selectedOnly) return 'Only the selected chats change. Other chats stay as they are.';
+function excluded(review: ChatHistoryReview, kind: HistoryKind): string {
+  if (review.selectedOnly) return 'Only the selected ' + HISTORY[kind].plural + ' change.';
   return (
     'Kept · ' +
     String(review.excluded.inUse) +
@@ -138,28 +226,36 @@ function excluded(review: ChatHistoryReview): string {
   );
 }
 
+function recovery(kind: HistoryKind): string {
+  return 'Restore from ' + HISTORY[kind].deleted + '.';
+}
+
 export function reviewChats(
   action: ChatHistoryAction,
   review: ChatHistoryReview,
   project: string,
   database: string,
   all: boolean,
+  kind: HistoryKind,
 ): PopupContent {
+  const copy = HISTORY[kind];
   return {
     kind: 'report',
     page: true,
     lines: [
-      ACTIONS[action],
-      (all ? 'All eligible · ' : 'Selected · ') + chats(review.rows.length) + ' · 0 runs affected',
-      excluded(review),
-      RETAINED,
-      action === 'move'
-        ? 'Hidden from Resume. ' + RECOVERY
-        : 'Return to Resume without opening a chat.',
+      action === 'move' ? 'Move to ' + copy.deleted : 'Restore ' + copy.plural,
+      (all ? 'All eligible · ' : 'Selected · ') + countOf(kind, review.rows.length),
+      copy.impact,
+      excluded(review, kind),
+      copy.retained,
+      ...(action === 'move' ? [copy.move, recovery(kind)] : [copy.restore]),
+      ...(kind === 'activity'
+        ? ['Restore the parent chat first if it is deleted or archived.']
+        : []),
       'Project',
       ...pathLines(project),
       ...review.rows.flatMap((row) => [
-        identity(row) + '  ' + agent(row) + ' · ' + date(row),
+        ...wrapRows(identity(row) + '  ' + agent(row) + ' · ' + date(row), 62),
         ...wrapRows(name(row), 60).map((line) => '  ' + line),
       ]),
       'Database',
@@ -172,24 +268,30 @@ export function confirmChats(
   action: ChatHistoryAction,
   review: ChatHistoryReview,
   project: string,
+  kind: HistoryKind,
 ): PopupContent {
+  const copy = HISTORY[kind];
   const [first, second] = review.rows;
   return {
     kind: 'report',
     lines: [
       action === 'move'
-        ? 'Move ' + chats(review.rows.length) + ' to Deleted chats?'
-        : 'Restore ' + chats(review.rows.length) + '?',
+        ? 'Move ' + countOf(kind, review.rows.length) + ' to ' + copy.deleted + '?'
+        : 'Restore ' + countOf(kind, review.rows.length) + '?',
       'This folder · ' + concisePath(project, 48),
       ...(first ? [identity(first) + '  ' + clipLine(name(first), 45)] : []),
       ...(second ? [identity(second) + '  ' + clipLine(name(second), 45)] : []),
       ...(review.rows.length > 2
-        ? ['Plus ' + chats(review.rows.length - 2) + ' from the reviewed list.']
+        ? ['Plus ' + countOf(kind, review.rows.length - 2) + ' from the reviewed list.']
         : []),
-      '0 runs affected',
-      excluded(review),
-      RETAINED,
-      action === 'move' ? RECOVERY : 'No chat opens automatically.',
+      copy.impact,
+      excluded(review, kind),
+      copy.retained,
+      action === 'move'
+        ? recovery(kind)
+        : kind === 'chats'
+          ? 'No chat opens automatically.'
+          : copy.restore,
     ],
   };
 }
@@ -200,24 +302,26 @@ export function chatReceipt(
   count: number,
   project: string,
   refreshed: boolean,
+  kind: HistoryKind,
 ): PopupContent {
+  const copy = HISTORY[kind];
   return {
     kind: 'report',
     page: true,
     lines: [
       action === 'move'
-        ? 'Moved ' + chats(count) + ' to Deleted chats.'
-        : 'Restored ' + chats(count) + '.',
+        ? 'Moved ' + countOf(kind, count) + ' to ' + copy.deleted + '.'
+        : 'Restored ' + countOf(kind, count) + '.',
       ...(!refreshed
         ? [
             'Saved, but local history could not be rechecked.',
             'Reread history or reopen Relavium. Do not repeat the change.',
           ]
         : []),
-      '0 runs affected',
-      excluded(review),
-      RETAINED,
-      action === 'move' ? RECOVERY : 'No chat was opened.',
+      copy.impact,
+      excluded(review, kind),
+      copy.retained,
+      action === 'move' ? recovery(kind) : kind === 'chats' ? 'No chat was opened.' : copy.restore,
       'Project',
       ...pathLines(project),
     ],

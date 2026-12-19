@@ -17,7 +17,8 @@ import {
   chatReceipt,
   confirmChats,
   historyList,
-  OPEN_DELETED,
+  HISTORY,
+  type HistoryKind,
   PAGE_SIZE,
   reviewChats,
   selectionActions,
@@ -34,7 +35,7 @@ const FILTER = 2;
 const CHANGE = 3;
 const MOVE = 4;
 const RESTORE = 5;
-const reading: PopupContent = { kind: 'loading', what: 'Reading chat history' };
+const reading: PopupContent = { kind: 'loading', what: 'Reading history' };
 const reread: PopupControl = { key: 'r', verb: 'Reread history', firstPressOnly: true };
 const search: PopupControl = { key: '/', verb: 'search', firstPressOnly: true };
 const actions: PopupControl = { key: 'a', verb: 'actions', firstPressOnly: true };
@@ -56,21 +57,27 @@ function problem(cause: unknown): PopupContent {
       what: 'Local history is open elsewhere.',
       next: 'Close other Relavium instances. Reread and review again.',
     };
+  if (code === 'unsettled')
+    return {
+      kind: 'error',
+      what: 'History kept. Completion or costs could not be verified.',
+      next: 'Check pending work and costs. Reread or select other items.',
+    };
   if (code === 'limit')
     return {
       kind: 'error',
-      what: 'Too many chats for a complete review.',
+      what: 'Too many items for a complete review.',
       next: 'Reread history and choose a smaller group.',
     };
   if (code === 'changed')
     return {
       kind: 'error',
-      what: 'History changed or no eligible chats remain.',
+      what: 'History changed or no eligible items remain.',
       next: 'Reread history and review a new selection.',
     };
   return {
     kind: 'error',
-    what: 'Chat history could not be verified.',
+    what: 'Local history could not be verified.',
     next: 'Check local storage and reread history before making changes.',
   };
 }
@@ -99,10 +106,13 @@ export function openChatHistory(
   port: HistoryMaintenancePort,
   admit: () => void,
   owner?: PopupWorkOwner,
+  kind: HistoryKind = 'chats',
 ): void {
-  if (!port.chats || !port.chatsChanged) return;
-  const chats = port.chats;
-  const chatsChanged = port.chatsChanged.bind(port);
+  const store = port[kind];
+  if (!store || (kind === 'chats' && !port.chatsChanged)) return;
+  const chats = store;
+  const copy = HISTORY[kind];
+  let actionTarget: ChatHistoryRow | undefined;
   let scope: Scope = { action: 'move', query: '' };
   let pendingScope: Scope | undefined;
   let data: ChatHistoryPage = { rows: [] };
@@ -110,10 +120,11 @@ export function openChatHistory(
   const selected = new Map<string, ChatHistoryRow>();
   let reviewing: AbortController | undefined;
   let prepared: ChatHistoryReview | undefined;
-  const view = () => ({ ...scope, page: cursors.length + 1, data, selected });
+  const view = () => ({ kind, ...scope, page: cursors.length + 1, data, selected });
 
   function resetSelection(): void {
     selected.clear();
+    actionTarget = undefined;
     pendingScope = undefined;
     cursors = [];
     data = { rows: [] };
@@ -136,7 +147,8 @@ export function openChatHistory(
         ? [{ key: ' ', verb: 'select', firstPressOnly: true } as const]
         : []),
       actions,
-      search,
+      ...(kind === 'chats' ? [search] : []),
+      reread,
     ];
     if (data.next) controls.push({ key: 'n', verb: 'older', firstPressOnly: true });
     if (cursors.length) controls.push({ key: 'b', verb: 'newer', firstPressOnly: true });
@@ -229,7 +241,7 @@ export function openChatHistory(
     const step = scope.action === 'move' ? MOVE : RESTORE;
     reviewing = new AbortController();
     const signal = AbortSignal.any([ctx.signal, reviewing.signal]);
-    ctx.setContent(step, { kind: 'loading', what: 'Checking eligible chats' }, [], false);
+    ctx.setContent(step, { kind: 'loading', what: 'Checking eligible ' + copy.plural }, [], false);
     ctx.goToStep(step);
     startPopupWork(
       owner,
@@ -250,9 +262,16 @@ export function openChatHistory(
           prepared = result;
           ctx.setContent(
             step,
-            reviewChats(scope.action, result, port.projectRoot, port.database, selection === 'all'),
+            reviewChats(
+              scope.action,
+              result,
+              port.projectRoot,
+              port.database,
+              selection === 'all',
+              kind,
+            ),
             [],
-            'show choices',
+            scope.action === 'move' ? 'confirm move' : 'confirm restore',
           );
         } catch (cause) {
           if (!signal.aborted) fail(ctx, cause);
@@ -271,7 +290,7 @@ export function openChatHistory(
     resetSelection();
     ctx.setContent(
       LIST,
-      { kind: 'loading', what: action === 'move' ? 'Moving chats' : 'Restoring chats' },
+      { kind: 'loading', what: (action === 'move' ? 'Moving ' : 'Restoring ') + copy.plural },
       [],
       false,
     );
@@ -295,12 +314,11 @@ export function openChatHistory(
         // The receipt offers both destinations. Reread returns to saved chats
         // even after a restore. The Deleted view is always explicit.
         scope = { action: 'move', query: '' };
-        const invalidated = tryCall(() =>
-          chatsChanged(
-            action,
-            review.rows.map((row) => row.id),
-          ),
-        );
+        const invalidated = tryCall(() => {
+          const ids = review.rows.map((row) => row.id);
+          if (kind === 'chats') port.chatsChanged?.(action, ids);
+          if (kind === 'workflows') port.workflowsChanged?.(action, ids);
+        });
         const refreshed = tryCall(() => port.changed());
         ctx.setContent(
           LIST,
@@ -310,8 +328,9 @@ export function openChatHistory(
             count,
             port.projectRoot,
             historyRefreshed(connectionVerified && invalidated.ok && refreshed.ok),
+            kind,
           ),
-          [{ key: 'd', verb: OPEN_DELETED, firstPressOnly: true }, reread],
+          [{ key: 'd', verb: 'Open ' + copy.deleted, firstPressOnly: true }, reread],
           false,
         );
       },
@@ -321,6 +340,13 @@ export function openChatHistory(
 
   function choose(ctx: PopupContext, id?: string): void {
     switch (id) {
+      case 'review':
+        if (selected.size) review(ctx, [...selected.values()]);
+        else if (actionTarget && !actionTarget.blocked) review(ctx, [actionTarget]);
+        return;
+      case 'refresh':
+        readPage(ctx, cursors);
+        return;
       case 'all':
         if (!scope.query) review(ctx, 'all');
         return;
@@ -349,12 +375,16 @@ export function openChatHistory(
     data.rows.find((_item, index) => String(index) === row?.id);
   const opened = parent.openChild(
     {
-      id: 'chat-history',
-      title: 'Chat history',
+      id: kind === 'chats' ? 'chat-history' : kind + '-history',
+      title: copy.title,
       origin: 'home',
       rail: 'path',
       steps: [
-        { name: 'Chats', content: reading, legendKeep: ['Enter', 'Space', 'a', 'd', 'r'] },
+        {
+          name: kind === 'chats' ? 'Chats' : 'Runs',
+          content: reading,
+          legendKeep: ['Enter', 'Space', 'a', 'd', 'r'],
+        },
         { name: 'Actions', content: reading, back: LIST },
         {
           name: 'Search',
@@ -377,19 +407,21 @@ export function openChatHistory(
           const target = focused(row);
           if (!target) return;
           if (target.blocked) {
-            ctx.notify('Only settled chats can be selected.');
+            ctx.notify('Only settled ' + copy.plural + ' can be selected.');
             return;
           }
           if (!selected.delete(target.id) && !select(ctx, [target])) return;
           showList(ctx);
         } else if (key === 'a') {
-          ctx.setContent(ACTIONS, selectionActions(view()), [], 'choose');
+          actionTarget = focused(row);
+          ctx.setContent(ACTIONS, selectionActions(view(), actionTarget), [], 'choose');
           ctx.goToStep(ACTIONS);
         } else if (key === '/') filter(ctx);
         else if (key === 'n' && data.next) readPage(ctx, [...cursors, data.next]);
         else if (key === 'b' && cursors.length) readPage(ctx, cursors.slice(0, -1));
-        else if (key === 'r' || key === 'd') {
-          scope = { action: key === 'd' ? 'restore' : scope.action, query: '' };
+        else if (key === 'r') readPage(ctx, cursors);
+        else if (key === 'd') {
+          scope = { action: 'restore', query: '' };
           readPage(ctx, []);
         }
       },
@@ -419,7 +451,12 @@ export function openChatHistory(
             return;
           }
           ctx.discardNotices();
-          ctx.setContent(step, confirmChats(scope.action, prepared, port.projectRoot), [], false);
+          ctx.setContent(
+            step,
+            confirmChats(scope.action, prepared, port.projectRoot, kind),
+            [],
+            false,
+          );
           ctx.armReviewedChord();
         }
       },
@@ -432,8 +469,14 @@ export function openChatHistory(
         if (from === CHANGE) pendingScope = undefined;
       },
       chord: publish,
-      chordRefused: (ctx) => ctx.notify('Chats unchanged. Review again to confirm.'),
-      chordDenied: (ctx) => ctx.notify('Chats unchanged.'),
+      chordRefused: (ctx) =>
+        ctx.notify(
+          kind === 'chats'
+            ? 'Chats unchanged. Review again to confirm.'
+            : 'History unchanged. Review again to confirm.',
+        ),
+      chordDenied: (ctx) =>
+        ctx.notify(kind === 'chats' ? 'Chats unchanged.' : 'History unchanged.'),
     },
   );
   if (opened.opened) readPage(opened.context, []);

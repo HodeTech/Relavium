@@ -5,6 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  createActivityHistoryStore,
+  createWorkflowHistoryStore,
+  workflows,
+  runs,
+  runEvents,
   createChatHistoryStore,
   createChatNameStore,
   createClient,
@@ -16,6 +21,11 @@ import {
 } from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  recordInlineActivity,
+  recordWorkerActivity,
+  activityHistoryLabel,
+} from '../chat/session-activity.js';
 import { chatHistoryTitlePolicy, chatReference } from '../chat/session-title.js';
 import { createSessionPickerSource, sameSelectedChat } from '../home/session-picker.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
@@ -82,6 +92,13 @@ function rig(renderer: 'alt' | 'inline' = 'alt', surface: SettingsPort['surface'
   });
   const chats = { list: vi.fn(store.list.bind(store)), prepare: vi.fn(store.prepare.bind(store)) };
   const history = {
+    workflows: createWorkflowHistoryStore(client.db, cwd, { ...deps, heldRuns: () => held }),
+    activity: createActivityHistoryStore(client.db, cwd, {
+      ...deps,
+      writerHeld: () => false,
+      inspect: activityHistoryLabel,
+    }),
+    workflowsChanged: vi.fn(),
     ...createHistoryArchiveStore(client.db, cwd, { ...deps, heldRuns: () => new Set() }),
     chats,
     projectRoot: cwd,
@@ -219,7 +236,7 @@ describe.each(['alt', 'inline'] as const)('Q15 · %s · 80×24', (renderer) => {
     expect(ui.draw()).toContain('0 selected');
     expect(ui.draw()).toContain('n older');
     expect(ui.draw()).toContain('Space');
-    expect(ui.draw()).toContain('review this chat');
+    expect(ui.draw()).toContain('review move');
     ui.key(' ');
     ui.key('n');
     ui.enter();
@@ -812,3 +829,186 @@ recordingCase(
     });
   },
 );
+
+function seedFinishedRuns() {
+  client.db
+    .insert(workflows)
+    .values({
+      id: 'workflow',
+      name: 'Review',
+      slug: 'review',
+      definition: '{}',
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+  for (let i = 1; i <= 8; i++) {
+    const id = 'run-' + i;
+    client.db
+      .insert(runs)
+      .values({
+        id,
+        workflowId: 'workflow',
+        workflowDefinitionSnapshot: '{}',
+        status: 'completed',
+        projectRoot: cwd,
+        createdAt: i,
+        updatedAt: i,
+        completedAt: i,
+        totalCostMicrocents: 0,
+      })
+      .run();
+    const event = {
+      runId: id,
+      sequenceNumber: 1,
+      timestamp: time,
+      type: 'run:completed',
+      outputs: { review: 'PRIVATE_OUTPUT' },
+      totalTokensUsed: { input: 0, output: 0 },
+      totalCostMicrocents: 0,
+      durationMs: 1,
+    };
+    client.db
+      .insert(runEvents)
+      .values({
+        id: 'end-' + id,
+        runId: id,
+        seq: 1,
+        eventType: event.type,
+        payloadJson: JSON.stringify(event),
+        ts: i,
+      })
+      .run();
+  }
+}
+
+describe.each(['alt', 'inline'] as const)('Settings maintenance at 80×24 · %s', (renderer) => {
+  it('puts history before resets, rechecks a released chat and reviews the focused item from Actions', async () => {
+    const ui = rig(renderer);
+    seed('one', 'One chat');
+    ui.held.add('one');
+    await ui.settings('/settings');
+    expect(ui.rows().all.slice(0, 2)).toEqual([
+      'Models & mode',
+      'Maintenance Chat history, runs & recovery',
+    ]);
+    ui.choose('maintenance');
+    expect(ui.rows().all.slice(0, 3)).toEqual([
+      'Chat history This folder',
+      'Workflow runs This folder',
+      'Agent & inline runs This folder',
+    ]);
+    ui.enter();
+    await ui.ready();
+    expect(ui.draw()).toContain('In use');
+    expect(ui.draw()).toContain('refresh');
+    ui.held.clear();
+    ui.key('r');
+    await ui.ready();
+    expect(ui.draw()).toContain('review move');
+    ui.actions('review');
+    await ui.arm();
+    expect(ui.draw()).toContain('Move 1 chat');
+    await ui.yes();
+    expect(ui.history.chatsChanged).toHaveBeenCalledWith('move', ['one']);
+    expect(ui.history.workflowsChanged).not.toHaveBeenCalled();
+  });
+
+  it('reviews a cross-page selection and restores a single workflow with no outputs in the picker', async () => {
+    const ui = rig(renderer);
+    seedFinishedRuns();
+    ui.held.add('run-7');
+    await ui.settings();
+    ui.choose('workflow-history');
+    await ui.ready();
+    expect(ui.draw()).toContain('In use');
+    expect(ui.draw()).toContain('n older');
+    ui.key(' ');
+    ui.key('n');
+    await ui.ready();
+    ui.key(' ');
+    expect(ui.draw()).toContain('2 selected');
+    ui.actions('review');
+    await ui.ready();
+    expect(ui.draw()).toContain('2 workflow runs');
+    expect(ui.draw()).not.toContain('PRIVATE_OUTPUT');
+    ui.enter();
+    expect(ui.step().state.chordArmed).not.toBe(true);
+    await ui.arm();
+    expect(ui.draw()).toContain('Move 2 workflow runs');
+    ui.esc();
+    expect(ui.draw()).toContain('2 selected');
+    ui.enter();
+    await ui.arm();
+    await ui.yes();
+    expect(ui.history.workflowsChanged).toHaveBeenCalledWith('move', ['run-8', 'run-2']);
+    expect(ui.draw()).toContain('Moved 2 workflow runs');
+    ui.key('d');
+    await ui.ready();
+    expect(ui.draw()).toContain('Deleted workflow runs');
+    ui.enter();
+    await ui.arm();
+    await ui.yes();
+    expect(ui.history.workflowsChanged).toHaveBeenLastCalledWith('restore', ['run-8']);
+    expect(ui.history.workflows.list('restore').rows.map((row) => row.id)).toEqual(['run-2']);
+    expect(ui.history.chatsChanged).not.toHaveBeenCalled();
+  });
+
+  it('shows only summary identities, discloses expiry and recovers both kinds without touching their chat', async () => {
+    const ui = rig(renderer);
+    seed('parent', 'Chat name');
+    const summary = {
+      status: 'completed',
+      startedAt: 2,
+      endedAt: 3,
+      elapsedMs: 1,
+      costMicrocents: 0,
+      tokens: { input: 0, output: 0 },
+    } as const;
+    recordWorkerActivity(client.db, 'parent', {
+      worker: {
+        ...summary,
+        id: 'agent-one',
+        name: 'Review',
+        agentId: 'reviewer',
+        source: 'ephemeral',
+        task: 'PRIVATE_TASK',
+        pendingMessages: 0,
+        resultAvailable: true,
+      },
+      result: 'PRIVATE_REPORT',
+    });
+    recordInlineActivity(client.db, 'parent', {
+      ...summary,
+      id: 'wf-one',
+      workflowId: 'inline-review',
+      summary: [{ nodeId: 'review', status: 'completed' }],
+      outputs: { review: 'PRIVATE_OUTPUT' },
+    });
+    await ui.settings();
+    ui.choose('activity-history');
+    await ui.ready();
+    expect(ui.draw()).toContain('reviewer');
+    expect(ui.draw()).toContain('inline-review');
+    expect(ui.draw()).not.toContain('PRIVATE_');
+    ui.actions('all');
+    await ui.ready();
+    expect(ui.draw()).toContain('32 summaries');
+    expect(JSON.stringify(ui.step().state.content)).not.toContain('PRIVATE_');
+    await ui.arm();
+    expect(ui.draw()).toContain('32 summaries');
+    await ui.yes();
+    expect(ui.draw()).toContain('Moved 2 summaries');
+    ui.key('d');
+    await ui.ready();
+    ui.actions('page');
+    ui.enter();
+    await ui.arm();
+    await ui.yes();
+    expect(ui.draw()).toContain('Restored 2 summaries');
+    expect(ui.history.activity.list('move').rows).toHaveLength(2);
+    expect(ui.store.list('move').rows[0]?.title).toBe('Chat name');
+    expect(ui.history.chatsChanged).not.toHaveBeenCalled();
+    expect(ui.history.workflowsChanged).not.toHaveBeenCalled();
+  });
+});

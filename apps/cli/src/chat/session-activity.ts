@@ -402,6 +402,26 @@ function workerPayload(row: Omit<SessionActivityRecord, 'id'>): WorkerPayload {
   return parsed;
 }
 
+/** Validate retained identity and completion using the same evidence as
+ * /activity. Never send assignments, results or error prose to Settings. */
+export function activityHistoryLabel(row: SessionActivityRecord): string | undefined {
+  try {
+    if (row.kind === 'worker') {
+      const parsed = workerPayload(row);
+      restoredEvidence(parsed, row.sessionId);
+      return label(parsed.worker.agentId);
+    }
+    check(row.kind === 'inline_workflow' && row.payloadJson.length <= MAX_INLINE_PAYLOAD_CHARS);
+    const { run } = InlinePayloadSchema.parse(JSON.parse(row.payloadJson));
+    const checked = normalizedInlineSnapshot(run);
+    checkIdentity(row, checked);
+    return label(checked.workflowId);
+  } catch {
+    // A damaged record is kept and cannot be selected.
+    return undefined;
+  }
+}
+
 export const ACTIVITY_LIMIT_NOTE =
   'Latest ' +
   String(SESSION_ACTIVITY_LIMIT) +

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { loadResolvedConfig } from '../config/load.js';
@@ -49,7 +49,10 @@ for (const renderer of ['alt', 'inline'] as const) {
       try {
         await view.settle();
         await view.typeLine('/settings delegation');
-        await view.until(() => view.text().includes('Chat token budget'), 5000);
+        // The popup is dynamically imported on a cold first opening. Wait for its actual frame.
+        await vi.waitFor(() => expect(view.text()).toContain('Chat token budget'), {
+          timeout: 5000,
+        });
         await view.settle();
         expect(view.text()).toContain('20,000');
         expect(view.text()).toContain('Next user turn: 10,000 (Project)');

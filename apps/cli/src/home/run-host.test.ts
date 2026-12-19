@@ -803,6 +803,8 @@ describe('a pause hands off', () => {
     expect(r.sweepMedia, 'a pause keeps the run`s media').not.toHaveBeenCalled();
     expect(r.host.snapshot()).toMatchObject({ active: undefined, launching: false, last: end });
 
+    r.host.forgetHistoryResult(end.runId);
+    expect(r.host.snapshot().last).toEqual(end);
     // A rejection continues the run: the author routes on it, so this resumes too.
     const next = await started(
       r.host.resume({ runId: end.runId, kind: 'human', decision: rejectionDecision() }),
@@ -909,6 +911,13 @@ describe('the disposition is read from the handle', () => {
     const s = scriptedRig({ terminal: 'paused', durability: 'uncertain' });
     const end = await started(s.host.start({ workflow: s.path, rawInputs: { n: '3' } }));
     expect(end.terminal).toMatchObject({ disposition: 'taken_over', safety: 6 });
+    const facts = s.host.exitFacts();
+    expect(facts).toHaveLength(1);
+    s.host.forgetHistoryResult('other');
+    expect(s.host.snapshot().last).toEqual(end);
+    s.host.forgetHistoryResult(end.runId);
+    expect(s.host.snapshot().last).toBeUndefined();
+    expect(s.host.exitFacts()).toEqual(facts);
     expect(end.handedOff, 'a fenced run was not handed off by this host').toBe(false);
     expect(
       s.f.registry.observations.exitCode(),
@@ -1486,6 +1495,8 @@ describe('the cleanup tail of a leg (P02a-2) and its departure (M-Ho1)', () => {
       last: end,
     });
     expect(end.retirement, 'a cleanup nobody acknowledged is not a retirement').toBe('retained');
+    s.host.forgetHistoryResult(end.runId);
+    expect(s.host.snapshot().last).toEqual(end);
     expect(s.f.registry.activeOwners, 'the owner stays registered').toBe(1);
     expect(
       s.f.registry.observations.hasInfrastructureFailure(),

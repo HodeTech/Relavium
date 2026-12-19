@@ -973,22 +973,6 @@ export function openOperatorSettings(
         kind: 'list',
         initialRow,
         rows: [
-          {
-            id: 'restore',
-            label: RESTORE,
-            match: 'reset settings restore defaults',
-            detail: process.platform === 'win32' ? 'Unavailable' : 'Review saved settings',
-            enabled: loaded !== undefined && process.platform !== 'win32',
-            reason:
-              process.platform === 'win32'
-                ? RESTORE_UNAVAILABLE
-                : loaded === undefined
-                  ? 'Repair the operator config first.'
-                  : undefined,
-            effect:
-              'Preview the defaults, then clear saved editable preferences. A private copy keeps the previous file available for recovery.',
-            enterVerb: 'review',
-          },
           ...(port.history?.chats && port.history.chatsChanged
             ? [
                 {
@@ -998,6 +982,33 @@ export function openOperatorSettings(
                   detail: 'This folder',
                   effect:
                     'Move selected chats to Deleted chats or restore them. Chats stay on disk. Runs stay where they are.',
+                  enterVerb: 'open',
+                },
+              ]
+            : []),
+          ...(port.history?.workflows
+            ? [
+                {
+                  id: 'workflow-history',
+                  label: 'Workflow runs',
+                  detail: 'This folder',
+                  match: 'delete remove restore deleted recover workflows',
+                  effect:
+                    'Move or restore selected finished runs and their pins. Run data stays on disk.',
+                  enterVerb: 'open',
+                },
+              ]
+            : []),
+          ...(port.history?.activity
+            ? [
+                {
+                  id: 'activity-history',
+                  label: 'Agent & inline runs',
+                  detail: 'This folder',
+                  match:
+                    'delete remove restore deleted recover agent worker activity workflow summaries',
+                  effect:
+                    'Move or restore Activity summaries for saved chats. Conversation text stays unchanged.',
                   enterVerb: 'open',
                 },
               ]
@@ -1022,6 +1033,22 @@ export function openOperatorSettings(
                   enterVerb: 'open',
                 },
               ]),
+          {
+            id: 'restore',
+            label: RESTORE,
+            match: 'reset settings restore defaults',
+            detail: process.platform === 'win32' ? 'Unavailable' : 'Review saved settings',
+            enabled: loaded !== undefined && process.platform !== 'win32',
+            reason:
+              process.platform === 'win32'
+                ? RESTORE_UNAVAILABLE
+                : loaded === undefined
+                  ? 'Repair the operator config first.'
+                  : undefined,
+            effect:
+              'Preview the defaults, then clear saved editable preferences. A private copy keeps the previous file available for recovery.',
+            enterVerb: 'review',
+          },
         ].map(explainUnavailableSetting),
       };
     return {
@@ -1087,6 +1114,51 @@ export function openOperatorSettings(
       match: 'diagnose diagnostics logs support crash crashes warnings errors fatal',
       enterVerb: 'open',
     });
+  const historyHelp = explainUnavailableSetting({
+    id: 'chat-history-help',
+    label: 'Chat history',
+    match:
+      'maintenance delete remove restore deleted recover conversations workflow agent runs activity',
+    enabled: false,
+    reason: 'Open Chat history in /settings maintenance on Home.',
+    effect:
+      request.port.surface === 'home-chat'
+        ? 'Use /exit to return to Home when ready. Use /resume in this folder to return to a saved chat.'
+        : 'Start Relavium without arguments for Home. Use /resume in this folder to return to a saved chat.',
+  });
+  // Keep frequent tasks together and support tools last, including on a config error.
+  const rootRows = (failed: boolean): PopupListRow[] => {
+    const rows: PopupListRow[] = [
+      ...sections
+        .filter(({ id }) => !failed || homeOnlySettingsSection(id))
+        .map(({ id, label, effect }) => ({
+          id,
+          label,
+          effect,
+          ...(id === 'maintenance' ? { detail: 'Chat history, runs & recovery' } : {}),
+        })),
+      ...shortcuts,
+      ...(!atHome ? [historyHelp] : []),
+    ];
+    const order: string[] = [
+      'models',
+      'maintenance',
+      historyHelp.id,
+      'context',
+      'delegation',
+      'limits',
+      'requests',
+      'web',
+      'link:mcp',
+      'link:permissions',
+      'safeguards',
+      'catalog',
+      'terminal',
+      'diagnostics',
+      'install',
+    ];
+    return rows.sort((left, right) => order.indexOf(left.id) - order.indexOf(right.id));
+  };
   const searchSections = new Map<string, SettingsSection>();
 
   const paintSections = (context: PopupContext): void => {
@@ -1131,21 +1203,7 @@ export function openOperatorSettings(
         searchSections.set(row.id, id);
       }
     }
-    if (!atHome) {
-      rows.push(
-        explainUnavailableSetting({
-          id: 'chat-history-help',
-          label: 'Chat history',
-          match: 'maintenance delete remove restore deleted recover conversations',
-          enabled: false,
-          reason: 'Open Chat history in /settings maintenance on Home.',
-          effect:
-            request.port.surface === 'home-chat'
-              ? 'Use /exit to return to Home when ready. Use /resume in this folder to return to a saved chat.'
-              : 'Start Relavium without arguments for Home. Use /resume in this folder to return to a saved chat.',
-        }),
-      );
-    }
+    if (!atHome) rows.push(historyHelp);
     context.setContent(1, { kind: 'list', lead: header, rows, initialRow: anchor?.selection });
   };
 
@@ -1172,12 +1230,7 @@ export function openOperatorSettings(
             kind: 'list',
             lead: error.what,
             initialRow: anchor?.selection,
-            rows: [
-              ...shortcuts,
-              ...sections
-                .filter(({ id }) => homeOnlySettingsSection(id))
-                .map(({ id, label, effect }) => ({ id, label, effect })),
-            ],
+            rows: rootRows(true),
           },
           [REFRESH, PATH],
           'open',
@@ -1205,10 +1258,7 @@ export function openOperatorSettings(
         kind: 'list',
         lead: header,
         initialRow: anchor?.selection,
-        rows: sections.flatMap(({ id, label, effect }) => [
-          { id, label, effect },
-          ...(id === 'models' ? shortcuts : []),
-        ]),
+        rows: rootRows(false),
       },
       [SEARCH, PATH],
       'open',
@@ -1914,12 +1964,24 @@ export function openOperatorSettings(
             port.catalogBase,
           );
         else if (step === maintenance && selected?.id === 'restore') openRestore(context);
-        else if (atHome && step === maintenance && selected?.id === 'chat-history' && port.history)
+        else if (
+          atHome &&
+          step === maintenance &&
+          (selected?.id === 'chat-history' ||
+            selected?.id === 'workflow-history' ||
+            selected?.id === 'activity-history') &&
+          port.history
+        )
           openChatHistory(
             context,
             port.history,
             () => assertMaintenanceAdmitting(context),
             request.port.workOwner,
+            selected.id === 'workflow-history'
+              ? 'workflows'
+              : selected.id === 'activity-history'
+                ? 'activity'
+                : 'chats',
           );
         else if (
           step === maintenance &&

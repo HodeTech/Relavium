@@ -1241,8 +1241,9 @@ describe('operator Settings', () => {
     test.key('', ENTER);
     test.key('', ESC);
     expect(test.rows().all.join()).toContain('Web access');
-    test.key('', DOWN);
-    test.key('', DOWN);
+    expect(test.rows().all.slice(-2)).toEqual(['Diagnostics', 'This install']);
+    test.key('', { end: true });
+    test.key('', { upArrow: true });
     expect(test.rows().highlighted).toBe('diagnostics');
     test.key('', DOWN);
     expect(test.rows().highlighted).toBe('install');
@@ -1465,7 +1466,12 @@ describe('operator Settings', () => {
         const title =
           id === 'diagnostics' ? 'Diagnostics' : id === 'web' ? 'Tasks' : label + ' · ' + id;
         expect(rig(id, { surface }).step().spec.name).toBe(title);
-        expect(listed.rows().all).toContain(label);
+        expect(listed.rows().all).toContain(
+          id === 'maintenance' ? label + ' Chat history, runs & recovery' : label,
+        );
+        expect(listed.rows().all.slice(-1)).toEqual([
+          surface === 'home' ? 'This install' : 'Diagnostics',
+        ]);
         for (let left = listed.rows().all.length; left > 0; left--) {
           if (listed.rows().highlighted === id) break;
           listed.key('', DOWN);
@@ -1513,8 +1519,12 @@ describe('operator Settings', () => {
       expect(test.rows().all).toContain('Permissions Open /permissions');
       expect(load).not.toHaveBeenCalled();
       if (section === undefined) {
-        test.key('', DOWN);
-        test.key('', DOWN);
+        for (
+          let left = test.rows().all.length;
+          left > 0 && test.rows().highlighted !== 'link:permissions';
+          left--
+        )
+          test.key('', DOWN);
       }
       expect(test.rows().highlighted).toBe('link:permissions');
       test.key('', ENTER);

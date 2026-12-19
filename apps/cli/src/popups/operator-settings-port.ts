@@ -55,6 +55,9 @@ export type { SettingsSection };
 
 export interface HistoryMaintenancePort extends HistoryArchiveStore {
   readonly chats?: ChatHistoryStore;
+  readonly workflows?: ChatHistoryStore;
+  readonly activity?: ChatHistoryStore;
+  workflowsChanged?(action: ChatHistoryAction, ids: readonly string[]): void;
   chatsChanged?(action: ChatHistoryAction, ids: readonly string[]): void;
   readonly projectRoot: string;
   readonly database: string;

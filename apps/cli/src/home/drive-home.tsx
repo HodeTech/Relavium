@@ -75,6 +75,8 @@ import {
   createEffectJournalStore,
   createHistoryArchiveStore,
   createChatHistoryStore,
+  createActivityHistoryStore,
+  createWorkflowHistoryStore,
   createSessionUsageStore,
   createProviderStore,
   createRunHistoryReader,
@@ -195,6 +197,7 @@ import {
   type OpenedSessionStore,
   type SessionWriterResume,
 } from '../history/session-open.js';
+import { activityHistoryLabel } from '../chat/session-activity.js';
 import { retainSessionWriter, sessionWriterHeld } from '../history/session-writer.js';
 import { CliError, toCliError } from '../process/errors.js';
 import { acknowledgeWrite, type CliIo } from '../process/io.js';
@@ -837,6 +840,21 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       // The runs it answers are this directory's, by the one root the lists use; its legs still work in the cwd as spelled.
       projectRoot: here,
     }));
+    const historyControls = {
+      ...chatHistoryTitlePolicy,
+      now,
+      uuid,
+      heldSessions: () =>
+        new Set([...retiringChats.keys(), ...(controller?.heldChatIds?.() ?? [])]),
+      writerHeld: (id: string) => sessionWriterHeld(globalConfigDir(homeDir), id),
+      heldRuns: () => {
+        const held = new Set(readHeldTerminalRunIds(terminalOutboxPath(homeDir)));
+        const { active, last } = hostedRuns.snapshot();
+        if (active?.runId !== undefined) held.add(active.runId);
+        if (last?.retirement === 'retained') held.add(last.runId);
+        return held;
+      },
+    };
     // Only availability and source labels cross the UI boundary. A timeout is never proof that a key is missing.
     let keySample: readonly DoctorKeySample[] = [];
     let observations: ReturnType<typeof sampleProviderSetup> = [];
@@ -3115,14 +3133,17 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               );
           },
           history: {
-            chats: createChatHistoryStore(opened.db, here, {
-              ...chatHistoryTitlePolicy,
-              now,
-              uuid,
-              heldSessions: () =>
-                new Set([...retiringChats.keys(), ...(controller?.heldChatIds?.() ?? [])]),
-              writerHeld: (id) => sessionWriterHeld(globalConfigDir(homeDir), id),
+            chats: createChatHistoryStore(opened.db, here, historyControls),
+            workflows: createWorkflowHistoryStore(opened.db, here, historyControls),
+            activity: createActivityHistoryStore(opened.db, here, {
+              ...historyControls,
+              inspect: activityHistoryLabel,
             }),
+            workflowsChanged(action, ids) {
+              const last = hostedRuns.snapshot().last;
+              if (action === 'move' && last && ids.includes(last.runId))
+                hostedRuns.forgetHistoryResult(last.runId);
+            },
             chatsChanged(action, ids) {
               if (action === 'move' && lastSavedSessionId && ids.includes(lastSavedSessionId))
                 lastSavedSessionId = undefined;
@@ -3132,21 +3153,15 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 delete resumeMemory.notice;
               }
             },
-            ...createHistoryArchiveStore(opened.db, here, {
-              uuid,
-              now,
-              heldSessions: () =>
-                new Set([...retiringChats.keys(), ...(controller?.heldChatIds?.() ?? [])]),
-              heldRuns: () => {
-                const held = new Set(readHeldTerminalRunIds(terminalOutboxPath(homeDir)));
-                const active = hostedRuns.snapshot().active?.runId;
-                if (active !== undefined) held.add(active);
-                return held;
-              },
-            }),
+            ...createHistoryArchiveStore(opened.db, here, historyControls),
             projectRoot: here,
             database: opened.db.$client.name,
-            changed: refreshHistory,
+            changed: () => {
+              const last = hostedRuns.snapshot().last;
+              if (last && !runReader.loadRunSummariesByIds([last.runId]).has(last.runId))
+                hostedRuns.forgetHistoryResult(last.runId);
+              refreshHistory();
+            },
           },
         },
         openSettings: ({ command, section, risksFirst, chat, closed }) => {
