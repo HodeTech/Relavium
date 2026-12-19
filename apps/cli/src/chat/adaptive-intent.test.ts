@@ -469,6 +469,13 @@ it.each([
 });
 it.each([
   'Do not use a final model.',
+  'Do not use a dedicated final model.',
+  'Do not use an additional final agent.',
+  'Skip using a new final model.',
+  'Avoid including an extra synthesis step.',
+  'Do not assign a separate final agent.',
+  'Skip adding a final model.',
+  'Avoid assigning a dedicated final model.',
   'Skip using a final model.',
   'Never add a synthesis step.',
   "Don't include a separate final agent.",
@@ -479,7 +486,10 @@ it.each([
   'Sentez yapma.',
   'Sonuçları birleştirme.',
 ])('lets a negated step win over a synthesis request · %s', (clause) => {
-  expect(synthesisPreference('Review and combine the results. ' + clause)).toBe('excluded');
+  const brief = 'Review and combine the results. ' + clause;
+  expect(synthesisPreference(brief)).toBe('excluded');
+  expect(recipientAllowed(brief, 'synthesis', { model: 'grok', provider: 'xai' })).toBe(false);
+  expect(recipientAllowed(brief, 'synthesis', undefined)).toBe(true);
 });
 
 it.each([

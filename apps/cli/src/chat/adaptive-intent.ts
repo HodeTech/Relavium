@@ -146,8 +146,21 @@ const excludedModel =
 const negativeCommand =
   /\b(?:(?:not|never|don['’]t|avoid|skip|without)\s+(?:use|using|include|including|choose|choosing|assign|assigning|require|requiring|ask|asking)|exclude|omit|avoid|skip)\s+/u
     .source;
+// A complete role phrase belongs to the synthesis rule. In particular,
+// "a dedicated final model" must not lose its negation to a model named
+// "dedicated". Keep the same grammar at extraction and admission.
+const synthesisRole =
+  /(?:(?:an?|the|any|separate|additional|extra|dedicated|new|final)\s+){0,4}(?:synthesi[sz]\w*|reconcil\w*|final\s+(?:model|agent|step|call)|combining|combine|merge)\b/u
+    .source;
+const synthesisDirective =
+  /(?:(?:use|using|include|including|require|requiring|add|adding|choose|choosing|change|changing|assign|assigning|ask|asking)\s+)?/u
+    .source + synthesisRole;
+const excludeSynthesis = new RegExp(
+  String.raw`\b(?:no|without|skip|omit|exclude|avoid|never|not|don['’]t)\s+${synthesisDirective}`,
+  'u',
+);
 const excludeRecipient = new RegExp(
-  String.raw`${negativeCommand}${excludedModel}(?:${duties})?`,
+  String.raw`${negativeCommand}(?!${synthesisDirective})${excludedModel}(?:${duties})?`,
   'giu',
 );
 const excludeFromRole = new RegExp(String.raw`\bno\s+${excludedModel}${duties}`, 'giu');
@@ -212,7 +225,8 @@ function synthesisRule({ positive, requested }: ReturnType<typeof recipientConst
     .replaceAll('i\u0307', 'i')
     .replace(/\s+/gu, ' ');
   if (
-    /\b(?:no|without|skip|omit|exclude|avoid|never|not|don't|don’t) (?:(?:use|using|include|including|require|requiring|add|adding|choose|choosing|change|changing) )?(?:(?:a|the|any|separate|additional|extra|dedicated|new|final) ){0,4}(?:synthesi[sz]\w*|reconcil\w*|final model|final agent|final step|final call|combining|combine|merge)\b|(?:(?:son|nihai|final) (?:modeli?|ajanı?)|sentez|birleştirme) (?:olmasın|istemiyorum|yapma|yok|kullanma|ekleme|seçme)|(?:sonuçları|bulguları) (?:birleştirme|uzlaştırma)(?!\p{L})/u.test(
+    excludeSynthesis.test(text) ||
+    /(?:(?:son|nihai|final) (?:modeli?|ajanı?)|sentez|birleştirme) (?:olmasın|istemiyorum|yapma|yok|kullanma|ekleme|seçme)|(?:sonuçları|bulguları) (?:birleştirme|uzlaştırma)(?!\p{L})/u.test(
       text,
     )
   )
