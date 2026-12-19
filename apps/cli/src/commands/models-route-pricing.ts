@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { join, resolve } from 'node:path';
 
 import {
@@ -44,6 +45,8 @@ function describeRates(price: RoutePriceRecord | null): string {
 
 function refuse(ctx: DispatchContext, reason: string, message: string): ExitCode {
   const failed = reason === 'storage_unavailable';
+  if (failed || reason === 'registry_unavailable') incident('storage_failed');
+  if (reason === 'invalid_price') incident('validation_failed');
   if (ctx.global.json)
     writeRecordLines(ctx.io, [
       { schemaVersion: 1, action: 'models pricing', status: failed ? 'failed' : 'refused', reason },

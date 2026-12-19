@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { shellProgress } from '../process/terminal-display.js';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 
@@ -253,7 +254,8 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
           'MCP connection test cancelled.',
           EXIT_CODES.success,
         );
-      if (error instanceof McpAuthorityDatabaseError || isOwnedStorageFailure(error))
+      if (error instanceof McpAuthorityDatabaseError || isOwnedStorageFailure(error)) {
+        classified('storage_failed', error);
         return report(
           {
             status: 'failed',
@@ -263,6 +265,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
           'MCP credential custody is unavailable. Check the local keychain and operator state.',
           EXIT_CODES.workflowFailed,
         );
+      }
       if (error instanceof McpTestConsentRefused)
         return report(
           {
@@ -284,6 +287,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
           EXIT_CODES.invalidInvocation,
         );
       if (!(error instanceof CliError)) throw error;
+      classified('mcp_failed', error);
       return report(
         { status: 'failed', reason: 'connection_refused', transport: entry.registration.transport },
         'MCP connection could not complete. Review the server and its consent.',
