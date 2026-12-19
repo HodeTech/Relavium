@@ -24,7 +24,8 @@ import {
 } from './properties.js';
 import { describeFrame, observe, problemsOf } from './run-cell.js';
 import type { HomeSurface } from './surface-types.js';
-import { CHAT_SURFACES } from './surfaces-chat.js';
+import { openModeFlow } from './home-flows.js';
+import { CHAT_SURFACES, chatSurfaces } from './surfaces-chat.js';
 import type { Variant } from './variants.js';
 
 const INLINE_80: Variant = { renderer: 'inline', color: false, size: { cols: 80, rows: 24 } };
@@ -282,7 +283,24 @@ describe('the chat the Home hosts, in the inline renderer', () => {
   };
 
   it('prints its two-row header through <Static>: the screen is two rows longer than the live frame', async () => {
-    const result = await runCell(surface('chat.mode-prompt'), INLINE_80);
+    // Keep this full-height synthetic prompt local to the header regression.
+    // The shipped /mode flow uses settings-mode and mode-confirm.
+    const [fixture] = chatSurfaces([
+      {
+        name: 'static-header-fixture',
+        hosts: ['chat'],
+        title: 'A native prompt that fills the inline screen',
+        exitKey: 'Esc',
+        landmark: 'Choose a global startup default',
+        setup: { nativePrompt: true },
+        open: async (m) => {
+          openModeFlow(m);
+          await m.until(() => m.text().includes('Choose a global startup default'));
+        },
+      },
+    ]);
+    if (!fixture) throw new Error('Missing inline prompt fixture');
+    const result = await runCell(fixture, INLINE_80);
     expect(result.observation.staticRows).toBe(2);
     // the header stands at the content column of the grid (unit 9): 6 columns in at 80
     expect(result.observation.lines.slice(0, 2)).toEqual([

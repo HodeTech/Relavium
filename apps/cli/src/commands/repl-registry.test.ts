@@ -187,142 +187,56 @@ const CLASSES: Readonly<Record<string, Partial<Record<'home' | 'chat', SurfaceCl
   pricing: { home: 'popup' },
 };
 
-/**
- * The popup placements whose popup is NOT BUILT YET: every `popup` today, because Step 4 builds the popup host (MVP-11 §6). A popup placement
- * is in exactly one of two places: this list, or {@link POPUP_MODULES}. A new popup placement is in neither and fails until it is built or
- * listed here; a built popup leaves this list for the modules (a placement in both fails, so an entry cannot outlive its popup). A command on
- * the list has an increment that owes it ({@link BUILT_BY}).
- */
-const POPUP_NOT_BUILT_YET: readonly string[] = [
-  'home:help',
-  'home:agents',
-  'home:workflows',
-  'home:permissions',
-  'home:doctor',
-  'home:mode',
-  'home:models',
-  'home:providers',
-  'home:init',
-  'home:resume',
-  'home:run',
-  'home:import',
-  'home:pricing',
-  'standalone-chat:help',
-  'standalone-chat:export',
-  'standalone-chat:agent',
-  'standalone-chat:workflows',
-  'standalone-chat:cost',
-  'standalone-chat:doctor',
-  'standalone-chat:mode',
-  'standalone-chat:effort',
-  'standalone-chat:details',
-  'standalone-chat:permissions',
-  'standalone-chat:models',
-  'home-chat:help',
-  'home-chat:export',
-  'home-chat:agent',
-  'home-chat:workflows',
-  'home-chat:cost',
-  'home-chat:doctor',
-  'home-chat:mode',
-  'home-chat:effort',
-  'home-chat:details',
-  'home-chat:permissions',
-  'home-chat:models',
-  'home-chat:resume',
-];
-
-/**
- * The popup placements that ARE BUILT: `surface:name` to the module (relative to `apps/cli/src`) that implements the popup. Empty until the
- * popup host exists (Step 4a); the first popup built moves its placements here from {@link POPUP_NOT_BUILT_YET}. The module has to exist.
- */
-const POPUP_MODULES: Readonly<Record<string, string>> = {
-  'home:create': 'authoring/flow.ts',
-  'home:author': 'popups/authoring-session.ts',
-  'home:library': 'authoring/flow.ts',
-  'home-chat:create': 'popups/authoring-session.ts',
-  'home-chat:author': 'popups/authoring-session.ts',
-  'home-chat:library': 'popups/authoring-session.ts',
-  'home-chat:activity': 'popups/activity-session.ts',
-  'standalone-chat:activity': 'popups/activity-session.ts',
-  'standalone-chat:create': 'popups/authoring-session.ts',
-  'standalone-chat:author': 'popups/authoring-session.ts',
-  'standalone-chat:library': 'popups/authoring-session.ts',
-  'home:settings': 'popups/operator-settings-session.ts',
-  'home-chat:settings': 'popups/operator-settings-session.ts',
-  'standalone-chat:settings': 'popups/operator-settings-session.ts',
-  'home:mcp': 'popups/mcp-management-session.ts',
-  'home-chat:mcp': 'popups/mcp-management-session.ts',
-  'standalone-chat:mcp': 'popups/mcp-management-session.ts',
-  'standalone-chat:context': 'popups/context-session.ts',
-  'home-chat:context': 'popups/context-session.ts',
-  'standalone-chat:rename': 'chat/rename.ts',
-  'home-chat:rename': 'chat/rename.ts',
-  'home:notes': 'popups/notes-session.ts',
-  'standalone-chat:notes': 'popups/notes-session.ts',
-  'home-chat:notes': 'popups/notes-session.ts',
-  'home:skills': 'popups/skills-session.ts',
-  'standalone-chat:skills': 'popups/skills-session.ts',
-  'home-chat:skills': 'popups/skills-session.ts',
-  'standalone-chat:undo': 'popups/undo-session.ts',
-  'home-chat:undo': 'popups/undo-session.ts',
+// Track the implementation independently of the registry. These paths
+// identify the surface owners. The surface matrix also requires a mounted
+// state for each placement, including Home-only and hosted-chat flows.
+const common = {
+  doctor: 'popups/doctor-session.ts',
+  permissions: 'popups/permissions-session.ts',
+  models: 'popups/models-session.ts',
+  settings: 'popups/operator-settings-session.ts',
+  mcp: 'popups/mcp-management-session.ts',
+  notes: 'popups/notes-session.ts',
+  skills: 'popups/skills-session.ts',
 };
-
-/** The increment of MVP-11 Step 4 (or Step 5b) that builds each command's popup (`docs/roadmap/phases/mvp-11.md`, Step 4 and Appendix A). */
-const BUILT_BY: Readonly<
-  Record<
-    string,
-    | '4b'
-    | '4c'
-    | '4d'
-    | '5b'
-    | '8'
-    | 'MVP-5 unit 3'
-    | 'MVP-5 unit 4'
-    | 'MVP-5 unit 5'
-    | 'MVP-5 unit 6'
-    | 'MVP-5 Unit 10'
-    | 'MVP-6 Step 2'
-    | 'MVP-6 follow-up Step 2'
-    | 'MVP-9 Step 6'
-    | 'MVP-12 Step 6a'
-    | '2.6.N activity'
-  >
-> = {
-  // 4b · reports
-  doctor: '4b',
-  agent: '4b',
-  activity: '2.6.N activity',
-  cost: '4b',
-  workflows: '4b',
-  help: '4b',
-  // 4c · settings
-  mode: '4c',
-  effort: '4c',
-  models: '4c',
-  permissions: '4c',
-  // 4d · flows
-  providers: '4d',
-  init: '4d',
-  import: '4d',
-  pricing: '4d',
-  resume: '4d',
-  run: '4d',
-  export: '4d',
-  // 5b · the inspection popup
-  details: '5b',
-  // 8 · the Home's management popups (MVP-11 unit 8): `/agents` is a popup of the Home only
-  agents: '8',
-  settings: 'MVP-5 Unit 10',
-  mcp: 'MVP-9 Step 6',
-  create: 'MVP-6 Step 2',
-  author: 'MVP-6 Step 2',
-  library: 'MVP-6 follow-up Step 2',
-  context: 'MVP-5 unit 3',
-  notes: 'MVP-5 unit 4',
-  rename: 'MVP-12 Step 6a',
-  skills: 'MVP-5 unit 5',
-  undo: 'MVP-5 unit 6',
+const chat = {
+  ...common,
+  agent: 'popups/agent-popup.ts',
+  activity: 'popups/activity-session.ts',
+  cost: 'popups/cost-session.ts',
+  context: 'popups/context-session.ts',
+  effort: 'popups/effort-popup.ts',
+  mode: 'popups/mode-popup.ts',
+  rename: 'chat/rename.ts',
+  undo: 'popups/undo-session.ts',
+  author: 'popups/authoring-session.ts',
+  create: 'popups/authoring-session.ts',
+  library: 'popups/authoring-session.ts',
+  help: 'popups/help-popup.ts',
+  workflows: 'popups/workflows-popup.ts',
+  details: 'render/tui/tool-review-view.tsx',
+  export: 'popups/export-session.ts',
+};
+const resume = 'home/session-picker.ts';
+const POPUP_MODULES = {
+  home: {
+    ...common,
+    help: 'popups/home-help-popup.ts',
+    agents: 'popups/home-agents-session.ts',
+    workflows: 'popups/home-workflows-session.ts',
+    mode: 'popups/mode-home.ts',
+    providers: 'home/provider-setup.ts',
+    init: 'home/project-init.ts',
+    resume,
+    run: 'home/run-launch.ts',
+    import: 'render/tui/import-card.ts',
+    pricing: 'render/tui/pricing-card.ts',
+    create: 'authoring/flow.ts',
+    library: 'authoring/flow.ts',
+    author: 'popups/authoring-session.ts',
+  },
+  'home-chat': { ...chat, resume },
+  'standalone-chat': chat,
 };
 
 describe('the command table: one definition per name, with the fields every command declares', () => {
@@ -520,43 +434,20 @@ describe('the surface classes are declared data (ADR-0145 §1)', () => {
       ),
     );
 
-  it('every popup placement is built (it has a module) or is named as not built yet, and never both or neither', () => {
-    const popups = popupPlacements();
-    const built = Object.keys(POPUP_MODULES);
-    expect(
-      popups.filter((key) => !POPUP_NOT_BUILT_YET.includes(key) && !built.includes(key)),
-      'a popup that is neither built nor listed: build it or list it with its increment',
-    ).toEqual([]);
-    expect(
-      POPUP_NOT_BUILT_YET.filter((key) => built.includes(key)),
-      'a popup that is built and still listed as not built',
-    ).toEqual([]);
-    expect(
-      [...POPUP_NOT_BUILT_YET, ...built].filter((key) => !popups.includes(key)),
-      'a stale entry: the placement is gone or is no longer a popup',
-    ).toEqual([]);
-    expect(new Set(POPUP_NOT_BUILT_YET).size, 'a placement is listed once').toBe(
-      POPUP_NOT_BUILT_YET.length,
+  it('has a module for exactly the registered popup placements', () => {
+    const built = Object.entries(POPUP_MODULES).flatMap(([host, modules]) =>
+      Object.keys(modules).map((name) => host + ':' + name),
     );
+    expect(built.sort()).toEqual(popupPlacements().sort());
   });
 
-  it('names the increment that owes each popup that is not built yet, and no increment for a command that has no popup', () => {
-    for (const key of POPUP_NOT_BUILT_YET) {
-      const name = key.slice(key.indexOf(':') + 1);
-      expect(BUILT_BY[name], `${key} has an increment that builds it`).toBeDefined();
-    }
-    const withPopup = new Set(popupPlacements().map((key) => key.slice(key.indexOf(':') + 1)));
-    expect(Object.keys(BUILT_BY).sort(), 'an increment for a command with no popup').toEqual(
-      [...withPopup].sort(),
-    );
-  });
-
-  it('a popup that is built names a module that exists', () => {
-    for (const [key, module] of Object.entries(POPUP_MODULES))
-      expect(
-        existsSync(fileURLToPath(new URL(`../${module}`, import.meta.url))),
-        `${key} is implemented by ${module}`,
-      ).toBe(true);
+  it('resolves each popup owner on disk', () => {
+    for (const [host, modules] of Object.entries(POPUP_MODULES))
+      for (const [name, module] of Object.entries(modules))
+        expect(
+          existsSync(fileURLToPath(new URL(`../${module}`, import.meta.url))),
+          `${host}:${name} is implemented by ${module}`,
+        ).toBe(true);
   });
 });
 

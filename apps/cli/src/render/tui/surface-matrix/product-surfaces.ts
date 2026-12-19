@@ -1,8 +1,6 @@
 /**
- * Every surface of the interactive CLI, in one hand-kept table: the completeness test fails when a row is neither mounted by the matrix nor
- * listed with its reason in {@link NOT_COVERED_YET}, when a mounted surface is not a row, and when a row is both. A new surface is
- * added here in the commit that adds it, so the matrix is never silently behind the product.
- *
+ * Keep an independent inventory of the Ink states. The completeness test
+ * joins it to the mount fixtures and checks every command placement.
  * Scope: the Ink screens of the interactive product, in the three interactive hosts and the standalone run projection: the Home (`home.*`), the chat the Home hosts
  * (`chat.*`) and the stand-alone chat, `relavium chat` (`standalone-chat.*`). The plain, `--json` and one-shot drivers draw no screen
  * and the `clack` prompts of the authoring commands are not Ink; neither is a surface of this table.
@@ -22,6 +20,8 @@ const CHAT_ROWS: readonly (readonly [string, string])[] = [
   ['create', 'the initial create chooser'],
   ['author', 'the initial authoring chooser'],
   ['library', 'the library source chooser'],
+  ['mcp', 'the local MCP browser'],
+  ['notes', 'the notes inbox and project and global tabs'],
   ['queue', 'a message waiting behind an active turn'],
   ['attachment', 'the draft with a file picked through @'],
   ['dock', 'the work dock with an active saved workflow'],
@@ -43,7 +43,6 @@ const CHAT_ROWS: readonly (readonly [string, string])[] = [
   ],
   ['mode-done', 'the /mode popup’s `[s]` over the chat: its Done step (the startup default saved)'],
   ['rename', 'The chat name editor before review'],
-  ['mode-prompt', 'the /mode flow’s native card (the startup default)'],
   ['approval-file-edit', 'the approval card of a file edit'],
   ['web-review', 'review of a Web request at use'],
   ['approval-command', 'the approval card of a command'],
@@ -230,6 +229,13 @@ export const PRODUCT_SURFACES: readonly ProductSurface[] = [
     'the /run popup started from /workflows: its confirmation, saying where it came from',
   ),
   row('home.run-launch-secret', 'the /run popup: a masked input after a resize cleared it'),
+  row('home.create', 'the workflow and agent chooser'),
+  row('home.library', 'the library source chooser'),
+  row('home.author', 'the Home starts a chat with an authoring chooser'),
+  row('home.skills', 'the skills and rules inventory'),
+  row('home.notes', 'the Home notes browser'),
+  row('home.mcp', 'the local MCP browser'),
+  row('chat.resume', 'the conversation picker from a live chat'),
   row('home.first-run-setup', 'the first-run setup that opens itself'),
   // The popup (ADR-0148): the frame every user-started report, setting and flow will wear, opened by the test layer until a command is one.
   row(
@@ -269,25 +275,15 @@ export const PRODUCT_SURFACES: readonly ProductSurface[] = [
   row('run-app.live', 'the run renderer of `relavium run`'),
 ];
 
-/**
- * The rows the matrix cannot mount yet, each with the seam that is missing. The list only shrinks: a row that is mounted is removed from
- * it in the same commit (the completeness test fails otherwise), and a later step that adds a seam deletes its entry.
- */
-interface CoverageGap {
-  readonly owner: string;
-  readonly reason: string;
-}
-const missing = (owner: string, reason: string): CoverageGap => ({ owner, reason });
-export const NOT_COVERED_YET: Readonly<Record<string, CoverageGap>> = {
-  'home.first-run-setup': missing(
-    'CLI Home · 5',
-    'The renderer-ready callback belongs to driveHome. The mounted setup step alone cannot prove self-opening.',
-  ),
-};
-
 // A popup placement is an entry point. A mounted state under it is a witness,
 // not a claim that the matrix exercises the whole flow or its dispatcher.
 export const homeEntry = {
+  create: 'create',
+  author: 'author',
+  library: 'library',
+  skills: 'skills',
+  mcp: 'mcp',
+  notes: 'notes',
   resume: 'resume-picker',
   run: 'run-launch',
   workflows: 'workflows-list',
@@ -304,6 +300,8 @@ export const homeEntry = {
   help: 'help',
 };
 export const chatEntry = {
+  mcp: 'mcp',
+  notes: 'notes',
   rename: 'rename',
   models: 'settings-models',
   mode: 'settings-mode',
@@ -326,43 +324,16 @@ export const chatEntry = {
   export: 'export-confirm',
 };
 
-// These are per-command fixture obligations. Keeping the host explicit prevents a
-// Home witness from hiding an absent chat route.
-const homeGaps = {
-  create: missing(
-    'CLI authoring · 1e',
-    'The creation flow needs a project write port and the native prompt channel.',
-  ),
-  author: missing(
-    'CLI authoring · 1e',
-    'The authoring session needs a scripted proposal to reach its review step.',
-  ),
-  library: missing(
-    'CLI authoring · 1e',
-    'The library browser needs an isolated catalog and import destinations.',
-  ),
-  skills: missing(
-    'CLI settings · 10',
-    'The skills browser needs a local discovery fixture with installed skills.',
-  ),
-  notes: missing(
-    'CLI settings · 10',
-    'The notes inbox needs an isolated project and operator notes store.',
-  ),
-  mcp: missing(
-    'CLI MCP management · 8',
-    'The management browser needs a scripted server catalog. The consent card covers a separate state.',
-  ),
-};
-const chatGaps = { mcp: homeGaps.mcp, notes: homeGaps.notes };
-export const popupGaps = {
-  home: homeGaps,
-  'home-chat': {
-    ...chatGaps,
-    resume: missing(
-      'CLI Home · 5',
-      'Resuming from a live chat needs a session switch port beyond the Home picker.',
-    ),
-  },
-  'standalone-chat': chatGaps,
-} satisfies Record<string, Record<string, CoverageGap>>;
+/** These entry points need real startup, project or session ports. */
+export const DRIVER_ENTRIES = [
+  { id: 'home.first-run-setup', landmark: 'Try a sample workflow' },
+  { id: 'home.create', landmark: 'Choose an authoring action' },
+  { id: 'home.author', landmark: 'Choose an authoring action' },
+  { id: 'home.library', landmark: 'Choose a library source' },
+  { id: 'home.skills', landmark: 'No skills found' },
+  { id: 'chat.resume', landmark: 'Resume a session' },
+  ...['home', 'chat', 'standalone-chat'].flatMap((host) => [
+    { id: host + '.notes', landmark: 'Notes are kept on this computer' },
+    { id: host + '.mcp', landmark: 'No MCP servers registered' },
+  ]),
+];

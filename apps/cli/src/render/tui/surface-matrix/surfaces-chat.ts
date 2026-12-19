@@ -5,7 +5,6 @@ import type { CommandCardFacts } from '../../../chat/command-facts.js';
 import { editedFilePreview } from '../fixtures/edit-diff.js';
 import type { MentionReader } from '../mention.js';
 import type { ChatMount, ChatSetup } from './chat-host.js';
-import { openModeFlow } from './home-flows.js';
 import { livePromptBox, openModeTo, recordChatPrompt } from './mode-home-fixture.js';
 import { KEYS } from './home-host.js';
 import { ChatUndo } from '../../../undo/session.js';
@@ -834,17 +833,6 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
       const popup = channel.ui.getSnapshot().popup;
       if (popup?.title !== '/rename' || popup.origin !== 'chat' || popup.stepIndex !== 0)
         throw new Error('Expected chat name popup');
-    },
-  },
-  {
-    name: 'mode-prompt',
-    title: 'The /mode flow’s native card (the startup default)',
-    exitKey: 'Esc',
-    landmark: 'Choose a global startup default',
-    setup: { nativePrompt: true },
-    open: async (m) => {
-      openModeFlow(m);
-      await m.until(() => m.text().includes('Choose a global startup default'));
     },
   },
   {
