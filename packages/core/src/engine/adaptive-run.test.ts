@@ -734,3 +734,29 @@ it('can skip a current question and join without another dispatch at revision si
   expect(join(r).accepted).toBe(true);
   expect(r.observe(0).status).toBe('complete');
 });
+
+it('settles a skipped linked question with one final explanation and no join', () => {
+  const r = new AdaptiveRun(run, 0, { linked: { ...task('a', []), optional: false } });
+  expect(r.decide({ action: 'follow', operation: 'begin' }, 0, admission).accepted).toBe(true);
+  r.settle(claim(r), { state: 'question', question: 'scope' }, 0);
+  const skip = {
+    run,
+    action: 'skip',
+    base: 1,
+    id: 'a',
+    question: 'scope',
+    attempt: 1,
+    operation: 'skip',
+  };
+  expect(r.decide(skip, 0, admission).accepted).toBe(true);
+  expect(r.observe(0)).toMatchObject({
+    status: 'failed',
+    jobs: [{ state: 'skipped', reason: 'Question skipped. No report.' }],
+  });
+  expect(r.terminal).toBe(true);
+  expect(r.request(0, {}, 'planner')).toBe(false);
+  expect(r.request(0, {}, 'observation')).toBe(false);
+  expect(r.request(0, {}, 'reply')).toBe(true);
+  expect(r.request(0, {}, 'reply')).toBe(false);
+  expect(r.claim(0)).toBeUndefined();
+});

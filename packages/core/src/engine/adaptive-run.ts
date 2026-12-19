@@ -218,6 +218,15 @@ export class AdaptiveRun {
   get plan() {
     return this.#plan;
   }
+  // There is no join or replacement assignment in a one-reviewer follow-up.
+  // The turn can explain a skipped question without reopening the run.
+  get skippedLink() {
+    return (
+      this.#phase === 'failed' &&
+      !!this.#linked &&
+      this.#jobs.get(this.#linked.id)?.state === 'skipped'
+    );
+  }
   get terminal() {
     return terminal(this.#phase);
   }
@@ -264,7 +273,9 @@ export class AdaptiveRun {
     const active = this.#tick(now);
     if (owner === 'reply' || owner === 'observation') {
       if (
-        (this.#phase !== 'complete' && this.#phase !== 'partial') ||
+        (this.#phase !== 'complete' &&
+          this.#phase !== 'partial' &&
+          !(owner === 'reply' && this.skippedLink)) ||
         now >= this.#deadline ||
         !Number.isFinite(now) ||
         now !== this.#now ||
@@ -561,6 +572,10 @@ export class AdaptiveRun {
     if (op.action === 'skip') {
       job.state = 'skipped';
       delete job.question;
+      if (this.#linked) {
+        job.reason = 'Question skipped. No report.';
+        this.#phase = 'failed';
+      }
       this.#changed();
       return yes;
     }
