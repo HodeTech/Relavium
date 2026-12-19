@@ -242,7 +242,10 @@ no extra line.
 ### Chat names
 
 After a greeting, **Untitled** stays in the header until the first usable
-task. Relavium takes up to 40 graphemes from your own words locally. An
+task. Relavium chooses a short subject locally, using up to 40 graphemes.
+It can drop a request preamble, stop after a meaningful first clause or
+pair a short launch instruction with its subject. Only an undecided
+export seed can take that initial label. Existing seeds stay fixed. An
 ellipsis added for a shortened label is separate from the name. The label
 is provisional until the turn is saved. It excludes expanded files, skill
 instructions, tool output and messages from other agents. A name you
@@ -532,7 +535,8 @@ The margin guarantee is exact in the layout, but a terminal can draw a character
 ### Selection, copy and the documents
 
 - **A drag selection** (full-screen) copies **the content a person sees**: no margin mark and no `> `, because the rows' text is content only. The highlight covers the text and never the margin; a press in the margin starts at the first column of the text. A separator row copies as an empty line.
-- **Tool groups** collect two or more consecutive routine successes in one turn. Full screen shows a heading such as `4 tool calls · collapsed · /details`. Failed, denied, running and unknown calls, omissions, reviewer decisions and missing undo coverage stay separate. Inline prints individual calls in order.
+- **Tool groups** collect two or more consecutive routine successes in one turn. Full screen shows a heading such as `4 tool calls · collapsed · /details`. Keep exceptions visible. Consecutive workflow receipts in a turn have a separate [summary](../../decisions/0255-keep-compact-chat-views-separate-from-execution.md). It counts accepted requests separately from completed runs, failures, refusals, denials and unknown outcomes. A pending confirmation, omission, reviewed action, uncovered write or actionable failure stays separate. Inline prints individual calls in order.
+- **Restored notices** use `[+]` for an available disclosure and `[-]` when open. The history and interruption summaries retain omission counts and advice to check effects. Click a heading when mouse reporting is enabled or toggle it from `/details` and return with Esc. A static inline view keeps the full notice.
 - **Keyboard inspection** works in both renderers. Open `/details`, select a group with Up or Down and press `t` to expand it. Press `t` on a member to collapse the group. The full-screen transcript follows that choice. `Enter` on a collapsed group opens the first available preview. Expand first to choose a particular call. `Details expired` means the preview is unavailable. `Esc` from a preview opened in the list returns to the list. With mouse reporting, you can also click the heading or a retained call in an expanded group.
 - **Text commands** use the sanitized transcript held by the current view. `/copy`, `/edit` and `/scrollback` omit the screen margin, extra gaps and visual wrapping. Your message begins with `> `. A model line beginning with `> ` can look the same in flat text. A reply can include its summary and recovery hint. Up to four structural tool summaries share a line. Folding a group changes neither this text nor saved history. `/copy-last` excludes tool rows, notices and statistics.
 - **Inline history** starts a new view after a model switch, tool refresh or session recovery. A notice names the boundary when you use any of the four commands. Earlier messages may still be in terminal scrollback. The commands never fetch additional saved messages. Use `relavium chat export` for the saved session.

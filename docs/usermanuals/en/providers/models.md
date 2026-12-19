@@ -12,6 +12,8 @@ Switch with an empty idle prompt. After an account change, select the exact mode
 
 An authored agent can specify its own model. Check `/agent` before assuming that a new default changed an existing session. Favorites, aliases and hiding models organize the list. They grant no access.
 
+Compare model, provider and context size (`ctx`) in the list. Select a row to see price status. `(catalog)` marks a catalog reference when the connection's own window is unknown. Check **Model details** before planning a large request. `Context unknown` means there is no number to show.
+
 ## Understand missing models
 
 - **Absent from the picker** — Check hidden items and **Needs attention** in `/providers`. Refresh the connected account. A listing may still lack evidence of tool support for built-in chat.

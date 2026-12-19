@@ -23,6 +23,16 @@ operations through the [command reference](commands.md#mvp-9-provider-model-and-
 | `/settings → Catalog` | Read local status. Signed operations require a qualified trust profile. | The installed or retained generation and a concise reason. |
 | Shell/CI | Script validation, explicit update, qualification, checkout-independent model refs or diagnostics. | Existing machine contract plus versioned, content-free diagnostics for new invocations. |
 
+The [Models list](../../decisions/0255-keep-compact-chat-views-separate-from-execution.md)
+shows the model or alias, provider and compact context window. Repeated
+identities and named routes keep a qualified label. The selected row
+shows price status below the list. `current` marks the active choice.
+`Context unknown` means no numeric window is available. `(catalog)`
+marks a reviewed reference for that provider, route and model when
+the effective window is unknown. It does not set runtime capacity,
+output limits, pricing or eligibility. The [publisher comparison](../../roadmap/phases/mvp-12/implementation-log.md#maintainer-walkthrough-on-2026-12-19)
+records the source versions and missing fields.
+
 Model details identify the connection, tool and streaming support, price
 basis and current reasoning effort. Declared support describes the route.
 Verified tools require evidence. A catalog tool round trip

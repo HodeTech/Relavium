@@ -10,7 +10,7 @@ Review the restored messages, agent and connection before continuing. An interru
 
 ## Rename without sending a message
 
-The CLI uses up to 40 characters from your first useful task locally. A greeting can leave a chat **Untitled**. To choose your own name offline, highlight the row in Resume and press Ctrl+R or Ctrl+X then **Rename**. In an idle chat use `/rename` or `/rename VAT review`. Ctrl+X then `r` keeps your existing draft.
+The CLI picks a short local name from your first useful task, up to 40 characters. It can skip a polite introduction and keep the main subject. This works without a model request and leaves existing names alone. A greeting can leave a chat **Untitled**. To choose your own name offline, highlight the row in Resume and press Ctrl+R or Ctrl+X then **Rename**. In an idle chat use `/rename` or `/rename VAT review`. Ctrl+X then `r` keeps your existing draft.
 
 Edit one line of 1–80 visible characters. Long combined characters can reach the 512-byte or 256 UTF-16 unit limit earlier. Press Tab, read the complete name, then press Enter on **Save name** or **Keep this name** to protect the current label from automatic changes. Esc cancels. If it changed elsewhere, reload and compare. Paste the full name in Resume to check it. A later rename preserves the original workflow export identity. Before exporting, check the conversation for private content. In Resume press Ctrl+X and choose **Review export**. This shows the destination and whether a file will be replaced. It does not preview the YAML. Confirmation writes the file, which can include conversation text. Cancel if the location is shared or you are unsure. Inspect the saved [workflow](../agents/authoring.md) before running or sharing it.
 
