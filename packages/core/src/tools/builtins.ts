@@ -1580,7 +1580,7 @@ const listWorkflowsTool = defineBuiltin({
     try {
       const parsed = workflowNames.safeParse(await ctx.listWorkflows(ctx.signal));
       if (!parsed.success || ctx.signal?.aborted === true) return { status: 'unavailable' };
-      const sorted = [...new Set(parsed.data)].sort();
+      const sorted = [...new Set(parsed.data)].sort(byCodeUnit);
       const end = 8 * page;
       return {
         status: 'ok',

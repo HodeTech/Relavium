@@ -79,3 +79,76 @@ describe('live workflow proposals', () => {
     );
   });
 });
+
+const assignment = {
+  instruction: task.instruction,
+  reason: task.reason,
+  inputs: task.inputs,
+  tools: task.tools,
+  choice: task.choice,
+};
+const plan = {
+  goal: 'Review docs',
+  required: [{ id: 'docs', deliverable: 'An audit' }],
+  scout: assignment,
+  reviewers: [task.choice],
+};
+const operation = { operation: 'begin' };
+const job = { ...common, id: 'review', attempt: 1 };
+
+it.each([
+  { ...operation, action: 'lookup', page: 1 },
+  { ...operation, action: 'follow' },
+  { ...operation, action: 'preview', plan },
+  { ...operation, action: 'start', plan },
+  { ...job, action: 'repair', reason: 'Incomplete', instruction: 'Read again' },
+  { ...job, action: 'skip', question: 'scope' },
+  { ...common, action: 'pause' },
+  { ...common, action: 'resume' },
+  { ...common, action: 'stop' },
+  { ...common, action: 'join', omissions: ['job:a'] },
+])('keeps $action closed to foreign fields', (candidate) => {
+  expect(AdaptiveOperationSchema.safeParse(candidate).success).toBe(true);
+  expect(AdaptiveOperationSchema.safeParse({ ...candidate, approved: true }).success).toBe(false);
+});
+it.each(['start', 'preview'])('checks exact reviewer and required limits for %s', (action) => {
+  const valid = (required: number, reviewers: number) =>
+    AdaptiveOperationSchema.safeParse({
+      ...operation,
+      action,
+      plan: {
+        ...plan,
+        required: Array.from({ length: required }, (_, n) => ({
+          id: 'c' + String(n),
+          deliverable: 'Review',
+        })),
+        reviewers: Array.from({ length: reviewers }, () => task.choice),
+      },
+    }).success;
+  expect(valid(14, 8)).toBe(true);
+  expect(valid(15, 8)).toBe(false);
+  expect(valid(14, 9)).toBe(false);
+  expect(valid(0, 1)).toBe(false);
+  expect(valid(1, 0)).toBe(false);
+});
+it.each([
+  '.',
+  'src/',
+  './src/file',
+  'src//file',
+  'src/./file',
+  'src\\file',
+  'src\nfile',
+  'src\tfile',
+  'src/file\r',
+  'src/．．/other',
+  'src／other',
+  'src/\u009bfile',
+])('refuses an ambiguous input before normalization %#', (path) => {
+  expect(
+    AdaptiveOperationSchema.safeParse({
+      ...revise,
+      tasks: [{ ...task, inputs: [{ id: 'file', kind: 'file', path }] }],
+    }).success,
+  ).toBe(false);
+});

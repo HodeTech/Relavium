@@ -196,6 +196,9 @@ const fields = {
 
 const schema = z.object({ adaptive: AdaptiveOperationSchema }).strict();
 
+export const linkedWorkflowAction = (action: string) =>
+  ['follow', 'observe', 'stop', 'answer', 'skip', 'pause', 'resume'].includes(action);
+
 function variant(
   preview: boolean,
   linked = false,
@@ -221,7 +224,7 @@ function variant(
           type: 'string',
           enum: fields.action.enum.filter((action) =>
             linked
-              ? ['follow', 'observe', 'stop', 'answer', 'skip', 'pause', 'resume'].includes(action)
+              ? linkedWorkflowAction(action)
               : !['follow', 'start', 'preview'].includes(action),
           ),
         },
@@ -255,6 +258,7 @@ function variant(
       if (
         !live ||
         !!live.linked !== linked ||
+        (linked && !linkedWorkflowAction(adaptive.action)) ||
         live.previewOnly !== preview ||
         (preview && adaptive.action !== 'preview')
       )

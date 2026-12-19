@@ -39,13 +39,32 @@ const prose = (max: number) =>
         !/\{\{|\{%|(?:choice|work|adaptive)-[a-f0-9]{32}/iu.test(value),
       'Use plain instructions without templates or live references.',
     );
+/** A grant names a literal POSIX spelling. Never normalize an alias into
+ * a different grant. The host still verifies the actual filesystem. */
+export function isAdaptiveReadPath(path: string): boolean {
+  if (path === '.') return true;
+  if (path.length > 512 || path !== path.trim()) return false;
+  const clean = (value: string) =>
+    isWorkspaceRelativeDelegationFile(value) &&
+    !/[\\:\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value) &&
+    value.split('/').every((component) => !!component && component !== '.');
+  const folded = path.normalize('NFKC');
+  return clean(path) && clean(folded) && folded.split('/').length === path.split('/').length;
+}
 const input = z
   .object({
     id,
     kind: z.enum(['file', 'directory']),
-    path: prose(512).refine(isWorkspaceRelativeDelegationFile, 'Use a project-relative path.'),
+    path: z
+      .string()
+      .refine(isAdaptiveReadPath, 'Use a canonical project-relative path.')
+      .pipe(prose(512)),
   })
-  .strict();
+  .strict()
+  .refine(
+    (item) => item.path !== '.' || item.kind === 'directory',
+    'The workspace is a directory.',
+  );
 const assignment = {
   instruction: prose(2000),
   reason: prose(400),

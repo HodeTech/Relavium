@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { OWN_ANSWER_CODE_POINTS, OWN_ANSWER_FORBIDDEN } from './ask-answer.js';
 
+import { OWN_ANSWER_CODE_POINTS, OWN_ANSWER_FORBIDDEN } from './ask-answer.js';
 import {
   SessionEvidenceInputSchema,
   SessionDerivativeSchema,

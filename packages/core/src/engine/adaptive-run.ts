@@ -4,6 +4,8 @@
 import {
   ADAPTIVE_LIMITS as cap,
   AdaptiveOperationSchema,
+  byCodeUnit,
+  isAdaptiveReadPath,
   type AdaptiveJobState,
   type AdaptiveJobView,
   type AdaptiveObservation,
@@ -14,6 +16,7 @@ import {
   type AdaptiveTask,
   type WorkerChoice,
 } from '@relavium/shared';
+import { linkedWorkflowAction } from '../tools/adaptive-workflow.js';
 
 export interface AdaptiveAssignment {
   readonly id: string;
@@ -112,6 +115,9 @@ function validInputs(task: AdaptiveAssignment): boolean {
     refs.size === task.inputs.length &&
     new Set(task.inputs.map((item) => item.path)).size === task.inputs.length &&
     tools.size === task.tools.length &&
+    task.inputs.every(
+      ({ path, kind }) => isAdaptiveReadPath(path) && (path !== '.' || kind === 'directory'),
+    ) &&
     task.inputs.every((input) =>
       input.kind === 'file'
         ? tools.has('read_file')
@@ -342,6 +348,7 @@ export class AdaptiveRun {
       return;
     const parsed = AdaptiveOperationSchema.safeParse(op);
     if (!parsed.success) return;
+    if (this.#linked && !linkedWorkflowAction(parsed.data.action)) return;
     let proposal: readonly AdaptiveAssignment[] | undefined;
     this.#apply(freeze(parsed.data), {
       reviewedRepair: true,
@@ -371,6 +378,12 @@ export class AdaptiveRun {
       return { accepted: false, reason: 'Workflow closed.', revision: this.#revision };
     if (!result.success) return this.reject('Use the offered action and fields.');
     const op = freeze(result.data);
+    if (this.#linked && !linkedWorkflowAction(op.action))
+      return {
+        accepted: false,
+        reason: 'Only the selected assignment is authorized.',
+        revision: this.#revision,
+      };
     const wire = JSON.stringify(op);
     const old = this.#ops.get(op.operation);
     if (old)
@@ -449,8 +462,6 @@ export class AdaptiveRun {
         });
       return decision;
     }
-    if (this.#linked && op.action !== 'answer' && op.action !== 'skip')
-      return refuse('Only the selected assignment is authorized.');
     if (op.action === 'preview' || op.action === 'start') {
       if (this.#plan) return refuse('Only one start is allowed.');
       const ids = new Set(op.plan.required.map((item) => item.id));
@@ -657,7 +668,7 @@ export class AdaptiveRun {
     }
     for (const item of this.#plan?.required ?? [])
       if (!covered.has(item.id)) missing.push('required:' + item.id);
-    return missing.sort();
+    return missing.sort(byCodeUnit);
   }
 
   #join(
@@ -676,7 +687,7 @@ export class AdaptiveRun {
     const sources = [...this.#jobs.values()]
       .filter((job) => job.state === 'usable' && job.assignment.role !== 'scout')
       .map((job) => job.assignment.id)
-      .sort();
+      .sort(byCodeUnit);
     const empty = this.#jobs.size === 1 && host.verifiedEmpty;
     if (!sources.length && !empty)
       return refuse('No usable reviews. Verify discovery or repair a branch.');
@@ -906,9 +917,14 @@ export class AdaptiveRun {
       jobs,
       gaps: this.#phase === 'complete' ? [] : this.#gaps(),
       optionalOmissions: jobs
-        .filter((j) => j.optional && !['usable', 'queued', 'running', 'question'].includes(j.state))
+        .filter(
+          (j) =>
+            j.optional &&
+            !['usable', 'queued', 'running', 'question'].includes(j.state) &&
+            (j.state !== 'blocked' || this.#jobs.has('synthesis') || terminal(this.#phase)),
+        )
         .map((j) => 'job:' + j.id)
-        .sort(),
+        .sort(byCodeUnit),
       requests: this.#total,
       remainingMs: Math.max(0, this.#deadline - this.#now),
     };

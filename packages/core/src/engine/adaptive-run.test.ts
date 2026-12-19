@@ -773,6 +773,30 @@ it('can skip a current question and join without another dispatch at revision si
   expect(r.observe(0).status).toBe('complete');
 });
 
+it('keeps optional jobs waiting on a dependency out of the omissions until the join freezes them', () => {
+  const r = launch();
+  expect(revise(r, [task('a'), { ...task('b', ['a']), optional: true }]).accepted).toBe(true);
+  expect(r.observe(0)).toMatchObject({ optionalOmissions: [] });
+  success(r);
+  expect(r.observe(0)).toMatchObject({ optionalOmissions: [] });
+  success(r);
+  expect(r.observe(0)).toMatchObject({ optionalOmissions: [] });
+});
+it('rejects unoffered linked actions before recording their operation ID', () => {
+  const r = new AdaptiveRun(run, 0, { linked: { ...task('a', []), optional: false } });
+  expect(r.decide({ action: 'follow', operation: 'begin' }, 0, admission).accepted).toBe(true);
+  const before = r.observe(0);
+  for (let i = 0; i < 4; i++) {
+    expect(r.decide({ action: 'lookup', operation: 'taken', page: 1 }, 0, admission).accepted).toBe(
+      false,
+    );
+    expect(r.observe(0)).toEqual(before);
+  }
+  expect(
+    r.decide({ action: 'observe', operation: 'taken', run, base: 1, after: 0 }, 0, admission)
+      .accepted,
+  ).toBe(true);
+});
 it('settles a skipped linked question with one final explanation and no join', () => {
   const r = new AdaptiveRun(run, 0, { linked: { ...task('a', []), optional: false } });
   expect(r.decide({ action: 'follow', operation: 'begin' }, 0, admission).accepted).toBe(true);
