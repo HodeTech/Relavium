@@ -708,6 +708,26 @@ it('keeps diagnostic state, approval mode and the cost qualification readable at
       'Diagnostics incomplete',
       'Diagnostics partial',
     ]) {
+      for (const plain of [true, false]) {
+        const home = withGlyphForm(plain, () =>
+          statusLine(
+            {
+              ...HOME,
+              model: 'claude-opus-4-6',
+              directory: '~/work',
+              mode: 'accept-edits',
+              effort: 'medium',
+            },
+            columns,
+            undefined,
+            label,
+          ),
+        );
+        expect(home.text.replace(/^Diag /u, 'Diagnostics ')).toContain(label);
+        expect(home.text).toContain('accept-edits mode');
+        expect(home.text).toContain('effort medium');
+        expect(displayWidth(home.text)).toBeLessThanOrEqual(budgetOf(columns));
+      }
       for (const input of [HOME, QUALIFIED]) {
         const line = statusLine({ ...input, mode: 'auto' }, columns, undefined, label);
         if (input.surface === 'home') expect(line.text).toContain(label);

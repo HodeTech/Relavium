@@ -246,6 +246,73 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         );
       },
     );
+    it('refreshes an open nonparticipant and rechecks on return from a child without joining', async () => {
+      const t = open();
+      await t.settle();
+      const peer = new DiagnosticService(service.native, home);
+      try {
+        const before = peer.run({ kind: 'state' });
+        if (before.kind !== 'view') throw Error('missing snapshot');
+        const review = peer.run({
+          kind: 'prepare',
+          change: 'start',
+          settings: before.state.settings,
+          revision: before.state.revision,
+        });
+        if (review.kind !== 'review') throw Error('missing review');
+        const after = peer.run({ kind: 'confirm', ticket: review.ticket });
+        if (after.kind !== 'view' || !after.state.active) throw Error('inactive');
+        await vi.waitFor(() => expect(t.rows().all[0]).toContain('On for new commands'), {
+          timeout: 3000,
+        });
+        expect(controller.health().active).toBe(false);
+        t.select('folder');
+        const { generation, revision } = after.state.active;
+        expect(peer.run({ kind: 'stop', generation, revision }).kind).toBe('stopped');
+        t.esc();
+        await t.settle();
+        expect(t.rows().all[0]).toBe('Diagnose mode Off');
+        expect(controller.health().active).toBe(false);
+        t.esc();
+      } finally {
+        peer.close();
+      }
+    });
+    it('supports the advertised custom interval keys and reviews the chosen seconds', async () => {
+      const t = open();
+      await t.settle();
+      t.select('interval');
+      t.select('custom');
+      expect(t.step().state.filter).toBe('10');
+      t.key('', { upArrow: true });
+      expect(t.step().state.filter).toBe('11');
+      t.key('', { pageUp: true });
+      expect(t.step().state.filter).toBe('21');
+      t.key('', { home: true });
+      expect(t.step().state.filter).toBe('1');
+      t.key('', { end: true });
+      expect(t.step().state.filter).toBe('300');
+      t.enter();
+      await t.settle();
+      const view = t.step().state.content;
+      if (view.kind !== 'report') throw Error('missing review');
+      expect(view.lines.join(' ')).toContain('Write every 300 seconds');
+    });
+    it('shows unconfirmed closure separately after saving then losing the destination', async () => {
+      const t = open();
+      await t.settle();
+      t.select('mode');
+      await t.consent();
+      controller.observe({ site: 'tool_failed' });
+      expect(await controller.save()).toBe(true);
+      renameSync(join(home, '.relavium', 'diagnostics'), join(home, 'away'));
+      t.select('mode');
+      await t.settle();
+      const view = t.step().state.content;
+      if (view.kind !== 'report') throw Error('missing receipt');
+      expect(view.lines.join(' ')).toContain('recording end is unconfirmed');
+      expect(controller.status()).toBe('Diagnostics incomplete');
+    });
     it('starts a new incident at a single event and a new preference at its own current value', async () => {
       const t = open();
       await t.settle();

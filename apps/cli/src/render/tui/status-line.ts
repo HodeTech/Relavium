@@ -591,11 +591,13 @@ export function statusLine(
     input.surface === 'home' ? homeStatus(input, space) : chatStatus(input, space);
   if (input.surface === 'home' && diagnostic && budget >= 48) {
     const badge = flowLine(diagnostic);
-    const prefix = badge + (plainFormInForce() ? ' | ' : ' · ');
-    const rest = budget - displayWidth(prefix);
-    if (rest >= 30) {
-      const fitted = render(rest);
-      if (displayWidth(fitted.text) <= rest) return { ...fitted, text: prefix + fitted.text };
+    for (const label of [badge, badge.replace(/^Diagnostics /u, 'Diag ')]) {
+      const prefix = label + (plainFormInForce() ? ' | ' : ' · ');
+      const rest = budget - displayWidth(prefix);
+      if (rest >= 30) {
+        const fitted = render(rest);
+        if (displayWidth(fitted.text) <= rest) return { ...fitted, text: prefix + fitted.text };
+      }
     }
   }
   return render(budget);

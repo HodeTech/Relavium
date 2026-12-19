@@ -125,7 +125,13 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
     controls: PopupControl[] = [],
     value?: string,
   ) {
-    ctx.setContent(step, content, controls, enter, value === undefined ? undefined : { value });
+    ctx.setContent(
+      step,
+      content,
+      controls,
+      enter,
+      value === undefined ? undefined : step === INTERVAL ? { value, min: 1, max: 300 } : { value },
+    );
     if (ctx.stepIndex() !== step) ctx.goToStep(step);
   }
   function receipt(...lines: string[]) {
@@ -207,7 +213,9 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
           state.active &&
           (health.active
             ? link.controller.revision() !== state.active.revision
-            : health.paused === 'expired' || health.paused === 'withdrawn')
+            : health.paused === 'authority' ||
+              health.paused === 'expired' ||
+              health.paused === 'withdrawn')
         )
           stale = true;
         if (!running && ctx.stepIndex() === MAIN) back();
@@ -223,6 +231,55 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       main();
     });
   }
+  // A terminal already open when another command starts recording must
+  // track the operator's switch without joining the recording. Only read
+  // the overview. Never invalidate an open review or replace its content.
+  let checking = false;
+  function refreshOverview() {
+    if (
+      ctx.signal.aborted ||
+      running ||
+      checking ||
+      !state ||
+      !access ||
+      ctx.stepIndex() !== MAIN ||
+      access.controller.health().active
+    )
+      return;
+    const snapshot = state;
+    const link = access;
+    const started = epoch;
+    checking = true;
+    startPopupWork(
+      request.port.workOwner,
+      async () => {
+        try {
+          const result = await link.controller.request({ kind: 'state' });
+          if (
+            ctx.signal.aborted ||
+            running ||
+            started !== epoch ||
+            ctx.stepIndex() !== MAIN ||
+            snapshot !== state
+          )
+            return;
+          if (result.kind !== 'view') {
+            state = undefined;
+            problem(result.kind === 'failed' ? result.reason : 'unavailable');
+          } else if (result.state.revision !== snapshot.revision) {
+            state = result.state;
+            main();
+          }
+        } finally {
+          checking = false;
+        }
+      },
+      () => {
+        checking = false;
+      },
+    );
+  }
+  let refreshTimer: ReturnType<typeof setInterval> | undefined;
   function back() {
     if (state && access && !stale) main();
     else load();
@@ -383,6 +440,9 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
         ...(local
           ? ['This CLI · ' + resultSummary(link.controller.health())]
           : ['This CLI was not recording.']),
+        ...(local && link.controller.health().endUnconfirmed
+          ? ['The recording end is unconfirmed. Review the last saved events.']
+          : []),
         'Other commands may have lost unsaved events. Saved files stay available for review.',
       );
     });
@@ -916,11 +976,15 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
         ++epoch;
         running = false;
         if (pending?.step === from) pending = undefined;
-        if (to === MAIN) back();
+        if (to === MAIN) {
+          back();
+          refreshOverview();
+        }
       },
       closed(reason) {
         ++epoch;
         pending = undefined;
+        clearInterval(refreshTimer);
         unsubscribe?.();
         if (reason === 'escape') request.returnToSettings?.();
       },
@@ -928,6 +992,8 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
   );
   if (opened.opened) {
     ctx = opened.context;
+    refreshTimer = setInterval(refreshOverview, 1000);
+    refreshTimer.unref();
     load();
   }
   return opened;
