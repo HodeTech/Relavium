@@ -13,6 +13,8 @@ Ollama, LM Studio veya llama.cpp gibi uyumlu bir yerel çalışma ortamı başla
 
 Herkese açık bir metni tek cümlede özetletin. Durum satırında görünen modeli ve sunucunuzun istek kaydını kontrol edin. Metin çalışıyor ancak araçlar hata veriyorsa o modelin ve bağlantının desteğini inceleyin.
 
+[İsteğe bağlı modelle adlandırma](../chat/sessions.md) için uygun bağlantıyı ayrıca incelemeniz gerekir. Yerel adres tek başına isteğin ücretsiz olduğunu göstermez.
+
 Modelin konumu veri akışının yalnızca bir parçasıdır. Web araçları, ağ üzerinden MCP, uzak değerlendirici ve diğer ajanlar başka hizmetlere bağlanabilir. Özel içerik açmadan önce [izinleri](../chat/permissions.md) inceleyin.
 
 [Yerel sunucu sihirbazı](../../../reference/cli/provider-and-model-management.md) başvurusuna bakın.

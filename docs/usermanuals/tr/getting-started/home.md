@@ -12,7 +12,7 @@ Mesaj göndermeden önce durum satırından çalışma dizinini, sağlayıcıyı
 
 ## Yarım kalan işleri bulun
 
-Devam edebileceğiniz işler varsa boş giriş alanında aşağı oka basın. Yön tuşlarıyla oturum, çalıştırma veya bekleyen kararı seçip Enter ile inceleyin. Onay satırı karar ekranını, tamamlanan çalıştırma ise ayrıntıları açar. Eski sohbetler için `/resume` kullanın.
+Home’da devam edebileceğiniz işler varsa boş giriş alanında aşağı oka basın. Yön tuşları ve Enter ile oturumu, çalıştırmayı veya bekleyen kararı inceleyin. Eski sohbetler için `/resume` açın. Yön tuşları sayfalar arasında da ilerler. Adlar benziyorsa seçimden önce referansı kontrol edin. Burada [sohbeti açmadan adını değiştirebilirsiniz](../chat/sessions.md).
 
 Yeni projede `/init` oluşturulacak dizinleri gösterir. Mevcut projede `/agents` ve `/workflows` ilgili katalogları açar. `/run` iş akışı seçimini başlatır. Home aynı anda tek bir çalıştırmayı yürütür.
 

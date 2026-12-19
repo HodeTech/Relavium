@@ -4,13 +4,13 @@ Tek mesaj birkaç model çağrısı başlatabilir. Araç sonuçları, ek turlar,
 
 ## Başlamadan sınır koyun
 
-`/settings delegation` bölümünü açın. Sohbet ve alt ajan maliyet bütçelerini ABD doları, token bütçelerini tam sayı olarak girin. Bu bütçeler başlangıçta kapalıdır. Sıfır değeri ilgili bütçeyi kapatır. Yeni veya yeniden açılan oturumda uygulanan değerleri kontrol edin. Proje sınırları düşürebilir.
+`/settings delegation` içinde bütçeyi seçip Enter’a basın. Tam sayı olarak token sayısını veya `1.50` gibi bir USD tutarını yazın. Enter’a basın, **Effective here** değerini ve dosya yolunu kontrol edip Ctrl+Y ile onaylayın. Bu tercihler projeler arasında geçerlidir. `0` kapalı olarak kaydeder. `d` tercihinizi kaldırır. Daha düşük bir proje veya çalışma alanı sınırı geçerli kalabilir. **warn only** eşiği uyarı verir.
 
-Maliyetler sağlayıcı çağrısından önce kontrol edilir. Token denetimi tur sınırlarında yapıldığından tek bir tur kalan token miktarını aşabilir. Alt ajan başına belirlenen bütçe birden fazla ajana ayrı ayrı uygulanabilir. Eş zamanlı ajan sayısını ve görev derinliğini de sınırlayın. Tur, araç ve web sınırları için `/settings limits` kullanın.
+CLI kuyruktaki mesajlar ve yeniden açılan sohbetler dahil her kullanıcı mesajından önce kayıtlı sohbet girdisi ve çıktısını kontrol eder. Tek mesaj sınırı aşabilir. Duraklatıldığında `c` yeniden kontrol eder, sunuluyorsa `b` bütçeyi açar, Esc taslağa döner. Ne zaman göndereceğinizi siz seçersiniz. Her alt ajanın takip görevinden önce ayrı token kontrolü vardır. USD kontrolleri çağrıdan önce yapılır ve doğrulanmış fiyat gerektirebilir. Sohbet maliyeti alt ajanları da içerir. Alt ajan ve USD bütçesi değişiklikleri için sohbeti yeniden açın.
 
 ## Harcamaları inceleyin
 
-`/cost` ile oturum ve model toplamlarına bakın. `/cost --receipts` ile bekleyen dolar kayıtlarını sağlayıcı hesabınızla karşılaştırın. Zamanı, modeli, bağlantıyı ve tutarı kontrol edin. Maliyetin bilinmemesi kullanımın ücretsiz olduğunu göstermez. Sonucu belirsiz çağrıyı tekrarlamadan önce sağlayıcının fatura kayıtlarına bakın. Arama ücretleri ayrı olabilir.
+`/cost` ile toplam token sayısını, model tahminlerini ve eksik ya da bekleyen kayıtları karşılaştırın. Toplam, alt ajanları ve [ad isteklerini](../chat/sessions.md) de içerdiği için kayıtlı sohbet sayacını aşabilir. Sohbet adı için ayrı kontrolde kesinleşen ad ve sohbet tokenları toplanır. Vazgeçilen öneriler de sayılır. Fiyatı bilinmeyen çağrılar ücretli olabilir. `/cost --receipts` sonucu kesinleşmemiş USD kayıtlarını açar. Çağrıyı yinelemeden önce ilk sağlayıcı hesabını kontrol edin. Kalan krediyi ve ayrı arama ücretlerini sağlayıcıdan doğrulayın.
 
 ## Bütçe nedeniyle duraklayan iş akışını yönetin
 

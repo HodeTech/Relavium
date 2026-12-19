@@ -12,6 +12,7 @@ Home veya sohbette `/doctor` ile başlayın. Home'da `/settings install` ile pro
 - **Model yok veya uyumsuz** — Hesabın listesini yenileyin. `/models` içinde bağlantı yolunu ve araç gereksinimlerini inceleyin. [Yerel modellerde](../providers/local-models.md) sunucunun çalıştığını ve modelin yüklendiğini doğrulayın.
 - **Bağlam çok büyük** — Gereksiz ekleri kaldırıp `/trim` veya `/compact` deneyin. Gerekirse yeni oturum açın. Ücretli bir isteği tekrarlamadan önce [maliyeti](../providers/costs.md) inceleyin.
 - **Araç reddedildi** — `/mode`, `/permissions` ve `/details` içindeki gerçek çağrıyı kontrol edin. Web ve MCP ayarlarına ayrı bakın. Kilitli onay için tam görünüm gerekebilir. Mod değişikliği ajana eksik bir aracı eklemez.
+- **Eksik sohbet veya ad** — Klasörü kontrol edin. Resume filtresini temizleyip referansı **Untitled** veya **Deleted chats** altında arayın. Otomatik ad kullanılamıyorsa [yerel ad düzenleyicisini](../chat/sessions.md) açın. Başarısız veya iptal edilmiş bir öneri de token tüketebilir. `/cost` ile kontrol edin.
 
 ## İş akışı kayıp veya takılmış
 

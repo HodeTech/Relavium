@@ -32,7 +32,7 @@ cd relavium-lab
 relavium
 ```
 
-Use a new folder outside an existing project. In an interactive terminal the development CLI opens [Home](home.md). Exit with `/exit` before typing a shell command. Start with the [keyless example](first-run.md) to verify the engine and database.
+Use a new folder outside an existing project. The development CLI opens [Home](home.md) in an interactive terminal. Exit with `/exit` before typing a shell command. The [sample](first-run.md) checks the engine. Run a saved example to check history too.
 
 ## Update or uninstall
 

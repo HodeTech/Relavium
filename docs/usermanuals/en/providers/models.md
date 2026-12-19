@@ -8,6 +8,8 @@ Choose a model for the task and the account that will pay for it. A model name i
 2. Choose the next chat or a default when offered. Check whether the change applies to your user or this project. A project default can override your personal choice.
 3. In a conversation, select **This chat** to switch the active model. Read the history and context notice first. Earlier content may reach a new provider. Wait for the change to be confirmed.
 
+Switch with an empty idle prompt. After an account change, select the exact model and use **Reconnect this chat** when offered. A matching name alone cannot establish the same account. Check [worker permissions](../agents/delegation.md) separately.
+
 An authored agent can specify its own model. Check `/agent` before assuming that a new default changed an existing session. Favorites, aliases and hiding models organize the list. They grant no access.
 
 ## Understand missing models

@@ -60,6 +60,8 @@ Kaydettiğiniz `support-….txt` dosyasını cihazınızda açıp tekrar okuyun.
 
 Erişim değişirse veya disk dolarsa bekleyen olay sayısına bakın. Özgün özel klasöre erişimi geri kazanın veya yer açın, ardından yazmayı yeniden deneyin. Klasör değişikliği aynı bitiş zamanı ile ayrı bir kayıt başlatır. İkinci onay ekranını dikkatle okuyun. Bekleyen olaylar kaybolabilir. Tüm olaylar kaydedilmiş olsa bile önceki kaydın sona erdiği doğrulanamayabilir. Eski kayıtlar yerinde kalır. Çökme, zorla çıkış veya sürenin dolması olay kaybına neden olabilir.
 
+Yazıcı bağlantısı kesilirse CLI aynı izni doğrulayana kadar kayıt duraklar. Sonrasında **Recording interrupted** görürseniz kaydetme başarılı olsa bile eksik olaylar olabilir. Önizlemede boşlukları kontrol edin.
+
 CLI açılamıyorsa yalnızca size ait olduğunu bildiğiniz özel `log-….jsonl` dosyasını cihazınızdaki düz metin görüntüleyicide inceleyin. Tam satırları okuyun. Yarım kalmış son satırı eksik kabul edin. Tanımadığınız dosyalara, bağlantılara ve denetim dosyalarına dokunmayın. Ham günlükleri çevrimiçi bir görüntüleyiciye yüklemeyin.
 
 **Keep logs** varsayılan olarak yedi gündür. 1, 3, 7 veya 14 gün seçebilirsiniz. Süreyi kısaltmadan önce silinebilecek kapalı kayıtların sayısını kontrol edin. 2 MiB sınırında yeni bir parça başlar. Klasörde en fazla 20 MiB günlük verisi ve 128 parça tutulur. Yer açmak için eski kapalı kayıtlar daha erken silinebilir. Temizlik kayıt sürerken ve bir sonraki başlatmada yapılır.

@@ -25,6 +25,8 @@ Open `/notes` to inspect project notes, global notes and proposed entries. Check
 
 Keep private values out of instructions and notes. A rule for a specific file group belongs in `.relavium/rules/`. A reusable procedure with several steps fits a [skill](skills.md). If the agent repeats old details, check notes, active instructions and [session context](sessions.md) separately.
 
+After a failed turn, inspect `/details` and `/activity`. A saved answer may have been shortened or withheld from the next model. If a write lacked a folder, review the exact parent and file before approving creation. Check the target on disk before trying again. A partial change can survive an error.
+
 See [instruction discovery](../../../reference/cli/instruction-files.md) and [notes](../../../reference/cli/notes.md).
 
 ## From the shell

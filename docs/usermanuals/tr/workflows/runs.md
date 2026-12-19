@@ -6,6 +6,8 @@ Home’da `/workflows` açın. İş akışını seçip Enter ile girdileri ve d�
 
 Etkin çalıştırma satırı görünüyorsa Enter ile ilerlemeyi açın. Home içindeki sohbette `/activity` konuşmayla ilişkili işleri gösterir. Sonucu incelemek için **Workflows** seçin. Tamamlanan çalıştırmanın sonuç durumu ve çıktısı olmalıdır. Model metninin akması tek başına tamamlandığını göstermez.
 
+Esc canlı çalıştırma görünümünden çıkar ve iş sürer. İki saniye içinde iki kez Ctrl+C güvenli bir noktada durmayı ister. Karar ekranı açıldığında [onay adımlarını](approvals.md) izleyin.
+
 ## Geçmiş bir çalıştırmayı bulun
 
 Çalıştırma günlükleri verilerinizi içerebilir. Bu günlükleri gizli tutun. Teknik ayrıntı paylaşmak için [ayrı bir destek raporu hazırlayıp inceleyin](../reference/diagnose-mode.md).

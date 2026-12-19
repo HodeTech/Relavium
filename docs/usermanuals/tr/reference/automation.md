@@ -4,7 +4,7 @@
 
 ## Yapılandırılmış sonuçları alın
 
-Bu Bash betiğini [ilk örneğin](../getting-started/first-run.md) bulunduğu klasörde çalıştırın. Her çalıştırmada yeni bir çıktı yolu kullanın. `--json` standart çıktıya satır başına bir JSON kaydı yazar. Standart hata akışını ayrı tutun. Her satırı ayrı bir kayıt olarak okuyun.
+Deneme klasörünüze kaydettiğiniz [hello.relavium.yaml örneğini](../getting-started/first-run.md) kullanın. Her seferinde yeni bir çıktı yolu seçin. `run --json` için stdout satırlarını ayrı JSON kayıtları olarak okuyun. stderr akışını ayrı tutun. Yardım ve sürüm istekleri metin döndürür. Yönlendirme veya CI insanlara yönelik komutlarda sade çıktı seçer. `--quiet` ilerlemeyi gizleyebilir, uyarılar ve sonuçlar kalır. `--verbose` ile birlikte kullanılırsa çıkış kodu `2` olur.
 
 ```bash
 result=0
@@ -18,9 +18,13 @@ esac
 
 Başarı durumunda son olayı ve beklenen değerleri kontrol edin. İş duraklarsa bir kullanıcının aynı ortamdan [onay adımını sürdürebilmesi](../workflows/approvals.md) için yerel geçmişi ve kimlikleri koruyun. Yalnızca olay dosyasının bulunduğu yeni bir geçici ortamda veritabanı eksik kalır.
 
+`human_gate:paused` sonrasında diğer adımlar sürebilir. Çalıştırmanın son olayını kontrol edin. `1` işlem hatası anlamına gelebilir. Bağımsız sohbet `4` ile sonlanabilir.
+
 ## Tek turluk komut seçin
 
 İlk örnek sağlayıcıya istek gönderebilir ve sürdürülebilir bir sohbet kaydeder. İkinci örnek [editörü ve yanıt kaydını](../agents/agents.md) kullanır, konuşma dökümü kaydetmez. `-p` ile baştaki eğik çizgi, `@` ve `!` düz metin sayılır.
+
+`chat -p` içinde `/rename` düz metindir. MCP kapalıdır ve ajanın tanımladığı stdio sunucuları reddedilir. Token sınırı gönderimden önce `2` ile çıkışa neden olabilir. `--allow-mcp-stdio`, `agent run` gibi destekleyen komutlar içindir.
 
 ```bash
 printf '%s\n' 'Summarize this fact: CSV export is available.' | relavium chat -p -

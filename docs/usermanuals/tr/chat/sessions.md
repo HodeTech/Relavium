@@ -4,16 +4,36 @@ Oturum kimliği konuşmayı, çalıştırma kimliği bir iş akışının yürü
 
 ## Önceki konuşmaya dönün
 
-Home'da `/resume` açın, başlığa göre arayıp yön tuşları ve Enter ile seçin. Tab diğer dizinleri de gösterir. Başka bir dizine ait oturum için Home'u o dizinde açın.
+Home’da veya sohbette `/resume` açın. Sayfalar arasında yukarı ve aşağı oklarla ilerleyin, yazmaya başlayarak listeyi süzün. Tab klasör kapsamını değiştirir. İşlem yapmak için sohbetin klasörüne dönün. Eski bir ad gizliyse filtreyi temizleyip referans, tarih ve ajanı karşılaştırın. Benzer satırlar arasında tahminde bulunmayın. Enter seçili sohbeti açar.
 
 Devam etmeden önce geri yüklenen mesajları, ajanı ve bağlantıyı inceleyin. Yarım kalan turdan bir kesinti işareti kalabilir. İşi tekrarlatmadan önce dosyaları veya dış hizmetleri kontrol edin. `/activity` içindeki önceki alt ajan özetlerini açmak ajanları yeniden başlatmaz.
+
+## Mesaj göndermeden ad değiştirin
+
+CLI ilk anlamlı görevinizin en fazla 40 karakterini cihazda ad olarak kullanır. Yalnızca selam verdiyseniz **Untitled** görebilirsiniz. Çevrimdışıyken Resume’da satırı seçin. Ctrl+R veya Ctrl+X ardından **Rename** kullanın. Boştaki sohbette `/rename` veya `/rename KDV incelemesi` yazın. Ctrl+X ardından `r` mevcut taslağınızı korur.
+
+Tek satırda 1–80 görünür karakter yazın. Birleşik karakterler 512 bayt veya 256 UTF-16 birimi sınırına daha erken ulaşabilir. Tab tuşuna basın, adın tamamını okuyun. **Save name** üzerinde Enter ile kaydedin veya **Keep this name** ile mevcut adı otomatik değişikliklerden koruyun. Esc iptal eder. Ad başka bir yerde değiştiyse yeniden yükleyip karşılaştırın. Resume’da tam adı yapıştırıp sonucu kontrol edin. Ad değişse de dışa aktarılan iş akışının kimliği korunur. Ctrl+X ardından **Review export** ile hedefi ve içeriği inceleyin.
+
+## Sohbetlere modelin ad verip veremeyeceğini seçin
+
+`/settings requests` altında **Automatic chat titles** başlangıçta kapalıdır. Derlenmiş CLI, kullanıcı kimliği denetimi ve anahtar gerektirmeyen, fiyatı sıfır olarak doğrulanmış, yeterli kapasiteye sahip onaylı bir yerel model gerekir. Windows’ta kullanılamaz. Hesabı, ayar dosyasını ve içeriği okuyun. Enter’a basın, ardından Ctrl+Y ile onaylayın. İzin, bu CLI sürecinde aynı bağlantıyla tüm projelerde açılan yeni sohbetleri kapsar. Yeniden başlattığınızda veya bağlantı değiştiğinde tekrar inceleyin.
+
+CLI boştayken sabit bir talimatla ilk uygun kayıtlı görevinizin en fazla 2 KiB’ını bir kez gönderebilir. Yazmaya başlamak veya ad düzenleyicisini açmak bu denemeyi iptal eder. Açık sohbette `/rename` içinde Ctrl+G, otomatik adlandırma kapalıyken de **Suggest from recent messages** ekranını açar. Alıcıyı ve en fazla üç mesajı (toplam 2 KiB) okuyun. Ctrl+Y tek isteği onaylar. **Use suggestion** alanı doldurur. Ayrıca kaydetmeniz gerekir. Vazgeçtiğiniz öneri de [token tüketebilir](../providers/costs.md).
+
+Ayarı kapatın veya **Reset title permission** kullanın. Başka bir CLI’da görünüyorsa **Stop earlier title permission** seçin. Eski sürüme dönmeden önce işlemin başarılı olduğunu doğrulayın. Daha önce gönderilen istek kullanıma yansıyabilir. Kayıtlı adlar kalır. Genel tercihleri sıfırlamak bu izni değiştirmez.
+
+## Sohbetleri kaldırın veya geri yükleyin
+
+Home’da `/settings maintenance` → **Chat history** açın. `/` ile filtreleyin. Tek satır için Enter, birden fazla sayfada seçim için Boşluk kullanın (`n` daha eski, `b` daha yeni). Seçim işlemleri için `a` tuşuna basın. Filtre boşken tüm klasörü inceleyebilirsiniz. 2.048 uygun veya 20.000 incelenen sohbet sınırı aşılırsa daha küçük gruplar seçin. Açık sohbetler, saklanan taslaklar ve kesinleşmemiş ücretler kaldırmayı engelleyebilir.
+
+Son sayfaya kadar okuyup Enter’a basın. **Move to Deleted chats** için Ctrl+Y, sohbetleri tutmak için Ctrl+N, geri dönmek için Esc kullanın. Sohbetler diskte kalır ancak normal listelerde, Resume’da ve dışa aktarmada görünmez. **Open Deleted chats** ile istediklerinizi seçin ve **Restore chats** işlemini aynı şekilde inceleyin. Sayıyı kontrol edip Resume’ı yeniden açın. Çalıştırmalar ve [proje arşivleri](../reference/privacy.md) ayrı tutulur.
 
 ## Yeni mesaja yer açın
 
 - `/context` ile bağlamı ve talimatları inceleyin. Uzun konuşmalarda geçerli modelin bağlam penceresini kontrol edin.
 - `/compact` önceki bağlamı bir modele özetletir. Ücret doğurabilir ve bazı ayrıntılar atlanabilir. Sonrasında kesin kabul ölçütlerini tekrar belirtin.
 - `/trim 12` model çağırmadan bağlamı son mesajlarla sınırlar. Kullanıcı mesajından başlamak için fazladan bir mesaj korunabilir.
-- `/clear` yeni bir sohbet açar. Eski konuşmaya geçmişten ulaşabilirsiniz. Bu işlemler hassas bilgileri silmek için uygun değildir.
+- `/clear` ile Ctrl+Y onayından sonra yeni sohbet başlar. Esc mevcut sohbeti korur. Kayıtlı mesajlar geçmişte kalır. Bu işlemler hassas verileri silmez.
 
 ## Yararlı kısımları saklayın
 

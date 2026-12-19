@@ -11,15 +11,17 @@ Use `/mode` in chat to choose how the agent may act. On Home the picker controls
 
 Do not infer OS isolation from a project directory. A program can read files or use the network under your user account. Check confinement status in `/permissions`. The optional reviewer can approve certain command requests and can send data to its model.
 
+Between turns choose `/mode` or Shift+Tab. Use `s` when offered to save a starting mode. When both a direct command and an equivalent attached MCP tool are available, built-in chat generally prefers the command unless you specify a route. Each still needs its own permission. A refusal, error or uncertain outcome can pause both. Check the target before giving a new instruction.
+
 ## Read an approval card
 
-1. Check the tool, destination, current directory and full arguments or file diff. Open `v` when offered. If approval is locked, finish inspecting the change. Esc in the full view steps back.
+1. Read the tool, target and complete change. In full screen, PgUp and PgDn scroll the conversation behind the card. End returns to the latest message. Scrolling does not unlock approval. Use `v` when offered to inspect all pages and Esc to step back. Wait for the lock to clear.
 2. Use Ctrl+Y for the displayed approval, Ctrl+N to deny or Ctrl+R to give a reason when offered. Ctrl+G followed by Enter can extend a grant for the session. Read its scope before choosing it.
 3. Review the tool result in `/details`. A question from `ask_user` requests information. Its answer cannot authorize a tool.
-4. To withdraw a session grant, select it in `/permissions` and press `d` then Enter. Use `r` for recent decisions when shown. Legacy `relavium permissions` records have no effect on new approvals.
+4. In `/permissions` select **Commands and tools**, open the approval and read every page. Press `d` or Delete, wait and press Enter to withdraw it. Use `r` for recent decisions. Legacy `relavium permissions` entries do not grant new approvals.
 
 ## Recover a change
 
-At an idle prompt open `/undo`. Choose the first turn to revert and inspect the affected files. The revert includes later covered changes too. Files changed since the snapshot can be kept. Read the result for each path and verify the working copy.
+At an idle prompt open `/undo`. Choose the first turn to revert. Review all affected paths including later changes and confirm with Ctrl+Y. Inspect each result on disk, especially files kept because they changed after the snapshot.
 
 Undo covers file-tool changes with a saved snapshot. Commands, remote actions and charges are outside its scope. Keep independent backups. See [command permissions](../../../reference/cli/command-permissions.md).

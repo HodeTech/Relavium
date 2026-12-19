@@ -65,6 +65,16 @@ Home’da `/import` ile `./pricing.relavium.yaml` dosyasını ekleyin. `/run` i�
 
 Dönüşümler yerine ajanlar kullanırsanız eş zamanlı sağlayıcı çağrılarını, maliyet sınırlarını ve yeniden denemeleri hesaba katın. [Düğüm türlerine](../../../reference/shared-core/node-types.md) ve [iş akışı sözdizimine](../../../reference/contracts/workflow-yaml-spec.md) bakın.
 
+## Ekibi keşif sonucuna göre oluşturun
+
+Sohbette “Dinamik iş akışını önizle.” yazmayı deneyin. Plan önizlemeye izin verir. Doğrudan çalıştırma isteği keşfi hemen başlatabilir. Önce kapsamı görmek için “Onayımdan sonra dinamik iş akışını çalıştır.” yazın. Alıcıları, okuma kapsamını ve akıl yürütme düzeyini kontrol edin. Planlama ücret doğurabilir. Sonraki işleri keşif bulguları belirler. Son model isteğe bağlı olanlar dahil kullanılabilir tüm incelemeleri alabilir.
+
+`/activity` → **Workflows** açıp Enter’a basın. **Pause new tasks** yeni işleri duraklatır. Gönderilmiş çağrılar tamamlanabilir ve süre işlemeye devam eder. **Resume waiting tasks** ile devam edin. **Guide** ile kontrol noktası isteyebilir veya sonraki güncelleme için talimat iletebilirsiniz. Keşfi, tek takip görevini veya son sentezi durdurmak incelemeyi sonlandırır. Her denemeyi, çelişkili iddiaları ve eksik raporları inceleyin. Düzeltmeyi onaylamadan önce hangi görevin tekrarlanacağını kontrol edin. Kısmi kapsamı kabul etmeden önce eksikleri okuyun. Başarısız bir deneme de ücret doğurabilir.
+
+Aynı sohbet boştayken uygun bir incelemeci için **Continue with** seçip `Devam: Örnekleri kontrol et` yazın. Bağımsız görüş için **New reviewer** seçip `Yeni incelemeci: Örnekleri kontrol et` yazın. Alıcıyı inceleyin. **Release context** veya yeniden başlatma canlı bağlamla devam olanağını sonlandırır. Eski raporlar geçmişte kalabilir.
+
+**Run from the brief again** ile görev tanımını düzenleyip yeniden gönderin. **Save a fixed workflow** görünüyorsa `Sabit iş akışını kaydet` yazıp önerilen dosyayı inceleyin. Home’da `/run` ile yeni hedef ve görev talimatlarını girin. Ayrıca onaylayın. Kayıtlı ekip sabittir ve keşif adımını atlar.
+
 ## Kabuk komutlarıyla
 
 ```bash

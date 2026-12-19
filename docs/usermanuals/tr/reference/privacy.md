@@ -17,6 +17,7 @@ Yerel öncelikli çalışma, iş akışı motorunun ve geçmişin bilgisayarın�
 - **Geçmiş** `~/.relavium/history.db` içinde dosya izinleriyle korunur ve şifrelenmez. Mesajlar, araç sonuçları ve çalıştırma kayıtları özel içerik barındırabilir.
 - **Notlar** `~/.relavium/notes-v1/` altında tutulur. Proje ve genel kayıtları ayrı inceleyin.
 - **Dışa aktarılan dosyalar** ve kopyalanan konuşmalar özel metin içerebilir. Git'e eklemeden, CI çıktısı yüklemeden veya ekran görüntüsü paylaşmadan önce kontrol edin.
+- **Sohbet adları** ilk görevinizi içerebilir. Gizlenen eski adlar diskte kalabilir. [Ad değiştirmek](../chat/sessions.md) önceki dosyaları ve dışa aktarma adlarını korur. Model önerileri ayrı izin gerektirir. **Deleted chats** geri alınabilir ve diskte alan açmaz. Sohbetleri proje arşivlerinden ayrı olarak buradan geri yükleyin.
 
 ## Arşivleyin ve geri yükleyin
 

@@ -11,15 +11,17 @@ Sohbette `/mode` ile ajanın nasıl hareket edeceğini seçin. Home'daki seçim 
 
 Proje dizini tek başına işletim sistemi yalıtımı sağlamaz. Bir program hesabınızla dosya okuyabilir veya ağa çıkabilir. `/permissions` içinde yalıtım durumuna bakın. İsteğe bağlı değerlendirici belirli komutları onaylayabilir ve kendi modeline veri gönderebilir.
 
+Mesajlar arasında `/mode` veya Shift+Tab kullanın. Başlangıç modunu kaydetmek için sunulduğunda `s` tuşuna basın. Hem doğrudan komut hem de eşdeğer bir MCP aracı varsa ve bir yol belirtmediyseniz yerleşik sohbet genellikle komutu tercih eder. Her işlem kendi iznini gerektirir. Ret, hata veya belirsiz sonuç iki yolu da duraklatabilir. Yeni talimat vermeden önce hedefi kontrol edin.
+
 ## Onay kartını okuyun
 
-1. Aracı, hedefi, çalışma dizinini ve argümanların veya dosya farkının tamamını kontrol edin. Sunuluyorsa `v` ile açın. Onay kilitliyse incelemeyi tamamlayın. Tam görünümde Esc geri döner.
+1. Aracı, hedefi ve değişikliğin tamamını okuyun. Tam ekranda PgUp ve PgDn kartın arkasındaki sohbeti kaydırır. End son mesaja döner. Sohbeti kaydırmak onay kilidini açmaz. Sunulduğunda `v` ile tüm sayfaları inceleyin ve Esc ile geri dönün. Kilidin kalkmasını bekleyin.
 2. Gösterilen izni vermek için Ctrl+Y, reddetmek için Ctrl+N, sunulduğunda gerekçe yazmak için Ctrl+R kullanın. Ctrl+G ardından Enter izni oturum boyunca genişletebilir. Önce kapsamını okuyun.
 3. Araç sonucunu `/details` ile inceleyin. `ask_user` bilgi isteyen bir sorudur. Yanıtınız araca yetki vermez.
-4. Oturum iznini geri çekmek için `/permissions` içinde seçip `d` ve Enter'a basın. Gösteriliyorsa `r` ile son kararlara bakın. Eski `relavium permissions` kayıtları yeni izinleri etkilemez.
+4. `/permissions` içinde **Commands and tools** seçin, izni açıp tüm sayfaları okuyun. Geri çekmek için `d` veya Delete tuşuna basın, bekleyin ve Enter ile onaylayın. Son kararlar için `r` kullanın. Eski `relavium permissions` kayıtları yeni onay sağlamaz.
 
 ## Bir değişikliği geri alın
 
-Boşta olan sohbette `/undo` yazın. Geri alınacak ilk turu seçip dosyaları inceleyin. İşlem sonraki kapsanan değişiklikleri de içerir. Anlık görüntüden sonra değişen dosyalar korunabilir. Her dosya için sonucu okuyup çalışma kopyasını doğrulayın.
+Boştaki sohbette `/undo` açın. Geri alınacak ilk mesajı seçin. Sonraki değişiklikler dahil etkilenen tüm yolları inceleyip Ctrl+Y ile onaylayın. Özellikle anlık görüntüden sonra değiştiği için korunan dosyaları diskte kontrol edin.
 
 Geri alma, dosya araçlarıyla yapılan ve anlık görüntüsü saklanan değişiklikleri kapsar. Komutlar, uzak işlemler ve ücretler kapsam dışıdır. Ayrı yedekler tutun. [Komut izinlerine](../../../reference/cli/command-permissions.md) bakın.

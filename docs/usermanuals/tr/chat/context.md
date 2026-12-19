@@ -25,6 +25,8 @@ Sohbete aşağıdaki komutlardan birini yazın. İlki bu projeye özeldir. İkin
 
 Talimat ve notlara özel değerler yazmayın. Belirli dosyaları ilgilendiren kuralı `.relavium/rules/` altına koyun. Birkaç adımdan oluşan tekrar kullanılabilir yöntem için [beceri](skills.md) oluşturun. Ajan eski ayrıntıları yinelerse notları, etkin talimatları ve [oturum bağlamını](sessions.md) ayrı ayrı kontrol edin.
 
+Başarısız bir turdan sonra `/details` ve `/activity` açın. Kayıtlı yanıt kısaltılmış veya sonraki modele iletilmemiş olabilir. Yazma sırasında klasör eksikse oluşturmayı onaylamadan önce üst klasörü ve dosyayı inceleyin. Yeniden denemeden önce hedefi diskte kontrol edin. Hata sonrasında kısmi değişiklik kalabilir.
+
 [Talimat keşfine](../../../reference/cli/instruction-files.md) ve [notlara](../../../reference/cli/notes.md) bakın.
 
 ## Kabuk komutlarıyla

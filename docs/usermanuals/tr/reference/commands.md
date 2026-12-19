@@ -16,7 +16,7 @@ Ctrl+P turlar arasında taslağınızı koruyarak ayarları açar. [Yerel kayıt
 - **İnceleme** — `/agent` etkin ajanı, `/activity` alt ajanları ve iş akışlarını, `/details` araç etkinliğini, `/cost` harcamayı gösterir.
 - **Denetim** — `/mode` davranışı değiştirir. `/permissions` izinleri, `/undo` geri alınabilir dosya değişikliklerini gösterir. `/models` modeli değiştirir. `/effort` akıl yürütme düzeyini gösterir. `/thinking` destekleniyorsa ilgili görünümü açıp kapatır.
 - **Bağlam** — `/context`, `/notes`, `/remember` ve `/skills` yönlendirmeleri yönetir. `/compact` özetler. `/trim` bağlamı daraltır. `/clear` yeni konuşma başlatır.
-- **Saklama** — `/copy-last` son yanıtı, `/copy` konuşmayı kopyalar. `/edit` konuşmayı bir düzenleyicide salt okunur açar. `/scrollback` terminal geçmişini kullanır. `/export` iş akışı hazırlar.
+- **Çalışmayı saklayın** — `/rename` ile [sohbet adını](../chat/sessions.md) düzenleyin. Ctrl+X ardından `r` taslağı korur. `/copy-last` ve `/copy` panoya kopyalamayı dener. `/edit` salt okunur dökümü açar, `/scrollback` terminal geçmişini kullanır ve `/export` iş akışı hazırlar.
 - **Çıkış** — `/cancel` oturumu sonlandırır. `/exit` sohbetten çıkar. Home'da programdan çıkmak için tekrar `/exit` yazın.
 
 Home’da ve sohbette `/permissions`, `/models`, `/mode`, `/workflows`, `/notes`, `/skills`, `/mcp`, `/doctor`, `/create`, `/author`, `/library` ve `/settings` bulunur. İşlemler bulunduğunuz ekrana göre değişebilir. Örneğin Home’da `/mode` başlangıç modunu seçer. Sohbette `/mode plan` geçerli sohbeti Plan moduna geçirir. `/resume` Home’da ve orada başlattığınız sohbette bulunur.

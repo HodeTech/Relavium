@@ -9,6 +9,8 @@ Home’da veya sohbette iki mesaj arasında `/settings` yazın. Pencere değerin
 3. Önce açıklamayı okuyun. Açma ve kapatma seçeneklerinde Enter değişikliği hemen kaydedebilir. Sayısal ayarlarda Enter geçerli aralığı gösteren bir alan açar. Değeri yazdıktan sonra Enter ile kaydedin veya Esc ile vazgeçin. İnceleme açılırsa Ctrl+Y ile onaylamadan önce okuyun.
 4. Sonucu aynı satırda kontrol edin. Kaydedilmiş bir değeri sıfırlamak için `d` tuşuna basın. Değişiklik bir sonraki başlangıçta uygulanacaksa Relavium’dan çıkıp tekrar açın.
 
+**Colours** altında arka planınıza göre **Terminal**, **Pastel dark** veya **Pastel light** seçin. Pastel seçenekleri için gerçek renk desteği gerekir. Önizlemeyi okuyup Ctrl+Y ile onaylayın. Hareketi azaltmak için **Reduce motion** kullanın. Satır içi görünüm beklerken hareketsiz kalır. Ekran modu, fare veya kopyalama ayarı değişince programı yeniden başlatın.
+
 ## Yapacağınız işe göre ayarı bulun
 
 - **Modeller ve hesaplar** — Model ve mod seçenekleri için `/settings models`, [katalog güncellemeleri](../providers/models.md) için `/settings catalog` kullanın. Kimlik bilgilerini yönetmek için Home’da `/providers` açın.
@@ -16,6 +18,7 @@ Home’da veya sohbette iki mesaj arasında `/settings` yazın. Pencere değerin
 - **Harcama** — [Bütçeler](../providers/costs.md) ve alt ajan sayısı için `/settings delegation` açın. Tur, araç, komut süresi ve [web sınırları](../integrations/web.md) için `/settings limits` kullanın.
 - **Yerel tanılama** — [Sorunu kaydedip tek bir olayı incelemek](../reference/diagnose-mode.md) için `/settings diagnostics` kullanın. Ctrl+P taslağınızı koruyarak ayarları açar.
 - **Sohbet** — [Talimatlar ve notlar](../chat/context.md), beceriler, otomatik özetleme ve geri alma için `/settings context` kullanın. İstemlerin önbelleğe alınmasıyla ilgili tercihleri `/settings requests` içinde bulabilirsiniz.
+- **Erişim ve geçmiş** — [Web erişimi](../integrations/web.md) için `/settings web` açın. **Permissions** ve **MCP servers** seçeneklerini ayrı ayrı kontrol edin. `/settings requests` altında [otomatik sohbet adlarını](../chat/sessions.md) inceleyin. Kayıtlı sohbetleri Home’da `/settings maintenance` ile yönetin.
 
 ## Hangi değerin uygulandığını kontrol edin
 

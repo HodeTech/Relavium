@@ -60,6 +60,8 @@ Open the saved `support-….txt` file locally and read it again. Share only the 
 
 If access changes or the disk fills up, check the pending count. Restore access to the original private folder or make space, then retry the write. A folder change starts a separate recording with the existing deadline. Read the second review carefully. You may lose pending events, or the old recording may lack a confirmed end even if every event was saved. Old recordings stay in place. A crash, forced exit or expired window can leave missing events.
 
+If the writer disconnects, recording pauses until the CLI verifies the same permission. A later **Recording interrupted** message means events may be missing even after a successful save. Check for gaps in the preview.
+
 If the CLI cannot reopen, inspect only a known private `log-….jsonl` file with a local plain text viewer. Read complete lines only. Treat an incomplete tail as missing evidence. Leave unfamiliar files, links and control files alone. Do not upload a raw log to a web viewer.
 
 **Keep logs** defaults to seven days. Choose 1, 3, 7 or 14 days. Before shortening this period, check the number of closed recordings eligible for cleanup. A new part starts at the 2 MiB limit. The folder holds up to 20 MiB of log data and 128 parts. Cleanup can remove older closed recordings sooner to make space. It runs while active and on the next start.

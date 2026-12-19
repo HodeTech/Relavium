@@ -2,6 +2,8 @@
 
 Model istekleri sağlayıcıya gider. Kontrolünüzde bir hesap kullanın veya [yerel sunucu bağlayın](local-models.md). Sağlayıcı çağrıları ücretlendirebilir. Anahtarsız iş akışı için ikisi de gerekmez.
 
+Kurulum bir anahtar bulursa bağlanmadan önce **Review source** ile kaynağını kontrol edin. Kullanmak istemiyorsanız **Not now** seçip [yerel örneği deneyin](../getting-started/first-run.md).
+
 ## Uzak hesap ekleyin
 
 1. `relavium` ile Home'u açıp `/providers` yazın. **Add from catalog** ile sağlayıcınızı arayın. İlk sohbet için sohbet modeli sunan, desteklenen bir bağlantı seçin.

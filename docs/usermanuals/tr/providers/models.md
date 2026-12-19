@@ -8,6 +8,8 @@ Göreve ve ücreti karşılayacak hesaba uygun bir model seçin. Bir modelin diz
 2. Sunulduğunda sıradaki sohbeti veya varsayılan seçimi kullanın. Değişikliğin kullanıcıya mı projeye mi uygulanacağını kontrol edin. Projenin varsayılanı kişisel tercihin önüne geçebilir.
 3. Açık konuşmanın modelini değiştirmek için **This chat** seçin. Önce geçmiş ve bağlam uyarısını okuyun. Önceki içerik yeni sağlayıcıya gidebilir. Değişiklik onaylanana kadar bekleyin.
 
+Geçiş için sohbetin boşta ve giriş alanının boş olması gerekir. Hesap değişince modeli seçip sunuluyorsa **Reconnect this chat** kullanın. Aynı ad hesabın aynı olduğunu göstermez. [Alt ajan izinlerini](../agents/delegation.md) ayrıca kontrol edin.
+
 Özel bir ajanın kendi modeli olabilir. Yeni varsayılanın mevcut oturumu etkilediğini düşünmeden önce `/agent` ile kontrol edin. Favoriler, takma adlar ve gizleme işlemi listeyi düzenler. Erişim sağlamaz.
 
 ## Modeli bulamıyorsanız

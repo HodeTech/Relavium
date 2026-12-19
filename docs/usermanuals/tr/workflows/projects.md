@@ -1,6 +1,6 @@
 # Projeler ve dosyalar
 
-Proje kataloğu dosya yolu yerine kimlik kullanmanızı sağlar. [hello.relavium.yaml](../getting-started/first-run.md) dosyasının bulunduğu klasörde başlayın. Projenizi kullanıcınızın ana dizininden ayrı tutun.
+Proje kataloğu dosya yolu yerine kimlik kullanmanızı sağlar. [hello.relavium.yaml](../getting-started/first-run.md) dosyasını kaydettiğiniz klasörde başlayın. Projenizi kullanıcınızın ana dizininden ayrı tutun.
 
 ## Proje oluşturun ve dosya ekleyin
 

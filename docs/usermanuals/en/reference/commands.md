@@ -16,7 +16,7 @@ Ctrl+P opens Settings between turns and keeps your draft. Use `/settings diagnos
 - **Inspect** — `/agent` shows the current agent. `/activity` shows workers and workflows. `/details` shows tool activity. `/cost` shows spend.
 - **Control** — `/mode` changes behavior. `/permissions` reviews grants. `/undo` reviews reversible file changes. `/models` changes the model. `/effort` reports reasoning effort. `/thinking` toggles the display when available.
 - **Context** — `/context`, `/notes`, `/remember` and `/skills` manage guidance. `/compact` summarizes. `/trim` narrows context. `/clear` starts fresh.
-- **Keep work** — `/copy-last` copies the last reply. `/copy` copies the transcript. `/edit` opens a read-only transcript in an editor. `/scrollback` uses terminal history. `/export` prepares a workflow.
+- **Keep work** — `/rename` edits a [chat name](../chat/sessions.md). Ctrl+X then `r` preserves the draft. `/copy-last` and `/copy` request a clipboard copy. `/edit` opens a read-only transcript, `/scrollback` uses terminal history and `/export` prepares a workflow.
 - **Leave** — `/cancel` ends the session. `/exit` leaves chat. In Home, use `/exit` again to leave the program.
 
 Both Home and chat offer `/permissions`, `/models`, `/mode`, `/workflows`, `/notes`, `/skills`, `/mcp`, `/doctor`, `/create`, `/author`, `/library` and `/settings`. Actions depend on the current screen. For example, `/mode` on Home sets the starting mode. In chat, `/mode plan` switches the current conversation to Plan. Use `/resume` on Home or inside a chat started there.

@@ -4,13 +4,13 @@ A single message can lead to several model calls. Tool results, extra rounds, wo
 
 ## Set limits before starting
 
-Open `/settings delegation`. Set chat and worker cost budgets in USD and token budgets as whole counts. These budgets start off and zero turns one off. Check the effective values in a new or reopened session. A project may lower the limits.
+Open `/settings delegation`, select a budget and press Enter. Type a whole token count or a USD amount such as `1.50`. Press Enter, check **Effective here** and the file path, then Ctrl+Y. These preferences apply across projects. `0` saves Off. `d` removes your preference. A lower project or workspace limit can still apply. A **warn only** threshold gives a warning.
 
-Cost checks precede provider calls. Token checks happen at turn boundaries, so a turn can exceed the remaining tokens. A per-worker limit can apply to several workers separately. Limit live workers and depth too. Use `/settings limits` for turn, tool and Web limits.
+The CLI checks saved chat input and output before each user turn, including queued messages and resumed chats. A turn can cross the token limit. If paused, `c` checks again, `b` reviews the budget when offered and Esc returns to your draft. You decide when to send. Each worker has a separate token check before follow-ups. USD checks run before calls and can require verified prices. The chat cost includes workers. Reopen chat to apply worker and USD budget edits.
 
 ## Read the evidence
 
-Open `/cost` for session and model totals. `/cost --receipts` lets you review open USD receipts against the original provider account. Check the time, model, route and amount. An unknown cost is not evidence of free use. Review the provider's billing record before repeating an uncertain call. Search charges can be separate.
+Open `/cost` to compare total tokens, model estimates and missing or pending receipts. The total can exceed the saved-chat count because it includes workers and [title requests](../chat/sessions.md). The separate title check combines settled title and chat tokens, even for discarded suggestions. Unknown prices can mean billable calls. `/cost --receipts` opens unresolved USD receipts. Compare the original provider account before repeating any call. Check remaining credit and separate search charges with the provider.
 
 ## Handle a workflow budget pause
 

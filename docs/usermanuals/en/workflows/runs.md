@@ -6,6 +6,8 @@ On Home open `/workflows`. Select a workflow and press Enter to inspect its inpu
 
 When the live run row is visible, press Enter on that row for progress. In a Home chat, `/activity` shows work associated with the conversation. Choose **Workflows** to inspect the result. A completed run should have a final state and output. Seeing model text stream by does not guarantee completion.
 
+Esc leaves a live run view while work continues. Ctrl+C twice within two seconds requests a stop at a safe point. When a decision opens, follow the [gate controls](approvals.md).
+
 ## Find a past run
 
 Run logs can contain your data. Keep them private. To share technical details, [prepare and check a separate support report](../reference/diagnose-mode.md).

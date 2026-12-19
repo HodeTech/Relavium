@@ -23,7 +23,9 @@ Etkileşimli sohbette baştaki `!` bir komut çalıştırma isteğidir. Örneği
 
 Yeni satır için Shift+Enter veya Ctrl+J kullanın. Giriş alanı etkinse takip mesajlarını sıraya alabilirsiniz. Bekleyen mesajlar tek bir yeni turda birlikte gönderilebilir. Yazı alanında Esc ile geçerli turu durdursanız da bekleyen mesajlar iletilebilir. Çıkmadan önce sırayı kontrol edin.
 
-Çağrılar için `/details`, son yanıtı kopyalamak için `/copy-last` ve kullanım için `/cost` yazın. `/exit` Home'a döner veya bağımsız sohbeti bitirir. [Oturum denetimlerine](sessions.md) bakın.
+Yanıt sırasında Ctrl+C işlemi durdurur ve bekleyen mesajları askıya alır. İki saniye içinde iki kez basarsanız çıkış istersiniz. Sohbet boştayken gönderilmemiş içerik varsa silme ekranını okuyun. Yalnızca Ctrl+Y içeriği siler. Esc taslağı korur. Giriş boşken yukarı ok bekleyen en yeni mesajı geri alır. Ctrl+X ardından `q` ile kuyruğu açın. `d` ile kaldırmadan önce seçili mesajı okuyun. Sohbet boştayken boş girişte Enter bekleyen grubu gönderebilir. Taslaklar ve kuyruk geçicidir.
+
+Çağrılar için `/details` açın. Grupta `t` görünüyorsa başarılı çağrıları açıp kapatabilirsiniz. Devam etmeden önce hataları ve sonucu belirsiz işlemleri okuyun. `/copy-last` son yanıtı kopyalamayı dener. Panoyu ve varsa kısaltma uyarısını kontrol edin. Kullanımı görmek için `/cost`, [taslağı koruyarak ad değiştirmek](sessions.md) için Ctrl+X ardından `r`, sohbetten çıkmak için `/exit` kullanın.
 
 ## Kabuk komutlarıyla
 

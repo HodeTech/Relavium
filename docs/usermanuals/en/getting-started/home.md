@@ -12,7 +12,7 @@ Read the working directory, provider, model and mode on the status line before s
 
 ## Find unfinished work
 
-When Home shows work to continue, press Down on an empty prompt. Use the arrows to select a session, run or pending decision and Enter to inspect it. An approval row opens the decision. A finished run opens its details. Use `/resume` to find older chats.
+When Home shows work to continue, press Down on an empty prompt. Use the arrows and Enter to inspect a session, run or pending decision. Open `/resume` for older chats. Arrows cross page boundaries. Check the reference before choosing between similar names. You can [rename a saved chat](../chat/sessions.md) here without opening it.
 
 For a new project, `/init` previews the directories to create. For an existing one, `/agents` and `/workflows` show its catalogs. `/run` opens the workflow picker. Home hosts one executing run at a time.
 

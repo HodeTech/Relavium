@@ -32,7 +32,7 @@ cd relavium-lab
 relavium
 ```
 
-Mevcut bir projenin dışında yeni bir klasör kullanın. Güncel CLI etkileşimli terminalde [ana ekranı (Home)](home.md) açar. Kabuk komutu yazmadan önce `/exit` ile çıkın. Motoru ve veritabanını doğrulamak için [anahtarsız örnekle](first-run.md) başlayın.
+Mevcut projelerin dışında yeni bir klasör kullanın. Geliştirme sürümü etkileşimli terminalde [Home](home.md) ekranını açar. Kabuk komutu yazmadan önce `/exit` ile çıkın. [Örnek](first-run.md) motoru sınar. Geçmişi de sınamak için kaydettiğiniz bir iş akışını çalıştırın.
 
 ## Güncelleyin veya kaldırın
 

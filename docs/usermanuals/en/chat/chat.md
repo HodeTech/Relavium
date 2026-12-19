@@ -23,7 +23,9 @@ A leading `!` in interactive chat requests a command. For example, `!git status`
 
 Use Shift+Enter or Ctrl+J for a line break. If the composer is available, you can queue follow-ups. Waiting messages can go together in a single new turn. Pressing Esc in the composer can stop the current turn and still let waiting messages go through. Check the queue before leaving.
 
-Use `/details` to inspect calls, `/copy-last` for the last answer and `/cost` for usage. `/exit` returns to Home or ends standalone chat. See [session controls](sessions.md).
+Ctrl+C during a reply stops it and pauses waiting messages. Press it twice within two seconds to request exit. At an idle prompt with unsent work, read the discard review. Only Ctrl+Y discards. Esc keeps the draft. With an empty composer, Up takes back the newest waiting message. Ctrl+X then `q` opens the queue. Read the selected message before using `d` to remove it. Enter on an empty idle prompt can send the paused group. Drafts and queues are temporary.
+
+Use `/details` for calls. In a group use `t` when offered to expand or collapse successful calls. Read failures and uncertain outcomes before continuing. `/copy-last` requests a copy of the last reply. Check the actual clipboard and any shortening notice. Use `/cost` for usage, Ctrl+X then `r` to [rename without losing your draft](sessions.md) and `/exit` to leave chat.
 
 ## From the shell
 

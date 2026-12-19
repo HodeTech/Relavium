@@ -17,6 +17,7 @@ Local-first means the workflow engine and history live on your machine. Data can
 - **History** in `~/.relavium/history.db` uses file permissions and is unencrypted. Messages, tool results and run records may contain private material.
 - **Notes** live under `~/.relavium/notes-v1/`. Inspect project and global entries separately.
 - **Exports** and copied transcripts can include private text. Review files before committing them, uploading a CI artifact or sharing a screenshot.
+- **Chat names** can include your first task. Hidden older labels can still exist on disk. [Renaming](../chat/sessions.md) leaves earlier files and export names intact. Model suggestions require separate permission. **Deleted chats** is reversible and frees no disk space. Restore chats there, separately from project archives.
 
 ## Archive and restore
 

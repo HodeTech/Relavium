@@ -1,10 +1,16 @@
 # Your first workflow
 
-Check the CLI, engine and history database in one run. This example uses a local calculation. It needs no model, API key or MCP server.
+Try a calculation on this device without a model, API key or MCP server. You can change the inputs, then save a different workflow to check history.
 
 ## Start in Home without writing YAML
 
-1. Type `relavium` in the [practice folder](installation.md). If provider setup opens, press Esc to skip it. On Home type `/create` and use the arrows and Enter to choose **First workflow**.
+1. Type `relavium` in the [practice folder](installation.md). Choose **Try a sample workflow** during setup. With no active connection, you can also find it in `/providers`. If `/workflows` has no valid workflow, press `s` there.
+2. Review `who` and `times`. With Ada and 3, wait for the prompt to unlock, then press Ctrl+Y. Look for `Hello, Ada!` and a count of 6. Choose **Change inputs** and try 5 for a count of 10.
+3. Return to Home. Esc or Ctrl+N cancels the sample review. The sample uses no network, creates no project file, chat or run record and leaves setup unchanged.
+
+## Save a workflow to check history
+
+1. From Home type `/create` and use the arrows and Enter to choose **First workflow**.
 2. Choose **Inspect YAML** and use **Next page** to look through the definition. Three steps carry the `text` input into a `message` field. Choose **Back to review**.
 3. Select **Save to project**. Check the path `.relavium/workflows/first-workflow.relavium.yaml`. When the wait indicator clears, press Ctrl+Y to save. This creates missing project directories.
 4. Select **Run workflow** on the saved screen. If you closed the popup, choose **First workflow** in `/run` on Home. Type `Hello` for `text` and press Enter. Review the summary and press Ctrl+Y to start.

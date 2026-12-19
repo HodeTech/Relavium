@@ -6,15 +6,25 @@ Bağımsız kontroller yanıtı iyileştirecekse görevi bölün. Örneğin bir 
 
 Araç destekleyen bir modelle etkileşimli sohbet açın. Önce `/settings delegation` içinde alt ajan sınırlarını ve [bütçeleri](../providers/costs.md) inceleyin. Her ajana dar kapsamlı bir görev verip beklenen sonucu belirtin.
 
-> İki salt okunur uzmandan bu notu incelemesini iste. Bildiğimiz değişiklikler CSV dışa aktarımı ve filtrelerin korunması. Taslakta “Dışa aktarma hızlandı” yazıyor. Biri dayanaksız iddiaları, diğeri eksikleri listelesin. İki sonucu da bekle ve bulguları birleştir.
+> Bu notu iki ayrı kişiye kontrol ettirmek için delegate_task kullan. Bilinenler CSV dışa aktarma ve filtrelerin korunması. Taslak “Dışa aktarma hızlandı.” Uzmanlardan biri dayanaksız iddiaları, diğeri eksikleri bulsun. İki raporu da bekle.
 
 Ana model hangi araçları kullanacağına karar verir. Katalog kimliğiyle bir proje ajanını çağırabilir veya geçici bir uzman tanımlayabilir. Tekrar kullanacağınız rol için [proje ajanı oluşturun](agents.md). Mesajda görevin paylaştırıldığının yazması alt ajanların gerçekten çalıştığını kanıtlamaz.
 
 ## Çalışmayı doğrulayın
 
-`/activity` açın veya çalışma gösterilirken boş yazı alanında aşağı oka basın. **Agents** sekmesinde bir alt ajan seçip Enter ile konuşmasını ve sonucunu inceleyin. Sunuluyorsa `r` ile yenileyin veya `s` ile çalışan ajanı durdurun. Görevi, dayanakları ve son durumu kontrol edin. Alt ajanın sorusu size ana sohbetten gelebilir.
+`/activity` açın veya çalışma görünürken boş giriş alanında aşağı oka basın. Sol ve sağ oklarla **Agents** ve **Workflows** arasında geçin. Bitenlerin sayısına başarısız işler de dahildir. Boşluk ile kapattığınız dallardaki alt ajanlar sayılmaya devam eder. Enter ile üst ajanı, görevi, modeli, biliniyorsa akıl yürütme düzeyini, konuşmayı ve sonucu inceleyin. `r` yeniler. Çalışan bir ajanda `s` durdurma incelemesini açar. İlk satırda yukarı ok sohbete döner.
 
-Alt ajanlar izin verilen dosyaları okuyabilir, arama yapabilir ve Git'i inceleyebilir. Dosya düzenleyemez, komut çalıştıramaz, onay veremez, MCP veya web aracı kullanamazlar. Model çağrıları yine de veri gönderebilir ve ücret doğurabilir. Alt ajanlar ortak sınırlar içinde görev devredebilir. Sonuçlar ana modele otomatik iletilir.
+Alt ajanlar izin verilen dosyaları ve Git’i inceleyebilir, yerel arama yapabilir ve ortak sınırlar içinde görev verebilir. Dosya düzenleyemez, komut çalıştıramaz, onay veremez, MCP veya Web kullanamazlar. Soruları sohbete gelebilir. İşin bitmesi ve sonucun iletilmesi ayrı aşamalardır. İletim durakladıysa veya belirsizse yeni iş istemeden önce Activity’yi ve sağlayıcıdaki kullanımı kontrol edin.
+
+## Görevi kimin alabileceğini seçin
+
+Geçici ajan normalde ana bağlantıyı kullanır. Kayıtlı ajanın kendi modeli olabilir. Sohbet boştayken Activity’de **Model permissions** veya `/settings delegation` açın. Hesabı, görevi ve yetenekleri kontrol edin. `/` ile arayın, Boşluk ile seçin ve Tab ile kapsamı belirleyin. **Names and capabilities only** kimlikleri, sınırları ve fiyatları paylaşabilir. Yeni görev izni vermez. Sunulduğunda `e` ile akıl yürütme düzeyini seçin. Enter’a basıp yön tuşlarıyla tüm sayfaları okuyun. Ctrl+Y izin verir, Ctrl+N iptal eder. Önceki izinleri ayrıca inceleyin. İzni geri çekmek işi durdurabilir veya sonucu alıkoyabilir. Gönderilen verileri veya oluşan ücretleri geri alamaz.
+
+## Aynı ajanla devam edin veya bağımsız görüş alın
+
+Aynı sohbet boştayken doğrudan görevlendirdiğiniz ve işi biten ajanı açın. **Continue with this agent** önceki bağlamı kullanabilir. **Start independently** yeni görevi önceki değerlendirmeyi görmeyen bir ajana verir. **New agent with handoff** inceleyeceğiniz alıntıyı da aktarır. Alıcıyı kontrol edip **Prepare draft** seçin. Talimatınızı ekleyip kendiniz gönderin. **Forget context** devam olanağını sonlandırır. Geçmiş ve ücretler korunur.
+
+Yalnızca raporu iletmek için varsa **Use result in next message** seçin. **Attach** öncesinde kısaltmaları ve hedefi inceleyin. Ctrl+O son eklenen raporu kaldırır. Göndermek için kendi talimatınızı da yazın. İş akışı dalları için [dinamik iş akışlarına](../workflows/parallel.md) bakın.
 
 ## Oturuma döndüğünüzde
 
