@@ -6943,3 +6943,82 @@ remaining finding.
 
 With the uppercase correction, all 28 workspace tasks passed uncached.
 The CLI passed 37,672 cases with 84 skipped and all seven packages built.
+
+## Step 10 · Settings and individual history maintenance
+
+[ADR-0256](../../../decisions/0256-recover-individual-workflow-and-agent-history-items.md)
+governs this extension to the walkthrough. Two separate reviewers
+checked the draft against the archive, route ledger, Activity, pin,
+Settings and Home paths. Both confirmed the revised decision. The
+retention limit must include hidden summaries even with earlier writers.
+The existing run archive check needs terminal and settlement evidence.
+A prior reader can show a missing pin. Refresh must also release stale
+last-result views without losing safety evidence.
+
+- Share the existing selection and guarded publication flow. Add an
+  additive database migration, project-scoped workflow and Activity
+  readers, separate recovery records, retention guards and settlement
+  checks. Exercise legacy writes, recovery, held writers, mixed
+  archive ownership, late changes, busy storage and atomic rollback.
+- Put frequently used tasks first and move Diagnostics to support.
+  Retain direct links, search and section navigation. Give idle Home
+  separate tasks for chats, workflow runs and agent or inline Activity.
+  Use the existing review, complete-read and fresh confirmation rules.
+  Show the single and multi-select actions, unavailable reasons, a way
+  to refresh and a receipt with a route to recovery. Keep live work,
+  one-shot accounting and operator content out of the chooser.
+- Exercise input, paging, review and return focus in the terminal.
+  Check current and cached history, pin visibility, exit status, empty
+  and blocked lists, stale selection, recovery and retention notices.
+  Update the schema and CLI references and both manuals, regenerate Docs,
+  run integrated checks and complete two independent review rounds.
+
+### Step 10 · Implementation and verification
+
+- Reuse the [bounded selection](../../../reference/cli/settings.md#runs-and-activity)
+  and the same review, lock, transaction and receipt as Chat history.
+  A selected member must keep the revision and owner that the operator
+  saw. New archives also check the terminal event, pending reservations
+  and grants and match every settled USD receipt by invocation and
+  amount. Remove a pin from the list before paging. Keep its rank
+  for recovery. Invalidate a hidden result independently of exit facts.
+- [Migration 0064](../../../../packages/db/drizzle/0064_recoverable_run_history.sql)
+  distinguishes run and archive provenance and moves earlier Activity
+  into recovery. Keep the parent chat, its text, authority and receipts.
+  Require lossless UTF-8 for the payload and a bounded, valid terminal
+  projection. Compare scopes, preserve identity and keep the newest
+  32 summaries across both lists with earlier writers too.
+- Put history beside the first section on Home, with its own entries
+  above archives and preference reset. Keep the unavailable explanation
+  in chat. Put Diagnostics with support. Preserve commands and task
+  search. Make the focused entry and selected group explicit in Actions
+  and let the user check availability again on blocked or empty pages.
+- The first terminal-floor test found a review row too long to be
+  credited as fully read. Wrap the complete identity and shorten the
+  retention sentence. Keep the full-read check. The focused UI, host
+  and Activity set passed 220 tests. The first combined run found three
+  old-schema tests that replayed 0064 over its existing tables. Extend
+  both test resets and add an independent failure at the last trigger,
+  then verify atomic rollback, replay and earlier row discovery.
+  All 82 cases in the four targeted suites passed. Wait for the real
+  cold-open budget frame in the earlier intermittent test.
+- On the built CLI, six independent 80×24 tmux sessions covered chats,
+  workflows and agent/inline summaries in full-screen and inline mode.
+  Each synthetic Home had 12 chats, eight runs and two summaries.
+  Select two, review in Actions, move, press `d`, restore one. Each
+  database retained exactly one removal in the intended list, zero in
+  the other two and no foreign-key errors. No assignment, worker report
+  or workflow output marker appeared in captured frames. Two extra
+  sessions held another read connection through chat confirmation.
+  Both reported the conflict. After release, `r`, fresh review, move one
+  and restore one left all three removal counts zero. The maintainer's
+  earlier inability to remove a chat has no confirmed single cause.
+- Update six manual pairs and regenerate the website. The Chromium
+  smoke passed six languages and 18 templates including search, mobile
+  navigation, examples and recovery. The site script type check passed.
+- The combined CLI run flagged two hard-coded refresh hints. Use
+  the shared key formatter and shorten the repeated heading. The six
+  focused suites passed all 255 tests. The complete rerun passed all
+  28 lint, type and test tasks (24 cached), with 37,678 CLI tests
+  passing and 84 skipped, and 14,067 library tests passing with 13
+  skipped. All seven build tasks passed, six cached.
