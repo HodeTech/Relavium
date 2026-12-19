@@ -68,9 +68,24 @@ export class ProjectMemory {
   }
   add(id: string, record: ProjectRecord) {
     if (this.#selection) this.#expire();
-    if (this.#rows.size >= 8) {
-      const first = this.#rows.keys().next().value;
-      if (first) this.#drop(first);
+    // A skipped or failed follow-up can leave no report, context or
+    // reusable plan. Its Activity summary already owns the outcome.
+    if (!record.brief && !record.fixed && !record.contexts.length && !record.results?.length)
+      return;
+    const replacing = this.#rows.has(id);
+    if (replacing || this.#rows.size >= 8) {
+      // Match the chat ledger. A checked-out conversation stays held
+      // until finish, and a report pin can outlive its parked bytes.
+      const pinned = new Set<string>();
+      for (const item of this.#results.values()) if (item.pins) pinned.add(item.run);
+      const first = [...this.#rows].find(
+        ([key, row]) =>
+          (!replacing || key === id) &&
+          !pinned.has(key) &&
+          !row.contexts.some((c) => this.#running.has(c)),
+      );
+      if (!first) return;
+      this.#drop(first[0]);
     }
     const contexts: ProjectContext[] = [];
     const { results, ...rest } = record;

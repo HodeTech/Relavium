@@ -460,6 +460,12 @@ describe('activity and recipient ownership', () => {
       const active = memory.consume('Follow up: keep reviewing');
       if (active?.kind !== 'follow') throw new Error('No active review');
       expect(retention.usage.held).toBe(1);
+      for (let i = 0; i < 8; i++)
+        memory.add('other-' + String(i), { brief: 'Other', contexts: [] });
+      expect(memory.hasRecord('entry')).toBe(true);
+      expect(memory.hasRecord('other-0')).toBe(false);
+      expect(memory.hasRecord('other-7')).toBe(true);
+      expect(retention.usage.held).toBe(1);
       for (let i = 0; i < 16; i++) retention.park({}, 0, () => {});
       expect(active.owned()).toBe(true);
       expect(memory.actions('entry')?.select('a', 'follow')).toBe(false);
@@ -620,6 +626,39 @@ it('requires the complete guidance review on the live activity surface', async (
   } finally {
     await project.close();
   }
+});
+it('retains pinned reports at the record limit and admits a replacement only after release', () => {
+  const retention = new AgentRetention();
+  const memory = new ProjectMemory(retention);
+  const record = {
+    brief: 'Remember',
+    contexts: [],
+    results: [
+      { job: 'worker', revision: 1, attempt: 1, text: 'Facts', sources: [], current: () => true },
+    ],
+  };
+  const holds = Array.from({ length: 8 }, (_, i) => {
+    const id = String(i);
+    memory.add(id, record);
+    const key = memory.actions(id)?.results[0]?.id;
+    const unpin = key && memory.pin(key, 1);
+    if (!key || !unpin) throw new Error('Expected pinned report');
+    return { id, key, unpin };
+  });
+  memory.add('0', record);
+  memory.add('later', record);
+  expect(memory.hasRecord('later')).toBe(false);
+  expect(retention.usage.held).toBe(8);
+  for (const { key } of holds) expect(memory.result(key, 1)?.text).toBe('Facts');
+  holds[2]?.unpin();
+  memory.add('new', record);
+  expect(memory.hasRecord('new')).toBe(true);
+  for (const { id, unpin } of holds) {
+    expect(memory.hasRecord(id)).toBe(id !== '2');
+    unpin();
+  }
+  memory.close();
+  expect(retention.usage).toMatchObject({ held: 0, idle: 0 });
 });
 it('keeps a pinned report through idle pressure and expires its unpinned row', async () => {
   const retention = new AgentRetention();
@@ -1046,11 +1085,14 @@ it.each(['stale', 'confirmed', 'retained', 'skipped', 'cancel', 'stop'])(
         return;
       }
       if (mode === 'skipped' || mode === 'cancel' || mode === 'stop') {
+        for (let i = 0; i < 7; i++)
+          memory.add('other-' + String(i), { brief: 'Other', contexts: [] });
         expect(store.actions?.('recorded')?.select('existing', 'independent')).toBe(true);
         const selected = memory.consume('New reviewer: Check again.');
         if (selected?.kind !== 'follow') throw new Error('No selection');
         const { project: linked, abort } = setup({
           selected,
+          retain: (next) => memory.add('linked', next),
           execute: () =>
             Promise.resolve({
               status: 'completed',
@@ -1118,6 +1160,10 @@ it.each(['stale', 'confirmed', 'retained', 'skipped', 'cancel', 'stop'])(
         }
         expect(linked.view.observation.status).toBe(mode === 'skipped' ? 'failed' : 'cancelled');
         expect(remaining()).toBe(1);
+        expect(retention.usage.held).toBe(0);
+        expect(memory.hasRecord('linked')).toBe(false);
+        expect(memory.hasRecord('other-0')).toBe(true);
+        expect(memory.actions('recorded')?.reviewers[0]?.available).toBe(true);
         return;
       }
       rig.open({ activity }, { kind: 'activity' });
