@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { join } from 'node:path';
 
 import { createClient, runMigrations, type Db, type SessionEffectCheckpoint } from '@relavium/db';
@@ -104,6 +105,7 @@ export function openLocalDb(
     throw storageBoundaryError(err);
   }
   if (checkpoint === 'deferred') {
+    incident('checkpoint_deferred');
     // Logical suppression succeeded; only physical erasure awaits a reader. Diagnostic failure
     // cannot reject this successful open, close its caller-owned connection or repeat maintenance.
     try {

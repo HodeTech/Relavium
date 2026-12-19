@@ -1,7 +1,7 @@
 import { it, describe, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readDiagnosticLine } from '@relavium/shared';
 import { DiagnosticController } from './controller.js';
-import { duringCommand, observeTurn, incident, stamped } from './source.js';
+import { duringCommand, observeTurn, incident, streamSink } from './source.js';
 import type { Request, Binding, Answer } from './protocol.js';
 
 function fixture() {
@@ -15,6 +15,8 @@ function fixture() {
   const controls: {
     fail?: 'quota' | 'uncertain' | 'unavailable';
     withdrawn?: boolean;
+    offline?: boolean;
+    external?: Binding;
     hold?: Promise<void>;
   } = {};
   let clients = 0;
@@ -25,9 +27,29 @@ function fixture() {
       send: async (input: Request): Promise<Answer> => {
         sent.push(input);
         switch (input.kind) {
+          case 'state':
+          case 'confirm':
+            return {
+              kind: 'view',
+              state: {
+                active: controls.external ?? active,
+                settings: { folder: '/private', interval: 10, minutes: 30, days: 7 },
+                revision: 'a'.repeat(64),
+                places: [],
+              },
+            };
+          case 'prepare':
+            return {
+              kind: 'review',
+              settings: input.settings,
+              change: input.change,
+              ticket: 'c'.repeat(32),
+              until: null,
+            };
           case 'join':
             return { kind: 'active', active: { ...active } };
           case 'poll':
+            if (controls.offline) return { kind: 'failed', reason: 'unavailable' };
             return controls.withdrawn
               ? { kind: 'failed', reason: 'withdrawn' }
               : { kind: 'active', active: { ...active } };
@@ -140,6 +162,46 @@ describe('per-invocation admission and drain', () => {
     await vi.advanceTimersByTimeAsync(30000);
     expect(f.batches()).toHaveLength(1);
   });
+  it('validates idle storage again before reporting a successful retry', async () => {
+    f.controls.offline = true;
+    await f.join();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.controller.health().paused).toBe('unavailable');
+    expect(await f.controller.save()).toBe(false);
+    f.controls.offline = false;
+    expect(await f.controller.save()).toBe(true);
+    expect(f.controller.health().paused).toBeUndefined();
+    f.controller.observe({ site: 'worker_failed' });
+    await vi.advanceTimersByTimeAsync(10001);
+    expect(f.batches()).toHaveLength(1);
+  });
+  it('counts an untouched suffix as discarded even when the first acknowledgement was uncertain', async () => {
+    await f.join();
+    f.controls.fail = 'uncertain';
+    f.controller.observe({ site: 'worker_failed' });
+    expect(await f.controller.save()).toBe(false);
+    f.controller.observe({ site: 'worker_failed' });
+    f.controls.withdrawn = true;
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(f.controller.health()).toMatchObject({ active: false, uncertain: 1, discarded: 1 });
+  });
+  it('does not enroll an old participant into a peer generation during a preference edit', async () => {
+    await f.join();
+    f.controls.external = { ...f.active, generation: 'd'.repeat(32) };
+    const initial = await f.controller.request({ kind: 'state' });
+    if (initial.kind !== 'view') throw new Error('no view');
+    const review = await f.controller.request({
+      kind: 'prepare',
+      change: 'change',
+      revision: initial.state.revision,
+      settings: initial.state.settings,
+    });
+    if (review.kind !== 'review') throw new Error('no review');
+    await f.controller.request({ kind: 'confirm', ticket: review.ticket });
+    f.controller.observe({ site: 'worker_failed' });
+    expect(f.controller.health().active).toBe(false);
+    expect(f.controller.queue).toBeUndefined();
+  });
   it('discards stale unpublished rows promptly after another process stops', async () => {
     await f.join();
     f.controller.observe({ site: 'worker_failed' });
@@ -188,7 +250,7 @@ describe('per-invocation admission and drain', () => {
     incident('runtime_warning');
     duringCommand(slot, () => {
       incident('runtime_warning');
-      stamped({}, 0, 'run:failed', 'run_failed');
+      streamSink({})?.(0, 'run:failed', 'run_failed');
     });
     await f.controller.drain();
     expect(f.rows().map((r) => r?.site)).toEqual([

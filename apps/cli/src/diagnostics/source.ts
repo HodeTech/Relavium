@@ -1,12 +1,30 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { DiagnosticFact, DiagnosticSite } from '@relavium/shared';
-import type { TurnFailureObservation } from '@relavium/core';
+import type { TurnFailureObservation, McpCapability } from '@relavium/core';
 import type { DiagnosticController } from './controller.js';
 
 export interface Slot {
   current?: DiagnosticController;
 }
+const observed = new WeakMap<Slot, WeakSet<object>>();
+export function wasClassified(slot: Slot | undefined, error: unknown) {
+  return (
+    slot !== undefined &&
+    typeof error === 'object' &&
+    error !== null &&
+    observed.get(slot)?.has(error) === true
+  );
+}
+export function classified<E extends object>(site: DiagnosticSite, error: E): E {
+  const target = observation.getStore();
+  if (target && !target.seen.has(error)) {
+    target.seen.add(error);
+    incident(site);
+  }
+  return error;
+}
 interface Observer {
+  seen: WeakSet<object>;
   emit: (value: DiagnosticFact) => void;
   operation: (key: symbol, recovery: boolean) => number | undefined;
   stream: (key: object) => number | undefined;
@@ -16,8 +34,11 @@ const observation = new AsyncLocalStorage<Observer>();
 /** Context supplies passive classified facts only. No review, enable, stop,
  * preview or storage operation is available to the producers. */
 export function duringCommand<T>(slot: Slot, body: () => T) {
+  const seen = new WeakSet<object>();
+  observed.set(slot, seen);
   return observation.run(
     {
+      seen,
       emit: (value) => slot.current?.observe(value),
       operation: (key, recovery) => slot.current?.queue?.operation(key, recovery),
       stream: (key) => slot.current?.queue?.stream(key),
@@ -30,20 +51,6 @@ export function incident(site: DiagnosticSite, evidence?: Omit<DiagnosticFact, '
     observation.getStore()?.emit({ site, ...evidence });
   } catch {
     /* Preserve the original outcome. */
-  }
-}
-export function stamped(
-  stream: object,
-  sequence: number,
-  event: NonNullable<DiagnosticFact['event']>,
-  site: DiagnosticSite,
-) {
-  try {
-    const target = observation.getStore();
-    const number = target?.stream(stream);
-    if (number !== undefined) target?.emit({ site, stream: number, sequence, event });
-  } catch {
-    /* No delivery or stream control. */
   }
 }
 const toolSites = {
@@ -60,6 +67,7 @@ const toolSites = {
   timed_out: 'command_timeout',
   start_failed: 'sandbox_failed',
   attention: 'command_attention',
+  network_response: 'network_failed',
   returned_failure: 'tool_failed',
 } satisfies Record<Extract<TurnFailureObservation, { kind: 'tool' }>['reason'], DiagnosticSite>;
 const providerSites = {
@@ -83,6 +91,10 @@ export function observeTurn(): { onTurnFailure?: (event: TurnFailureObservation)
   if (!target) return {};
   return {
     onTurnFailure: (event) => {
+      if (event.kind === 'receipt') {
+        target.emit({ site: 'receipt_late', stage: 'settlement' });
+        return;
+      }
       if (event.kind === 'tool') {
         target.emit({ site: toolSites[event.reason], stage: 'tools', delivery: event.delivery });
         return;
@@ -99,5 +111,47 @@ export function observeTurn(): { onTurnFailure?: (event: TurnFailureObservation)
         ...(event.reason === 'recovered' ? { recovery: 'continued' } : {}),
       });
     },
+  };
+}
+export function streamSink(source: object) {
+  const observer = observation.getStore();
+  if (!observer) return;
+  return (
+    sequence: number,
+    event: NonNullable<DiagnosticFact['event']>,
+    site: DiagnosticSite,
+    details: Partial<Omit<DiagnosticFact, 'site' | 'stream' | 'sequence' | 'event'>> = {},
+  ) => {
+    const stream = observer.stream(source);
+    if (stream !== undefined) observer.emit({ site, stream, sequence, event, ...details });
+  };
+}
+/** Local MCP can fulfil the call while reporting an application error.
+ * The dispatch owner still handles throws and network receipts. */
+export function observeMcp(capability: McpCapability): McpCapability {
+  const target = observation.getStore();
+  if (!target) return capability;
+  const returned = (output: unknown) => {
+    try {
+      const descriptor =
+        output !== null && typeof output === 'object'
+          ? Object.getOwnPropertyDescriptor(output, 'isError')
+          : undefined;
+      if (descriptor && Object.hasOwn(descriptor, 'value') && descriptor.value === true)
+        target.emit({ site: 'mcp_returned_error', stage: 'tools', delivery: 'received' });
+    } catch {
+      /* A host response never gains control of the observer. */
+    }
+    return output;
+  };
+  const discovered = capability.callDiscovered?.bind(capability);
+  return {
+    call: (...args) => capability.call(...args).then(returned),
+    ...(discovered
+      ? {
+          callDiscovered: (...args: Parameters<typeof discovered>) =>
+            discovered(...args).then(returned),
+        }
+      : {}),
   };
 }

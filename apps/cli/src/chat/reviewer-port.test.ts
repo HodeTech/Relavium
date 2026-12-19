@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { CommitmentDurabilityError } from '@relavium/core';
 import type { AuxiliaryRequestInput, AuxiliaryRequestResult } from '@relavium/core';
 import { resolveReviewerSettings, type ChatMode, type ReviewerSkip } from '@relavium/shared';
@@ -221,6 +222,12 @@ describe.skipIf(!posix)('a reply that is not a clean verdict', () => {
     });
   });
 
+  recordingCase('records reviewer failure without its message', async () => {
+    await verifyRecording(['reviewer_failed'], async () => {
+      const t = rig(() => Promise.resolve({ kind: 'failed', message: 'PRIVATE_REPLY' }));
+      await t.port.consult(t.question(), t.live(), undefined);
+    });
+  });
   it('a failed request is an error, and says so once', async () => {
     const t = rig(() => Promise.resolve({ kind: 'failed', message: 'the request failed' }));
     expect(await t.port.consult(t.question(), t.live(), undefined)).toEqual({

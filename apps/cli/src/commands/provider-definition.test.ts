@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import {
   existsSync,
   linkSync,
@@ -151,6 +152,12 @@ describe('provider validate', () => {
     }
   });
 
+  recordingCase('records a validation refusal through the CLI command', async () => {
+    await verifyRecording(['validation_failed'], async () => {
+      writeFileSync(join(cwd, 'bad.yaml'), 'PRIVATE_INPUT: bad');
+      expect((await validate('bad.yaml', true)).code).toBe(2);
+    });
+  });
   it('renders field guidance without echoing rejected URLs or unknown keys', async () => {
     writeFileSync(
       join(cwd, 'bad.yaml'),

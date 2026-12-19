@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createModelDiagnosticStore, createProviderStore, type Db } from '@relavium/db';
 import {
@@ -274,23 +275,60 @@ export async function runNativeCheck(
   let missingKey = false;
   let refused = false;
   const record = (attempt: AttemptRecord) => {
+    if (
+      attempt.outcome === 'failed' &&
+      !attempt.receiptFinal &&
+      (attempt.error?.kind !== 'cancelled' || attempt.deliveryUncertain)
+    )
+      incident(
+        attempt.deliveryUncertain
+          ? 'delivery_unknown'
+          : !attempt.providerInvoked
+            ? 'provider_preparation'
+            : attempt.error?.kind === 'timeout'
+              ? 'provider_timeout'
+              : attempt.error?.kind === 'auth'
+                ? 'provider_refused'
+                : attempt.error?.kind === 'rate_limit'
+                  ? 'provider_limited'
+                  : 'provider_failed',
+        {
+          delivery: attempt.deliveryUncertain
+            ? 'unknown'
+            : attempt.contentReceived
+              ? 'partial'
+              : attempt.providerInvoked
+                ? 'unknown'
+                : 'not_sent',
+          attempt: attempt.attemptNumber,
+        },
+      );
     if (attempt.error?.kind === 'timeout') timedOut = true;
     if (receipt === undefined || attempt.receiptPending) return;
+    if (attempt.receiptFinal && attempt.providerInvoked)
+      incident('receipt_late', { stage: 'settlement' });
     const reason =
       attempt.deliveryUncertain === true || attempt.error?.code === 'outcome_unknown'
         ? undefined
         : failure(attempt);
     const complete = attempt.outcome === 'succeeded';
-    const saved = store.finish(
-      receipt,
-      Date.now(),
-      !attempt.providerInvoked
-        ? { kind: 'unsent' }
-        : {
-            kind: complete ? 'complete' : reason !== undefined ? 'refused' : 'unknown',
-            usage: attempt.usage,
-          },
-    );
+    const saved = (() => {
+      try {
+        return store.finish(
+          receipt,
+          Date.now(),
+          !attempt.providerInvoked
+            ? { kind: 'unsent' }
+            : {
+                kind: complete ? 'complete' : reason !== undefined ? 'refused' : 'unknown',
+                usage: attempt.usage,
+              },
+        );
+      } catch (error) {
+        incident('persistence_failed');
+        throw error;
+      }
+    })();
     settled = true;
     detail = !attempt.providerInvoked
       ? CHANGED_CHECK

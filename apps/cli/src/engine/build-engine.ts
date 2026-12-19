@@ -1,4 +1,4 @@
-import { observeTurn } from '../diagnostics/source.js';
+import { observeTurn, observeMcp } from '../diagnostics/source.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import {
   type AdaptiveAttemptGuard,
@@ -201,7 +201,9 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
             : { nativeProcesses: options.toolEnv.nativeProcesses }),
         }).host;
   let toolHost: ToolHost =
-    options.mcp === undefined ? baseToolHost : { ...baseToolHost, mcp: options.mcp.capability };
+    options.mcp === undefined
+      ? baseToolHost
+      : { ...baseToolHost, mcp: observeMcp(options.mcp.capability) };
   if (options.adaptive) {
     if (options.toolProfile !== 'chat-read-only' || !baseToolHost.fs || options.mcp)
       throw new Error('A project assignment requires the read-only host.');

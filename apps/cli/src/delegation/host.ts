@@ -1,3 +1,5 @@
+import { incident } from '../diagnostics/source.js';
+import { observeStream } from '../diagnostics/stream.js';
 import { inspectRoutes, type WorkerChoices, type WorkerRoute } from './worker-choices.js';
 import { ReportHistory } from './report-history.js';
 import { AgentRetention } from './agent-retention.js';
@@ -978,6 +980,15 @@ export class DelegationHost {
       (details.frame === 'missing' && this.#parentId === undefined);
     worker.deliveryReceipt = update;
     if (!this.#projection.recordDelivery(id, revision, deliveryLabel(update), warning)) return;
+    if (
+      next &&
+      warning &&
+      details.state !== 'paused' &&
+      (details.state !== prior?.state ||
+        details.response !== prior?.response ||
+        details.clipped !== prior?.clipped)
+    )
+      incident('child_report_failed', { delivery: 'unknown' });
     try {
       this.#options.onDelivery?.(update);
     } catch {
@@ -2025,7 +2036,11 @@ export class DelegationHost {
         const wired = new Set(built.wiredTools);
         worker.wiredTools = worker.grant.granted.filter((id) => wired.has(id));
       }
-      worker.unsubscribe = built.handle.subscribe((event) => this.#observe(worker, event));
+      const observe = observeStream(worker);
+      worker.unsubscribe = built.handle.subscribe((event) => {
+        if (event.type !== 'session:turn_completed') observe?.(event);
+        this.#observe(worker, event);
+      });
       if (childPort !== undefined) this.#wireNested(worker, childPort, built);
       built.session.start();
       built.session.setTurnPolicy({
@@ -2908,6 +2923,7 @@ export class DelegationHost {
       if (worker.settledOnce) return;
     }
     worker.settledOnce = true;
+    if (worker.status === 'failed') incident('worker_failed');
     this.#releaseTree(worker);
     if (worker.timeout !== undefined) {
       clearTimeout(worker.timeout);
@@ -3228,6 +3244,7 @@ export class DelegationHost {
   }
 
   #cleanupNotice(message: string): void {
+    incident('cleanup_failed');
     try {
       this.#options.onProgress(message);
     } catch {

@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import type { Db } from '@relavium/db';
 import { qualifiesForUsdChatCap, type ReviewedModelPrice } from '../providers/route-spending.js';
@@ -493,10 +494,15 @@ export async function validateProviderKey(
   }
   const controller = new AbortController();
   let parentStopped: () => void = () => undefined;
+  const cancelled: ProviderKeyValidation = {
+    ok: false,
+    detail: 'key test stopped',
+    reason: 'network',
+  };
   const stopped = new Promise<ProviderKeyValidation>((resolve) => {
     parentStopped = () => {
       controller.abort();
-      resolve({ ok: false, detail: 'key test stopped', reason: 'network' });
+      resolve(cancelled);
     };
   });
   lifecycle?.signal.addEventListener('abort', parentStopped, { once: true });
@@ -539,7 +545,20 @@ export async function validateProviderKey(
   try {
     // Register the real producer before entry. The UX timeout/abort result never retires it.
     const probe = lifecycle?.work.retainWork(probeFactory) ?? probeFactory();
-    return await Promise.race([probe, timeout, stopped]);
+    const verdict = await Promise.race([probe, timeout, stopped]);
+    if (verdict !== cancelled && !verdict.ok) {
+      incident(
+        verdict.reason === 'auth' || verdict.reason === 'permission'
+          ? 'provider_refused'
+          : verdict.reason === 'rate_limit'
+            ? 'provider_limited'
+            : verdict.reason === 'network'
+              ? 'provider_transport'
+              : 'provider_failed',
+        { delivery: 'unknown' },
+      );
+    }
+    return verdict;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     lifecycle?.signal.removeEventListener('abort', parentStopped);

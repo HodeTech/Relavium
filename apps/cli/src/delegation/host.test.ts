@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { EvidenceTools } from '../chat/evidence-tools.js';
 import { workerBatch, workerData, WorkerInbox } from './delivery-batch.js';
 import { LiveEvidence } from '../chat/live-evidence.js';
@@ -1103,6 +1104,26 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
+  recordingCase('counts a failed worker once across repeated parent status reads', async () => {
+    await verifyRecording(['worker_failed', 'child_report_failed'], async () => {
+      const timed = rig({ hang: true, workerTimeoutMs: 5 });
+      try {
+        const slow = await timed.host.delegateTask({ name: 'slow', task: 'PRIVATE_TASK' });
+        if (slow.status !== 'accepted') throw new Error('launch refused');
+        await vi.waitFor(async () => {
+          const [read] = await timed.host.status([slow.worker.id], 0);
+          expect(read?.status === 'ok' ? read.worker.status : undefined).toBe('failed');
+        });
+        await timed.host.status([slow.worker.id], 0);
+        const report = timed.outcomes[0];
+        if (!report) throw new Error('failed task had no report');
+        timed.host.recordDelivery(report, { state: 'dropped' });
+        timed.host.recordDelivery(report, { state: 'dropped' });
+      } finally {
+        await timed.host.close();
+      }
+    });
+  });
   it('bounds the queued follow-ups and fails a worker that outlives its wall clock', async () => {
     const capped = rig({ hang: true });
     const launch = await capped.host.delegateTask({ name: 'busy', task: 'hold' });

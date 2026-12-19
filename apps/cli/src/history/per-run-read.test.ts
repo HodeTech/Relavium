@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import {
   CorruptRunEventError,
   isCorruptRunEventError,
@@ -46,6 +47,14 @@ describe('readPerRunOrDegrade', () => {
     }
   });
 
+  recordingCase('records degraded reads while ignoring a successful empty result', async () => {
+    await verifyRecording(['history_partial'], () => {
+      readPerRunOrDegrade([], () => []);
+      readPerRunOrDegrade([], () => {
+        throw new UnreadableRunEventLogError('PRIVATE_RUN', [13]);
+      });
+    });
+  });
   it('marks forward-written histories unavailable without granting replay permission', () => {
     const error = new UnreadableRunEventLogError('future-run', [12]);
     expect(

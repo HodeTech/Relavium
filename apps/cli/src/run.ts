@@ -1,3 +1,4 @@
+import { wasClassified } from './diagnostics/source.js';
 import { eligible } from './diagnostics/entry.js';
 export { runDiagnosticWorker, runTitleAccountant } from './commands/lazy-dispatch.js';
 import { CommanderError } from 'commander';
@@ -164,21 +165,22 @@ function renderFailure(
 ): ExitCode {
   const facing = projectCliError(value) ?? projectCliError(new CliError('cli_internal', ''));
   if (facing === undefined) return EXIT_CODES.infrastructureFailed;
-  invocation?.diagnostics?.current?.observe({
-    site: (
-      {
-        config_error: 'configuration_invalid',
-        config_write_refused: 'access_failed',
-        storage_unavailable: 'storage_failed',
-        invalid_invocation: 'invocation_refused',
-        not_implemented: 'invocation_refused',
-        run_owned_elsewhere: 'recovery_failed',
-        output_unavailable: 'output_failed',
-        cli_internal: 'unknown_failure',
-        internal: 'command_failed',
-      } as const
-    )[facing.code],
-  });
+  if (!wasClassified(invocation?.diagnostics, value))
+    invocation?.diagnostics?.current?.observe({
+      site: (
+        {
+          config_error: 'configuration_invalid',
+          config_write_refused: 'access_failed',
+          storage_unavailable: 'storage_failed',
+          invalid_invocation: 'invocation_refused',
+          not_implemented: 'invocation_refused',
+          run_owned_elsewhere: 'recovery_failed',
+          output_unavailable: 'output_failed',
+          cli_internal: 'unknown_failure',
+          internal: 'command_failed',
+        } as const
+      )[facing.code],
+    });
   if (facing.code === 'cli_internal' || facing.code === 'output_unavailable') {
     if (native !== undefined) {
       native.fail(facing.code); // Observe before joins; the native owner presents after terminal restoration.

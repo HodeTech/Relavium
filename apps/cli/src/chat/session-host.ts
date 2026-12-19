@@ -1,4 +1,5 @@
-import { observeTurn } from '../diagnostics/source.js';
+import { incident } from '../diagnostics/source.js';
+import { observeTurn, observeMcp } from '../diagnostics/source.js';
 import { LiveEvidence } from './live-evidence.js';
 import { ToolChoice } from './tool-choice.js';
 import { EvidenceTools } from './evidence-tools.js';
@@ -1087,7 +1088,8 @@ function buildSessionRuntime(
           },
         };
   // Conditional spread ⇒ the inbound-MCP arm is a true MERGE onto fs/process, never a replace (the prior bug).
-  const host: ToolHost = mcp === undefined ? baseHost : { ...baseHost, mcp: mcp.capability };
+  const host: ToolHost =
+    mcp === undefined ? baseHost : { ...baseHost, mcp: observeMcp(mcp.capability) };
   const assertDurableDispatch = (toolId: string): void => {
     if (durabilityProbe() !== undefined)
       throw new ToolExecutionError(toolId, SESSION_DURABILITY_FAILURE, undefined, {
@@ -4159,6 +4161,7 @@ export function buildGovernorWiring(
           estimateMicrocents: event.estimateMicrocents,
         });
       }
+      incident('budget_warning');
       // `warn` is non-blocking BY CONTRACT. A misbehaving warn surface must never reject this emit — a
       // rejection would propagate as an `internal` turn error and break sendMessage — so swallow a sync throw.
       try {

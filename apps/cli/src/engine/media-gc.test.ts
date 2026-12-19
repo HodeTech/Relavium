@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { createHash } from 'node:crypto';
 import {
   mkdirSync,
@@ -383,6 +384,21 @@ describe('sweepMediaAtTerminal (the shared run/gate run-end GC guard)', () => {
     return { sweep, calls };
   }
 
+  recordingCase('records one failed sweep and ignores a skipped sweep', async () => {
+    await verifyRecording(['media_cleanup_failed'], async () => {
+      const { sweep, calls } = spySweep();
+      for (const isTerminal of [false, true])
+        await sweepMediaAtTerminal({
+          sweep,
+          isTerminal,
+          db: client.db,
+          casRoot: '/PRIVATE_PATH',
+          currentRunId: 'PRIVATE_RUN',
+          graceMs: undefined,
+        });
+      expect(calls).toHaveLength(1);
+    });
+  });
   it('does NOT sweep on a non-terminal (paused) outcome', async () => {
     const { sweep, calls } = spySweep();
     await sweepMediaAtTerminal({

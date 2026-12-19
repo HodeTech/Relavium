@@ -1,3 +1,4 @@
+import { observeStream } from '../diagnostics/stream.js';
 import { AuthoringError, detectAndParse, validateGeneratedArtifact } from '@relavium/authoring';
 import { InlineReceipts, inlineFailure } from './inline-receipts.js';
 import { InlineUsageRunStore } from './inline-usage.js';
@@ -308,7 +309,9 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   };
   input.signal?.addEventListener('abort', stop);
   try {
+    const observe = observeStream(handle);
     for await (const event of handle.events) {
+      if (event.runId === handle.runId) observe?.(event);
       if (isAborted()) stop();
       receipts.observe(event);
       switch (event.type) {

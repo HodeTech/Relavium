@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   resumableMessageSequences,
@@ -524,6 +525,7 @@ export function createSessionPersister(
     try {
       write();
     } catch (err) {
+      incident('persistence_failed');
       durabilityFailure ??= err instanceof Error ? err : new Error(String(err), { cause: err });
       throw err;
     }
@@ -801,6 +803,7 @@ export function createSessionPersister(
         unsubscribe = deps.handle.subscribe(onEvent);
         started = true;
       } catch (error) {
+        incident('storage_failed');
         releaseSessionWriter?.();
         releaseSessionWriter = undefined;
         throw error;
@@ -890,6 +893,7 @@ export function createSessionPersister(
           ],
         });
       } catch {
+        incident('persistence_failed');
         // NOT `persistDurably`: no latch, no listener-error notice. The caller is told by the `false` and words the refusal itself; the
         // transaction rolled back, so the sequence is still free and nothing in memory moved.
         return false;

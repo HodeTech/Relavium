@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import {
   UpstreamModelIdSchema,
   type ProviderDefinitionV1,
@@ -441,6 +442,7 @@ export async function discoverRouteModels(
     const reason = failureReason(error, deadline, input.signal);
     if (reason === 'route_changed' || reason === 'cancelled')
       return { kind: 'failed', reason, models: [] };
+    incident('discovery_failed');
     const rows = Object.freeze([...models.values()]);
     return { kind: rows.length === 0 ? 'failed' : 'partial', reason, models: rows };
   }

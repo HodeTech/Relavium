@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { noInstructions } from '../instructions/options.js';
@@ -3313,6 +3314,19 @@ describe('buildGovernorWiring', () => {
     await expect(wiring?.preEgress(OVER_CAP)).rejects.toBeInstanceOf(BudgetPauseError);
   });
 
+  recordingCase('counts a budget condition once even without a display', async () => {
+    await verifyRecording(['budget_warning'], async () => {
+      const wiring = buildGovernorWiring(
+        { ...EMPTY_CHAT, maxCostMicrocents: 1, onExceed: 'warn' },
+        undefined,
+      );
+      wiring?.updateCost(999999);
+      for (let i = 0; i < 2; i++) {
+        const hold = await wiring?.preEgress(OVER_CAP);
+        hold?.release();
+      }
+    });
+  });
   it('on_exceed:warn — preEgress is non-blocking, forwards once to onWarning, and suppresses repeats', async () => {
     const warnings: ChatBudgetWarning[] = [];
     const wiring = buildGovernorWiring(

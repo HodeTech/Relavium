@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import {
   DEFAULT_OUTPUT_TOKENS_ESTIMATE,
   acceptedTiers,
@@ -360,6 +361,29 @@ export async function runProviderTextProbe(
   connection: AdmittedProviderRoute,
   model: string,
   options: ProbeOptions = {},
+): Promise<ProviderTextProbe> {
+  const result = await runProbe(connection, model, options);
+  if (result.status === 'fail' && result.reason !== 'cancelled') {
+    const site =
+      result.reason === 'accounting_unconfirmed'
+        ? 'usage_unknown'
+        : result.reason === 'unexpected_response'
+          ? 'provider_protocol'
+          : result.reason === 'outcome_unknown'
+            ? 'delivery_unknown'
+            : result.reason === 'deadline'
+              ? 'provider_timeout'
+              : result.reason === 'spend_admission_failed'
+                ? 'provider_preparation'
+                : 'provider_failed';
+    incident(site, { delivery: site === 'provider_protocol' ? 'received' : 'unknown' });
+  }
+  return result;
+}
+async function runProbe(
+  connection: AdmittedProviderRoute,
+  model: string,
+  options: ProbeOptions,
 ): Promise<ProviderTextProbe> {
   if (connection.operation !== 'probe')
     return { status: 'unsupported', reason: 'operation_refused' };

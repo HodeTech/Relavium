@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import type { RunEvent } from '@relavium/shared';
 import { createFileTerminalOutbox } from '../engine/terminal-outbox.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
@@ -87,6 +88,7 @@ export async function heldTerminalRunIds(
       events.map((event) => event.runId).filter((id): id is string => id !== undefined),
     );
   } catch {
+    incident('history_partial');
     return undefined;
   }
 }

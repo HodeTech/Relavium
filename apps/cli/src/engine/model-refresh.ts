@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { createHmac, randomBytes } from 'node:crypto';
 import type {
   ModelCatalogLiveModel,
@@ -654,6 +655,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
       try {
         registration = deps.providerStore.get(id);
       } catch (cause) {
+        incident('storage_failed');
         deps.onHostFailure?.(cause);
         deps.assertAdmitting?.();
         results.push({
@@ -691,8 +693,27 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
             ]),
             signal,
             candidates.length === 1,
-            (active, waited) =>
-              refreshOne(id, credential, registration, active, waited || offset > 0),
+            async (active, waited) => {
+              try {
+                const result = await refreshOne(
+                  id,
+                  credential,
+                  registration,
+                  active,
+                  waited || offset > 0,
+                );
+                if (
+                  !active.aborted &&
+                  result.status === 'failed' &&
+                  result.reason !== 'connection-changed'
+                )
+                  incident('discovery_failed');
+                return result;
+              } catch (error) {
+                if (!active.aborted) incident('discovery_failed');
+                throw error;
+              }
+            },
           ),
         ),
       );

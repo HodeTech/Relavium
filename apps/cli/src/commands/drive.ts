@@ -1,3 +1,5 @@
+import { classified } from '../diagnostics/source.js';
+import { observeStream } from '../diagnostics/stream.js';
 import {
   EngineStateError,
   WorkflowValidationError,
@@ -48,7 +50,10 @@ export function assertWorkflowCatalogValid(
     validateWorkflowWithCatalog(workflow, catalog, options);
   } catch (err) {
     if (err instanceof WorkflowValidationError) {
-      throw new CliError('invalid_invocation', err.message, { cause: err });
+      throw classified(
+        'validation_failed',
+        new CliError('invalid_invocation', err.message, { cause: err }),
+      );
     }
     throw err;
   }
@@ -67,7 +72,10 @@ export function assertWorkflowToolArmsWired(
     validateWorkflowToolArms(workflow, { unwired });
   } catch (err) {
     if (err instanceof WorkflowValidationError) {
-      throw new CliError('invalid_invocation', err.message, { cause: err });
+      throw classified(
+        'validation_failed',
+        new CliError('invalid_invocation', err.message, { cause: err }),
+      );
     }
     throw err;
   }
@@ -309,6 +317,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
   };
   // Exactly one primary reader remains live across prompts, input ACKs and host joins.
   // There is no event spool: only the current pause and pending gate projections are retained.
+  const observe = observeStream(handle);
   const primary = (async (): Promise<void> => {
     try {
       iterator = handle.events[Symbol.asyncIterator]();
@@ -320,6 +329,7 @@ export async function driveRun(deps: DriveRunDeps): Promise<RunOutcome | undefin
         }
         const event = next.value;
         if (event.runId !== handle.runId) continue;
+        observe?.(event);
         outcome = nextOutcome(outcome, event);
         if (event.type === 'run:paused') pause = event;
         if (event.type === 'run:dispatch_blocked') {

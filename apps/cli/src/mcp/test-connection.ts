@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { McpAuthorityDatabaseError } from '@relavium/db';
 import type { McpDiscovery } from '@relavium/mcp';
 import { mcpServerNamespace } from '@relavium/shared';
@@ -99,6 +100,7 @@ export async function testMcpConnection(
       }
       // Report before custody checks and close, either of which can still fail.
       if (cleanupUnconfirmed) {
+        incident('cleanup_failed', { stage: 'cleanup' });
         try {
           observation?.onCleanupUnconfirmed?.('Older MCP check may appear elsewhere. Test again.');
         } catch {
@@ -173,12 +175,14 @@ export async function testMcpConnection(
       live === undefined || retain === undefined || cleanupUnconfirmed
         ? false
         : await retain(live, current, unsupported);
+    const discovery = unsupported
+      ? 'not_supported'
+      : client.skipped.length === 0 && live?.hasUnadmittedTools !== true && read() !== undefined
+        ? 'complete'
+        : 'partial';
+    if (discovery === 'partial') incident('mcp_partial');
     return {
-      discovery: unsupported
-        ? 'not_supported'
-        : client.skipped.length === 0 && live?.hasUnadmittedTools !== true && read() !== undefined
-          ? 'complete'
-          : 'partial',
+      discovery,
       authentication: registration.auth === undefined ? 'none' : 'bearer_sent',
       tools:
         options.networkAdmission?.purpose === 'listing'

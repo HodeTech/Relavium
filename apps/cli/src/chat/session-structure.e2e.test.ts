@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { noInstructions } from '../instructions/options.js';
 import { tmpdir } from 'node:os';
@@ -637,6 +638,37 @@ describe('session structure through the real CLI host and SQLite', () => {
     },
   );
 
+  recordingCase(
+    'keeps a recovered tool failure without retaining the request or response',
+    async () => {
+      await verifyRecording(['tool_unavailable'], async () => {
+        const built = await fresh([
+          call('provider-sentinel', 'unresolved-name-sentinel'),
+          textTurn('answer-sentinel'),
+        ]);
+        const persister = attach(built);
+        persister.beginUserTurn('prompt-sentinel');
+        await built.session.sendMessage('prompt-sentinel');
+        expect(store.loadFull('session')?.messages.at(-1)?.role).toBe('assistant');
+      });
+    },
+  );
+  recordingCase('records a local MCP returned failure even after the agent continues', async () => {
+    await verifyRecording(['mcp_returned_error'], async () => {
+      const server: McpConnection = {
+        ...connection,
+        callTool: () =>
+          Promise.resolve({ content: [{ type: 'text', text: 'result-sentinel' }], isError: true }),
+      };
+      const built = await fresh([call('provider-sentinel'), textTurn('answer-sentinel')], {
+        startMcpClient: () => startMcpClient([{ id: 'fs', open: () => Promise.resolve(server) }]),
+      });
+      const persister = attach(built);
+      persister.beginUserTurn('prompt-sentinel');
+      await built.session.sendMessage('prompt-sentinel');
+      expect(store.loadFull('session')?.messages.at(-1)?.role).toBe('assistant');
+    });
+  });
   it('persists a fixed unknown marker after a hostile unresolved name, never granting that name on export', async () => {
     const built = await fresh([call('provider-sentinel', 'unresolved-name-sentinel'), [stop()]]);
     const persister = attach(built);

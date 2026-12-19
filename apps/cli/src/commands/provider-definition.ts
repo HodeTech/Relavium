@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { deploymentIndex } from '../engine/deployment-index.js';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
@@ -40,6 +41,7 @@ function refusedDefinition(
   action: 'provider validate' | 'provider import' | 'provider add' | 'models add',
   diagnostics: readonly ProviderDefinitionDiagnostic[],
 ): ExitCode {
+  incident('validation_failed');
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
       {

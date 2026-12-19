@@ -1,3 +1,4 @@
+import { observeStream } from '../diagnostics/stream.js';
 import {
   createDispatchingNodeExecutor,
   createExpressionSandbox,
@@ -86,7 +87,9 @@ export async function runSample(
   let result: SampleRun = { kind: 'failed' };
   try {
     if (signal.aborted) stop();
+    const observe = observeStream(handle);
     for await (const event of handle.events) {
+      if (event.runId === handle.runId) observe?.(event);
       if (event.type === 'node:completed') steps.push(event.nodeId);
       if (event.type === 'run:timeout') result = { kind: 'timeout' };
       if (event.type === 'run:completed') {

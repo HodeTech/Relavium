@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { EgressWorkScope } from '../engine/egress-work.js';
 import { closePreparedMcp, type WorkflowMcpRuntime } from '../engine/mcp-servers.js';
 import { warnTeardown } from '../process/close-quietly.js';
@@ -81,6 +82,7 @@ export class RunResources {
 
   /** Passed to the MCP connector: a manager close failure is cleanup the host must not call acknowledged. */
   readonly reportMcpCloseFailure = (_serverId: string, cause: unknown): void => {
+    incident('cleanup_failed', { stage: 'cleanup' });
     this.#mcpAcknowledged = false;
     this.#lifetime.cleanupFailed(cause);
     warnTeardown(this.#io, 'MCP');

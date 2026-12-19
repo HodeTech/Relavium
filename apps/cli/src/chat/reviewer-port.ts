@@ -6,6 +6,7 @@
  * parameters, the parser and the post-verdict check. The model is only ever a source of two closed words; every failure is the ordinary card.
  * Nothing here reads a tool result, the agent's words or repository text, and the verdict reaches no one but the hook that asked.
  */
+import { incident } from '../diagnostics/source.js';
 import {
   CommitmentDurabilityError,
   buildReviewerFrame,
@@ -339,6 +340,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
       return { kind: 'cancelled' };
     }
     if (end.kind === 'timeout' || end.kind === 'error') {
+      incident('reviewer_failed');
       announce(state.endCall(end.kind), { approval: false });
       return { kind: 'not_approved', record: end.kind };
     }
@@ -402,6 +404,7 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
           return;
         }
         if (end.kind === 'timeout' || end.kind === 'error') {
+          incident('reviewer_failed');
           announce(state.endCall('shadow_failure', turnNumber), { approval: false, shadow: true });
           return;
         }
@@ -412,8 +415,10 @@ export function createReviewerPort(host: ReviewerHost, mode: 'on' | 'shadow'): R
       .catch((error: unknown) => {
         // A shadow call changes nothing; a ledger fault surfaces on the turn's own next request.
         if (cancelled || signal?.aborted === true || isLedgerFault(error)) state.releaseCall();
-        else
+        else {
+          incident('reviewer_failed');
           announce(state.endCall('shadow_failure', turnNumber), { approval: false, shadow: true });
+        }
       });
     return {
       peek: () => seen,

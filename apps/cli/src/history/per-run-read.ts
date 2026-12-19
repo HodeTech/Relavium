@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { isCorruptRunEventError, isUnreadableRunEventLogError } from '@relavium/db';
 
 /**
@@ -35,6 +36,7 @@ export function readPerRunOrDegrade<T>(fallback: T, read: () => T): PerRunRead<T
     return { value: read(), degraded: false };
   } catch (err) {
     if (isCorruptRunEventError(err) || isUnreadableRunEventLogError(err)) {
+      incident('history_partial');
       return { value: fallback, degraded: true };
     }
     throw err;

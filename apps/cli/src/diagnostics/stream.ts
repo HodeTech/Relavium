@@ -1,0 +1,105 @@
+import type { SessionStreamHandleEvent } from '@relavium/core';
+import type { DiagnosticFact, DiagnosticSite, RunEvent } from '@relavium/shared';
+import { streamSink } from './source.js';
+
+type Event = RunEvent | SessionStreamHandleEvent;
+
+/** Bind once on the existing live reader. No replay or renderer subscription.
+ * Projection uses only stamped, validated event fields. */
+export function observeStream(source: object = {}) {
+  const sink = streamSink(source);
+  if (!sink) return;
+  let timedOut = false;
+  return (event: Event): void => {
+    try {
+      switch (event.type) {
+        case 'cost:usage_disposition':
+          if (event.disposition.kind === 'incomplete')
+            sink(event.sequenceNumber, event.type, 'usage_unknown', { stage: 'settlement' });
+          return;
+        case 'budget:warning':
+          sink(event.sequenceNumber, event.type, 'budget_warning');
+          return;
+        case 'node:retrying':
+          sink(event.sequenceNumber, event.type, 'node_retry', {
+            attempt: event.attemptNumber,
+            recovery: 'retrying',
+          });
+          return;
+        case 'node:failed': {
+          if (event.error.code === 'cancelled') return;
+          const evidence = event.evidence;
+          const detail: Partial<DiagnosticFact> = {};
+          if (event.attemptNumber !== undefined) detail.attempt = event.attemptNumber;
+          if (evidence) {
+            detail.stage = evidence.stage;
+            detail.delivery = evidence.send === 'received' ? 'received' : 'unknown';
+          }
+          sink(
+            event.sequenceNumber,
+            event.type,
+            event.error.code === 'budget_exceeded' ? 'budget_exhausted' : 'node_failed',
+            detail,
+          );
+          return;
+        }
+        case 'run:timeout':
+          timedOut = true;
+          sink(event.sequenceNumber, event.type, 'run_timeout');
+          return;
+        case 'run:failed':
+          // A typed root node already owns this occurrence. Do not merge
+          // unrelated failures merely because they occurred close together.
+          if (
+            event.error.nodeId !== undefined ||
+            event.error.code === 'cancelled' ||
+            (timedOut && event.error.code === 'run_timeout')
+          )
+            return;
+          sink(
+            event.sequenceNumber,
+            event.type,
+            event.error.code === 'budget_exceeded' ? 'budget_exhausted' : 'run_failed',
+          );
+          return;
+        case 'session:compaction_failed':
+          if (event.error.code !== 'cancelled' || event.deliveryUncertain)
+            sink(
+              event.sequenceNumber,
+              event.type,
+              'compaction_failed',
+              event.deliveryUncertain ? { delivery: 'unknown' } : {},
+            );
+          return;
+        case 'session:compaction_budget_refused':
+          sink(event.sequenceNumber, event.type, 'budget_exhausted');
+          return;
+        case 'session:turn_completed': {
+          const code = event.error?.code;
+          let site: DiagnosticSite | undefined;
+          if (event.toolStop?.uncertain) site = 'write_uncertain';
+          else if (event.deliveryUncertain) site = 'delivery_unknown';
+          else if (code === 'budget_exceeded') site = 'budget_exhausted';
+          else if (
+            code === 'cancelled' ||
+            event.stopReason === 'aborted' ||
+            event.toolStop?.refusal === 'declined'
+          )
+            return;
+          else if (code || event.stopReason === 'error' || event.stopReason === 'content_filter')
+            site = 'turn_failed';
+          if (site)
+            sink(
+              event.sequenceNumber,
+              event.type,
+              site,
+              event.toolStop?.uncertain || event.deliveryUncertain ? { delivery: 'unknown' } : {},
+            );
+          return;
+        }
+      }
+    } catch {
+      /* The consumer retains the original delivery, including sink failures. */
+    }
+  };
+}

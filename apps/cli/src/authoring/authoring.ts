@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 
@@ -154,7 +155,10 @@ function authoringInvocation<T>(operation: () => T): T {
     return operation();
   } catch (error) {
     if (error instanceof AuthoringError) {
-      throw new CliError('invalid_invocation', error.message, { cause: error });
+      throw classified(
+        'validation_failed',
+        new CliError('invalid_invocation', error.message, { cause: error }),
+      );
     }
     throw error;
   }

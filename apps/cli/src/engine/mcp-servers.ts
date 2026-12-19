@@ -1,3 +1,4 @@
+import { incident, classified } from '../diagnostics/source.js';
 import type { WorkflowDefinition, ToolHostCallOptions } from '@relavium/core';
 import {
   MCP_DEADLINES,
@@ -888,6 +889,7 @@ async function startMcpClientFailLoud(
       ? start(configs, connectSignal, work ?? owned)
       : start(configs, connectSignal, work ?? owned, lifecycle));
   } catch (err) {
+    if (!(err instanceof McpError) && !windowsTeardownRefusal(err)) incident('mcp_failed');
     // Typed MCP refusals retain their existing public classifier below. An opaque failure must
     // reach its owner before a self-cleanup lifetime can hold this rejection indefinitely.
     if (!(err instanceof McpError) && !windowsTeardownRefusal(err)) onFailure?.(err);
@@ -898,13 +900,18 @@ async function startMcpClientFailLoud(
     // A generic failure racing an aborted signal retains its independent classification.
     if (err instanceof McpAbortedError && connectSignal?.aborted) onOwnedCancellation?.();
     if (windowsTeardownRefusal(err)) {
-      throw new CliError('internal', WINDOWS_TEARDOWN_UNAVAILABLE_MESSAGE);
+      throw classified(
+        'mcp_failed',
+        new CliError('internal', WINDOWS_TEARDOWN_UNAVAILABLE_MESSAGE),
+      );
     }
     if (err instanceof McpError) {
-      throw new McpConnectionFailedError(
+      const failure = new McpConnectionFailedError(
         err instanceof McpDeadlineError,
         `MCP server connection failed: ${err.message}${deadlineHint(err)}`,
       );
+      if (err instanceof McpAbortedError && connectSignal?.aborted) throw failure;
+      throw classified('mcp_failed', failure);
     }
     throw err;
   } finally {

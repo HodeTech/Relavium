@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -68,6 +69,14 @@ describe('refreshCatalog — additive only, and the shipped snapshot is the floo
     expect(catalogModel('gpt-6-imaginary')?.inputPerMtokMicrocents).toBe(100_000_000); // $1/MTok
   });
 
+  recordingCase('records degraded catalog service without the cause', async () => {
+    await verifyRecording(['catalog_stale'], async () => {
+      await refreshCatalog({
+        homeDir: home,
+        fetch: () => Promise.reject(new Error('PRIVATE_URL')),
+      });
+    });
+  });
   it('an UNREACHABLE models.dev is a NO-OP — every shipped model is still priced', async () => {
     const before = catalogModel('gpt-5.5');
     const result = await refreshCatalog({

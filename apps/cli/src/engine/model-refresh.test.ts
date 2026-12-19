@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -99,6 +100,18 @@ describe('createModelRefreshService', () => {
     return { svc, providerStore, catalogStore };
   }
 
+  recordingCase('counts an account list failure once', async () => {
+    await verifyRecording(['discovery_failed'], async () => {
+      const resolver = stubResolver({
+        adapters: {
+          anthropic: stubProvider('anthropic', () => Promise.reject(new Error('PRIVATE_REPLY'))),
+        },
+        keys: { anthropic: SECRET_KEY },
+      });
+      const { svc } = service(resolver, ['anthropic']);
+      await svc.refresh();
+    });
+  });
   it('isolates a per-provider failure — one provider throws, the others still refresh', async () => {
     const resolver = stubResolver({
       adapters: {

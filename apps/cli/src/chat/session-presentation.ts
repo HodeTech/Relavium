@@ -1,3 +1,4 @@
+import { observeStream } from '../diagnostics/stream.js';
 import type { SessionStreamHandleEvent } from '@relavium/core';
 
 import { CliError } from '../process/errors.js';
@@ -10,7 +11,13 @@ export function ownSessionSubscriber(
   owner: SessionWorkOwner | undefined,
   consume: (event: SessionStreamHandleEvent) => void,
 ): (event: SessionStreamHandleEvent) => void {
-  return ownSessionNotification(owner, consume);
+  const observe = observeStream();
+  const present = ownSessionNotification(owner, consume);
+  if (!observe) return present;
+  return (event) => {
+    observe(event);
+    present(event);
+  };
 }
 
 /** Observe a notification's own failure before an advisory producer can recover from it. */

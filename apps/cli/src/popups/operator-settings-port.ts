@@ -1,3 +1,4 @@
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import type { ChatLimitKey, ChatMode, WebTurnLimits } from '@relavium/shared';
 import type {
   ChatHistoryAction,
@@ -338,8 +339,6 @@ export function createOperatorSettingsPort(
           }
         : {}),
       async ready() {
-        const { preparePermissionState } =
-          await import('../engine/tool-host/fs-native-metadata.js');
         await preparePermissionState();
       },
       refresh(onIgnored) {
@@ -404,10 +403,7 @@ export function createOperatorSettingsPort(
     },
     assertAdmitting,
     mcp: async (signal, page) => {
-      const [{ readMcpManagementView }, { preparePermissionState }] = await Promise.all([
-        loadMcpManagement(),
-        import('../engine/tool-host/fs-native-metadata.js'),
-      ]);
+      const { readMcpManagementView } = await loadMcpManagement();
       await preparePermissionState();
       signal.throwIfAborted();
       assertAdmitting();
