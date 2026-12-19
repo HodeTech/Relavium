@@ -64,6 +64,24 @@ export function liveTitles(options: Options) {
     incident('storage_failed');
     if (!workOwner?.signal.aborted) options.warn?.();
   }
+  // A closing owner refuses entry synchronously. An admitted job can
+  // still reject before its own cleanup starts.
+  async function retained<T>(
+    owner: NonNullable<Options['built']['workOwner']>,
+    operation: () => Promise<T>,
+    release?: () => void,
+  ) {
+    let admitted = false;
+    try {
+      const job = owner.enter(operation);
+      admitted = true;
+      return await job;
+    } catch {
+      release?.();
+      if (admitted) failed();
+      return undefined;
+    }
+  }
   function revision() {
     return createChatNameStore(db).read(sessionId, workingDir)?.revision;
   }
@@ -230,16 +248,7 @@ export function liveTitles(options: Options) {
       // The automatic path already has an owner. A suggestion needs its own
       // retained job so Esc can release the editor before the bill settles.
       if (purpose === 'automatic') return attempt();
-      let job: Promise<string | undefined>;
-      try {
-        job = workOwner.enter(attempt).catch(() => {
-          failed();
-          return undefined;
-        });
-      } catch {
-        release();
-        return;
-      }
+      const job = retained(workOwner, attempt, release);
       if (combined.aborted) return;
       let detach = () => {};
       const cancelled = new Promise<undefined>((resolve) => {
@@ -293,22 +302,16 @@ export function liveTitles(options: Options) {
         return;
       }
       if (expected === undefined) return;
-      try {
-        void workOwner
-          .enter(async () => {
-            try {
-              await yieldToInput();
-              if (at !== epoch || !options.idle('automatic')) return;
-              const plan = offer('automatic', excerpt, expected, () => at === epoch);
-              await plan?.run(workOwner.signal);
-            } catch {
-              failed();
-            }
-          })
-          .catch(failed);
-      } catch {
-        /* A closing owner admits no new title. */
-      }
+      void retained(workOwner, async () => {
+        try {
+          await yieldToInput();
+          if (at !== epoch || !options.idle('automatic')) return;
+          const plan = offer('automatic', excerpt, expected, () => at === epoch);
+          await plan?.run(workOwner.signal);
+        } catch {
+          failed();
+        }
+      });
     };
   }
   return {

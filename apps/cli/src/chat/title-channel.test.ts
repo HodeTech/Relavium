@@ -153,6 +153,44 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
     expect(operator.matches(generation)).toBe(!same);
     expect(operator.read().enabled).toBe(!same);
   });
+  it.each(['closing', 'rejected'])(
+    'releases an unused suggestion when the owner is %s',
+    async (state) => {
+      const { db, operator } = operatorFixture();
+      const warn = vi.fn();
+      const dispatch = vi.fn(() => Promise.reject(new Error('Unexpected title dispatch')));
+      const titles = liveTitles({
+        db,
+        operator,
+        generation: undefined,
+        idle: () => true,
+        limits: () => h.open.claim.limits,
+        refresh: () => {},
+        warn,
+        built: {
+          sessionId: h.sessionId,
+          context: { workingDir: '/work' },
+          workOwner: {
+            signal: new AbortController().signal,
+            enter() {
+              if (state === 'closing') throw new Error('No new work');
+              return Promise.reject(new Error('Job rejected'));
+            },
+          },
+          titleBilling: { failure: () => {}, publish: () => {} },
+          session: { runAuxiliaryRequest: dispatch },
+        },
+      });
+      titles.begin([{ text: 'Fix CI' }])?.(true);
+      const review = () => titles.review(0, () => true);
+      const plan = review();
+      if (plan.kind !== 'ready') throw new Error(plan.reason);
+      expect(await plan.run(new AbortController().signal)).toBeUndefined();
+      expect(warn).toHaveBeenCalledTimes(state === 'closing' ? 0 : 1);
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(review().kind).toBe('ready');
+    },
+  );
   it('releases the editor on cancellation but retains the request until its own job finishes', async () => {
     const { db, operator } = operatorFixture();
     const owner = new AbortController();
