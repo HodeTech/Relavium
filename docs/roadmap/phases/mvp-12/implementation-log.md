@@ -6290,3 +6290,44 @@ Seven builds passed (six cached), followed by all 177 bootstrap
 controls and the closure check (256 outputs, 1,218 inputs and
 18 dependencies). The healthy and damaged grant cases retained
 their human and JSON command outcomes with recording Off and On.
+
+### Step 8b · Ninth cumulative D64 review
+
+At `2a636d5d1` the general reviewer passed 511 cases in 20 files,
+including 24 mounted terminal combinations. The separate defensive
+reviewer passed 422 in 19 files. Both verified the MCP findings. The
+general review also found two other medium issues. Self-review of the
+terminal captures found a superseded success message.
+
+- A valid local program awaiting consent on `run` produced an extra
+  `invocation_refused`. An explicit denial in a terminal did too.
+  Mark those two decisions at their owner. A missing program, invalid
+  digest and unreadable log remain distinct. Keep the exit, streams
+  and receipt behaviour. A standalone reproduction on the compiled
+  command found one unexpected event before correction.
+- Forgetting a program immediately refreshed the list and counted a
+  failed read again. The popup test saw three rows instead of two
+  including a later voluntary retry. Test both a changed unreadable
+  log before confirmation and an interrupted append. No approval is
+  inferred from the result.
+- A truncated instruction ledger printed a warning with zero events.
+  Record the initial read problem once until a healthy read and record
+  changes at batch granularity. Keep the capacity refusal distinct
+  from uncertain persistence. Exercise a chat that exits without
+  using its provider.
+- A peer changed the write interval from 10 to 30 seconds before
+  Save now. The controller learned of the change while the overview
+  stayed on 10. Stop could then leave recording active. Reload before
+  the next decision. Also retire the old save message when a new
+  event arrives within its display time. The two-service regression
+  and three host notification cases failed before correction.
+
+The five focused files passed 189 tests after correction. Targeted
+compiled comparisons passed. A first generic result type failed type
+checking and lint. A separate function now narrows the closed result
+union explicitly. Tool checks passed. The seven-root source scan
+counts were unchanged.
+All 28 workspace tasks passed uncached. CLI passed 37,540 and
+skipped 84. Seven builds passed, six cached. All 177 bootstrap
+controls passed, including both `run` configurations. The closure
+check passed with 256 outputs, 1,218 inputs and 18 dependencies.

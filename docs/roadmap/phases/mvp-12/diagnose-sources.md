@@ -192,7 +192,22 @@ append failure or an unconfirmed withdrawal produces one
 `mcp_consent_unconfirmed` (E), including any failed immediate readback.
 Count each new explicit inspection separately. Do not report absent
 grants, a normal refusal, a stale review or a later reapproval as
-storage failures.
+storage failures. The [withdrawal popup](../../../../apps/cli/src/popups/mcp-registration-editor.test.ts)
+reconciles the log automatically. Only a later explicit retry starts
+another inspection after a failed precheck or interrupted append.
+The compiled `run` control checks the same pending decision as
+`mcp test`. Waiting and declining keep the existing exit without
+adding an invocation error.
+
+The [instruction ledger](../../../../apps/cli/src/instructions/ledger.test.ts)
+reports `instruction_approvals_unreadable` (W) once per continuous
+outage on a reader. A healthy read, including an empty store, resets
+it. [Chat startup](../../../../apps/cli/src/commands/chat-instruction-dispatch.test.ts)
+exercises the warning with no model request. For each batch, approval,
+notice or withdrawal report a capacity refusal as
+`instruction_approvals_full` (W) or an unconfirmed write as
+`instruction_approval_unconfirmed` (W). Stale comparisons, retained
+notices and ordinary decisions remain quiet.
 
 The OS adapter marks its opaque
 error so a credential refusal does not count the same access twice.
