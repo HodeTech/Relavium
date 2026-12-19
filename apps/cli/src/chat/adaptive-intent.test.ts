@@ -349,6 +349,32 @@ it.each([
   expect(requestedRecipient(brief + ' Reviews by Savant.', 'review')).toBe('savant');
   expect(requestedRecipient(brief + ' Use High for reviews.', 'review')).toBe('high');
 });
+it.each([
+  'no file changes',
+  'no writes',
+  'no local state changes',
+  'no edits',
+  'zero side effects',
+  'neither writes nor commands',
+  'no additional tools',
+])('keeps negative scope separate from recipients · %s', (scope) => {
+  const brief = 'Run an adaptive project review with ' + scope + '.';
+  expect(requestedRecipient(brief, 'review')).toBeUndefined();
+  expect(requestedRecipient(brief + ' Reviews by Savant.', 'review')).toBe('savant');
+  expect(requestedRecipient(brief + ' Use Zero for reviews.', 'review')).toBe('zero');
+  expect(
+    requestedRecipient('Inspect the project with ' + scope + '. Scout using Savant.', 'scout'),
+  ).toBe('savant');
+  expect(
+    requestedRecipient('Synthesize with ' + scope + '. Ask Grok to reconcile.', 'synthesis'),
+  ).toBe('grok');
+});
+
+it('preserves an isolated name even when the next sentence changes scope', () => {
+  expect(requestedRecipient('Reviews by Zero. Limit access to docs.', 'review')).toBe('zero');
+  expect(requestedRecipient('Review with Zero and combine the findings.', 'review')).toBe('zero');
+});
+
 it('assigns named roles before interpreting the general request', () => {
   const brief = 'Run an adaptive project review with Savant for the scout and Grok for synthesis.';
   expect(requestedRecipient(brief, 'scout')).toBe('savant');

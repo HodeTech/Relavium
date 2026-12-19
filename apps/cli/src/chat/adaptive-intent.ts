@@ -201,6 +201,14 @@ export function requestedRecipient(brief: string, role: 'scout' | 'synthesis' | 
     ) {
       const end = match.index + match[0].length;
       const after = text.slice(end, end + 128);
+      // A negative determiner qualifies the whole scope phrase. The
+      // object can be arbitrary (e.g. "with no file changes"). Preserve
+      // isolated names such as "Reviews by Zero." and explicit roles.
+      if (
+        /^(?:no|neither|zero|0)$/iu.test(token ?? '') &&
+        /^\s+(?!(?:and|or|then|but|for|as|on|to)\b)[\p{L}\p{N}_]/iu.test(after)
+      )
+        continue;
       // Effort and scope qualifiers modify the work. They do not name
       // models. A separate directive can still name a model like High.
       if (
@@ -208,7 +216,7 @@ export function requestedRecipient(brief: string, role: 'scout' | 'synthesis' | 
         /^(?:effort|focus|attention|emphasis|priority|care|scope|constraints?|details?|instructions?|feedback|read-only)$/iu.test(
           hint,
         ) ||
-        (/^(?:no|special|extra|particular|strict|full|limited|maximum|minimum|thorough|detailed|high|low|medium)$/iu.test(
+        (/^(?:special|extra|particular|strict|full|limited|maximum|minimum|thorough|detailed|high|low|medium)$/iu.test(
           hint,
         ) &&
           /^\s+(?:attention|care|focus|detail|reasoning|emphasis|scope|priority|access|tools?|checks?)\b/iu.test(

@@ -149,34 +149,43 @@ describe('activity and recipient ownership', () => {
     },
   );
 
-  it.each(['parent', 'two'])(
-    'applies the actual reviewer requirement after a team size (%s)',
-    async (model) => {
-      const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
-      const { project, execute } = setup({
-        intent: 'review',
-        brief:
-          'Run a read-only adaptive project review with two independent reviewers. Use ' +
-          model +
-          ' for reviews.',
-        review,
-      });
-      try {
-        const reply = await project.run(start, undefined);
-        if (model === 'parent') {
-          expect(reply.status, reply.reason).toBe('ok');
-          expect(review).toHaveBeenCalledOnce();
-          await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
-        } else {
-          expect(reply.status).toBe('refused');
-          expect(review).not.toHaveBeenCalled();
-          expect(execute).not.toHaveBeenCalled();
-        }
-      } finally {
-        await project.close();
+  it.each([
+    { scope: 'two independent reviewers', model: 'parent' },
+    { scope: 'two independent reviewers', model: 'two' },
+    { scope: 'no file changes', model: 'parent' },
+    { scope: 'no file changes', model: 'two' },
+    { scope: 'no writes', model: undefined },
+    { scope: 'no writes', model: 'parent' },
+  ])('applies the reviewer requirement after $scope ($model)', async ({ scope, model }) => {
+    const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
+    const { project, execute } = setup({
+      intent: 'review',
+      brief:
+        'Run a read-only adaptive project review with ' +
+        scope +
+        '.' +
+        (model
+          ? scope === 'two independent reviewers'
+            ? ' Use ' + model + ' for reviews.'
+            : ' Reviews by ' + model + '.'
+          : ''),
+      review,
+    });
+    try {
+      const reply = await project.run(start, undefined);
+      if (!model || model === 'parent') {
+        expect(reply.status, reply.reason).toBe('ok');
+        expect(review).toHaveBeenCalledOnce();
+        await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+      } else {
+        expect(reply.status).toBe('refused');
+        expect(review).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
       }
-    },
-  );
+    } finally {
+      await project.close();
+    }
+  });
   it('cancels an active follow-up when a contributing scout permission is withdrawn', async () => {
     const source = setup();
     const choices = source.choices;
