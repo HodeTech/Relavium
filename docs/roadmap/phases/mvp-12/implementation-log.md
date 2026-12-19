@@ -6926,3 +6926,20 @@ The grid test still expected the plural for one omission. Split its
 expected strings, preserving the marker and geometry assertions. All
 50 grid tests passed, followed by all 28 workspace tasks, 37,672 CLI
 tests with 84 skipped, and seven successful builds.
+
+### Step 9 · Cumulative D64 review
+
+The post-build checks passed all 177 bootstrap controls. Closure
+confirmed 256 outputs, 1,220 inputs and 18 external dependencies.
+The cumulative product review and separate protective review covered
+`8ddc00a1e..5d0897cfa` and the final low correction. Fully uppercase
+Turkish greetings with dotted capital İ had still reached the name
+and excerpt paths. Reproduced the failure and extended both the
+salutation and fallback checks. The product reviewer passed 403 cases
+in 12 files and confirmed the 138 publisher pairs. The separate
+D64 sitting repeated 1,872 cases in 41 files on the corrected sources
+with 12 local network cases excluded. Neither reviewer identified any
+remaining finding.
+
+With the uppercase correction, all 28 workspace tasks passed uncached.
+The CLI passed 37,672 cases with 84 skipped and all seven packages built.
