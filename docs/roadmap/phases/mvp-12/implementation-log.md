@@ -4728,3 +4728,25 @@ and seven builds passed. CLI passed 37,161 with 84 skips in 1,442
 files. Core passed 6,850 with one skip. Startup passed 177 controls.
 Closure passed with 252 outputs, 1,191 inputs and 18 externals. The
 571 CLI controls and all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Tenth cumulative D64 review
+
+The defensive review cleared `a6a79a5dc..fee1ee2b8` without findings.
+The general review held one medium finding. A final job can settle
+during an operator pause. A subsequent edit could leave a completed
+project in Activity while the planner refused the changed evidence.
+
+Keep the hold until the final result's source checks finish. Show the
+check in Activity. Repeated resume requests leave the check in place and
+new sends remain fenced. Check the pause generation again after the
+asynchronous reads. A stopped review cannot reopen. Recheck state
+changes during a model-requested resume as well. Test unchanged and
+changed directories during the hold, and cancellation while the
+check is pending. The changed case keeps the gap and admits no repair
+against the frozen source.
+
+All 164 focused CLI cases, 28 integrated checks (24 cached) and
+seven builds passed. CLI passed 37,164 with 84 skips in 1,442 files.
+Core passed 6,850 with one skip. Startup passed 177 controls. Closure
+passed with 252 outputs, 1,191 inputs and 18 externals. The 571 CLI
+controls and all 23 usage and 141 secrets anchors matched.
