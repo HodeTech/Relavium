@@ -6887,3 +6887,42 @@ All 28 workspace tasks passed without cache, including 37,669 CLI
 tests with 84 skipped. All seven builds passed. The English and
 Turkish references and manuals now describe the qualifier and keyboard
 changes. Docs freshness, browser smoke and site type checking passed.
+
+### Step 9 · Second independent review
+
+Three new reviewers examined `8ddc00a1e..935a00239`. The prior
+bootstrap passed 177 controls, with 256 outputs, 1,220 inputs and 18
+external dependencies in the bundle check. The model reviewer passed
+291 focused cases and verified all 138 context and output pairs.
+The transcript reviewer passed 1,914 with one CI-only skip. The
+separate D64 reviewer found no outstanding security issue. That
+sitting passed 1,992 tests with one skip and 111 additional checks
+with 12 loopback cases excluded. Corrections began while the longest
+suite was still running. Do not treat those counts or the overlapping
+follow-up runs as an isolated final revision.
+
+One medium interaction finding and four smaller issues were confirmed.
+
+- At the floor, a 200-turn fixture could lose every keyboard hint. Both
+  mounted cases and the four-outcome unit case failed on the previous
+  projection. Keep `/details` visible and wrap when necessary. The
+  seven-request example still fits a row. Name one omitted call in
+  the singular in both projections and the expanded history.
+- Use one salutation check for both local labels and excerpt eligibility.
+  Standalone team greetings wait for the task. Use the matched
+  language for Turkish dotted capital İ, including after punctuation.
+  Keep the full checked task in an eligible request excerpt.
+- Keep `current` visible for an unavailable but inspectable choice.
+  Drop picker-only window fields before comparing a worker grant.
+  A regression fixture demonstrated a display-only change cancelling
+  the grant. It now stays valid until the real capacity changes.
+
+The interaction and model reviewers checked the fixes in progress,
+including a fresh in-memory title round trip. A separate cold run
+of the Settings budget test reproduced the early assertion at
+`operator-settings-budgets.test.ts:54`. Correct the wait in Step 10.
+
+The grid test still expected the plural for one omission. Split its
+expected strings, preserving the marker and geometry assertions. All
+50 grid tests passed, followed by all 28 workspace tasks, 37,672 CLI
+tests with 84 skipped, and seven successful builds.
