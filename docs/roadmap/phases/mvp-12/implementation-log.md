@@ -5337,3 +5337,75 @@ CLI passed 37,345 with 84 skips in 1,443 files. Core passed 6,862
 with one skip. Startup passed 177 controls. Closure passed with 256
 outputs, 1,196 inputs and 18 externals. The 573 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+### Step 8a · Review round one
+
+Three separate reviews covered usage and replay, operator experience
+and command controls. All requested changes. Verified and corrected
+the following findings.
+
+- A followed total of 12 appeared to pass on the last two digits of
+  a price. The transient cost notification did not provide lasting
+  attempt evidence. The test now settles two attempts in the store,
+  checks the whole token field and compares a later replay. The exact
+  assertion failed on the original fixture.
+- A persisted node pause can precede the run pause. Mark the gate open
+  and the step waiting until the aggregate event names it. Hold the
+  choice guidance until then. Finish a human step on its matching
+  decision and clear the stale pause. Keep budget companions distinct.
+  Check both a subsequent pause and a completed run.
+- Use the invocation owner's existing durability result. Show the
+  unconfirmed state or the new owner's precedence and the status
+  command. The view can no longer offer replay as a confirmed end
+  for an uncertain recording. Check both the driver and its mounted
+  summary. Update the reference for interactive and redirected gates.
+- Keep the original plain chat introduction on stdout. Give the
+  help hint on a live stderr outside CI when decorations are enabled.
+  Restore scripted permissions guidance with a populated list,
+  unreadable verification state and locked keychain. Preserve the
+  interactive account of the cleanup scope.
+- Measure MCP details separately. The regular HTTP row failed at 80
+  columns with the connection text appended. Keep each value intact.
+  The 513-registration page checks widths 80 and 100.
+- Keep refresh remedies with the affected account. Distinguish
+  environment-only routes and unavailable listing. Announce each
+  eligible destination class once, including admitted imported route
+  checks. Combined catalog and account refresh and the imported route
+  request initially missed the provider notice. Verify both with
+  offline dispatch, a local fixture and no new permission or request.
+
+Before the final ordering change the focused suite passed 1,277 tests in 36 files. Type checking and
+lint passed after updating the renderer test seam and matching the
+plain introduction in the screen wording check.
+
+Three activation tests exposed a conflict with held stderr. A hint
+could precede mandatory effect disclosure. Wait for activation and
+require terminal input as well as live stderr. All eleven focused
+activation, interruption and driver cases passed without changing
+the disclosure tests.
+
+The first successful suite produced 257 runtime modules against the
+existing 256 limit. Place shell progress and the chat hint with the
+terminal capability checks. Keep the limit and the dependency graph
+checks intact. A first comparison overlapped a CLI rebuild and three
+discovery processes lost their entry or a chunk. Discard the sample.
+Use a stable build after the checks.
+
+**Step 7b follow-up.** A fresh cumulative review and a separate
+defensive sitting through `e512a0c81` both cleared the activation,
+including the 2.6.O check. Two low findings remained. Make a named
+final recipient required in the opening schema, after applying any
+exclusion. Ask for discovery of final choices only when requested.
+Three focused assertions failed first. All 233 tests passed after
+the changes. The authority at admission stays unchanged.
+
+**Packaging boundary.** At `ca02c1616` the package step refused
+the single development asset. This host has only the macOS arm64
+`development-current` inventory. The [packaging rule](../../../reference/cli/packaging.md)
+requires all eight validated release targets. No release archive or
+installed-consumer proof resulted. Keep that qualification open.
+
+All 28 integrated checks (24 cached) and seven builds passed.
+CLI passed 37,354 with 84 skips in 1,443 files. Core passed 6,862
+with one skip. Startup passed 177 controls. Closure passed with 256
+outputs, 1,195 inputs and 18 externals. The 573 CLI controls and
+all 23 usage and 141 secrets anchors matched.
