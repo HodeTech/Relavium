@@ -33,6 +33,7 @@ import { formatUsdExact } from '../render/notation.js';
 import { writeRecordLines } from '../render/records.js';
 import { formatRunOutputs } from '../render/run-outputs.js';
 import { sanitizeInline } from '../render/sanitize.js';
+import { heldTerminalRunIds } from '../history/open.js';
 import { openHistoryReader, type OpenedReader } from '../history/reader.js';
 
 export interface LogsCommandArgs {
@@ -66,6 +67,7 @@ export const FOLLOW_RESUME_GRACE_MS = RUN_LEASE_HEARTBEAT_MS;
 const MAX_REPORTED_SKIPS = 8;
 
 export interface LogsCommandDeps {
+  readonly readTerminalOutbox?: (homeDir: string) => Promise<readonly RunEvent[]>;
   readonly commandLifetime?: CommandLifetime;
   readonly io: CliIo;
   readonly global: GlobalOptions;
@@ -134,9 +136,9 @@ export async function logsFollowCommand(
   args: LogsCommandArgs,
   deps: LogsCommandDeps,
 ): Promise<ExitCode> {
-  const { reader, close } = openReader(deps);
+  const { reader, close, homeDir } = openReader(deps);
   try {
-    return await followRun(args, deps, reader);
+    return await followRun(args, deps, reader, homeDir);
   } finally {
     if (deps.commandLifetime === undefined) close();
   }
@@ -183,6 +185,7 @@ async function followRun(
   args: LogsCommandArgs,
   deps: LogsCommandDeps,
   reader: RunHistoryReader,
+  homeDir: string,
 ): Promise<ExitCode> {
   const run = requireRun(reader, args.runId);
   const failedOnly = args.failed === true;
@@ -224,7 +227,11 @@ async function followRun(
   };
   for (;;) {
     const end = followEnd(state);
-    if (end === 'gate') writeGateNotice(deps, reader, run.id, state.parkedAtGate);
+    if (end === 'gate') {
+      const live = !deps.global.json && interactiveReport(deps.io);
+      const held = live ? await heldTerminalRunIds(homeDir, deps.readTerminalOutbox) : undefined;
+      writeGateNotice(deps, reader, run.id, state.parkedAtGate, held);
+    }
     if (end === 'admission') writeAdmissionNotice(deps, run.id);
     if (end !== undefined) return finish();
     // A stopped owner refuses here, before another read, whatever the wait below did.
@@ -309,17 +316,18 @@ function writeOwnerNote(deps: LogsCommandDeps, runId: string, verdict: OwnerVerd
 }
 
 /** Open the history reader the way every `logs` mode does: resolved home, command-lifetime custody of the close. */
-function openReader(deps: LogsCommandDeps): OpenedReader {
+function openReader(deps: LogsCommandDeps): OpenedReader & { homeDir: string } {
   const { homeDir } = loadResolvedConfig({
     cwd: deps.global.cwd,
     configPath: deps.global.configPath,
   });
-  return acquireCommandResource(deps.commandLifetime, (captureClose) =>
+  const opened = acquireCommandResource(deps.commandLifetime, (captureClose) =>
     openHistoryReader(homeDir, deps.openDb, captureClose, {
       io: deps.io,
       invocation: deps.commandLifetime?.invocation,
     }),
   );
+  return { ...opened, homeDir };
 }
 
 function requireRun(reader: RunHistoryReader, runId: string): RunRecord {
@@ -483,6 +491,7 @@ function writeGateNotice(
   reader: RunHistoryReader,
   runId: string,
   observed: FollowState['parkedAtGate'],
+  held: ReadonlySet<string> | undefined,
 ): void {
   const id = displayRunId(runId);
   const live = !deps.global.json && interactiveReport(deps.io);
@@ -496,6 +505,15 @@ function writeGateNotice(
   const parked = snapshot?.pending;
   // The follow exit is based on the original tail. Only describe choices
   // if another reader would still see the same aggregate and gate set.
+  if (live && (held?.has(runId) !== false || snapshot?.park?.timedOut)) {
+    const reason = held?.has(runId)
+      ? 'Run finished. Recording pending.'
+      : snapshot?.park?.timedOut
+        ? 'Run timed out. Final recording pending.'
+        : 'Gate state unconfirmed.';
+    deps.io.writeOut(reason + ' Check ' + relaviumRunCommand('status', runId) + '.\n');
+    return;
+  }
   if (parked?.dispatchHold !== undefined) {
     writeAdmissionNotice(deps, runId);
     return;
@@ -620,8 +638,13 @@ function writeHumanLog(
   if (failedOnly && interactiveReport(io))
     io.writeOut('Failures and closing events only. Usage totals omitted.\n');
   const count = failedOnly ? `${shown.length} of ${total}` : total;
+  const live = interactiveReport(io);
+  const park =
+    live && (run.status === 'paused' || run.status === 'running') ? shellPark(events) : undefined;
+  const label = park?.label ?? runWord(run.status);
+  const prefix = live && (label === 'paused' || label === 'running') ? 'last recorded state: ' : '';
   io.writeOut(
-    `run ${sanitizeInline(run.id)} ${interactiveReport(io) ? '-' : '—'} ${sanitizeInline(interactiveReport(io) && run.status === 'paused' ? (shellPark(events)?.label ?? runWord(run.status)) : runWord(run.status))} (${count})\n`,
+    `run ${sanitizeInline(run.id)} ${live ? '-' : '—'} ${prefix}${sanitizeInline(label)} (${count})\n`,
   );
   if (failedOnly && closedWithoutFailure(events)) io.writeOut(NO_FAILURE_LINE);
   for (const event of shown) writeHumanEvent(io, run.id, event, !failedOnly);

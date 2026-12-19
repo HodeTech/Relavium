@@ -1339,7 +1339,10 @@ describe('logs --failed and --follow (ADR-0140 §7)', () => {
       expect(
         await logsFollowCommand(
           { runId: 'f1' },
-          deps(terminal, false, { sleep: scriptedSleep([]).sleep }),
+          deps(terminal, false, {
+            sleep: scriptedSleep([]).sleep,
+            readTerminalOutbox: () => Promise.resolve([]),
+          }),
         ),
       ).toBe(0);
       expect(committed).toBe(true);

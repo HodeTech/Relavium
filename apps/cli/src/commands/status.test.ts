@@ -1,4 +1,4 @@
-import { logsCommand } from './logs.js';
+import { logsCommand, logsFollowCommand } from './logs.js';
 import {
   createClient,
   createRunHistoryStore,
@@ -570,6 +570,66 @@ describe('statusCommand', () => {
     }
   });
 
+  it('withholds stale decisions on held, unverifiable or timed-out pauses in both readers', async () => {
+    await seedRun(db, {
+      slug: 'demo',
+      runId: 'historical',
+      state: 'paused',
+      gate: { gateId: 'g1', gateType: 'approval' },
+    });
+    let number = 0;
+    const store = createRunHistoryStore(db, {
+      uuid: () => 'held-' + String(number++),
+      now: () => 0,
+      workflow: { slug: 'demo', name: 'demo', definitionJson: '{}' },
+    });
+    const args = { runId: 'historical' };
+    const envelope = { ...args, timestamp: '2026-10-11T01:00:00.000Z' };
+    await store.persistEvent({
+      ...envelope,
+      type: 'run:paused',
+      sequenceNumber: 5,
+      pendingGateCount: 1,
+      gateIds: ['g1'],
+    });
+    for (const reason of ['confirmed', 'held', 'unreadable', 'timeout']) {
+      if (reason === 'timeout')
+        await store.persistEvent({
+          ...envelope,
+          type: 'run:timeout',
+          sequenceNumber: 6,
+          timeoutMs: 1000,
+          elapsedMs: 1001,
+        });
+      const readTerminalOutbox: NonNullable<StatusCommandDeps['readTerminalOutbox']> = () => {
+        if (reason === 'unreadable') return Promise.reject(new Error('private outbox detail'));
+        return Promise.resolve(
+          reason === 'held' ? [{ ...envelope, type: 'run:cancelled', sequenceNumber: 6 }] : [],
+        );
+      };
+      for (const mode of ['status', 'follow', 'failed']) {
+        const view = captureIo({ TERM: 'xterm' });
+        const context = {
+          ...deps({ ...view.io, stdinIsTty: true, stdoutIsTty: true }),
+          readTerminalOutbox,
+        };
+        const code =
+          mode === 'status'
+            ? await statusCommand(context, args)
+            : await logsFollowCommand({ ...args, failed: mode === 'failed' }, context);
+        expect(code).toBe(0);
+        expect(view.out() + view.err()).not.toContain('private outbox detail');
+        if (reason === 'confirmed') expect(view.out()).toContain('--approve');
+        else {
+          expect(view.out(), reason + ' ' + mode).not.toMatch(
+            /--approve|--reject|is paused at a gate/u,
+          );
+          if (reason === 'timeout') expect(view.out()).toContain('timed out');
+          if (mode !== 'status') expect(view.out()).toContain('relavium status historical');
+        }
+      }
+    }
+  });
   it('lists active/paused runs with per-node steps and surfaces the pending gate', async () => {
     const { io, out } = captureIo();
     await seedRun(db, {

@@ -1,3 +1,5 @@
+import type { RunEvent } from '@relavium/shared';
+import { createFileTerminalOutbox } from '../engine/terminal-outbox.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -69,4 +71,22 @@ export function openHistoryStore(
     terminalOutboxPath: terminalOutboxPath(homeDir),
     close,
   };
+}
+
+/** Read-only. Missing evidence is distinct from an empty outbox.
+ * Recovery and retirement remain exclusively with the engine. */
+export async function heldTerminalRunIds(
+  homeDir: string,
+  read?: (homeDir: string) => Promise<readonly RunEvent[]>,
+): Promise<ReadonlySet<string> | undefined> {
+  try {
+    const events = await (read
+      ? read(homeDir)
+      : createFileTerminalOutbox(terminalOutboxPath(homeDir)).list());
+    return new Set(
+      events.map((event) => event.runId).filter((id): id is string => id !== undefined),
+    );
+  } catch {
+    return undefined;
+  }
 }

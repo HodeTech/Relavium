@@ -94,6 +94,12 @@ export function shellPark(events: readonly RunEvent[]) {
     if (!event) continue;
     if (event.type.startsWith('node:')) advanced = true;
     switch (event.type) {
+      case 'run:timeout':
+        return {
+          label: 'timed out - final recording pending',
+          timedOut: true,
+          ids: new Set<string>(),
+        };
       case 'run:paused':
         // A parked media sibling may have completed and released work.
         if (advanced)

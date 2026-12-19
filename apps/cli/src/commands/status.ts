@@ -40,8 +40,7 @@ import { glyph, withGlyphForm } from '../render/tui/glyphs.js';
 import { batchedStateEvents } from '../history/batched-state-events.js';
 import { readPerRunOrDegrade } from '../history/per-run-read.js';
 import { readRunUsageCoverage, UNVERIFIED_USAGE } from '../history/usage-coverage.js';
-import { createFileTerminalOutbox } from '../engine/terminal-outbox.js';
-import { terminalOutboxPath } from '../history/open.js';
+import { heldTerminalRunIds } from '../history/open.js';
 import { readNativeCreditSpending } from '../providers/route-spend-replay.js';
 import { shellTable } from '../render/shell-table.js';
 import { relaviumRunCommand } from '../render/run-command-text.js';
@@ -65,39 +64,12 @@ export interface StatusCommandDeps {
   readonly readTerminalOutbox?: (homeDir: string) => Promise<readonly RunEvent[]>;
 }
 
-/**
- * The run ids whose terminal is sitting in the outbox, or an empty set if it cannot be read.
- *
- * Best-effort by design: an unreadable outbox must degrade `status` to what it showed before, never fail it.
- */
-async function heldTerminalRunIds(
-  homeDir: string,
-  read: StatusCommandDeps['readTerminalOutbox'],
-  io: CliIo,
-): Promise<ReadonlySet<string>> {
-  try {
-    const events = await (read ?? defaultReadTerminalOutbox)(homeDir);
-    return new Set(
-      events.map((event) => event.runId).filter((id): id is string => id !== undefined),
-    );
-  } catch {
-    // Fixed diagnostic only: filesystem errors may carry private paths or persisted text.
-    io.writeErr(
-      'Warning: terminal outbox unavailable; held terminal status could not be verified.\n',
-    );
-    return new Set();
-  }
-}
-
 /** A run in one of these already has its durable terminal; an outbox entry for it is stale, not held. */
 const TERMINAL_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
   'completed',
   'failed',
   'cancelled',
 ]);
-
-const defaultReadTerminalOutbox = (homeDir: string): Promise<readonly RunEvent[]> =>
-  createFileTerminalOutbox(terminalOutboxPath(homeDir)).list();
 
 interface ActiveRunStatus {
   readonly park?: ReturnType<typeof shellPark>;
@@ -154,7 +126,11 @@ export async function statusCommand(
   // READ-ONLY, deliberately. Draining is a write that claims a run lease; a status read must not take
   // ownership of a run another process may be finishing right now.
   try {
-    const held = await heldTerminalRunIds(homeDir, deps.readTerminalOutbox, deps.io);
+    const held = await heldTerminalRunIds(homeDir, deps.readTerminalOutbox);
+    if (!held)
+      deps.io.writeErr(
+        'Warning: terminal outbox unavailable; held terminal status could not be verified.\n',
+      );
     const runs =
       args.runId === undefined ? reader.listActiveRuns() : [requireRun(reader, args.runId)];
     // The all-runs form reads every active run's state events in batches (see gatesOf for the per-run fallback).
@@ -187,7 +163,7 @@ export async function statusCommand(
         usage: usage.value,
         nativeCredits: readNativeCreditSpending(db, 'run', run.id),
         usageUnavailable: usage.degraded,
-        terminalHeld: held.has(run.id) && !TERMINAL_STATUSES.has(run.status),
+        terminalHeld: held?.has(run.id) === true && !TERMINAL_STATUSES.has(run.status),
         steps,
         // Native authority and companion crash prefixes can leave either active status with pending gates.
         // Per-run isolation (`readPerRunOrDegrade`): one damaged row in one run must not blank the whole list.
@@ -211,7 +187,7 @@ export async function statusCommand(
     }
     for (const status of statuses) {
       withGlyphForm(!deps.global.color, () => {
-        renderRun(deps.io, status);
+        renderRun(deps.io, status, held !== undefined);
       });
     }
     return EXIT_CODES.success;
@@ -331,15 +307,23 @@ function shownStepStatus(
 }
 
 /** Render one run's status block: a header line, its per-node steps, then any pending gates. */
-function renderRun(io: CliIo, status: ActiveRunStatus): void {
+function renderRun(io: CliIo, status: ActiveRunStatus, outboxKnown: boolean): void {
   const live = interactiveReport(io);
   const held = live && status.terminalHeld;
   const separator = live ? '-' : '—';
   // Every identifier here is read back from history.db, so each is printed one-line with controls stripped, as
   // the gate message below is (the run path writes only validated ids, but the file is the trust boundary).
   const finished = TERMINAL_STATUSES.has(status.run.status);
+  const timedOut = live && !finished && status.park?.timedOut === true;
+  const inactive = held || timedOut;
+  const label = live && !finished && status.park ? status.park.label : runWord(status.run.status);
+  const shown = held
+    ? 'finished - recording pending'
+    : live && !finished && !outboxKnown
+      ? 'last recorded state: ' + label
+      : label;
   io.writeOut(
-    `run ${sanitizeInline(status.run.id)} ${separator} ${sanitizeInline(held ? 'finished - recording pending' : live && !finished && status.park ? status.park.label : runWord(status.run.status))} (workflow ${sanitizeInline(status.run.workflowId)})\n`,
+    `run ${sanitizeInline(status.run.id)} ${separator} ${sanitizeInline(shown)} (workflow ${sanitizeInline(status.run.workflowId)})\n`,
   );
   if (status.usageUnavailable) {
     io.writeOut(
@@ -352,16 +336,16 @@ function renderRun(io: CliIo, status: ActiveRunStatus): void {
     // Wall timestamps may be coarser than the recorded run duration.
     // Prefer the measured interval used in logs and the terminal receipt.
     const elapsed =
-      status.usage.completedDurationMs !== undefined && finished && !status.terminalHeld
+      status.usage.completedDurationMs !== undefined && finished && !inactive
         ? 'Duration ' + formatDuration(status.usage.completedDurationMs)
-        : Number.isSafeInteger(end - start) && end >= start && !status.terminalHeld
+        : Number.isSafeInteger(end - start) && end >= start && !inactive
           ? (finished ? 'Duration ' : 'Elapsed ') + formatDuration(end - start)
           : 'Duration not recorded';
     io.writeOut(
       '  ' +
         [
           elapsed,
-          ...(held ? ['Recorded usage only'] : finished ? [] : ['Not final']),
+          ...(inactive ? ['Recorded usage only'] : finished ? [] : ['Not final']),
           ...(status.usage.summary ? [status.usage.summary.replaceAll(' · ', ' - ')] : []),
         ].join(' - ') +
         '\n',
@@ -370,7 +354,7 @@ function renderRun(io: CliIo, status: ActiveRunStatus): void {
   }
   for (const credit of status.nativeCredits)
     io.writeOut('  ' + formatNativeCreditSpending(credit) + '\n');
-  renderSteps(io, status, finished || held);
+  renderSteps(io, status, finished || inactive);
   if (status.terminalHeld) {
     // The run reads `running` because its terminal never became durable; without this line the exit-5
     // instruction ("re-check `relavium status`") has nothing to show the user on the re-check.
@@ -380,7 +364,15 @@ function renderRun(io: CliIo, status: ActiveRunStatus): void {
         '    `relavium` Home; the next one retries it.\n',
     );
   }
-  if (held) return;
+  if (inactive) return;
+  if (
+    live &&
+    !outboxKnown &&
+    (status.pendingGates.length || status.pendingBudgetGates.length || status.dispatchHold)
+  ) {
+    io.writeOut('  Gate state unconfirmed. Recheck status before deciding.\n');
+    return;
+  }
   if (status.gatesUnavailable) {
     // NOT silence (#W15-15). Without this line a run whose gates were lost to a damaged `run_events` row
     // rendered identically to a paused run with nothing pending — the reader's own listing being the place
