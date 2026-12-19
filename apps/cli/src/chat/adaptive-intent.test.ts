@@ -56,6 +56,12 @@ describe('interactive project origin', () => {
       'Projede paralel programlamayı incele.',
       'Inspect the independent variable in the project.',
       'Run my saved workflow.',
+      'Run my saved multi-agent workflow.',
+      'Run this fixed multi agent workflow.',
+      'Kayıtlı çok aracılı iş akışını çalıştır.',
+      'Create a multi-agent workflow for release notes.',
+      'Create a multi agent workflow to inspect the project in parallel.',
+      'Çok aracılı iş akışı oluştur.',
       'Run my saved workflow to inspect the project in parallel.',
       'Kayıtlı iş akışını başlat, projeyi paralel incele.',
       'Delegate two tasks.',
@@ -66,6 +72,11 @@ describe('interactive project origin', () => {
       adaptiveIntent('Create and run a dynamic project review. Save a reusable workflow too.'),
     ).toBe('review');
     expect(adaptiveIntent('Run an adaptive workflow after I approve the scope.')).toBe('review');
+    expect(adaptiveIntent('Run a multi-agent workflow.')).toBe('review');
+    expect(adaptiveIntent('Draft an adaptive multi-agent workflow.')).toBe('preview');
+    expect(adaptiveIntent('Create a dynamic multi-agent workflow for this project.')).toBe(
+      'review',
+    );
     expect(adaptiveIntent('Onayımdan sonra dinamik iş akışını çalıştır.')).toBe('review');
     expect(adaptiveIntent('Run the tests. An adaptive workflow for the project')).toBe('review');
     expect(adaptiveIntent('Run an adaptive workflow is the title.')).toBe('review');

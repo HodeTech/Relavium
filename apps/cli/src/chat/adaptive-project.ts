@@ -368,8 +368,18 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   async #plannerReady() {
     if (this.#parkedObservation !== undefined) {
       const sequence = this.#parkedObservation;
+      // A wait limit returns control to the host. It is not a change
+      // in the evidence and cannot fund another idle provider call.
+      while (
+        this.#parkedObservation === sequence &&
+        this.#state.sequence === sequence &&
+        !this.#pending() &&
+        this.open() &&
+        this.#valid()
+      ) {
+        await this.#wait(sequence, cap.waitMs, this.#abort.signal);
+      }
       this.#parkedObservation = undefined;
-      await this.#wait(sequence, cap.waitMs, this.#abort.signal);
     }
     while (this.#state.waitingForFinal && this.#valid())
       await this.#wait(this.#state.sequence, cap.waitMs, this.#abort.signal);
@@ -424,6 +434,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       this.#invoked();
     },
     reserve: (logical, provider, model) =>
+      this.#parkedObservation === undefined &&
       !this.#stale &&
       !this.#operatorHold &&
       this.#valid() &&
@@ -1049,8 +1060,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         if (
           this.#state.sequence === last &&
           !this.#pending() &&
-          (!this.#paused || this.#operatorHold) &&
-          (this.#inflight.size > 0 || queued)
+          (this.#paused || this.#inflight.size > 0 || queued)
         )
           this.#parkedObservation = last;
       }
@@ -1076,12 +1086,14 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   // Offer the field layout only. Never infer jobs, recipients or coverage
   // from a listing. Examples are observations, never dispatch authority.
   #next(observation: AdaptiveObservation, requiredIds: readonly string[]) {
-    if (observation.status !== 'active' || this.#paused || this.#questions.size) return {};
     const common = {
       operation: this.#state.nextOperation(),
       run: observation.run,
       base: observation.revision,
     };
+    if (observation.status === 'paused' && !this.#operatorHold)
+      return { example: { adaptive: { action: 'resume', ...common } } };
+    if (observation.status !== 'active' || this.#paused || this.#questions.size) return {};
     if (observation.jobs.some((job) => job.state === 'running' || job.state === 'queued'))
       return {
         observe: {

@@ -111,6 +111,59 @@ function setup(
   return { project, live, choices, key, abort, execute, admit, release, retention };
 }
 describe('activity and recipient ownership', () => {
+  it('cancels an active follow-up when a contributing scout permission is withdrawn', async () => {
+    const source = setup();
+    const choices = source.choices;
+    const scout = await source.key('workflow', 'one');
+    await source.key('workflow', 'two');
+    const route = choices.admit(inherit, 'workflow', true, {});
+    if ('reason' in route) throw new Error(route.reason);
+    const finish = vi.fn();
+    const { project, execute, abort, release } = setup({
+      choices,
+      selected: {
+        kind: 'follow',
+        independent: false,
+        instruction: 'Review the directory again.',
+        owned: () => true,
+        finish,
+        context: {
+          route,
+          history: [],
+          sources: [],
+          current: choices.retained([scout.key], route),
+          assignment: {
+            ...plan.scout,
+            id: 'reviewer',
+            role: 'review',
+            dependsOn: [],
+            optional: false,
+            covers: [],
+          },
+        },
+      },
+    });
+    try {
+      const follow = project.run({ action: 'follow', operation: 'follow' }, undefined);
+      await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+      const withdraw = (model: string) =>
+        choices.actions
+          .inspect()
+          .find((row) => row.title.includes(model))
+          ?.withdraw();
+      expect(withdraw('two')).toBe(true);
+      expect(abort).not.toHaveBeenCalled();
+      expect(withdraw('one')).toBe(true);
+      expect(abort).toHaveBeenCalledOnce();
+      expect(execute.mock.calls[0]?.[1].aborted).toBe(true);
+      await follow;
+    } finally {
+      await project.close();
+      await source.project.close();
+    }
+    expect(release).toHaveBeenCalledOnce();
+    expect(finish).toHaveBeenCalledExactlyOnceWith(false);
+  });
   it.each(['one', 'two'])('stops the root and pending call on withdrawal of %s', async (name) => {
     const { project, key, abort, choices, execute, release } = setup();
     try {
@@ -225,6 +278,54 @@ describe('activity and recipient ownership', () => {
       await project.close();
     }
   });
+  it.each(['resume', 'direction', 'cancel'])(
+    'parks an unchanged planner pause until %s',
+    async (event) => {
+      const { project, admit, execute } = setup();
+      try {
+        admit.mockReturnValue(false);
+        const initial = await project.run(start, undefined);
+        const state = initial.observation;
+        if (!state) throw new Error(initial.reason);
+        const target = { run: state.run, base: state.revision };
+        const paused = await project.run(
+          { ...target, action: 'pause', operation: 'pause' },
+          undefined,
+        );
+        expect(paused.information).toMatchObject({ example: { adaptive: { action: 'resume' } } });
+        await project.attempts.ready?.();
+        expect(project.attempts.reserve({}, root.provider, root.model, undefined)).toBe(true);
+        const observed = await project.run(
+          {
+            ...target,
+            action: 'observe',
+            operation: 'read',
+            after: project.view.observation.sequence,
+            waitMs: 0,
+          },
+          undefined,
+        );
+        expect(observed.observation?.status).toBe('paused');
+        const next = vi.fn<(result: 'ready' | 'stopped') => void>();
+        const ready = project.attempts.ready?.().then(
+          () => next('ready'),
+          () => next('stopped'),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(next).not.toHaveBeenCalled();
+        expect(project.attempts.reserve({}, root.provider, root.model, undefined)).toBe(false);
+        if (event === 'resume') expect(project.pause(false)).toBe(true);
+        else if (event === 'direction')
+          expect(project.guidance('scout')?.submit('Verify the file list')).toBe(true);
+        else project.stop();
+        await ready;
+        expect(next).toHaveBeenCalledExactlyOnceWith(event === 'cancel' ? 'stopped' : 'ready');
+        expect(execute).not.toHaveBeenCalled();
+      } finally {
+        await project.close();
+      }
+    },
+  );
   it('waits for shared capacity, protects an operator pause and drains once', async () => {
     const { project, admit, execute, release } = setup();
     try {

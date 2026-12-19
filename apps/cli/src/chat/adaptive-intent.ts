@@ -15,20 +15,24 @@ export function adaptiveEnabled() {
 export function adaptiveIntent(raw: string): ProjectIntent | undefined {
   if (directDraftSample(raw) !== undefined || explicitlyReplacesDraft(raw)) return;
   const text = raw.normalize('NFKC').toLowerCase().replaceAll('i\u0307', 'i').trim();
-  const named =
-    /\b(?:adaptive|dynamic|multi[- ]agent)\s+(?:workflow|project review)\b|(?:dinamik|uyarlamalı|çok aracılı) iş akış/u.test(
+  // Multiple agents describe a topology. Both a saved graph and a
+  // workflow being drafted can use it without enabling live planning.
+  const adaptive =
+    /\b(?:adaptive|dynamic)\s+(?:multi[- ]agent\s+)?(?:workflow|project review)\b|(?:dinamik|uyarlamalı) (?:çok aracılı )?iş akış/u.test(
       text,
     );
+  const multiple = /\bmulti[- ]agent\s+(?:workflow|project review)\b|çok aracılı iş akış/u.test(
+    text,
+  );
+  const named = adaptive || multiple;
   if (
-    !named &&
-    /\b(?:saved|fixed|existing|catalog|static)\s+(?:project\s+)?workflow\b|(?:kayıtlı|sabit|mevcut|kaydedilmiş) iş akış/u.test(
-      text,
-    )
+    !adaptive &&
+    (directAuthoringRequest(raw) ||
+      /\b(?:saved|fixed|existing|catalog|static)\s+(?:(?:project|multi[- ]agent)\s+){0,2}workflow\b|\bworkflow from (?:the |my )?catalog\b|(?:kayıtlı|sabit|mevcut|kaydedilmiş) (?:çok aracılı )?iş akış/u.test(
+        text,
+      ))
   )
     return;
-  // A workflow being described may itself perform parallel reviews.
-  // Keep literal preparation in its established private or project path.
-  if (!named && directAuthoringRequest(raw)) return;
   const scout =
     /\b(?:scout|discover|inspect|explore|survey|scan|examine|review)\b|keşfet|incele|tara\b|analiz et/u.test(
       text,
@@ -69,6 +73,7 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
     )
   )
     return;
+  if (multiple && !adaptive) return 'review';
   // A substring cannot confer execution authority. Accept complete
   // requests only. Leave extra clauses for review of the actual plan.
   const brief = text
@@ -76,13 +81,13 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
     .replace(/^(?:please|lütfen|şimdi) /u, '')
     .replace(/[.!]$/u, '');
   if (
-    /^(?:run|execute|start|launch) (?:(?:this|the|an?|my|our) )?(?:adaptive|dynamic|multi[- ]agent) (?:workflow|project review)(?: (?:for|on) (?:this|the|my|our) (?:project|repo|repository))?(?: now)?$/u.test(
+    /^(?:run|execute|start|launch) (?:(?:this|the|an?|my|our) )?(?:adaptive|dynamic) (?:workflow|project review)(?: (?:for|on) (?:this|the|my|our) (?:project|repo|repository))?(?: now)?$/u.test(
       brief,
     ) ||
     /^(?:use [\w.-]+ to )?(?:inspect|explore|review|scout|discover|scan) (?:the|this|my|our) (?:repo|repository|project)(?:,| and) (?:divide|split)(?: up)? the review(?: into independent (?:jobs|tasks))?(?:\.|,| and) (?:then )?run (?:them|(?:those |the )?(?:independent )?(?:reviews|tasks|jobs)) in parallel(?:\. choose effort by complexity)?(?:\. (?:ask [\w.-]+ to )?(?:reconcile|combine|synthesize) the (?:evidence|findings|results))?(?:\. run it now)?$/u.test(
       brief,
     ) ||
-    /^(?:(?:dinamik|uyarlamalı|çok aracılı) iş akışını|projeyi (?:keşfet|incele), görevleri bağımsız parçalara (?:böl|ayır) ve paralel(?: olarak)?) (?:çalıştır|başlat|yürüt|koştur)(?:ın|alım)?(?: lütfen)?$/u.test(
+    /^(?:(?:dinamik|uyarlamalı) iş akışını|projeyi (?:keşfet|incele), görevleri bağımsız parçalara (?:böl|ayır) ve paralel(?: olarak)?) (?:çalıştır|başlat|yürüt|koştur)(?:ın|alım)?(?: lütfen)?$/u.test(
       brief,
     )
   )

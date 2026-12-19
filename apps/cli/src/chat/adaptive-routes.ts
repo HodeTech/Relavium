@@ -192,16 +192,19 @@ export class AdaptiveRoutes {
       this.#releases.push(
         this.choices.reviewReturn('Workflow follow-up', this.recipients.join(' · '), () => stop()),
       );
-    if (!this.#linked)
-      this.#releases.push(
-        this.choices.watch((inspect) => {
-          if (
-            this.#facts.size &&
-            !this.choices.workflowFacts([...this.#facts], this.#approved, this, inspect)
-          )
-            stop();
-        }),
-      );
+    // A linked reviewer can still depend on another recipient's
+    // reviewed evidence. Its own route only sees direct withdrawals.
+    this.#releases.push(
+      this.choices.watch((inspect) => {
+        if (this.#linked) {
+          if (!this.current()) stop();
+        } else if (
+          this.#facts.size &&
+          !this.choices.workflowFacts([...this.#facts], this.#approved, this, inspect)
+        )
+          stop();
+      }),
+    );
     for (const route of this.#routes.values()) this.#releases.push(route.revoke(() => stop()));
   }
   current(check?: object) {

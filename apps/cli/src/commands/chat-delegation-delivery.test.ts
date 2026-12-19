@@ -812,7 +812,7 @@ it.each([true, false])(
   async (inline) => {
     const requests: LlmRequest[] = [];
     const providers = scriptedResolver(
-      [textTurn('First.'), textTurn('Second.')],
+      [textTurn('First.'), textTurn('Second.'), textTurn('Choose a saved graph.')],
       'openai',
       (request) => requests.push(request),
     );
@@ -835,7 +835,13 @@ it.each([true, false])(
         expect(request?.system).not.toContain('Project workflow instructions for this turn');
         expect(request?.tools?.some((tool) => tool.name === name)).toBe(true);
       }
-      expect(requests).toHaveLength(2);
+      await handler.processLine('Run my saved multi-agent workflow.');
+      expect(requests).toHaveLength(3);
+      const saved = requests.at(-1);
+      expect(saved?.system).not.toContain('Project workflow instructions for this turn');
+      expect(
+        JSON.stringify(saved?.tools?.find((tool) => tool.name === 'run_workflow')?.parameters),
+      ).toContain('yaml');
       expect(built.inlineWorkflows?.list()).toEqual([]);
     } finally {
       gate.mockRestore();
@@ -2341,6 +2347,8 @@ it.each(
         const author = handler.reports?.cost?.authoringRequest;
         expect(author?.('Test draft: Run an adaptive workflow.')).toBe(true);
         expect(author?.('Create a workflow to review project files in parallel.')).toBe(true);
+        expect(author?.('Create a multi-agent workflow for release notes.')).toBe(true);
+        expect(author?.('Run my saved multi-agent workflow.')).toBe(false);
         expect(
           author?.('Replace draft: Create a workflow to review project files in parallel.'),
         ).toBe(true);
