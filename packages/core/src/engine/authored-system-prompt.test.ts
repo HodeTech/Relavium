@@ -8,6 +8,8 @@ import type { LlmMessage } from '@relavium/llm';
 import { AgentSchema } from '@relavium/shared';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
+import { workflowVariant } from '../tools/adaptive-workflow.js';
+import { BUILTIN_TOOLS } from '../tools/builtins.js';
 import { markUntrusted } from '../tools/untrusted.js';
 import { authoredSystemPrompt, type AuthoredSystemPrompt } from './authored-system-prompt.js';
 import { buildTurnMessages } from './turn-messages.js';
@@ -167,6 +169,41 @@ describe('§6.4 — the projection is pure', () => {
 });
 
 describe('workflow planning under restricted read grants', () => {
+  it.each(['required', 'optional', 'excluded'] as const)(
+    'aligns the opening schema and guidance for a %s final role',
+    (finalRole) => {
+      const def = BUILTIN_TOOLS.find((tool) => tool.id === 'run_workflow');
+      if (!def) throw new Error('Missing workflow tool');
+      for (const mode of ['preview', 'review'] as const) {
+        const prompt = authoredSystemPrompt({
+          kind: 'project',
+          base: authoredSystemPrompt({ kind: 'session-agent', agent: AGENT }),
+          mode,
+          discovery: true,
+          finalRole,
+          reads: { list: true, file: false, find: false, search: false },
+        });
+        const tool = workflowVariant(def, {
+          finalRole,
+          previewOnly: mode === 'preview',
+          attempts: { reserve: () => false, current: () => false },
+          run: () => Promise.reject(new Error('unexpected dispatch')),
+        });
+        const occurrences = JSON.stringify(tool.llmVisibleParams).split('"synthesis"').length - 1;
+        expect(occurrences).toBe(
+          finalRole === 'excluded' ? 0 : mode === 'review' && finalRole === 'required' ? 2 : 1,
+        );
+        expect(prompt.includes('Omit synthesis.')).toBe(finalRole === 'excluded');
+        expect(prompt.includes('and optional synthesis')).toBe(
+          mode === 'review' && finalRole === 'optional',
+        );
+        expect(prompt.includes('A final model is required')).toBe(
+          mode === 'review' && finalRole === 'required',
+        );
+        if (finalRole === 'excluded') expect(prompt).not.toContain('Also check "synthesis"');
+      }
+    },
+  );
   it.each(['file', 'list', 'find', 'search', 'none'])(
     'teaches only permitted assignment tools for %s',
     (kind) => {

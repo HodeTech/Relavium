@@ -23,7 +23,7 @@ export interface AdaptiveWorkflowHost {
     signal: ToolDispatchContext['signal'],
   ) => Promise<AdaptiveReply>;
   readonly started?: boolean;
-  readonly requiresSynthesis?: boolean;
+  readonly finalRole?: 'required' | 'excluded' | 'optional';
   readonly linked?: boolean;
   readonly open?: () => boolean;
   readonly previewOnly: boolean;
@@ -158,20 +158,21 @@ const task = shape(
   },
   [...Object.keys(assignment), 'id', 'role', 'dependsOn', 'covers'],
 );
-const plan = shape(
-  {
-    goal: text,
-    required: {
-      ...list(shape({ id, deliverable: text }), 14, 1),
-      description:
-        'Review outcomes beyond discovery. Give each deliverable a short lowercase ID for task covers.',
+const plan = (role: AdaptiveWorkflowHost['finalRole']) =>
+  shape(
+    {
+      goal: text,
+      required: {
+        ...list(shape({ id, deliverable: text }), 14, 1),
+        description:
+          'Review outcomes beyond discovery. Give each deliverable a short lowercase ID for task covers.',
+      },
+      scout: shape(assignment),
+      reviewers: list(choice, 8, 1),
+      ...(role === 'excluded' ? {} : { synthesis: choice }),
     },
-    scout: shape(assignment),
-    reviewers: list(choice, 8, 1),
-    synthesis: choice,
-  },
-  ['goal', 'required', 'scout', 'reviewers'],
-);
+    ['goal', 'required', 'scout', 'reviewers', ...(role === 'required' ? ['synthesis'] : [])],
+  );
 const fields = {
   action: {
     type: 'string',
@@ -195,9 +196,13 @@ const fields = {
 
 const schema = z.object({ adaptive: AdaptiveOperationSchema }).strict();
 
-function variant(preview: boolean, linked = false): ToolDef {
+function variant(
+  preview: boolean,
+  linked = false,
+  role?: AdaptiveWorkflowHost['finalRole'],
+): ToolDef {
   const properties = preview
-    ? { action: { type: 'string', enum: ['preview'] }, operation: id, plan }
+    ? { action: { type: 'string', enum: ['preview'] }, operation: id, plan: plan(role) }
     : {
         ...(linked
           ? {
@@ -259,9 +264,10 @@ function variant(preview: boolean, linked = false): ToolDef {
   };
 }
 const preview = variant(true);
+const previewWithoutFinal = variant(true, false, 'excluded');
 const active = variant(false);
 const linked = variant(false, true);
-const opening = (final: boolean) => ({
+const opening = (role: AdaptiveWorkflowHost['finalRole']) => ({
   ...active,
   description:
     'Start or preview with a complete plan. Pass one adaptive object, not encoded text. List the project before defining reviews. Required coverage and reviewer choices cannot be empty.',
@@ -269,7 +275,7 @@ const opening = (final: boolean) => ({
     adaptive: shape({
       action: { type: 'string', enum: ['start', 'preview'] },
       operation: id,
-      plan: final ? { ...plan, required: [...plan.required, 'synthesis'] } : plan,
+      plan: plan(role),
     }),
   }),
 });
@@ -289,15 +295,10 @@ export function activeWorkflowTools(tools: readonly LlmToolDef[]): LlmToolDef[] 
 }
 
 export function workflowVariant(def: ToolDef, live: AdaptiveWorkflowHost | undefined): ToolDef {
-  if (live && def.source === 'builtin' && def.id === 'delegation_status')
-    return { ...def, ...discovery };
-  return live && def.source === 'builtin' && def.id === 'run_workflow'
-    ? live.previewOnly
-      ? preview
-      : live.linked
-        ? linked
-        : live.started
-          ? active
-          : opening(live.requiresSynthesis === true)
-    : def;
+  if (!live || def.source !== 'builtin') return def;
+  if (def.id === 'delegation_status') return { ...def, ...discovery };
+  if (def.id !== 'run_workflow') return def;
+  if (live.previewOnly) return live.finalRole === 'excluded' ? previewWithoutFinal : preview;
+  if (live.linked) return linked;
+  return live.started ? active : opening(live.finalRole);
 }

@@ -56,7 +56,7 @@ export type AuthoredSystemPromptSource =
       readonly mode: 'preview' | 'review' | 'linked';
       readonly discovery: boolean;
       readonly reads: Readonly<Record<'file' | 'list' | 'find' | 'search', boolean>>;
-      readonly requiresSynthesis?: boolean;
+      readonly finalRole?: 'required' | 'excluded' | 'optional';
     }
   | { readonly kind: 'session-agent'; readonly agent: Agent }
   | { readonly kind: 'engine'; readonly prompt: EngineAuthoredPrompt };
@@ -141,6 +141,7 @@ export function authoredSystemPrompt(source: AuthoredSystemPromptSource): Author
           'No project reads are available. Explain the limitation or example without starting work.',
         ].join('\n'),
       );
+    const excluded = source.finalRole === 'excluded';
     const instructions = [
       header,
       ...(source.mode === 'linked' ? [] : [scope]),
@@ -151,12 +152,25 @@ export function authoredSystemPrompt(source: AuthoredSystemPromptSource): Author
         : [
             ...(source.discovery
               ? [
-                  'First call delegation_status with {"view":"models","inquiry":{"purpose":"workflow","tools":true}}. Also check "synthesis" with tools false when needed. Use returned choices only. Omit effort unless listed. Stop for a missing required model.',
+                  'First call delegation_status with {"view":"models","inquiry":{"purpose":"workflow","tools":true}}. ' +
+                    (excluded ? '' : 'Also check "synthesis" with tools false when needed. ') +
+                    'Use returned choices only. Omit effort unless listed. Stop for a missing required model.',
                 ]
               : ['Use only permitted inherited choices. Stop if a required model is unavailable.']),
             source.mode === 'preview'
               ? 'Preview only when requested. Explain quotations without a tool. No execution or saving.'
-              : 'Start with run_workflow. Pass {"adaptive":{"action":"start","operation":"begin","plan":{...}}}. Plan fields: goal, required, scout, reviewers and optional synthesis. Set required to review outcomes, e.g. [{"id":"quality","deliverable":"Evaluate the discovered areas."}]. Discovery is separate. Give the scout only matching read tools. Use model choices such as [{"key":"inherit"}] for reviewers. To reconcile include synthesis as one choice. Revise after discovery.',
+              : 'Start with run_workflow. Pass {"adaptive":{"action":"start","operation":"begin","plan":{...}}}. Plan fields: goal, required, scout, reviewers' +
+                (excluded
+                  ? ''
+                  : source.finalRole === 'required'
+                    ? ' and synthesis'
+                    : ' and optional synthesis') +
+                '. Set required to review outcomes, e.g. [{"id":"quality","deliverable":"Evaluate the discovered areas."}]. Discovery is separate. Give the scout only matching read tools. Use model choices such as [{"key":"inherit"}] for reviewers. ' +
+                (excluded ? '' : 'To reconcile include synthesis as one choice. ') +
+                'Revise after discovery.',
+            ...(excluded
+              ? ['Omit synthesis. Do not request a final model. Return the reviews directly.']
+              : []),
           ]),
       ...(source.mode === 'preview'
         ? []
@@ -168,7 +182,7 @@ export function authoredSystemPrompt(source: AuthoredSystemPromptSource): Author
                   'To revise, send one adaptive object with action "revise", operation, run, base, reason and tasks. No plan field. Each review needs dependsOn ["scout"] or another dependency. Copy relevant IDs from requiredIds into covers. Use only granted reads for the exact paths from discovery. Only a directory can use ".". Join with omissions [] after all required outcomes are covered.',
                 ]),
             'Report actual outcomes, gaps, uncertainty and costs. Compare findings directly and flag conflicting values even if a synthesis lists no disagreements. Stop calling tools once the final report arrives.',
-            ...(source.mode === 'review' && source.requiresSynthesis
+            ...(source.mode === 'review' && source.finalRole === 'required'
               ? [
                   'A final model is required for this request. Include synthesis: {"key":"inherit"} or a reviewed final choice in plan.',
                 ]

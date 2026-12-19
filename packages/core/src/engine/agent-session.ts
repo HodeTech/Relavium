@@ -3139,7 +3139,7 @@ export class AgentSession {
                 find: grantedToolIds.has('find_files'),
                 search: grantedToolIds.has('search_files'),
               },
-              requiresSynthesis: dispatchContext.adaptive.requiresSynthesis === true,
+              finalRole: dispatchContext.adaptive.finalRole ?? 'optional',
             })
           : this.#systemPrompt(),
       messages,
