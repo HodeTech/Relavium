@@ -145,6 +145,25 @@ human and JSON streams, exits and recording counts for a broken registry,
 a malformed configuration and a failed MCP authority read. The
 [credential test](../../../../apps/cli/src/secrets/keychain-diagnostics.test.ts)
 compares the native mock's single failed call with the closed recording.
+In the compiled comparison, an unreadable history file and a failed
+provider import preserve the storage cause through their user-facing
+wrappers. An invalid page and an invalid price file exercise separate
+invocation and validation outcomes. An unavailable output pipe gives one
+`output_failed` even when its native notification follows normal completion.
+The diagnostic child alone gives pending stream callbacks a turn before
+ordinary sealing. The deadline for finite shutdown stays unchanged.
+See [native invocation](../../../../apps/cli/src/process/native-invocation.test.ts)
+and the [compiled controls](../../../../tools/cli-bootstrap/diagnostics.mjs).
+A newer row skipped by the [log reader](../../../../apps/cli/src/commands/logs.test.ts)
+or [run details](../../../../apps/cli/src/history/run-detail-source.test.ts)
+counts as one partial read per reported batch, independent of row count.
+
+Silent readback mismatches in [custom providers](../../../../apps/cli/src/commands/provider-route-key.test.ts),
+[network or stdio MCP](../../../../apps/cli/src/mcp/network-custody.test.ts)
+and [keyed search](../../../../apps/cli/src/web/keyed-account.test.ts)
+also have a credential owner. A pending cleanup has its own warning,
+including interactive changes. The tests use synthetic stores.
+
 The [service tests](../../../../apps/cli/src/diagnostics/service.test.ts)
 exercise an interruption with and without a subsequent event. A break
 in coverage persists independently of numeric losses.

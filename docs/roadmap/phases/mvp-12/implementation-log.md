@@ -6082,3 +6082,53 @@ passed. CLI passed 37,516 with 84 skipped. Bundle closure verified
 `dfc0d019b` usage mutation run finished with 23 fixed, changed and
 restored controls and 650 permanent tests passing. This clears the
 readiness timeout observed on `9ed07ecba` for that rerun only.
+
+### Step 8b · Fourth cumulative D64 review
+
+Independent full and defensive reviews of `18885df0e..175a5270e`
+blocked acceptance. The full reviewer ran 1,672 tests with one skip
+and the security reviewer ran 557. They also reproduced failures in
+temporary operator homes with local files and mock credentials.
+
+- The full reviewer reproduced a lost output error seven times after
+  closing a pipe at `run:started`. The first registry correction passed
+  the native fixture but missed all three real pipe trials. An isolated
+  trace showed ordinary close sealing the empty recording before
+  Node delivered the stream event. Count the sticky loss of output at
+  the registry and let ready callbacks run before the diagnostic
+  child's ordinary drain. No wait was added to finite shutdown. All
+  seven repeated built runs exited 9, kept `output_unavailable` and
+  recorded one `output_failed` each. The compiled suite now closes
+  a pipe deterministically before the first write.
+- A failed provider import recorded two storage errors for the same
+  database open. Preserve the owner's classified error. A failed
+  provider history read was recorded as an invocation mistake.
+  Keep the typed storage cause through its presentation wrapper.
+  Invalid pages remain invocation errors. An invalid rate file now
+  has a validation outcome. The built comparisons reproduced both
+  the missing price incident and the duplicate database incident
+  before correction.
+- A nonempty batch of skipped newer events in logs or run details
+  needs one partial-history warning. Tests cover a valid read, JSON,
+  human output, follow and two skipped detail rows. The extra log
+  case takes the pinned permanent usage inventory from 650 to 651.
+  The 71 native children and mutation sites are unchanged.
+- The security reviewer reproduced silent readback mismatches and
+  missing cleanup warnings. Observe the mismatch at the provider,
+  MCP or search key owner. Mark committed cleanup still pending in
+  the command and the interactive flows. Native exceptions retain
+  their existing owner. The mock tests write no real credentials.
+  The search test also reproduced the missing event before correction.
+
+All 226 focused cases, the six workload controls, tool type checking
+and tool lint passed. All 28 workspace tasks (24 cached) and seven
+builds (six cached) passed. CLI passed 37,523 and skipped 84. The
+isolated second secrets shard on `916013027` passed, completing the
+three-shard series with the other two results on `dfc0d019b`. The
+usage inventory change needs a fresh run on its own revision.
+
+The first bootstrap attempt reported no load witness for the compiled
+entry. A standalone rerun on the same build passed all 177 controls,
+including 17 paired human and JSON diagnostic comparisons with recording
+off and on. The first witness failure remains unexplained. Closure
+passed with 256 outputs, 1,217 inputs and 18 dependencies.
