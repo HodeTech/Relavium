@@ -311,6 +311,7 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     'Relay a worker question',
   );
   expect(guided).toContain('run_workflow');
+  expect(guided).toContain('Check synthesis choices only when a final model is requested.');
   expect(guided).toContain('text_perspectives');
   expect(guided).not.toContain('save_agent');
   expect(guided).toContain('task-specific brief');

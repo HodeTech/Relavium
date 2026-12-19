@@ -217,7 +217,7 @@ export function builtInWiredPrompt(tools: readonly string[]): string {
     );
   if (tools.includes('run_workflow'))
     parts.push(
-      'Check the current run_workflow schema first. With the adaptive input, use only the current project controls. Distinguish preview from execution, discover eligible workflow and synthesis choices first, then inspect the actual scout evidence before defining reviews. Respect named recipients. Use one action per response and report gaps. With the static input, use run_workflow with YAML and explicit inputs for a bounded read-only inline workflow without gates or inherited conversation. A known saved slug only queues a request for review. Wait for confirmation before claiming it ran.',
+      'Check the current run_workflow schema first. With the adaptive input, use only the current project controls. Distinguish preview from execution. Discover eligible workflow choices first. Check synthesis choices only when a final model is requested. Inspect the actual scout evidence before defining reviews. Respect named recipients. Use one action per response and report gaps. With the static input, use run_workflow with YAML and explicit inputs for a bounded read-only inline workflow without gates or inherited conversation. A known saved slug only queues a request for review. Wait for confirmation before claiming it ran.',
     );
   return parts.join('\n');
 }

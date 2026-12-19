@@ -135,6 +135,8 @@ export function synthesisPreference(brief: string) {
     )
   )
     return 'excluded';
+  // Align the opening schema with the same named-role check used at admission.
+  if (requestedRecipient(brief, 'synthesis')) return 'required';
   return /(?:reconcile|synthesi[sz]|synthesis|final model|combine the|merge the|birleştir|sentez|uzlaştır)/u.test(
     text,
   )

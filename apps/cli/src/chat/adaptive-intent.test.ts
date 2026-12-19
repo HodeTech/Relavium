@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { adaptiveIntent, requestedRecipient, matchesRecipient } from './adaptive-intent.js';
+import {
+  adaptiveIntent,
+  requestedRecipient,
+  matchesRecipient,
+  synthesisPreference,
+} from './adaptive-intent.js';
 import { WorkMandate } from './work-mandate.js';
 import type { AdaptiveWorkflowHost, ToolCallPart } from '@relavium/core';
 const host: AdaptiveWorkflowHost = {
@@ -438,3 +443,16 @@ it('assigns named roles before interpreting the general request', () => {
   expect(requestedRecipient(brief + ' Use PolarVista for reviews.', 'review')).toBe('polarvista');
   expect(requestedRecipient('Use it for reviews.', 'review')).toBeUndefined();
 });
+
+it.each(['Preview', 'Run'])(
+  'binds a named final answer in the %s schema unless explicitly excluded',
+  (verb) => {
+    const brief = verb + ' an adaptive project review. Use Grok for the final answer.';
+    expect(requestedRecipient(brief, 'synthesis')).toBe('grok');
+    expect(synthesisPreference(brief)).toBe('required');
+    expect(synthesisPreference(brief + ' No synthesis.')).toBe('excluded');
+    expect(synthesisPreference(verb + ' an adaptive project review. Use Grok for reviews.')).toBe(
+      'optional',
+    );
+  },
+);
