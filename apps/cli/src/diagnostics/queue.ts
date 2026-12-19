@@ -102,6 +102,7 @@ export class IncidentQueue {
     }
     this.#items.push({ row, bytes, level, at });
     this.#bytes += bytes;
+    return level;
   }
   begin() {
     if (!this.length) return;

@@ -66,6 +66,8 @@ export function installNativeInvocation(
   let exited = false;
   let disposed = false;
   let diagnosticStarted = false;
+  let ordinaryRestored = false;
+  let lateReport: Promise<void> | undefined;
   let stderrUsable = canWrite(ports.stderr);
   let stdoutUsable = canWrite(ports.stdout);
   let disarm: (() => void) | undefined;
@@ -144,8 +146,10 @@ export function installNativeInvocation(
     await Promise.race([registry.beforeDiagnosticDrain(), termination]);
     if (hasExited() || disposed) return;
     registry.sampleWorkflowHealth();
+    ordinaryRestored = true;
     await reportFailure();
     const result = await termination;
+    await lateReport;
     if (hasExited() || disposed) return;
     registry.sampleWorkflowHealth();
     if (result.kind === 'deadline' || registry.budget.remainingMs() === 0) {
@@ -173,6 +177,14 @@ export function installNativeInvocation(
     if (hasExited() || disposed) return;
     if (finalizationPending) {
       changedWhilePending = true;
+      // A fatal may arrive during an otherwise normal writer drain.
+      // Start stderr now and keep its ACK under the original backstop.
+      if (
+        ordinaryRestored &&
+        !diagnosticStarted &&
+        registry.observations.hasInfrastructureFailure()
+      )
+        lateReport = reportFailure();
       return;
     }
     finalizationPending = true;

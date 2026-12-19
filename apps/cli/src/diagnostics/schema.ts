@@ -150,6 +150,7 @@ export const issue = z.enum([
   'withdrawn',
   'changed',
   'quota',
+  'authority',
   'corrupt',
   'uncertain',
   'timeout',

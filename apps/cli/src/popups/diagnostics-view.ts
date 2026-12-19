@@ -22,6 +22,7 @@ const issues = {
   withdrawn: 'Recording stopped or changed in another command.',
   changed: 'The selection changed. Refresh and review again.',
   quota: 'Storage limit reached. Review old logs or reports.',
+  authority: 'Recording consent could not be verified. This CLI stopped recording.',
   corrupt: 'Local evidence could not be verified.',
   uncertain: 'Save unconfirmed. Check saved files before retrying.',
   timeout: 'No acknowledgement. Check the saved files.',
@@ -205,7 +206,7 @@ export function reviewLines(review: Reply<'review'>, state: Snapshot, discard?: 
         : until <= Date.now()
           ? 'This shorter limit ends recording now.'
           : 'Stop at ' + when(until) + '.',
-    ...(settings.days < old.days
+    ...(review.affected !== undefined || settings.days < old.days
       ? ['Closed recordings eligible for age cleanup now · ' + String(review.affected ?? 0) + '.']
       : []),
     'Cleanup runs while active and on the next start. Reports stay until removed.',

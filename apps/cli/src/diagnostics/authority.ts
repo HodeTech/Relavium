@@ -117,7 +117,7 @@ export function prepare(
       ? null
       : started.wall + settings.minutes * 60_000;
   const retention =
-    settings.days < current.settings.days && old
+    old && (settings.days < current.settings.days || settings.folder !== current.settings.folder)
       ? retentionImpact(new Library(tx, tx.attach(destination)), settings.days)
       : undefined;
   return {

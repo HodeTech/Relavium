@@ -233,12 +233,20 @@ export class DiagnosticService {
     }
   }
   run(input: Request): Answer {
+    let verified = false;
     try {
-      return locked(this.native, controlPath(this.home), input.kind === 'state', (tx) =>
-        this.#work(tx, input),
-      );
+      return locked(this.native, controlPath(this.home), input.kind === 'state', (tx) => {
+        verified = true;
+        return this.#work(tx, input);
+      });
     } catch (error) {
-      return { kind: 'failed', reason: failure(error) };
+      const reason = failure(error);
+      // A busy home is a transient scheduling conflict. A failed open or
+      // invalid consent must fence intake even if the next read succeeds.
+      return {
+        kind: 'failed',
+        reason: verified || reason === 'busy' || reason === 'withdrawn' ? reason : 'authority',
+      };
     }
   }
 }

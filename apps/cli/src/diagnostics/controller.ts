@@ -1,6 +1,6 @@
 import { batchStamp } from './disk.js';
 import { randomBytes } from 'node:crypto';
-import type { DiagnosticFact } from '@relavium/shared';
+import { diagnosticFact, type DiagnosticFact } from '@relavium/shared';
 import type { InvocationRegistry, RemainingBudget } from '../process/invocation-registry.js';
 import { DiagnosticChannel, type Link, type Lifetime } from './channel.js';
 import { IncidentQueue } from './queue.js';
@@ -23,6 +23,7 @@ interface Running {
   saved: number;
   lastSave?: number;
   sealing: boolean;
+  finishing?: boolean;
 }
 interface Confirmation {
   review: Reply<'review'>;
@@ -37,6 +38,7 @@ export interface Health {
   lost: ReturnType<typeof noLoss>;
   discarded: number;
   uncertain: number;
+  endUnconfirmed?: true;
 }
 const empty = (): Health => ({
   active: false,
@@ -59,6 +61,7 @@ export class DiagnosticController {
   #poll: ReturnType<typeof setInterval> | undefined;
   #checking = false;
   #ending = false;
+  #resumeGeneration: string | undefined;
   #pending: Confirmation | undefined;
   #warning = () => this.observe({ site: 'runtime_warning' });
   #listeners = new Set<() => void>();
@@ -108,7 +111,7 @@ export class DiagnosticController {
   status() {
     const h = this.health();
     if (!h.active)
-      return h.uncertain || h.discarded
+      return h.endUnconfirmed || h.uncertain || h.discarded || h.lost.fatal
         ? 'Diagnostics incomplete'
         : h.paused && h.paused !== 'expired' && h.paused !== 'withdrawn'
           ? 'Diagnostics paused'
@@ -153,10 +156,17 @@ export class DiagnosticController {
   }
   observe(fact: DiagnosticFact) {
     const s = this.#session;
-    if (!s || s.sealing || !this.#valid(s)) return;
+    if (!s || !this.#valid(s) || (s.sealing && diagnosticFact(fact)?.site !== 'process_fatal'))
+      return;
+    if (s.finishing) {
+      // The close transaction is already on the wire.
+      s.queue.lost.fatal++;
+      this.#notify();
+      return;
+    }
     try {
-      s.queue.add(fact, s.lastWall, s.lastElapsed);
-      if (fact.site === 'process_fatal') void this.save();
+      const level = s.queue.add(fact, s.lastWall, s.lastElapsed);
+      if (level === 'fatal' && !s.sealing) void this.save();
       else this.#schedule(s);
       this.#notify();
     } catch {
@@ -254,7 +264,7 @@ export class DiagnosticController {
     }
   }
   #failed(s: Running, reason: Issue) {
-    if (reason === 'expired' || reason === 'withdrawn') {
+    if (reason === 'expired' || reason === 'withdrawn' || reason === 'authority') {
       this.#deactivate(s, reason);
       return;
     }
@@ -334,8 +344,11 @@ export class DiagnosticController {
   async #finish(s: Running) {
     s.sealing = true;
     clearTimeout(this.#timer);
-    if (s.queue.length && !(await this.save())) return false;
+    // Only a fatal can arrive while sealing. Join its suffix before
+    // issuing finish, even if it arrived during a pending normal save.
+    while (s.queue.length) if (!(await this.save())) return false;
     if (!s.previous) return true;
+    s.finishing = true;
     const result = await this.#send({
       kind: 'finish',
       generation: s.active.generation,
@@ -343,6 +356,7 @@ export class DiagnosticController {
       previous: s.previous,
       lost: s.queue.lost,
     });
+    delete s.finishing;
     if (result.kind === 'finished') return true;
     this.#failed(s, result.kind === 'failed' ? result.reason : 'uncertain');
     return false;
@@ -399,14 +413,23 @@ export class DiagnosticController {
       const link = this.#open();
       if (!link) return fail('unavailable');
       clearTimeout(this.#idle);
-      const result = await link.send(input);
+      const send = async () => {
+        const participant = this.#session;
+        const reply = await link.send(input);
+        if (reply.kind === 'failed' && reply.reason === 'authority') {
+          this.#resumeGeneration = undefined;
+          if (participant) this.#deactivate(participant, 'authority');
+        }
+        return reply;
+      };
+      const result = await send();
       if (result.kind !== 'failed' || result.reason !== 'busy') return result;
       // Nonblocking locks. A short bounded retry is only for contention,
       // never for a business operation or an uncertain write.
       for (const ms of [12, 32, 64, 110]) {
         if (this.#link !== link) return fail('uncertain');
         await new Promise<void>((resolve) => setTimeout(resolve, ms));
-        const retried = await link.send(input);
+        const retried = await send();
         if (retried.kind !== 'failed' || retried.reason !== 'busy') return retried;
       }
       return result;
@@ -445,15 +468,25 @@ export class DiagnosticController {
       const current = this.#session;
       if (current && current.active.generation !== input.generation) return fail('changed');
       if (current) {
+        let finished = false;
         try {
-          await this.#finish(current);
+          finished = await this.#finish(current);
         } finally {
           this.#deactivate(current);
+          if (!finished && current.previous) {
+            this.#last.endUnconfirmed = true;
+            this.#notify();
+          }
         }
       }
       const stopped = await this.#send(input);
-      if (stopped.kind === 'stopped') this.#operator = null;
-      if (stopped.kind === 'stopped') await this.#close();
+      if (stopped.kind === 'stopped') {
+        this.#resumeGeneration = undefined;
+        this.#operator = null;
+        delete this.#last.paused;
+        this.#notify();
+        await this.#close();
+      }
       return stopped;
     }
     if (input.kind === 'confirm' && this.#pending?.review.ticket === input.ticket) {
@@ -488,6 +521,13 @@ export class DiagnosticController {
       } else if (switching) {
         // A sealed recording cannot be reopened. Only a fresh view of the
         // same authority can permit a new local queue after a rejected edit.
+        if (
+          this.#session === current &&
+          answer.kind === 'failed' &&
+          answer.reason === 'changed' &&
+          !current.queue.length
+        )
+          this.#resumeGeneration = current.active.generation;
         this.#deactivate(current, 'uncertain');
       }
       return answer;
@@ -503,6 +543,10 @@ export class DiagnosticController {
       const participant = this.#session;
       if (participant && participant.active.generation !== result.state.active?.generation)
         this.#deactivate(participant, 'withdrawn');
+      const resume = this.#resumeGeneration;
+      this.#resumeGeneration = undefined;
+      if (!participant && result.state.active && resume === result.state.active.generation)
+        this.#activate(result.state.active);
       this.#operator = result.state.active;
       this.#folder = result.state.settings.folder;
     }

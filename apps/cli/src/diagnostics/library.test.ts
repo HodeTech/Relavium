@@ -162,6 +162,32 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       expect(lost).toBe(1);
       expect(body() === line(1) + '\n').toBe(true);
     });
+    it.each([true, false])(
+      'recovers the same reservation after an inventory fault, published %s',
+      (published) => {
+        const recording = nonce();
+        const input = { recording, generation: grant.generation, previous: null };
+        const fault: DiagnosticNative = {
+          ...api,
+          diagnoseConfirm: () => {
+            throw Error('unconfirmed');
+          },
+          diagnoseCommit: (guard, op) => {
+            if (published) api.diagnoseCommit(guard, op);
+            throw Error('interrupted');
+          },
+        };
+        expect(() => use((lib) => lib.acquire(input, 7), fault)).toThrow();
+        expect(use((lib) => lib.data.recordings.some((r) => r.id === recording))).toBe(published);
+        const resumed = use((lib) => lib.acquire(input, 7));
+        try {
+          use((lib) => lib.append(resumed, batch(1), 7));
+          expect(use((lib) => lib.recording(recording).order)).toBe(1);
+        } finally {
+          release(api, resumed);
+        }
+      },
+    );
     it.each(['partial', 'published'])('reconciles a %s reservation without replay', (phase) => {
       let fail = false;
       const host: DiagnosticNative = {

@@ -193,6 +193,52 @@ describe('per-invocation admission and drain', () => {
     await vi.advanceTimersByTimeAsync(30000);
     expect(f.batches()).toHaveLength(1);
   });
+  it('clears the paused badge after verified withdrawal with no pending rows', async () => {
+    f.controls.offline = true;
+    await f.join();
+    await vi.advanceTimersByTimeAsync(1);
+    const changes: (string | undefined)[] = [];
+    f.controller.subscribe(() => {
+      changes.push(f.controller.status());
+    });
+    expect(f.controller.status()).toBe('Diagnostics paused');
+    const { generation, revision } = f.active;
+    expect((await f.controller.request({ kind: 'stop', generation, revision })).kind).toBe(
+      'stopped',
+    );
+    expect(changes.length).toBeGreaterThan(0);
+    expect(changes.at(-1)).toBeUndefined();
+    expect(f.controller.health().paused).toBeUndefined();
+  });
+  it('saves a fatal that arrives after normal drain has already begun', async () => {
+    await f.join();
+    let release = () => {};
+    f.controls.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    f.controller.observe({ site: 'tool_failed' });
+    const drained = f.controller.drain();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.batches()).toHaveLength(1);
+    f.controller.observe({ site: 'process_fatal' });
+    release();
+    await drained;
+    expect(f.rows().map((row) => row?.site)).toEqual(['tool_failed', 'process_fatal']);
+    expect(f.sent.at(-1)?.kind).toBe('finish');
+    expect(f.controller.health()).toMatchObject({ saved: 2, uncertain: 0, discarded: 0 });
+  });
+  it('rejects one accessor without reading it while scheduling', async () => {
+    await f.join();
+    let reads = 0;
+    f.controller.observe({
+      get site(): 'tool_failed' {
+        reads++;
+        throw Error('private');
+      },
+    });
+    expect(reads).toBe(0);
+    expect(f.controller.health().lost.rejected).toBe(1);
+  });
   it('validates idle storage again before reporting a successful retry', async () => {
     f.controls.offline = true;
     await f.join();

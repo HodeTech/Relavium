@@ -265,41 +265,49 @@ describe('inert native invocation foundation', () => {
     expect(f.stdout.frames).toEqual([]);
   });
 
-  it('reports after terminal restoration even when the writer cannot finish before the fatal deadline', async () => {
-    const f = fixture();
-    const terminal = deferred<OwnerRetirement>();
-    const child = deferred<OwnerRetirement>();
-    const trace: string[] = [];
-    f.stderr.onFrame = () => trace.push('diagnostic');
-    f.registry.register({
-      ...owner(terminal.promise),
-      kind: 'terminal',
-      restore: () => {
-        trace.push('restore');
-        terminal.resolve({ kind: 'settled' });
-      },
-    });
-    f.registry.register({
-      kind: 'native-pid',
-      diagnosticWriter: true,
-      retired: child.promise,
-      classifyFailure: () => 'cli_internal',
-      stop: () => undefined,
-      join: async () => {
-        await child.promise;
-      },
-      mayReap: () => true,
-      reap: () => undefined,
-    });
-    f.fatal();
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(trace).toEqual(['restore', 'diagnostic']);
-    expect(f.exit).not.toHaveBeenCalled();
-    f.clock.advance(3000);
-    expect(await f.native.finished).toBe(9);
-    child.resolve({ kind: 'settled' });
-    expect(f.stderr.frames).toHaveLength(1);
-  });
+  it.each([false, true])(
+    'reports after restoration with a held writer, late fatal %s',
+    async (late) => {
+      const f = fixture();
+      const terminal = deferred<OwnerRetirement>();
+      const child = deferred<OwnerRetirement>();
+      const trace: string[] = [];
+      f.stderr.onFrame = () => trace.push('diagnostic');
+      f.registry.register({
+        ...owner(terminal.promise),
+        kind: 'terminal',
+        restore: () => {
+          trace.push('restore');
+          terminal.resolve({ kind: 'settled' });
+        },
+      });
+      f.registry.register({
+        kind: 'native-pid',
+        diagnosticWriter: true,
+        retired: child.promise,
+        classifyFailure: () => 'cli_internal',
+        stop: () => undefined,
+        join: async () => {
+          await child.promise;
+        },
+        mayReap: () => true,
+        reap: () => undefined,
+      });
+      if (late) {
+        void f.native.complete();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(trace).toEqual(['restore']);
+      }
+      f.fatal();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(trace).toEqual(['restore', 'diagnostic']);
+      expect(f.exit).not.toHaveBeenCalled();
+      f.clock.advance(3000);
+      expect(await f.native.finished).toBe(9);
+      child.resolve({ kind: 'settled' });
+      expect(f.stderr.frames).toHaveLength(1);
+    },
+  );
   it('restores terminal custody before the single final diagnosis and ignores opaque fatal reasons', async () => {
     const f = fixture();
     const terminal = deferred<OwnerRetirement>();

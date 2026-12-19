@@ -11,6 +11,7 @@ import {
 import { join } from 'node:path';
 import { diagnosticLine } from '@relavium/shared';
 import { defaults } from './authority.js';
+import { DiagnosticController } from './controller.js';
 import { DiagnosticService } from './service.js';
 import { diagnosticNative } from './native.js';
 import { evidence, reportText } from './report.js';
@@ -111,6 +112,108 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       service.close();
       service = new DiagnosticService(service.native, home);
     }
+    it('keeps an acknowledged empty reservation through a replacement poll and retry', () => {
+      const { save, target } = session();
+      replaceWriter();
+      const generation = save.generation;
+      const recording = nonce();
+      send({ kind: 'reserve', generation, recording }, 'reserved');
+      replaceWriter();
+      send({ kind: 'poll', generation }, 'active');
+      const batch = { ...save, recording, rows: [line(1)] };
+      send(batch, 'saved');
+      replaceWriter();
+      send(batch, 'saved');
+      expect(send({ kind: 'incidents', ...target, recording, offset: 0 }, 'incidents').count).toBe(
+        1,
+      );
+    });
+    function controller() {
+      return new DiagnosticController(() => ({
+        send: (input) => Promise.resolve(service.run(input)),
+        close: () => Promise.resolve(service.close()),
+      }));
+    }
+    async function start(current: DiagnosticController) {
+      const initial = await current.request({ kind: 'state' });
+      if (initial.kind !== 'view') throw Error('missing state');
+      const review = await current.request({
+        kind: 'prepare',
+        change: 'start',
+        revision: initial.state.revision,
+        settings: { ...initial.state.settings, minutes: null },
+      });
+      if (review.kind !== 'review') throw Error('missing review');
+      const activated = await current.request({ kind: 'confirm', ticket: review.ticket });
+      if (activated.kind !== 'view' || !activated.state.active) throw Error('inactive');
+      return activated.state;
+    }
+    it('fences intake after unverifiable consent even when the next read succeeds', async () => {
+      const current = controller();
+      try {
+        await start(current);
+        const base = service.native;
+        service = new DiagnosticService(
+          {
+            ...base,
+            diagnoseRead: (guard, target, name, body) => {
+              const entry = base.diagnoseRead(guard, target, name, body);
+              return entry && name === 'consent.json'
+                ? { ...entry, body: Buffer.from('bad') }
+                : entry;
+            },
+          },
+          home,
+        );
+        expect(await current.request({ kind: 'state' })).toEqual({
+          kind: 'failed',
+          reason: 'authority',
+        });
+        service = new DiagnosticService(base, home);
+        current.observe({ site: 'tool_failed' });
+        expect((await current.request({ kind: 'state' })).kind).toBe('view');
+        expect(current.health()).toMatchObject({ active: false, pending: 0, paused: 'authority' });
+        expect(await current.save()).toBe(false);
+      } finally {
+        await current.drain();
+      }
+    });
+    it('resumes a sealed participant only after reading its unchanged generation again', async () => {
+      const current = controller();
+      const peer = new DiagnosticService(service.native, home);
+      try {
+        const { revision, settings } = await start(current);
+        current.observe({ site: 'tool_failed' });
+        const review = await current.request({
+          kind: 'prepare',
+          change: 'change',
+          revision,
+          settings: { ...settings, minutes: 60 },
+        });
+        if (review.kind !== 'review') throw Error('missing review');
+        const other = peer.run({
+          kind: 'prepare',
+          change: 'change',
+          revision,
+          settings: { ...settings, interval: 20 },
+        });
+        if (other.kind !== 'review') throw Error('missing edit');
+        expect(peer.run({ kind: 'confirm', ticket: other.ticket }).kind).toBe('view');
+        expect(await current.request({ kind: 'confirm', ticket: review.ticket })).toEqual({
+          kind: 'failed',
+          reason: 'changed',
+        });
+        expect(current.health().active).toBe(false);
+        expect((await current.request({ kind: 'state' })).kind).toBe('view');
+        current.observe({ site: 'tool_failed' });
+        expect(await current.save()).toBe(true);
+        expect(current.health().saved).toBe(1);
+        expect(current.previousHealth().saved).toBe(1);
+      } finally {
+        peer.close();
+        await current.drain();
+      }
+    });
     it('claims a replaced writer only with the matching committed prefix, including a lost acknowledgement', () => {
       const { save, target } = session();
       replaceWriter();
@@ -155,44 +258,60 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       expect(send(save, 'failed').reason).toBe('uncertain');
       expect(send({ kind: 'collection', ...target }, 'collection').logs).toHaveLength(0);
     });
-    it('reviews the count of closed recordings and checks the same set before shortening retention', () => {
-      const { save, target } = session();
-      replaceWriter();
-      const base = service.native;
-      const clock = base.diagnoseClock();
-      const at = {
-        ...base,
-        diagnoseClock: () => ({ ...clock, wall: clock.wall + 2 * 86_400_000 }),
-      };
-      service = new DiagnosticService(at, home);
-      const view = send({ kind: 'state' }, 'view').state;
-      expect(view.active).toBeNull();
-      const proposal = send(
-        {
-          kind: 'prepare',
-          revision: view.revision,
-          settings: { ...view.settings, days: 1 },
-          change: 'preferences',
-        },
-        'review',
-      );
-      expect(proposal.affected).toBe(1);
-      const original = service;
-      service = new DiagnosticService(base, home);
-      const removal = send(
-        {
-          kind: 'remove',
-          ...target,
-          revision: view.revision,
-          selected: { kind: 'log', item: save.recording },
-        },
-        'removal',
-      );
-      send({ kind: 'confirm', ticket: removal.ticket }, 'removed');
-      service.close();
-      service = original;
-      expect(send({ kind: 'confirm', ticket: proposal.ticket }, 'failed').reason).toBe('changed');
-    });
+    it.each([false, true])(
+      'checks the same retention set before cleanup, returning to a known location %s',
+      (returning) => {
+        const { save, target } = session();
+        replaceWriter();
+        if (returning) {
+          const proposal = send(
+            {
+              kind: 'prepare',
+              change: 'change',
+              revision: target.revision,
+              settings: { ...defaults(home), folder: join(home, '.relavium-diagnostics'), days: 1 },
+            },
+            'review',
+          );
+          send({ kind: 'confirm', ticket: proposal.ticket }, 'view');
+          target.place = 1;
+        }
+        const base = service.native;
+        const clock = base.diagnoseClock();
+        const at = {
+          ...base,
+          diagnoseClock: () => ({ ...clock, wall: clock.wall + 2 * 86_400_000 }),
+        };
+        service = new DiagnosticService(at, home);
+        const view = send({ kind: 'state' }, 'view').state;
+        expect(view.active).toBeNull();
+        const proposal = send(
+          {
+            kind: 'prepare',
+            revision: view.revision,
+            settings: { ...view.settings, folder: defaults(home).folder, days: 1 },
+            change: 'preferences',
+          },
+          'review',
+        );
+        expect(proposal.affected).toBe(1);
+        const original = service;
+        service = new DiagnosticService(base, home);
+        const removal = send(
+          {
+            kind: 'remove',
+            ...target,
+            revision: view.revision,
+            selected: { kind: 'log', item: save.recording },
+          },
+          'removal',
+        );
+        send({ kind: 'confirm', ticket: removal.ticket }, 'removed');
+        service.close();
+        service = original;
+        expect(send({ kind: 'confirm', ticket: proposal.ticket }, 'failed').reason).toBe('changed');
+      },
+    );
     it('keeps withdrawal available to another CLI when preferences are damaged', () => {
       const { active } = session();
       replaceWriter();

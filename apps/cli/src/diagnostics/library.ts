@@ -275,7 +275,9 @@ export class Library {
       (opening && this.data.recordings.length >= MAX_PARTS);
     const oldest = [...this.data.recordings].sort((a, b) => a.last - b.last);
     for (const r of oldest) {
-      if (!full() && r.last > cut && r.parts.length) break;
+      // Even an empty reservation can already have been acknowledged to
+      // a live parent. A replacement child must be able to resume it.
+      if (!full() && r.last > cut) break;
       if (!this.#free(r)) continue;
       this.remove({ kind: 'log', item: r.id });
       logs -= r.parts.length;
@@ -327,8 +329,10 @@ export class Library {
     check(!this.data.recordings.some((r) => r.id === id), 'changed');
     const native = this.tx.native;
     const claim = native.diagnoseReserve(this.tx.lock, true, marker(id));
-    const lease = native.diagnoseClaim(this.tx.lock, marker(id), claim);
+    let lease: Claim | undefined;
+    const priorInventory = this.#id;
     try {
+      lease = native.diagnoseClaim(this.tx.lock, marker(id), claim);
       const at = this.tx.clock().wall;
       this.data.recordings.push({
         id,
@@ -345,7 +349,11 @@ export class Library {
       this.#save();
       return { recording: id, identity: claim, lease };
     } catch (error) {
-      native.diagnoseRelease(lease);
+      if (lease !== undefined) native.diagnoseRelease(lease);
+      // Only the exact inventory read before allocation proves that
+      // publication failed. A lost ACK may already have committed it.
+      if (this.tx.document(true, index, inventory)?.id === priorInventory)
+        this.tx.remove(marker(id), claim);
       throw error;
     }
   }
