@@ -360,8 +360,9 @@ A catalog directory of **more than 500** `*.yaml`/`*.yml` files is refused (exit
 Under `--json`, each entry is one NDJSON record — `{ kind, slug, name, tags, path, valid, error?, lastRun }`, where `name` is `null` when the file declares none, `error` is a short, secret-free parse-failure reason present **only** when `valid` is `false`, and `lastRun` is `{ runId, status, completedAt }` or `null` for a never-run workflow (and is omitted entirely for agents). See [Read-command `--json` output](#read-command---json-output).
 
 `relavium list --runs` lists every recorded run instead, newest first, from the home directory's history (no project
-is needed): one line per run, `<runId>  <status>  <workflow>  <startedAt>`, where `<workflow>` is the slug history knows
-or else the workflow id. Under `--json` each run is one record `{ kind: "runs", runId, workflowId, workflow, status,
+is needed). On an interactive terminal the fields can stack. Redirected
+text and CI give one line per run, `<runId>  <status>  <workflow>  <startedAt>`.
+The workflow field uses the slug when available and otherwise the workflow id. Under `--json` each run is one record `{ kind: "runs", runId, workflowId, workflow, status,
 startedAt, completedAt }` (`workflow` is the slug or `null`; absent times are `null`). It shows no amounts: a total needs
 its usage coverage ([ADR-0104](../../decisions/0104-unknown-provider-usage-is-durable-cost-uncertainty.md)), which
 `relavium status <runId> --json` reports. The status column is the derived projection: a run whose terminal is held in the outbox after exit `5` still reads `running` here, and `relavium status <runId>` names it. `--runs` and `--agents` exclude each other (MVP-1).
@@ -471,7 +472,9 @@ Two additive flags ([ADR-0140](../../decisions/0140-management-browsers-the-run-
   ```
 
   The run is not settled by this command: the next `relavium run`, `gate` or `budget resume`, or the next Home start, settles a run a dead process left `running` ([exit code `5`](#exit-codes)). A run with a live lease keeps being followed. At a confirmed gate pause the command exits `0`.
-  The notice identifies the run and first pending gate, including the
+  On an interactive terminal, if the recorded pause or gate set has
+  changed during replay, check status for the current state. A matching
+  notice identifies the run and first pending gate, including the
   allowance and any excluded candidates for a budget gate. It counts
   additional gates and points to `relavium status <id>`. If the details
   cannot be read, use that command to check the run. A capable terminal
@@ -521,6 +524,11 @@ Shows the currently active/paused runs (from `runs` + `step_executions`) and eac
 has opened but the run may still have active steps. Wait for a recorded
 run pause. Interactive output describes the supported flags for gates in
 that pause. It asks you to check status if a pause is unconfirmed.
+If a media job releases more work, wait for the next run pause. A
+terminal result held in the outbox takes precedence on this screen.
+The run has ended, its usage covers only recorded events and earlier
+gates no longer offer choices. Check `terminalHeld` before acting on
+scripted results.
 Redirected and CI text prints that command under each pending human gate, once for each decision its type accepts (`--approve` or `--reject`; `--input <json>` or `--reject` for an `input` gate), and a recorded identifier that is not shell-inert gets a sentence naming the flags instead. Without an argument it lists every active run; `relavium status <runId>` shows that one run, active or finished, in the same shape (an unknown id is exit `2`) — the re-check the exit-code-`5` guidance names (MVP-1). A finished run has nothing pending, even when it ended while a gate waited (`gate` and `budget resume` answer it with `nothing to resume` and exit `0`), and a step its node never finished prints as `stopped`. A human gate's step row stays open once its gate is decided, since no `node:completed` follows the decision, so `status` reads the decision from the log and prints that step as `completed`, as the engine marks the gate. Each `--json` step keeps the recorded status. A run's full event history stays `relavium logs <runId>`. A run whose event log is damaged is still listed, without its gate detail, rather than aborting the listing ([ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md) §5). A run whose TERMINAL is held in the terminal outbox is named as such — it reads `running` in the derived projection because its terminal never became durable, so without the marker it is indistinguishable from a run still working ([exit code `5`](#exit-codes)). The listing READS the outbox and never drains it: draining claims a run lease, and a status read must not take ownership of a run another process may be finishing. Under `--json` each active run is one NDJSON record — `{ runId, workflowId, status, totalCostMicrocents, usageCoverage, unpricedCalls, terminalHeld, startedAt, steps, pendingGates, pendingBudgetGates }`, where each `steps` entry is `{ nodeId, nodeType, status, attemptNumber, startedAt, completedAt, durationMs, costMicrocents, usageCoverage }` and each `pendingGates` entry is `{ gateId, nodeId, gateType, message, expiresAt? }` (the same pending-gate shape [`gate list`](#relavium-gate-list) emits). Each `pendingBudgetGates` entry is `{ gateId, nodeId, allowance, expiresAt? }`: `allowance` is `{ kind: "amount", microcents }`, `{ kind: "legacy" }`, `{ kind: "reject_only", reason: "unpriced" }` or `{ kind: "reject_only", reason: "unrepresentable" }`. Each allowance variant may also carry `excludedEntries?: string[]`: recorded excluded-candidate notices with redacted, quoted, truncated and escaped model identifiers and fixed exclusion reasons. These display strings grant no allowance. The JSON projection exposes no full quote, priced-model identity, endpoint or price provenance. Redirected and CI text adds the exact approval/abort commands for an amount-bearing gate. Terminal controls and secret-shaped identifiers are redacted and bounded in the budget display; a modified or shell-active identifier gets generic instructions rather than an executable hint. An active run's damaged log emits empty gate arrays plus `gatesUnavailable: true` and `gatesUnavailableReason: "corrupt_event_log"`, so absence of readable authority is distinguishable from no pending gate; a finished run has nothing pending, so its damaged log adds neither field. Run amounts and per-step amounts/lifecycle are qualified by usage coverage from one SQLite snapshot. A concurrent completion cannot attach an older complete-usage fold to a newer step amount. If strict usage replay fails, the record carries `usageUnavailable: true`, `usageUnavailableReason: "unreadable_event_log"` and explicitly unverified run/step coverage; independently readable step detail remains visible.
 
 ### `relavium models`

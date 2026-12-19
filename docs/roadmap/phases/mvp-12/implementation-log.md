@@ -5409,3 +5409,53 @@ CLI passed 37,354 with 84 skips in 1,443 files. Core passed 6,862
 with one skip. Startup passed 177 controls. Closure passed with 256
 outputs, 1,195 inputs and 18 externals. The 573 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+### Step 8a · Review round two
+
+Three fresh reviewers read `e512a0c81..77f66d1b3` across receipts,
+operator journeys and scripting. All requested corrections.
+
+The repeat against the activated 7b build after the previous fixes
+was stable. All 322 command exits matched. The 94 discovery and fresh
+home processes showed 14 expected help changes and six terminal
+changes. The 168 history and 36 gate cases changed only the 56 and 12
+terminal displays respectively. The 24 normalized workflow results
+matched. Four real Ctrl-C prompts ended with cancellation, and 24
+new, disabled and restored reads agreed without changing a ledger.
+
+**Verified corrections.** Nine focused tests failed before repair.
+The additional check for a new node after an earlier aggregate
+pause ran after the first held-terminal assertion was corrected.
+
+- An outbox cancellation can finish work while the last durable row
+  is still paused. On the terminal, put that result first, mark the
+  usage as recorded only and withhold live choices. Cover both
+  status forms. Preserve the scripted raw row and `terminalHeld`.
+- A media job can finish and release a sibling after a run pause.
+  Clear the interactive pause on further node activity. Require a
+  new aggregate before describing choices. The follow stop rule and
+  exit stay intact. If a cancellation commits as the follower prints
+  the pause, recheck the same pause sequence and gates before giving
+  choices. Ask the user to inspect status if that evidence changed.
+- A shortened or masked result with unconfirmed recording keeps the
+  omission note without promising that the full answer is on disk.
+- For an unavailable catalog plus skipped accounts, name the
+  fallback in the existing terminal error. Keep exit 2 and the
+  redirected and JSON contract. An account listing leaves no paid
+  check receipt. Give a listing-specific remedy. Keep distinct
+  internal spaces in model IDs and escape line separators.
+- Keep the full ISO timestamp on provider checks. The fixture can
+  now distinguish 50 observations one millisecond apart. Separate
+  long chat titles from usage where necessary. Check 40 and 80
+  columns. Explain stacked run listings and compare the guide with
+  the `v0.1.1` command registrations and current descriptors.
+  The earlier package uses the flat chat commands and lacks `/help`.
+
+A controlled local MCP command also confirmed no progress before
+consent and one notice with the reviewed digest. The focused pass
+covered 354 cases in 11 files. Type checking and lint passed.
+
+All 28 integrated checks (24 cached) and seven builds passed.
+CLI passed 37,356 with 84 skips in 1,443 files. Core passed 6,862
+with one skip. Startup passed 177 controls. Closure passed with 256
+outputs, 1,195 inputs and 18 externals. The 573 CLI controls and
+all 23 usage and 141 secrets anchors matched.

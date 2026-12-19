@@ -102,10 +102,16 @@ Try giving the agent the same job as the team above.
 > Draft a release note from these changes. We added CSV export and made column filters
 > survive a refresh. Check every claim against those two facts.
 
-Use `/help` to find commands in the current chat. Back in the shell,
-list saved sessions with `relavium chat list`. Copy the full session ID
-into `relavium chat resume <sessionId>` to continue or
-`relavium chat export <sessionId>` to save a workflow scaffold.
+After leaving chat, list saved sessions and copy the full session ID.
+Use the commands for your installed version.
+
+| Action | Published 0.1.1 | Development build |
+|---|---|---|
+| List | `relavium chat-list` | `relavium chat list` |
+| Continue | `relavium chat-resume <sessionId>` | `relavium chat resume <sessionId>` |
+| Export | `relavium chat-export <sessionId>` | `relavium chat export <sessionId>` |
+
+The development build also has `/help` inside the current chat.
 
 Type `/export` in chat to create a starter `.relavium.yaml` file. **The export includes
 your conversation.** Review it for private content, replace one-off details with inputs,
