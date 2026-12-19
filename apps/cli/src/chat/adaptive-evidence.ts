@@ -47,12 +47,15 @@ export class AdaptiveEvidence {
   get retainedBytes(): number {
     return this.#retained + (this.prior?.retainedBytes ?? 0);
   }
+  readonly assignment: Pick<AdaptiveAssignment, 'inputs' | 'tools'>;
   constructor(
-    readonly assignment: AdaptiveAssignment,
+    assignment: AdaptiveAssignment,
     readonly prior?: AdaptiveEvidence,
   ) {
     if (!feasibleRead(assignment)) refused();
-    this.#retained = Buffer.byteLength(JSON.stringify(assignment));
+    // A repeatable file read needs neither the routing key nor the task text.
+    this.assignment = { inputs: assignment.inputs, tools: assignment.tools };
+    this.#retained = Buffer.byteLength(JSON.stringify(this.assignment));
   }
 
   readonly projectRead = (path: string) =>

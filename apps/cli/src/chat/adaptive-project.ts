@@ -463,12 +463,16 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     this.#pump();
     return true;
   }
+  cancelStopsRun(id: string) {
+    return this.#state.cancelStopsRun(id);
+  }
   cancel(id: string) {
     if (!this.#state.cancel(id)) return false;
     this.#questions.delete(id);
     this.#guidance.delete(id);
     this.#newDirections.delete(id);
-    this.#publish();
+    if (this.cancelStopsRun(id)) this.stop();
+    else this.#publish();
     return true;
   }
   guidance(id: string): ProjectGuidance | undefined {
@@ -974,7 +978,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
           this.#paused = op.action === 'pause';
           if (!this.#paused) this.#resumeWaiting();
         }
-        if (op.action === 'stop' && !op.id) this.stop();
+        if (op.action === 'stop' && (!op.id || this.cancelStopsRun(op.id))) this.stop();
         this.#prune();
         this.#publish();
         this.#pump();

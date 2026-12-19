@@ -571,6 +571,7 @@ function scheduling(large?: 'question' | 'report') {
   return {
     review,
     retain,
+    workspaceDir,
     tree,
     project,
     execute,
@@ -672,8 +673,8 @@ it('keeps the exact reviewer available in lookup and Activity when its continuat
   ]);
 });
 
-it.each(['stale', 'confirmed', 'retained', 'skipped'])(
-  'requires separate consent to release reviewer context (%s)',
+it.each(['stale', 'confirmed', 'retained', 'skipped', 'cancel', 'stop'])(
+  'preserves reviewer context until explicit release (%s)',
   async (mode) => {
     const { createInlineWorkflowActivity } = await import('./inline-activity.js');
     const { createDelegationsActivityPort } = await import('../home/hosted-activity.js');
@@ -760,11 +761,11 @@ it.each(['stale', 'confirmed', 'retained', 'skipped'])(
         expect(store.omitted?.()).toBe(1);
         return;
       }
-      if (mode === 'skipped') {
+      if (mode === 'skipped' || mode === 'cancel' || mode === 'stop') {
         expect(store.actions?.('recorded')?.select('existing', 'independent')).toBe(true);
         const selected = memory.consume('New reviewer: Check again.');
         if (selected?.kind !== 'follow') throw new Error('No selection');
-        const { project: linked } = setup({
+        const { project: linked, abort } = setup({
           selected,
           execute: () =>
             Promise.resolve({
@@ -792,26 +793,46 @@ it.each(['stale', 'confirmed', 'retained', 'skipped'])(
         try {
           const reply = await linked.run({ action: 'follow', operation: 'first' }, undefined);
           expect(reply.observation?.jobs[0]?.state, reply.reason).toBe('question');
-          const skipped = await linked.run(
-            {
-              action: 'skip',
-              operation: 'pass',
-              base: 1,
-              run: linked.view.observation.run,
-              id: 'existing',
-              attempt: 1,
-              question: 'clarify',
-            },
-            undefined,
-          );
-          expect(skipped.observation?.status, skipped.reason).toBe('failed');
-          expect(linked.open()).toBe(false);
-          expect(linked.attempts.reserve({}, root.provider, root.model, undefined)).toBe(true);
-          expect(linked.attempts.reserve({}, root.provider, root.model, undefined)).toBe(false);
+          if (mode !== 'skipped') {
+            if (mode === 'cancel') {
+              expect(linked.pause(true)).toBe(true);
+              expect(linked.cancel('existing')).toBe(true);
+            } else
+              await linked.run(
+                {
+                  action: 'stop',
+                  operation: 'end',
+                  id: 'existing',
+                  base: 1,
+                  run: linked.view.observation.run,
+                },
+                undefined,
+              );
+            expect(abort).toHaveBeenCalledOnce();
+            expect(linked.open()).toBe(false);
+            expect(linked.attempts.reserve({}, root.provider, root.model, undefined)).toBe(false);
+          } else {
+            const skipped = await linked.run(
+              {
+                action: 'skip',
+                operation: 'pass',
+                base: 1,
+                run: linked.view.observation.run,
+                id: 'existing',
+                attempt: 1,
+                question: 'clarify',
+              },
+              undefined,
+            );
+            expect(skipped.observation?.status, skipped.reason).toBe('failed');
+            expect(linked.open()).toBe(false);
+            expect(linked.attempts.reserve({}, root.provider, root.model, undefined)).toBe(true);
+            expect(linked.attempts.reserve({}, root.provider, root.model, undefined)).toBe(false);
+          }
         } finally {
           await linked.close();
         }
-        expect(linked.view.observation.status).toBe('failed');
+        expect(linked.view.observation.status).toBe(mode === 'skipped' ? 'failed' : 'cancelled');
         expect(remaining()).toBe(1);
         return;
       }
@@ -1096,60 +1117,89 @@ it.each(['planner', 'reviewer'] as const)(
   },
 );
 
-it('requires a fresh operation to deliver a synthesis settled after a queued join', async () => {
-  const { tree, project, execute, settled, task, revise, send, close } = scheduling();
-  try {
-    await project.run({ ...start, plan: { ...plan, synthesis: inherit } }, undefined);
-    await settled('scout');
-    await revise('initial', [task('a')]);
-    await settled('a');
-    await send({ action: 'observe', operation: 'read', after: 0, waitMs: 0 });
-    expect(tree.admit() && tree.admit()).toBe(true);
-    execute.mockImplementationOnce(async (job) => {
-      await job.adaptive.attempts.ready?.();
-      job.adaptive.attempts.invoked?.();
-      return {
-        status: 'completed',
-        workflowId: 'finish',
-        outputs: {
-          result: {
-            observations: [{ source: 'a', detail: 'Received' }],
-            hypotheses: [],
-            disagreements: [],
-            uncertainty: [],
-            omissions: [],
-          },
-        },
-        summary: [
-          {
-            nodeId: 'inspect',
-            status: 'completed',
-            evidence: {
-              stage: 'generation',
-              send: 'received',
-              stopReason: 'stop',
-              delivery: 'structured',
+it.each(['unchanged', 'changed'])(
+  'binds a queued synthesis to the joined source versions (%s)',
+  async (versions) => {
+    const { tree, project, execute, settled, task, revise, send, close, workspaceDir, review } =
+      scheduling();
+    try {
+      await project.run({ ...start, plan: { ...plan, synthesis: inherit } }, undefined);
+      await settled('scout');
+      await revise('initial', [task('a')]);
+      await settled('a');
+      await send({ action: 'observe', operation: 'read', after: 0, waitMs: 0 });
+      expect(tree.admit() && tree.admit()).toBe(true);
+      execute.mockImplementationOnce(async (job) => {
+        await job.adaptive.attempts.ready?.();
+        job.adaptive.attempts.invoked?.();
+        if (versions === 'changed') writeFileSync(join(workspaceDir, 'docs', 'added'), 'changed');
+        return {
+          status: 'completed',
+          workflowId: 'finish',
+          outputs: {
+            result: {
+              observations: [{ source: 'a', detail: 'Received' }],
+              hypotheses: [],
+              disagreements: [],
+              uncertainty: [],
+              omissions: [],
             },
           },
-        ],
-        tokens: { input: 4, output: 6 },
-        costMicrocents: 3,
-        durationMs: 10,
-        note: 'done',
-      };
-    });
-    expect(
-      (await send({ action: 'join', operation: 'finish', omissions: [] })).observation?.jobs.at(-1)
-        ?.state,
-    ).toBe('queued');
-    tree.release();
-    tree.release();
-    await settled('synthesis');
-    const read = (operation: string) => send({ action: 'observe', operation, after: 0, waitMs: 0 });
-    expect((await read('finish')).reason).toBe('Operation ID already used.');
-    expect((await read('last')).information).toMatchObject({ reports: [{ id: 'synthesis' }] });
-    expect(project.open()).toBe(false);
-  } finally {
-    await close();
-  }
-});
+          summary: [
+            {
+              nodeId: 'inspect',
+              status: 'completed',
+              evidence: {
+                stage: 'generation',
+                send: 'received',
+                stopReason: 'stop',
+                delivery: 'structured',
+              },
+            },
+          ],
+          tokens: { input: 4, output: 6 },
+          costMicrocents: 3,
+          durationMs: 10,
+          note: 'done',
+        };
+      });
+      expect(
+        (await send({ action: 'join', operation: 'finish', omissions: [] })).observation?.jobs.at(
+          -1,
+        )?.state,
+      ).toBe('queued');
+      tree.release();
+      tree.release();
+      if (versions === 'changed') {
+        await vi.waitFor(() => expect(project.view.observation.jobs.at(-1)?.state).toBe('stale'));
+        await vi.waitFor(() =>
+          expect(project.view.usage.some((entry) => entry.id === 'synthesis')).toBe(true),
+        );
+        expect(await project.attempts.resetPlanner?.()).toBe(true);
+        const revision = project.view.observation.revision;
+        review.mockClear();
+        const reply = await send({
+          action: 'repair',
+          operation: 'repair',
+          id: 'synthesis',
+          attempt: 1,
+          reason: 'Try again',
+          instruction: 'Compare current evidence',
+        });
+        expect(reply.reason).toContain('source changed');
+        expect(review).not.toHaveBeenCalled();
+        expect(project.view.observation.revision).toBe(revision);
+        expect(execute).toHaveBeenCalledTimes(3);
+        return;
+      }
+      await settled('synthesis');
+      const read = (operation: string) =>
+        send({ action: 'observe', operation, after: 0, waitMs: 0 });
+      expect((await read('finish')).reason).toBe('Operation ID already used.');
+      expect((await read('last')).information).toMatchObject({ reports: [{ id: 'synthesis' }] });
+      expect(project.open()).toBe(false);
+    } finally {
+      await close();
+    }
+  },
+);

@@ -340,7 +340,9 @@ function openInline(
               .map((job) => ({
                 id: 'cancel/' + job.id,
                 label: 'Stop ' + job.id,
-                detail: 'Cancel this branch. Dependent work may be blocked.',
+                detail: snapshot.project?.cancelStopsRun(job.id)
+                  ? 'This stops the whole review. Sent requests can still settle.'
+                  : 'Cancel this branch. Dependent work may be blocked.',
               })),
           ]
         : []),

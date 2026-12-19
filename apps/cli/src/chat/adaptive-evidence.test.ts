@@ -90,8 +90,14 @@ describe('live read witnesses on the inline engine', () => {
     expect(evidence.examined).toEqual(['files']);
     const next = new AdaptiveEvidence(task, evidence);
     expect(next.retainedBytes).toBeGreaterThanOrEqual(
-      Buffer.byteLength(JSON.stringify([args, assignment, task])),
+      Buffer.byteLength(JSON.stringify([args, evidence.assignment, next.assignment])),
     );
+  });
+  it('retains only the evidence scope for repeatable reads', () => {
+    const evidence = new AdaptiveEvidence({ ...task, choice: { key: 'choice-' + 'a'.repeat(32) } });
+    const fields = { inputs: task.inputs, tools: task.tools };
+    expect(evidence.assignment).toEqual(fields);
+    expect(evidence.retainedBytes).toBe(Buffer.byteLength(JSON.stringify(fields)));
   });
   it('uses the real listing when deciding whether discovery is current', async () => {
     const { dir, evidence, sent } = await run(
