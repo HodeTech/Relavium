@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { multiselect } from '@clack/prompts';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 
@@ -461,12 +462,17 @@ export function mcpAttachmentCommand(
         error instanceof McpAuthorityDatabaseError ||
         error instanceof ConfigWriteRefusedError ||
         isOwnedStorageFailure(error)
-      )
+      ) {
+        classified(
+          error instanceof ConfigWriteRefusedError ? 'access_failed' : 'storage_failed',
+          error,
+        );
         return report(
           { status: 'failed', reason: 'authority_unavailable', outcome: 'failed' },
           'Repair the local MCP authority store and retry.',
           EXIT_CODES.workflowFailed,
         );
+      }
       throw error;
     }
   });

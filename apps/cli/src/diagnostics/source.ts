@@ -1,7 +1,20 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { DiagnosticFact, DiagnosticSite } from '@relavium/shared';
 import type { TurnFailureObservation, McpCapability } from '@relavium/core';
+import type { CliErrorCode } from '../process/cli-error.js';
 import type { DiagnosticController } from './controller.js';
+
+export const CLI_FAILURE_SITE: Readonly<Record<CliErrorCode, DiagnosticSite>> = {
+  config_error: 'configuration_invalid',
+  config_write_refused: 'access_failed',
+  storage_unavailable: 'storage_failed',
+  invalid_invocation: 'invocation_refused',
+  not_implemented: 'invocation_refused',
+  run_owned_elsewhere: 'recovery_failed',
+  output_unavailable: 'output_failed',
+  cli_internal: 'unknown_failure',
+  internal: 'command_failed',
+};
 
 export interface Slot {
   current?: DiagnosticController;

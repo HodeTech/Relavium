@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { shellDetails, shellTableLine } from '../render/shell-table.js';
 import { interactiveReport } from '../process/terminal-display.js';
 import { select } from '@clack/prompts';
@@ -435,7 +436,8 @@ export function mcpRegistrationCommand(
         'MCP registration change saved.',
       );
     } catch (error) {
-      if (error instanceof McpRegistrationRestrictedError)
+      if (error instanceof McpRegistrationRestrictedError) {
+        classified('access_failed', error);
         return report(
           {
             status: 'failed',
@@ -449,14 +451,17 @@ export function mcpRegistrationCommand(
             ' Reload to review it.',
           EXIT_CODES.workflowFailed,
         );
+      }
       if (error instanceof ConfigRevisionChangedError)
         return refuse(
           'revision_conflict',
           'The registration or a related approval changed. Refresh the preview.',
           'conflict',
         );
-      if (error instanceof ConfigWriteRefusedError)
+      if (error instanceof ConfigWriteRefusedError) {
+        classified('access_failed', error);
         return refuse('unsafe_operator_target', 'The operator config could not be opened safely.');
+      }
       if (error instanceof McpBearerEndpointError)
         return refuse('invalid_bearer_destination', error.message);
       if (error instanceof McpRegistrationCredentialFieldsError)

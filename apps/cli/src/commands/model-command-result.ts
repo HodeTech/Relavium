@@ -1,3 +1,4 @@
+import { classified, CLI_FAILURE_SITE } from '../diagnostics/source.js';
 import { CliError } from '../process/cli-error.js';
 import type { ExitCode } from '../process/exit-codes.js';
 import { writeRecordLines } from '../render/records.js';
@@ -38,6 +39,7 @@ export async function modelCommandResult(
       ].includes(error.code)
     )
       throw error;
+    classified(CLI_FAILURE_SITE[error.code], error);
     writeRecordLines(ctx.io, [
       {
         schemaVersion: 1,

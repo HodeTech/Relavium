@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import { realpathSync } from 'node:fs';
 
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
@@ -248,6 +249,7 @@ export function mcpSecretCommand(
         revisionToken = result.mutationVersion;
         cleanupPending = result.cleanupPending;
       }
+      if (cleanupPending) incident('cleanup_pending');
       return report(
         { status: 'ok', outcome: 'committed', revision: revisionToken, cleanupPending },
         (remove ? 'MCP credential withdrawn.' : 'MCP credential stored.') +
@@ -277,12 +279,21 @@ export function mcpSecretCommand(
         error instanceof McpAuthorityDatabaseError ||
         error instanceof KeychainUnavailableError ||
         isOwnedStorageFailure(error)
-      )
+      ) {
+        classified(
+          error instanceof KeychainUnavailableError
+            ? 'credential_failed'
+            : error instanceof ConfigWriteRefusedError
+              ? 'access_failed'
+              : 'storage_failed',
+          error,
+        );
         return report(
           { status: 'failed', reason: 'custody_unavailable', outcome: 'failed' },
           'MCP credential custody is unavailable. Check the local keychain and operator state.',
           EXIT_CODES.workflowFailed,
         );
+      }
       if (error instanceof CliError && error.code === 'invalid_invocation')
         return refuse('invalid_input', 'Review the registration or bounded credential input.');
       throw error;
