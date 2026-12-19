@@ -104,7 +104,7 @@ describe('ADR-0243 · host evidence before framing', () => {
         literal,
       ),
     ).toMatchObject({ value: 'Fix @team CI', clipped: false });
-    expect(captureChatTitle([task('hi! fix CI')], literal, literal)?.value).toBe('hi! fix CI');
+    expect(captureChatTitle([task('hi! fix CI')], literal, literal)?.value).toBe('Fix CI');
     expect(captureChatTitle([task('Fix CI')], literal, literal)?.value).toBe('Fix CI');
   });
   it('requires unambiguous provenance and never guesses boundaries from a payload', () => {
@@ -143,6 +143,22 @@ it('extracts a compact local topic after checking the complete original input', 
   expect(compactChatName('Lütfen ilgili dosyaları incele', literal)?.value).toBe(
     'İlgili dosyaları incele',
   );
+  for (const greeting of [
+    'Merhaba ekip, ',
+    'Selam arkadaşlar! ',
+    'Hello there, ',
+    'Hi everyone, ',
+  ]) {
+    expect(compactChatName(greeting + 'ödeme raporlarını test et ve özetle.', literal)?.value).toBe(
+      'Ödeme raporlarını test et ve özetle',
+    );
+  }
+  expect(compactChatName('İyi günler, ödeme sistemini inceleyebilir misin?', literal)?.value).toBe(
+    'Ödeme sistemini inceleyebilir misin',
+  );
+  expect(
+    compactChatName('Merhaba ekip, müşteri giriş ekranındaki hataları bul.', literal)?.value,
+  ).toBe('Müşteri giriş ekranındaki hataları bul');
   expect(compactChatName('Please do not delete the history', literal)?.value).toBe(
     'Do not delete the history',
   );

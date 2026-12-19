@@ -130,8 +130,12 @@ export function* eligibleChatTasks(
 // Choose words from the already checked task. Keep identifiers, versions and
 // negation. Only the first retained label can seed a newly created export.
 function localTopic(prose: string, original: LocalChatName, project: Projection) {
-  const withoutPreface = prose.replace(
-    /^(?:(?:hello|hi|hey|merhaba|selam)[,!] )?(?:(?:could|can|would) you (?:please )?|please |lütfen )/iu,
+  const withoutGreeting = prose.replace(
+    /^(?:(?:hello|hi|hey|merhaba|selam)(?: (?:there|everyone|team|all|ekip|arkadaşlar|herkese))?|[iİ]yi (?:günler|akşamlar|sabahlar)|good (?:morning|evening|afternoon))[,!.] /iu,
+    '',
+  );
+  const withoutPreface = withoutGreeting.replace(
+    /^(?:(?:could|can|would) you (?:please )?|please |lütfen )/iu,
     '',
   );
   if (!original.clipped && withoutPreface === prose) return original;
@@ -142,6 +146,9 @@ function localTopic(prose: string, original: LocalChatName, project: Projection)
     /^run (?:a |the )?([^.!?]{3,24})[.!] (.+)$/iu.exec(withoutPreface);
   const request = launch?.[2] ?? withoutPreface;
   const clause = request.split(/[.!?](?: |$)|[,;] /u, 1)[0] ?? '';
+  // A salutation with an unfamiliar addressee is never the whole task.
+  if (clause !== request && /^(?:hello|hey|hi|merhaba|selam|good|[iİ]yi) /iu.test(clause))
+    return original;
   let topic = clause.length >= 8 && clause.includes(' ') ? clause : request;
   if (topic.length > COMPACT_LIMIT) {
     const first = topic.split(/ (?:and|ve) /iu, 1)[0];
@@ -150,7 +157,10 @@ function localTopic(prose: string, original: LocalChatName, project: Projection)
   if (launch?.[1]) topic = launch[1] + ' - ' + topic;
   else if (withoutPreface !== prose)
     topic = topic.replace(/^[a-zçğıöşü](?=\p{Ll}+(?: |$))/u, (c) =>
-      c === 'i' && /lütfen /iu.test(prose.slice(0, prose.length - withoutPreface.length))
+      c === 'i' &&
+      /(?:lütfen|merhaba|selam|[iİ]yi) /iu.test(
+        prose.slice(0, prose.length - withoutPreface.length),
+      )
         ? 'İ'
         : c.toUpperCase(),
     );
