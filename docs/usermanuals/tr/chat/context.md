@@ -4,7 +4,7 @@ Modele karar için gereken bilgileri verin. Ekiple paylaştığınız kuralları
 
 ## Proje talimatı ekleyin
 
-Bir deneme deposunun kökünde `AGENTS.md` oluşturup “Sürüm notlarına yalnızca bir testle gösterilen değişiklikleri ekle.” gibi bir kural yazın. Klasörde yeni sohbet başlatın. Kabul etmeden önce dosyayı ve kaynağını inceleyin. İçerik değişirse yeniden onay istenebilir. Alt dizinler ek talimatlar sağlayabilir.
+Bir deneme deposunun kökünde `AGENTS.md` oluşturup “Sürüm notlarına yalnızca bir testle gösterilen değişiklikleri ekle.” gibi bir kural yazın. Klasörde yeni sohbet başlatın. Onay istendiğinde `v` ile dosyayı ve kaynağını inceleyin. Yeni bir dosyada **Approve this text** görünüyorsa Ctrl+Y ile onaylayın. Şimdilik atlamak için Ctrl+N ile **Skip for now** seçin. İçerik değişirse yeniden onay istenebilir. Alt dizinler ek talimatlar sağlayabilir.
 
 Etkin içeriği görmek, incelemek veya onayı geri çekmek için `/context` açın. Atlanan dosyalar için `/doctor` kullanın. Otomatik yükleme ve özetleme ayarları `/settings context` bölümündedir.
 
@@ -19,7 +19,7 @@ Sohbete aşağıdaki komutlardan birini yazın. İlki bu projeye özeldir. İkin
 /remember --global Kısa özetleri tercih ederim.
 ```
 
-`/notes` ile proje notlarını, genel notları ve önerileri inceleyin. Öneriyi kabul etmeden önce kapsamına ve kaynağına bakın. Modelin genel not önerileri inceleme bekler. Geçersiz notları silin. Önceki bağlamda hâlâ eski bilgi varsa yeni sohbet açın.
+`/notes` ile proje notlarını, genel notları ve önerileri inceleyin. Öneriyi kabul etmeden önce kapsamına ve kaynağına bakın. **From your words** altında alıntı varsa söylemek istediğinizi yansıtıp yansıtmadığını kontrol edin. Modelin genel not önerileri inceleme bekler. Geçersiz notları silin. Önceki bağlamda hâlâ eski bilgi varsa yeni sohbet açın.
 
 ## Bilgiyi doğru yere koyun
 

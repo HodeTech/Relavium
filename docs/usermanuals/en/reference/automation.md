@@ -33,7 +33,7 @@ printf '%s\n' 'We added CSV export.' | relavium agent run editor --fixture ./rep
 
 ## Protect inputs and handle failures
 
-When [Diagnose mode](diagnose-mode.md) is active, new commands under the same operator home can write private local records, including commands started by a script. Check the scope before sharing a machine. Stop recording in Settings when finished.
+When [Diagnose mode](diagnose-mode.md) is active, new commands under the same operator home can write private local records, including commands started by a script. Check the scope before sharing a machine. When finished, open `/settings diagnostics` and choose **Stop and save**.
 
 Use secret injection for supported provider environment variables such as `RELAVIUM_ANTHROPIC_API_KEY`. For declared workflow secret inputs, pipe `name=value` lines to `run --secret-inputs-stdin`. Resume uses `--secret-stdin`. Never place secret values in arguments, gate responses or uploaded logs.
 

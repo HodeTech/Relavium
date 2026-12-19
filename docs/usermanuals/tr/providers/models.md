@@ -8,17 +8,18 @@ Göreve ve ücreti karşılayacak hesaba uygun bir model seçin. Bir modelin diz
 2. Sunulduğunda sıradaki sohbeti veya varsayılan seçimi kullanın. Değişikliğin kullanıcıya mı projeye mi uygulanacağını kontrol edin. Projenin varsayılanı kişisel tercihin önüne geçebilir.
 3. Açık konuşmanın modelini değiştirmek için **This chat** seçin. Önce geçmiş ve bağlam uyarısını okuyun. Önceki içerik yeni sağlayıcıya gidebilir. Değişiklik onaylanana kadar bekleyin.
 
-Geçiş için sohbetin boşta ve giriş alanının boş olması gerekir. Hesap değişince modeli seçip sunuluyorsa **Reconnect this chat** kullanın. Aynı ad hesabın aynı olduğunu göstermez. [Alt ajan izinlerini](../agents/delegation.md) ayrıca kontrol edin.
+Geçiş için sohbetin boşta ve giriş alanının boş olması gerekir. Önce ekli raporları gönderin veya kaldırın. Hesap değişince modeli seçip sunuluyorsa **Reconnect this chat** kullanın. Aynı ad hesabın aynı olduğunu göstermez. [Alt ajan izinlerini](../agents/delegation.md) ayrıca kontrol edin.
 
 Özel bir ajanın kendi modeli olabilir. Yeni varsayılanın mevcut oturumu etkilediğini düşünmeden önce `/agent` ile kontrol edin. Favoriler, takma adlar ve gizleme işlemi listeyi düzenler. Erişim sağlamaz.
 
-Listede modeli, sağlayıcıyı ve bağlam penceresini (`ctx`) karşılaştırın. Fiyat durumunu görmek için satırı seçin. Bağlantının sınırı bilinmediğinde sayının önündeki `(catalog)` etiketi katalogdaki referans değeri gösterir. Büyük bir istekten önce **Model details** bölümünü inceleyin. `Context unknown` gösterilecek bir sayı bulunmadığı anlamına gelir.
+Listede modeli, sağlayıcıyı ve bağlam penceresini (`ctx`) karşılaştırın. Fiyat durumunu görmek için satırı seçin. Bağlantının sınırı bilinmediğinde sayının önündeki `(catalog)` etiketi katalogdaki referans değeri gösterir. Bu sayı yalnızca karşılaştırma içindir. Bağlantının kapasitesini, fiyatını veya modelin bir görevde kullanılıp kullanılamayacağını belirlemez. Büyük bir istekten önce **Model details** bölümünü inceleyin. `Context unknown` gösterilecek bir sayı bulunmadığı anlamına gelir.
 
 ## Modeli bulamıyorsanız
 
 - **Seçim listesinde yok** — Gizli öğelere ve `/providers` içindeki **Needs attention** bölümüne bakın. Bağlı hesabın listesini yenileyin. Sağlayıcının listelediği bir modelin yerleşik sohbet için araç desteği henüz doğrulanmamış olabilir.
 - **Bu görev için kullanılamıyor** — Gereken yetenekleri seçtiğiniz bağlantının destekledikleriyle karşılaştırın. Metin kabul eden bir model araç çağrılarını desteklemeyebilir.
 - **Cost unverified** — Sağlayıcı ücret alabilir. Devam etmeden önce [maliyet ve sınırları](costs.md) inceleyin.
+- **Credit billing unverified** — Sağlayıcı ücreti kredi cinsinden hesaplar. Sohbet için tarifenin, kredi sınırının ve kullanım raporlamasının doğrulanması gerekir.
 
 ## Listeleri gerektiğinde yenileyin
 

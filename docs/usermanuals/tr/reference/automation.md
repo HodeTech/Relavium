@@ -33,7 +33,7 @@ printf '%s\n' 'We added CSV export.' | relavium agent run editor --fixture ./rep
 
 ## Girdileri koruyun ve hataları yönetin
 
-[Tanılama modu](diagnose-mode.md) açıkken aynı kullanıcı dizininde başlatılan yeni komutlar özel yerel kayıtlar yazabilir. Betiklerin başlattığı komutlar da kapsama girer. Cihazı paylaşmadan önce kapsamı kontrol edin. İşiniz bitince ayarlardan kaydı durdurun.
+[Tanılama modu](diagnose-mode.md) açıkken aynı kullanıcı dizininde başlatılan yeni komutlar özel yerel kayıtlar yazabilir. Betiklerin başlattığı komutlar da kapsama girer. Cihazı paylaşmadan önce kapsamı kontrol edin. İşiniz bitince `/settings diagnostics` içinde **Stop and save** seçin.
 
 `RELAVIUM_ANTHROPIC_API_KEY` gibi desteklenen sağlayıcı değişkenlerini CI'ın gizli bilgi yönetiminden alın. İş akışında gizli olarak tanımlanmış girdileri `name=value` satırları halinde `run --secret-inputs-stdin` komutuna standart girdiden iletin. Devam ettirirken `--secret-stdin` kullanılır. Gizli değerleri argümanlara, onay yanıtlarına veya yüklenen günlüklere koymayın.
 

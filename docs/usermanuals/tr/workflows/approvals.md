@@ -29,10 +29,11 @@ workflow:
 
 1. `/import` içinde `./review.relavium.yaml` yolunu girin ve kopyayı onaylayın. `/run` ile **Review a release note** seçin. `note` alanına `CSV export` yazıp çalıştırmayı onaylayın.
 2. Durakladığında çalıştırma görünümünde Enter'a basın. Home'a döndüyseniz aşağı okla **Attention required** bölümüne geçip kaydı Enter ile açın.
-3. Yukarı veya aşağı okla seçin. Mesajın tamamını PgUp ve PgDn ile okuyun. `(wait)` kaybolana kadar bekleyin. Ctrl+Y onaylar. Ctrl+N reddeder ve çalıştırma devam edebilir. Esc geri döner. Ctrl+C yanıt vermeden karar ekranını kapatır.
-4. Onayladıysanız sonuçta `approved` değerini kontrol edin.
+3. Bekleyen kararı yukarı veya aşağı okla seçin. Onay veya inceleme mesajı ekrana sığmıyorsa aynı yerel geçmişi kullanan başka bir terminalde `relavium gate list RUN_ID` çalıştırın. `RUN_ID` yerine karttaki çalıştırma kimliğini yazın. Adım kimliğini ve birden fazla karar bekliyorsa karar kimliğini de karşılaştırın. Karar vermeden önce mesajın tamamını okuyun.
+4. Aynı sorunun hâlâ seçili olduğunu kontrol edin. `(wait)` kaybolunca Ctrl+Y ile onaylayabilir veya Ctrl+N ile reddedebilirsiniz. Reddederseniz çalıştırma devam edebilir. Kararı beklemede bırakmak için Esc ile geri dönün veya Ctrl+C ile Home’a geçin.
+5. Onayladıysanız sonuçta `approved` değerini kontrol edin.
 
-Girdi bekleyen bir adımda Enter ile tek satırlık metni düzenleyin. En fazla 4.096 UTF-16 birimi kullanın ve gizli bilgi girmeyin. Bekleyip Enter ile gönderin. Yapıştırmak tek başına göndermez. Home `0042` değerini metin olarak kaydeder. Kabukta `--input` JSON değerlerini ayrıştırır. Adım değişirse veya süresi dolarsa taslak silinebilir. Yanıtlamadan önce adımı tekrar kontrol edin.
+Uzun mesajı yalnızca girdi bekleyen adımlarda PgUp ve PgDn ile sayfa sayfa okuyabilirsiniz. Enter ile tek satırlık metni düzenleyin. En fazla 4.096 UTF-16 birimi kullanın ve gizli bilgi girmeyin. Bekleyip Enter ile gönderin. Yapıştırmak tek başına göndermez. Home `0042` değerini metin olarak kaydeder. Kabukta `--input` JSON değerlerini ayrıştırır. Adım değişirse veya süresi dolarsa taslak silinebilir. Yanıtlamadan önce adımı tekrar kontrol edin.
 
 ## Kabuk komutlarıyla
 

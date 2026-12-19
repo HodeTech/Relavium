@@ -33,8 +33,8 @@ Select **Stop and save**. Check the local counts for saved, lost and unconfirmed
 ## Review one incident while Off
 
 1. Open **Review logs**. Select the recording by time. Use **Other folders** for an earlier destination. Look for the last error or choose an event. For the example, look for **Start command**.
-2. Leave **Include environment** at **No** to omit CLI version, Node version and operating system. Choose **Preview this incident**. A linked operation or nearby events can add context. The nearby view can include unrelated activity within 30 seconds either side, up to 12 events in this recording.
-3. Check the number of events, gaps, omitted items, exact local path and byte count. Page through the entire report. Press Esc to cancel. To save a separate private copy, press Enter and confirm with a fresh Ctrl+Y. Check the receipt for the saved path.
+2. Leave **Include environment** at **No** to omit CLI version, Node version and operating system. Choose **Preview this incident** for one event. For more context, choose **Include related attempts** when available to see events linked to that operation. **Include nearby events** shows up to 12 events from this recording within 30 seconds on either side. Some may be unrelated.
+3. Check the number of events, gaps, omitted items, exact local path and byte count. **Time unknown** means the report could not establish the elapsed time. **Delivery unknown** means the request may have reached its destination. Page through the entire report. Press Esc to cancel. To save a separate private copy, press Enter and confirm with a fresh Ctrl+Y. Check the receipt for the saved path.
 
 A sample with one event looks like this.
 

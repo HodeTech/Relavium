@@ -11,7 +11,7 @@ Terminalde `relavium` yazıp [ana ekrandan](home.md) sohbet başlatabilir, bir a
 
 ## Başlamadan önce
 
-Bu kılavuz 19 Aralık 2026 tarihli geliştirme sürümünü anlatır. [Kurulu sürümü](installation.md) kontrol edin. Bir özellik yoksa [kaynak koddan derleyerek](source.md) deneyebilirsiniz.
+Bu kılavuz 2026-12-19 tarihli geliştirme sürümünü anlatır. [Kurulu sürümü](installation.md) kontrol edin. Bir özellik yoksa [kaynak koddan derleyerek](source.md) deneyebilirsiniz.
 
 [Sitedeki deneme alanı](../../../../site/index.html#playground) önceden yazılmış yanıtlar gösterir. İndirdiğiniz YAML, uyarlayabileceğiniz bir örnektir. Gerçek bir çalıştırma için uygun model ve araçlar gerekir. Masaüstü, VS Code ve Faz 2 kapsamındaki bulut ya da yönetilen çalıştırma seçenekleri bu CLI sürümlerinde bulunmaz.
 

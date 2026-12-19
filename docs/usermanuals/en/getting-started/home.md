@@ -12,7 +12,7 @@ Read the working directory, provider, model and mode on the status line before s
 
 ## Find unfinished work
 
-When Home shows work to continue, press Down on an empty prompt. Use the arrows and Enter to inspect a session, run or pending decision. Open `/resume` for older chats. Arrows cross page boundaries. Check the reference before choosing between similar names. You can [rename a saved chat](../chat/sessions.md) here without opening it.
+When Home shows work to continue, press Down on an empty prompt. Use the arrows and Enter to inspect a session, run or pending decision. Open `/resume` for older chats. Arrows cross page boundaries. Check the reference before choosing between similar names. In `/resume`, highlight a chat from this folder and press Ctrl+R to [rename it](../chat/sessions.md) without opening it.
 
 For a new project, `/init` previews the directories to create. For an existing one, `/agents` and `/workflows` show its catalogs. `/run` opens the workflow picker. Home hosts one executing run at a time.
 

@@ -29,10 +29,11 @@ workflow:
 
 1. In `/import` enter `./review.relavium.yaml` and confirm the copy. Open `/run` and choose **Review a release note**. Enter `CSV export` for `note` and confirm the launch.
 2. When paused, press Enter in the run view. If you returned to Home, press Down and open the row in **Attention required** with Enter.
-3. Choose with Up or Down and read the full message with PgUp and PgDn. Wait for `(wait)` to clear. Ctrl+Y approves. Ctrl+N rejects and can let the run continue. Esc steps back. Ctrl+C closes the decision without answering.
-4. If you approved, check the result for `approved`.
+3. Use Up or Down to select a pending decision. If an approval or review message is cut short, run `relavium gate list RUN_ID` in another terminal using the same local history. Replace `RUN_ID` with the run ID on the card. Match the node and, if several gates are pending, the gate ID. Read the full message before deciding.
+4. Check that the same question is still selected. Once `(wait)` clears, Ctrl+Y approves and Ctrl+N rejects. Rejection can let the run continue. To leave the decision pending, press Esc to step back or Ctrl+C to return to Home.
+5. If you approved, check the result for `approved`.
 
-For an input gate press Enter to edit one line of nonsecret text, up to 4,096 UTF-16 units. Wait and press Enter to submit. Paste alone never submits. Home saves `0042` as text. Shell `--input` parses JSON values. A changed or expired gate can clear the draft. Recheck the gate before answering.
+Only an input gate lets you page through a long message with PgUp and PgDn. Press Enter to edit one line of nonsecret text, up to 4,096 UTF-16 units. Wait and press Enter to submit. Paste alone never submits. Home saves `0042` as text. Shell `--input` parses JSON values. A changed or expired gate can clear the draft. Recheck the gate before answering.
 
 ## From the shell
 

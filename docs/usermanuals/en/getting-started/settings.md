@@ -16,9 +16,9 @@ Under **Colours**, choose **Terminal**, **Pastel dark** or **Pastel light** to s
 - **Models and accounts** — Use `/settings models` for model and mode controls and `/settings catalog` for [catalog updates](../providers/models.md). Open `/providers` on Home to manage credentials.
 - **Tool use** — Review Auto consent, confinement and the Reviewer in `/settings safeguards`. Check the current chat's [permissions](../chat/permissions.md) separately.
 - **Spending** — Open `/settings delegation` for [budgets](../providers/costs.md) and worker counts. Use `/settings limits` for turns, tool rounds, command time and [Web limits](../integrations/web.md).
-- **Local diagnostics** — To [record a problem and review one incident](../reference/diagnose-mode.md), use `/settings diagnostics`. Ctrl+P opens Settings while keeping your draft.
 - **Conversation** — Use `/settings context` for [instructions and notes](../chat/context.md), skills, automatic compaction and undo. Open `/settings requests` for prompt caching.
-- **Access and history** — Use `/settings web` for [Web access](../integrations/web.md). Check **Permissions** and **MCP servers** separately. In `/settings requests`, review [automatic chat titles](../chat/sessions.md). On Home open **Maintenance** just below **Models & mode** to manage [chats](../chat/sessions.md), [workflow runs](../workflows/runs.md) and [agent summaries](../agents/delegation.md). **Diagnostics** is near the end, just above **This install**.
+- **Access and history** — Use `/settings web` for [Web access](../integrations/web.md). Check **Permissions** and **MCP servers** separately. In `/settings requests`, review [automatic chat titles](../chat/sessions.md). On Home open **Maintenance** just below **Models & mode** to manage [chats](../chat/sessions.md), [workflow runs](../workflows/runs.md) and [agent summaries](../agents/delegation.md).
+- **Local diagnostics** — To [record a problem and review one incident](../reference/diagnose-mode.md), use `/settings diagnostics`. Ctrl+P opens Settings while keeping your draft. **Diagnostics** is near the end, just above **This install**.
 
 ## Check which value applies
 

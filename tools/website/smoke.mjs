@@ -262,13 +262,17 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
     guide.dataset.page === 'diagnose-mode' && guide.closest('.edition').lang === locale,
     'direct link',
   );
-  check(guide.querySelector('blockquote').innerText === warning, 'sharing warning');
+  const caution = guide.querySelector('.snippet + blockquote');
+  check(caution?.innerText === warning, 'sharing warning after the report');
   check(
-    guide.innerText.includes('saved rows.\n\n+0 s · error') ||
-      [...guide.querySelectorAll('pre')].some((p) =>
-        p.textContent.includes('saved rows.\n\n+0 s · error'),
-      ),
+    caution.previousElementSibling
+      .querySelector('pre')
+      ?.textContent.includes('saved rows.\n\n+0 s · error'),
     'report line breaks',
+  );
+  check(
+    caution.nextElementSibling?.querySelector('code')?.textContent === 'support-….txt',
+    'sharing warning immediately before the saved file instructions',
   );
   check(document.documentElement.scrollWidth <= innerWidth, 'horizontal overflow');
   const select = find('#language');
@@ -321,6 +325,16 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
       await open(slug, topics);
     }
     check(document.documentElement.scrollWidth <= innerWidth, 'horizontal overflow in ' + slug);
+    if (slug === 'approvals') {
+      const steps = article.querySelector('[data-anchor="answer-from-home"] + ol');
+      check(
+        steps?.innerText.includes('relavium gate list RUN_ID') &&
+          !/PgUp|PgDn/.test(steps.innerText),
+        'read clipped approval messages with gate list',
+      );
+      const inputGuide = steps.nextElementSibling.innerText;
+      check(inputGuide.includes('PgUp') && inputGuide.includes('PgDn'), 'page through input gates');
+    }
     check(find('#source-link').href.endsWith('/' + slug + '.md'), 'source at ' + slug);
     for (const lang of [locale === 'tr' ? 'en' : 'tr', locale]) {
       select.value = lang;

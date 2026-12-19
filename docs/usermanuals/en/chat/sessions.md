@@ -4,7 +4,7 @@ A session ID identifies a conversation. A run ID identifies a workflow execution
 
 ## Continue an earlier conversation
 
-Open `/resume` on Home or in a chat opened from Home. For a standalone chat, use `relavium chat resume` from the shell. Use Up and Down across pages and type to filter. Tab changes the folder scope. Return to the original folder for actions. If an older label is hidden, clear the filter and use the reference, date and agent to identify the chat. Avoid guessing between similar rows. Enter opens the selected conversation.
+Open `/resume` on Home or in a chat opened from Home. For a standalone chat, use `relavium chat resume` from the shell. Use Up and Down across pages and type to filter. Tab changes the folder scope. Return to the original folder for actions. If an older label is hidden, clear the filter and use the reference, date and agent to identify the chat. Avoid guessing between similar rows. Enter opens the selected conversation. If the selected chat changes or disappears, use the arrows and check the reference again before pressing Enter.
 
 Review the restored messages, agent and connection before continuing. An interrupted turn can leave a marker. Check files or external services before asking to repeat work. Earlier worker summaries in `/activity` do not restart workers.
 

@@ -4,7 +4,7 @@ Oturum kimliği konuşmayı, çalıştırma kimliği bir iş akışının yürü
 
 ## Önceki konuşmaya dönün
 
-Home’da veya Home üzerinden açtığınız sohbette `/resume` yazın. Bağımsız sohbet için terminalde `relavium chat resume` komutunu kullanın. Sayfalar arasında yukarı ve aşağı oklarla ilerleyin, yazmaya başlayarak listeyi süzün. Tab klasör kapsamını değiştirir. İşlem yapmak için sohbetin klasörüne dönün. Eski bir ad gizliyse filtreyi temizleyip referans, tarih ve ajanı karşılaştırın. Benzer satırlar arasında tahminde bulunmayın. Enter seçili sohbeti açar.
+Home’da veya Home üzerinden açtığınız sohbette `/resume` yazın. Bağımsız sohbet için terminalde `relavium chat resume` komutunu kullanın. Sayfalar arasında yukarı ve aşağı oklarla ilerleyin, yazmaya başlayarak listeyi süzün. Tab klasör kapsamını değiştirir. İşlem yapmak için sohbetin klasörüne dönün. Eski bir ad gizliyse filtreyi temizleyip referans, tarih ve ajanı karşılaştırın. Benzer satırlar arasında tahminde bulunmayın. Enter seçili sohbeti açar. Seçtiğiniz sohbet değişir veya kaybolursa yön tuşlarıyla tekrar seçin ve Enter’a basmadan önce referansı kontrol edin.
 
 Devam etmeden önce geri yüklenen mesajları, ajanı ve bağlantıyı inceleyin. Yarım kalan turdan bir kesinti işareti kalabilir. İşi tekrarlatmadan önce dosyaları veya dış hizmetleri kontrol edin. `/activity` içindeki önceki alt ajan özetlerini açmak ajanları yeniden başlatmaz.
 

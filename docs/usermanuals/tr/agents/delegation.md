@@ -14,6 +14,8 @@ Ana model hangi araçları kullanacağına karar verir. Katalog kimliğiyle bir 
 
 `/activity` açın veya çalışma görünürken boş giriş alanında aşağı oka basın. Sol ve sağ oklarla **Agents** ve **Workflows** arasında geçin. Bitenlerin sayısına başarısız işler de dahildir. Boşluk ile kapattığınız dallardaki alt ajanlar sayılmaya devam eder. Enter ile üst ajanı, görevi, modeli, biliniyorsa akıl yürütme düzeyini, konuşmayı ve sonucu inceleyin. `r` yeniler. Çalışan bir ajanda `s` durdurma incelemesini açar. İlk satırda yukarı ok sohbete döner.
 
+Uzun bir sohbette eski bir raporun satırı hâlâ görünse bile içeriğine erişemeyebilirsiniz. Raporu erişilebilirken inceleyin.
+
 Alt ajanlar izin verilen dosyaları ve Git’i inceleyebilir, yerel arama yapabilir ve ortak sınırlar içinde görev verebilir. Dosya düzenleyemez, komut çalıştıramaz, onay veremez, MCP veya Web kullanamazlar. Soruları sohbete gelebilir. İşin bitmesi ve sonucun iletilmesi ayrı aşamalardır. İletim durakladıysa veya belirsizse yeni iş istemeden önce Activity’yi ve sağlayıcıdaki kullanımı kontrol edin.
 
 ## Görevi kimin alabileceğini seçin
@@ -32,6 +34,6 @@ Yalnızca raporu iletmek için varsa **Use result in next message** seçin. **At
 
 ## Etkinlik özetlerini kaldırın veya geri yükleyin
 
-Proje klasöründe Home’dan `/settings maintenance` → **Agent & inline runs** açın. `/activity` içinde eski kaydın üzerine geldiğinizde **History #** ve UTC başlangıç saati görünür. Ayarlarda bu iki bilgiyi karşılaştırıp kaydın bağlı olduğu sohbeti kontrol edin. **Unverified** yazıyorsa neden kaldırılamadığını görmek için kaydın üzerine gelin. Tek kayıt için Enter’a, birden fazla kayıt seçmek için Boşluk’a, sayfa ve klasör işlemleri için `a` tuşuna basın. İnceleme ekranında tüm sayfaları okuyup Enter’a ve ardından Ctrl+Y’ye basın. Esc ile geri dönebilirsiniz. Geri yüklemek için sonuç ekranında `d` veya listede `a` → **Open Deleted summaries** seçin.
+Sohbete döndüğünüzde `/activity` içinde eski kaydın üzerine gelin. **History #** değerini ve görünüyorsa UTC başlangıç saatini not edin. Aynı klasörde Home’a dönüp `/settings maintenance` → **Agent & inline runs** açın. Bu bilgileri ve kaydın bağlı olduğu sohbeti kontrol edin. **Unverified** yazıyorsa neden kaldırılamadığını görmek için kaydın üzerine gelin. Tek kayıt için Enter’a, birden fazla kayıt seçmek için Boşluk’a, sayfa ve klasör işlemleri için `a` tuşuna basın. İnceleme ekranında tüm sayfaları okuyup Enter’a ve ardından Ctrl+Y’ye basın. Esc ile geri dönebilirsiniz. Geri yüklemek için sonuç ekranında `d` veya listede `a` → **Open Deleted summaries** seçin.
 
-Yalnızca geçmiş etkinlik görünümü değişir. Her sohbet için iki listedeki en yeni 32 özet tutulur. Eskiler zamanla silinebilir. İlgili [sohbet](../chat/sessions.md) silinmiş veya arşivlenmişse önce onu geri yükleyin. Özeti geri yüklemek mesaj göndermez ve iş başlatmaz. Ajanla yaptığınız kayıtlı bir sohbeti kaldırmak için **Chat history**, [bağımsız bir iş akışını](../workflows/runs.md) kaldırmak için **Workflow runs** kullanın.
+Yalnızca geçmiş etkinlik görünümü değişir. Her sohbet için iki listedeki en yeni 32 özet tutulur. Eskiler zamanla silinebilir. İlgili [sohbet](../chat/sessions.md) silinmiş veya arşivlenmişse önce onu geri yükleyin. Özeti geri yüklemek mesaj göndermez ve iş başlatmaz. Ajanla yaptığınız kayıtlı bir sohbeti kaldırmak için **Chat history**, [ayrı bir iş akışı çalıştırmasını](../workflows/runs.md) geçmişten kaldırmak için **Workflow runs** kullanın.

@@ -19,7 +19,7 @@ Yerel öncelikli çalışma, iş akışı motorunun ve geçmişin bilgisayarın�
 - **Dışa aktarılan dosyalar** ve kopyalanan konuşmalar özel metin içerebilir. Git'e eklemeden, CI çıktısı yüklemeden veya ekran görüntüsü paylaşmadan önce kontrol edin.
 - **Sohbet adları** ilk görevinizi içerebilir. Gizlenen eski adlar diskte kalabilir. [Ad değiştirmek](../chat/sessions.md) önceki dosyaları ve dışa aktarma adlarını korur. Model önerileri ayrı izin gerektirir. **Deleted chats** geri alınabilir ve diskte alan açmaz. Sohbetleri proje arşivlerinden ayrı olarak buradan geri yükleyin.
 
-Home’da `/settings maintenance` ile [iş akışlarını](../workflows/runs.md) ve [ajan özetlerini](../agents/delegation.md) tek tek veya topluca gizleyebilirsiniz. Bu işlem disk alanı açmaz. Silinenler dahil sohbet başına en yeni 32 özet saklanır.
+Home’da `/settings maintenance` ile [iş akışı çalıştırmalarını](../workflows/runs.md) ve [ajan özetlerini](../agents/delegation.md) tek tek veya topluca gizleyebilirsiniz. Bir çalıştırmayı gizlemek iş akışı dosyasını değiştirmez ve disk alanı açmaz. Silinenler dahil sohbet başına en yeni 32 özet saklanır.
 
 ## Arşivleyin ve geri yükleyin
 

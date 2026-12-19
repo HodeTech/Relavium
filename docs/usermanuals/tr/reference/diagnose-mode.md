@@ -33,8 +33,8 @@ Bekleyen olay sayısı, bu CLI’de diske yazılmayı bekleyen olayları göster
 ## Kayıt kapalıyken bir olayı inceleyin
 
 1. **Review logs** bölümünü açın. Zamana göre kaydı seçin. Önceki bir konuma bakmak için **Other folders** seçeneğini kullanın. Son hatayı veya bir olayı seçin. Örnekte **Start command** satırını arayın.
-2. CLI ve Node sürümlerini ve işletim sistemini rapora eklememek için **Include environment** satırını **No** konumunda bırakın. **Preview this incident** seçin. Aynı işleme bağlı olayları veya yakın zamandaki olayları da ekleyebilirsiniz. Yakın olaylar, aynı kayıtta 30 saniye öncesi ile 30 saniye sonrası arasından en fazla 12 olay içerir. Bazıları sorunla ilgisiz olabilir.
-3. Olay sayısını, eksikleri, dışarıda kalanları, dosyanın tam yolunu ve bayt sayısını kontrol edin. Raporun tamamını okuyun. İptal etmek için Esc kullanın. Ayrı bir özel kopya kaydetmek için Enter’a basıp onay hazır olduğunda Ctrl+Y’ye basın. Sonuç ekranında kayıt yolunu doğrulayın.
+2. CLI ve Node sürümlerini ve işletim sistemini rapora eklememek için **Include environment** satırını **No** konumunda bırakın. Tek olay için **Preview this incident** seçin. Aynı işleme bağlı olayları görmek için varsa **Include related attempts** seçin. **Include nearby events** aynı kayıtta 30 saniye öncesi ile 30 saniye sonrası arasından en fazla 12 olayı gösterir. Bazıları sorunla ilgisiz olabilir.
+3. Olay sayısını, eksikleri, dışarıda kalanları, dosyanın tam yolunu ve bayt sayısını kontrol edin. **Time unknown** geçen sürenin belirlenemediğini gösterir. **Delivery unknown** yazıyorsa istek hedefine ulaşmış olabilir. Raporun tamamını okuyun. İptal etmek için Esc kullanın. Ayrı bir özel kopya kaydetmek için Enter’a basıp onay hazır olduğunda Ctrl+Y’ye basın. Sonuç ekranında kayıt yolunu doğrulayın.
 
 Tek olay içeren örnek bir rapor aşağıdaki gibi görünür.
 

@@ -12,7 +12,7 @@ Mesaj göndermeden önce durum satırından çalışma dizinini, sağlayıcıyı
 
 ## Yarım kalan işleri bulun
 
-Home’da devam edebileceğiniz işler varsa boş giriş alanında aşağı oka basın. Yön tuşları ve Enter ile oturumu, çalıştırmayı veya bekleyen kararı inceleyin. Eski sohbetler için `/resume` açın. Yön tuşları sayfalar arasında da ilerler. Adlar benziyorsa seçimden önce referansı kontrol edin. Burada [sohbeti açmadan adını değiştirebilirsiniz](../chat/sessions.md).
+Home’da devam edebileceğiniz işler varsa boş giriş alanında aşağı oka basın. Yön tuşları ve Enter ile oturumu, çalıştırmayı veya bekleyen kararı inceleyin. Eski sohbetler için `/resume` açın. Yön tuşları sayfalar arasında da ilerler. Adlar benziyorsa seçimden önce referansı kontrol edin. `/resume` içinde bu klasöre ait bir sohbetin üzerine gelip Ctrl+R ile [sohbeti açmadan adını değiştirebilirsiniz](../chat/sessions.md).
 
 Yeni projede `/init` oluşturulacak dizinleri gösterir. Mevcut projede `/agents` ve `/workflows` ilgili katalogları açar. `/run` iş akışı seçimini başlatır. Home aynı anda tek bir çalıştırmayı yürütür.
 

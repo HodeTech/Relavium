@@ -14,6 +14,8 @@ The main model decides whether to use available tools. It can invoke a project a
 
 Open `/activity` or press Down on an empty composer when work is shown. Use Left and Right for **Agents** and **Workflows**. Finished counts include failed workers. Folding with Space keeps descendants in the count. Open a worker with Enter to see its parent, assignment, model, effort when known, conversation and result. `r` refreshes. `s` on a live worker opens a stop review. Up from the first row returns to chat.
 
+In a long chat, older reports can become unavailable before their rows disappear. Check a report while it is still available.
+
 Workers can inspect permitted files and Git, search locally and delegate within shared limits. They cannot edit files, run commands, approve actions or use MCP or Web. A question can reach you in chat. Completion and delivery are separate. If delivery is paused or uncertain, inspect Activity and provider usage before requesting more work.
 
 ## Choose who can receive work
@@ -32,6 +34,6 @@ Earlier settled work can appear as bounded summaries in `/activity`. You cannot 
 
 ## Remove or restore Activity summaries
 
-From Home in this folder choose `/settings maintenance` → **Agent & inline runs**. Highlight the earlier entry in `/activity` to see **History #** and its UTC start time. Match both in Settings and check the parent chat. If **Unverified** appears, highlight the entry to see why it was kept. Use Enter for one, Space for several or `a` for page and folder actions. Read all review pages, press Enter and then Ctrl+Y. Esc goes back. Press `d` on the receipt or `a` → **Open Deleted summaries** in the list to review a restore.
+In the resumed chat, highlight the earlier entry in `/activity` and note **History #** and the UTC start time if shown. Return to Home in this folder and choose `/settings maintenance` → **Agent & inline runs**. Match the reference, time if available and parent chat. If **Unverified** appears, highlight the entry to see why it was kept. Use Enter for one, Space for several or `a` for page and folder actions. Read all review pages, press Enter and then Ctrl+Y. Esc goes back. Press `d` on the receipt or `a` → **Open Deleted summaries** in the list to review a restore.
 
 Only earlier Activity changes. Each chat keeps its newest 32 summaries across both lists, so older ones can expire. Restore the parent [chat](../chat/sessions.md) first if it was deleted or archived. Restoring a summary sends no message and starts no work. Use **Chat history** for a saved agent chat or **Workflow runs** for a [separate run](../workflows/runs.md).
