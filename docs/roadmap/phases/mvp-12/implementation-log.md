@@ -5459,3 +5459,34 @@ CLI passed 37,356 with 84 skips in 1,443 files. Core passed 6,862
 with one skip. Startup passed 177 controls. Closure passed with 256
 outputs, 1,195 inputs and 18 externals. The 573 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+### Step 8a · First cumulative D64 review
+
+Both the fresh general pass and the separate defensive sitting on
+`e512a0c81..c960950e7` passed 2.6.O and held for a medium finding.
+A timeout after a confirmed pause can precede final settlement. A
+held cancellation can also leave the history reader at that same
+pause. Verify the outbox read-only before describing choices during
+interactive follow and use the same evidence as status. A held
+terminal, a timeout or an inaccessible outbox withholds the choices.
+Mark the last recorded log state separately. Keep the original
+filter, termination and exit rules. No new outbox read for redirected
+or JSON follow.
+
+The held-follow assertion failed first. The focused pass covered
+211 tests. One controlled history now compares status and both follow
+filters on confirmed, held, unreadable and timed-out pauses.
+
+The stable second-round build repeated all 322 command comparisons
+with the same differences, four cancellation trials and 24 readbacks.
+Twelve additional invocations on independent copies exercised nested
+and flat list, resume and export plus help for each spelling. Both
+lists and both synthetic exports succeeded. A missing resume target
+gave exit 2 for each spelling. Each pair of operations matched on
+both output channels. Help reflects the command spelling. The
+released spelling was checked against the source tag.
+
+All 28 integrated checks (24 cached) and seven builds passed.
+CLI passed 37,357 with 84 skips in 1,443 files. Core passed 6,862
+with one skip. Startup passed 177 controls. Closure passed with 256
+outputs, 1,195 inputs and 18 externals. The 573 CLI controls and
+all 23 usage and 141 secrets anchors matched.
