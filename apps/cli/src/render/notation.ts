@@ -1,5 +1,5 @@
 import type { NativeCreditSpending } from '@relavium/db';
-import type { DelegationSnapshot } from '@relavium/shared';
+import type { DelegationSnapshot, ModelInquiry } from '@relavium/shared';
 import { sanitizeUntrustedInline } from './sanitize.js';
 /**
  * One notation for money, time, identifiers and paths ([ADR-0145](../../../../docs/decisions/0145-the-cli-has-one-surface-language.md) §8,
@@ -18,6 +18,14 @@ import { sanitizeUntrustedInline } from './sanitize.js';
  */
 
 import { displayWidth, fitColumns } from './tui/viewport.js';
+
+/** User-facing names shared by selection, permission and consent surfaces. */
+export const purposeLabel = {
+  worker: 'Worker assignment',
+  workflow: 'Workflow role',
+  synthesis: 'Final synthesis',
+  authoring: 'Draft authoring',
+} satisfies Readonly<Record<ModelInquiry['purpose'], string>>;
 
 const lineCount = new Intl.NumberFormat('en-US');
 

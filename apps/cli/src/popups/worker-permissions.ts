@@ -1,5 +1,5 @@
 import type { ChoiceActions, ModelPurpose } from '../delegation/worker-choices.js';
-import { purposeLabel } from '../delegation/model-purpose.js';
+import { purposeLabel } from '../render/notation.js';
 import { flowLine } from '../render/tui/flow-text.js';
 import { formFits, wrapRows, type PopupForm } from './frame-model.js';
 import type { PopupContext } from './popup-host.js';

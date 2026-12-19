@@ -1,5 +1,5 @@
 import type { ChoiceReview, ModelPermission } from '../../delegation/worker-choices.js';
-import { purposeLabel } from '../../delegation/model-purpose.js';
+import { purposeLabel } from '../notation.js';
 import { scrubConsentText } from './run-card-model.js';
 import type {
   InstructionCardState,

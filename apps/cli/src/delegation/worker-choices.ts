@@ -21,8 +21,7 @@ import type { ModelCatalogPort } from '../engine/model-catalog-port.js';
 import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { displayText } from './worker-assignment.js';
-import { purposeLabel } from './model-purpose.js';
-import { formatPricePair, pricePhrase } from '../render/notation.js';
+import { formatPricePair, pricePhrase, purposeLabel } from '../render/notation.js';
 
 export type ModelPermission = 'discover' | 'task' | 'chat';
 export type ModelPurpose = ModelInquiry['purpose'];

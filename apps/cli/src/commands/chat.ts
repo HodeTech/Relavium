@@ -25,6 +25,7 @@ import {
   reviewCurrentDraftRequest,
   type DirectAuthoringRequest,
 } from '../authoring/direct-request.js';
+import { launchStandaloneDraft, launchStandaloneWorkflow } from '../authoring/standalone-launch.js';
 import { canTestDraft } from '../authoring/draft-sample.js';
 import type { ArtifactDraft, DraftHostOptions, SavedDraft } from '../authoring/draft.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
@@ -6936,8 +6937,6 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
             ? {}
             : {
                 launchAuthored: async (draft: SavedDraft) => {
-                  const { launchStandaloneDraft } =
-                    await import('../authoring/standalone-launch.js');
                   const services = wiring.authoringServices;
                   const owner = built.workOwner;
                   const invocation = deps.invocation ?? owner?.invocation;
@@ -6957,8 +6956,6 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
                   });
                 },
                 launchWorkflow: async (request: WorkflowRunRequest) => {
-                  const { launchStandaloneWorkflow } =
-                    await import('../authoring/standalone-launch.js');
                   const services = wiring.authoringServices;
                   const owner = built.workOwner;
                   const invocation = deps.invocation ?? owner?.invocation;
