@@ -5972,3 +5972,69 @@ a complete package. The local native inventory covers the current
 development target. It cannot prove the eight release assets.
 Keep the [native assembly](../../../../tools/native-fs/README.md)
 and installed tests open. No package was published.
+
+### Step 8b · Second cumulative D64 review
+
+Two fresh readers covered `18885df0e..dfc0d019b`. The general review
+found three high issues and the separate security sitting found two
+medium issues. The reviews included 195 and 122 focused checks
+respectively, compiled writer and command trials and temporary operator
+homes. No user data or credentials were involved.
+
+- Compare identities before proposing an edit. On a case-insensitive
+  volume, two spellings of one managed destination could hide the
+  retention count and add the location twice. Refuse a conflicting
+  spelling. Check the destination limit and verify any existing
+  inventory and its owner before offering the change. Check again
+  before probing. A second home could previously lose local recording
+  after choosing a folder owned by the first home, although no reports
+  or incidents crossed homes. After a definitive refusal of a sealed
+  switch require a fresh view of the original generation.
+- A lost link let events enter the pending batch while its replacement
+  was unavailable. Suspend queue access and new observations immediately.
+  Reopen only on a live response for the same generation. Preserve the
+  original batch for reconciliation. Exercise repeated failed polls,
+  new observations before and after recovery and ordinary verified
+  storage failures. The first three controls failed before correction.
+- With 95 closed recordings older than the one-day limit, the compiled
+  missing-workflow fixture took 2,730 ms and saved no new event.
+  Bound periodic cleanup to two removals per poll. Check elapsed time
+  between removals. Reserve and append reclaim space only when required
+  by the hard limits. With the same aged inventory, successive commands
+  took 867 and 809 ms, with 94 and 93 total logs, including one and two
+  new, distinct single-event logs. A second run took 716 and 692 ms.
+  Under concurrent load the pair took 748 and 788 ms. These are local
+  elapsed times with the same script results. The native 128-record
+  regression checks progress between drains and a new foreground save.
+- An intermittent missing second log led to a larger simultaneous
+  start. Four of five groups of four short commands lost one recording.
+  Give only participant admission and delivery a longer bounded retry
+  on an explicit busy reply. Keep termination deadlines in force.
+  The reservation and final deadline controls both failed before the
+  fix. All 12 groups of four passed afterward, including during the
+  aged backlog run. The compiled smoke now uses four simultaneous
+  invocations.
+- Model JSON results and handled provider and MCP operations bypassed
+  the normal error owner. Exercise eight cases in human and JSON forms
+  with recording Off and On, including unusable registry and authority
+  databases and invalid TOML. Compare complete streams and exits and
+  require exactly one classified event for each enabled operation.
+  An overlapping rebuild replaced the compiled entry during one test.
+  The stable build passed all comparisons.
+- Two previously distinct help fixtures had identical test names. The
+  second secrets control shard rejected the incomplete set of unique
+  witnesses, despite 45 passing tests. Give each case its own index.
+  Keep the pinned count, semantic witnesses and assertions intact.
+
+- The first workspace check missed the standalone Expand frame during
+  a keyboard fold over a paused reader. Check the review state and use
+  the existing mounted terminal's frame loop to observe both actions.
+  Preserve all assertions about the highlighted range and paragraph.
+  All 25 focused cases passed.
+
+All 28 workspace tasks (24 cached), seven builds (six cached) and
+177 compiled bootstrap controls passed. The CLI ran 37,513 tests with
+84 skips. Bundle closure verified 256 outputs, 1,217 inputs and 18
+externals. The 23 usage and 141 secrets mutation anchors were unique
+and the 11 permanent CLI files contained 573 tests. The separate
+mutation runners check their semantic results.

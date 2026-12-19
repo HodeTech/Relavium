@@ -70,6 +70,13 @@ Programs with the same privileges can still read or copy them.
 | Reports | Up to 64 independent `support-<random>.txt` files per managed folder, at most 24 KiB each. They stay until removed separately. |
 | Locations | Up to 48 remembered private destinations. Switching folders never migrates existing recordings. Review and remove old files in their original locations. |
 
+Use the saved spelling when returning to an existing folder. The CLI
+checks the folder identity and rejects another spelling of the same
+destination or a folder managed by a different operator home.
+While recording, each periodic cleanup removes up to two expired
+recordings and releases the locks before the next check. A new save
+can still require earlier eviction to make room.
+
 Before reducing retention or returning to a remembered folder, check
 how many closed recordings there already meet the proposed age limit. A change in the affected
 set invalidates the review. A separate reservation must be acknowledged
@@ -83,7 +90,10 @@ first. Further events go into a separate log when that check succeeds.
 An open Settings view does not keep an earlier writer's claim after
 the command observes withdrawal.
 
-A failure to verify consent stops intake in this CLI. A failed write to
+A failure to verify consent stops intake in this CLI. If the writer
+disconnects, no new events enter the queue until a replacement verifies
+the same permission. Events during that gap cannot be recovered.
+A failed write to
 a verified destination can leave events pending for Retry write. Follow
 the state in Diagnostics. An open overview can show changes made by
 another command without enrolling this CLI. On a narrow Home the

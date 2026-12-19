@@ -131,6 +131,16 @@ teardown notice also covers MCP close. `commands/provider.test.ts`
 distinguishes authentication from a response ending in error. The
 key check keeps its existing receipt and exit code.
 
+The handled model result in `commands/model-command-result.ts` uses the
+same site mapping as `run.ts`. Provider lifecycle failures are observed
+at `providers/provider-lifecycle.ts` for command and interactive callers.
+The attachment, registration and credential commands in `commands/mcp-*.ts`
+cover handled authority, access and custody failures. A pending cleanup
+after a committed change is a separate warning. Do not count a cancelled
+review as a storage failure. The compiled startup control compares both
+human and JSON streams, exits and recording counts for a broken registry,
+a malformed configuration and a failed MCP authority read.
+
 ### Change scan and limits
 
 The TypeScript syntax scan of the seven source roots went from 1,332 to
