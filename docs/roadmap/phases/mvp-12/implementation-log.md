@@ -5007,3 +5007,33 @@ CLI passed 37,255 with 84 skips in 1,442 files. Core passed 6,859
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Twenty-first cumulative D64 review
+
+The separate defensive sitting including 2.6.O cleared
+`a6a79a5dc..7e02fa457`. The general reviewer identified one medium
+issue in Q22. Pausing during a lookup after spend admission could turn
+a local hold into a provider refusal. Both packaged transport cases
+failed before the correction. Standalone chat lost the planning turn
+after discovery. Home lost a reviewer and the synthesis.
+
+A pause now invalidates the earlier source check until the same owner
+rechecks it. The [dispatch hold](../../../reference/shared-core/llm-provider-seam.md#operator-pause-before-dispatch)
+stays with one invocation through key lookup and transport preparation.
+The host waits before entering the registry transaction. No new
+reservation, retry or deadline. Synchronous authority checks still
+precede the connection.
+
+Both Turkish transport controls now pause inside address resolution.
+No connection opens during the hold. They finish the same repair and
+synthesis with matching usage. Two project controls change evidence
+across a complete pause and resume. The planner and worker decline
+both sends. The 203 chain and invocation lifetime tests include repeat
+holds, withdrawal, cancellation and a single dispatch.
+The LLM suite passed 3,108 with 11 skips.
+
+All 28 integrated checks (8 cached) and seven builds passed.
+CLI passed 37,257 with 84 skips in 1,442 files. Core passed 6,859
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
