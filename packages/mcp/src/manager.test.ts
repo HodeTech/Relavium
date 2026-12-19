@@ -59,6 +59,7 @@ describe('startMcpClient', () => {
       { id: 'fixture', captureDiscovery: true, open: () => Promise.resolve(connection) },
     ]);
     try {
+      expect(client.partialDiscovery).toBe(true);
       const expected = {
         omittedCount: 3,
         hasUnadmittedTools: true,
