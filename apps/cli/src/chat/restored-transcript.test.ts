@@ -8,6 +8,7 @@ import {
   type SessionMessage,
 } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
+import { detailRows, groupToolCalls } from '../render/tui/tool-fold.js';
 import { entryLines, transcriptDocument, wrapTranscript } from '../render/tui/chat-projection.js';
 import {
   appendUserMessage,
@@ -723,6 +724,29 @@ describe('ADR-0133 restored question records', () => {
     expect(intro.disclosure?.summary).toContain('Restored 2 entries');
     expect(intro.text).toContain('Targets, previews, results');
   });
+
+  it.each(['delegate_task', 'invoke_agent'])(
+    'preserves the slot of a summarized %s between workflow receipts',
+    (name) => {
+      const entries = restore(
+        turnWith([
+          { name: 'run_workflow', outcome: 'ok' },
+          { name, outcome: 'ok' },
+          { name: 'run_workflow', outcome: 'error' },
+          { name: 'run_workflow', outcome: 'ok' },
+        ]),
+      );
+      const folded = groupToolCalls(entries, new Set());
+      const calls = folded.filter((entry) => entry.role === 'tools');
+      expect(calls.map((entry) => entry.calls.length)).toEqual([1, 2]);
+      expect(calls[0]?.group).toBeUndefined();
+      const details = detailRows(entries, new Set(), new Map()).filter(
+        (row) => !row.disclosure?.note,
+      );
+      expect(details.map((row) => row.group?.size)).toEqual([undefined, 2]);
+      expect(details[1]?.group?.id).toBe(calls[1]?.group?.id);
+    },
+  );
 
   it('restores workflow failures without treating an accepted launch as completed', () => {
     const entries = restore(

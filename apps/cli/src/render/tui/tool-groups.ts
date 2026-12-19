@@ -121,6 +121,7 @@ export function useToolGroups(
   // selection and scroll position, so subscribe to just the disclosure set.
   const expanded = useSyncExternalStore(owner?.subscribe ?? noSubscription, currentExpanded);
   const displayedGroups = useRef(expanded);
+  const openedByClick = useRef<string | undefined>(undefined);
   return {
     expanded,
     currentExpanded,
@@ -131,9 +132,24 @@ export function useToolGroups(
       visible.current = frame;
       // Expansion changes the wrapped rows but leaves one entry per group.
       // Map the first visible row within its entry, even when /details owns input.
+      const clicked = openedByClick.current;
+      if (changed) openedByClick.current = undefined;
       if (changed && before?.source === frame.source) {
         const point = transcriptAnchor(before.lines, before.firstRow);
-        reflow(point && reflowTranscriptOffset(frame.lines, point));
+        let offset = point && reflowTranscriptOffset(frame.lines, point);
+        if (clicked && expanded.has(clicked)) {
+          // A disclosure on the last visible row would otherwise open below
+          // the viewport. Keep the header and make room for its first rows.
+          const head = frame.lines.findIndex(
+            (line) => line.action?.kind === 'tool-group' && line.action.id === clicked,
+          );
+          if (head >= 0) {
+            const height = before.endRow - before.firstRow;
+            const reveal = Math.min(head, Math.min(head + 6, frame.lines.length) - height);
+            offset = Math.min(head, Math.max(offset ?? 0, reveal));
+          }
+        }
+        reflow(offset);
       }
     },
     cancelClick: () => {
@@ -192,6 +208,7 @@ export function useToolGroups(
         owner.openDetails(action.id);
         return undefined;
       }
+      openedByClick.current = currentExpanded().has(action.id) ? undefined : action.id;
       owner.toggleToolGroup(action.id);
       // Keep the disclosure in place, rather than following the newly grown tail.
       return frame.firstRow;

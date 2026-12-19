@@ -716,8 +716,10 @@ export function openModels(
       entry.catalogRouteId === undefined
         ? `Route ${entry.routeId ?? 'default'}`
         : `Catalog route ${entry.catalogRouteId}`,
-      `Context ${entry.contextWindowTokens ?? 'unknown'} · Output ${entry.maxOutputTokens ?? 'unknown'}`,
-      ...(entry.catalogContextReference && !entry.contextWindowTokens
+      entry.unverifiedWindow
+        ? 'Context unknown · Output unknown'
+        : `Context ${entry.contextWindowTokens ?? 'unknown'} · Output ${entry.maxOutputTokens ?? 'unknown'}`,
+      ...(!entry.unverifiedWindow && entry.catalogContextReference && !entry.contextWindowTokens
         ? [`Catalog reference · ${entry.catalogContextReference} tokens. Connection limit unknown.`]
         : []),
       supportOf(entry),

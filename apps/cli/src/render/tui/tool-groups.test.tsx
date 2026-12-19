@@ -331,6 +331,79 @@ describe('interactive tool groups in both chat hosts', () => {
   );
 
   it.each(['hosted', 'standalone'] as const)(
+    '%s: read a note in plain Details even when it is far outside the chat viewport',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      const m = await mount(
+        { ...variant, size: { cols: 80, rows: 24 } },
+        {
+          seed: {
+            transcript: [
+              {
+                role: 'notice',
+                text: 'Restored 50 history entries. Previews unavailable.\nRetained conversation text begins here.',
+                disclosure: { id: 'resume:history', summary: 'Restored 50 entries · 1 tool call' },
+              },
+              ...Array.from({ length: 25 }, (_, i) => ({
+                role: 'user' as const,
+                text: 'Turn ' + i,
+              })),
+            ],
+          },
+        },
+      );
+      chat = m;
+      await vi.waitFor(() => expect(m.text()).toContain('Turn 24'));
+      expect(m.text()).not.toContain('Restored 50');
+      m.store.openDetails();
+      await vi.waitFor(() => expect(m.text()).toContain('[t] Expand'));
+      m.key('t');
+      await vi.waitFor(() => expect(m.text()).toContain('[t] Collapse'));
+      expect(m.text()).toContain('Previews unavailable.');
+      expect(m.text()).toContain('Retained conversation text begins here.');
+      expect(m.text()).toContain('Restored 50 entries | 1 tool call');
+      m.key('t');
+      await vi.waitFor(() => expect(m.text()).not.toContain('Previews unavailable.'));
+    },
+  );
+
+  it.each(['hosted', 'standalone'] as const)(
+    '%s: clicking a disclosure at the bottom keeps the header and reveals the expanded note',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      const m = await mount(
+        { ...variant, size: { cols: 80, rows: 24 } },
+        {
+          seed: {
+            transcript: [
+              ...Array.from({ length: 25 }, (_, i) => ({
+                role: 'user' as const,
+                text: 'Turn ' + i,
+              })),
+              {
+                role: 'notice',
+                text: 'Interrupted. Stop marker saved. Check any effects before continuing.',
+                disclosure: {
+                  id: 'resume:stop:51',
+                  summary: 'Interrupted · failed · stop saved · Check effects first',
+                },
+              },
+            ],
+          },
+        },
+      );
+      chat = m;
+      await vi.waitFor(() => expect(m.text()).toContain('Check effects first'));
+      const row = m.frame().findIndex((line) => line.includes('Interrupted')) + 1;
+      m.key('\x1b[<0;10;' + row + 'M');
+      await m.settle();
+      m.key('\x1b[<0;10;' + row + 'm');
+      await m.settle();
+      await vi.waitFor(() => expect(m.text()).toContain('[-] Interrupted'));
+      expect(m.text()).toContain('Stop marker saved');
+    },
+  );
+  it.each(['hosted', 'standalone'] as const)(
     '%s: expand, inspect a specific call, then collapse',
     async (host) => {
       const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;

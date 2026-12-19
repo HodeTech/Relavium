@@ -14,7 +14,13 @@ import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import { withGlyphForm } from '../render/tui/glyphs.js';
 import { legend as legendText } from '../render/tui/legend.js';
 import { displayWidth } from '../render/tui/viewport.js';
-import { formFits, popupBody, type PopupContent, type PopupForm } from './frame-model.js';
+import {
+  filterListRows,
+  formFits,
+  popupBody,
+  type PopupContent,
+  type PopupForm,
+} from './frame-model.js';
 import {
   POPUP_FLOOR,
   POPUP_NOTICE_MAX_COLUMNS,
@@ -795,12 +801,69 @@ it('keeps provider, context and route readable with a long unknown tariff', () =
         effectiveRateLabel: tariff,
       },
       { ...model('other', 'anthropic', { window: 200_000 }), catalogContextReference: 1_000_000 },
+      { ...model('gateway', 'anthropic', { window: 200_000 }), unverifiedWindow: true },
     ],
     undefined,
     (id) => id,
   );
   expect(rows[0]).toMatchObject({ label: 'subq-savant-1.4', detail: 'subq · 4M ctx' });
-  expect(rows[1]?.detail).toBe('anthropic · 1M ctx (catalog)');
+  expect(rows[1]?.detail).toBe('anthropic · (catalog) 1M ctx');
   expect(rows[2]?.detail).toBe('anthropic · 200K ctx');
+  expect(rows[3]?.detail).toBe('anthropic · Context unknown');
   expect(rows.some((row) => row.detail?.includes(tariff))).toBe(false);
+});
+
+it.each([true, false])(
+  'keeps the catalog qualifier before a clipped reference and the current filter at 80×24 (plain %s)',
+  (plain) => {
+    const geometry = popupGeometry({
+      columns: 80,
+      rows: 24,
+      kind: 'standard',
+      placement: 'overlay',
+      rail: true,
+    });
+    if (!geometry.fits) throw new Error('Expected the supported size');
+    const modelId = 'claude-haiku-5-5';
+    for (const alias of ['Review documentation and examples', 'Brief']) {
+      const entries = [
+        {
+          ...model(modelId, 'anthropic', { window: 0 }),
+          alias,
+          catalogContextReference: 1_000_000,
+        },
+      ];
+      const content = listOf(
+        modelsListContent({ entries, refreshedAt: NOW }, modelId, { kind: 'idle' }, NOW, NAME),
+      );
+      const frame = withGlyphForm(plain, () =>
+        popupBody(content, { selected: 0, offset: 0, filter: '' }, geometry),
+      );
+      const text = frame.lines.find((line) => line.text.includes(alias))?.text;
+      expect(text).toContain('current');
+      if (alias === 'Brief' || text?.includes('1M')) expect(text).toContain('(catalog) 1M ctx');
+      expect(filterListRows(content.rows, 'current').some((row) => row.label === alias)).toBe(true);
+    }
+  },
+);
+
+it('keeps the default connection visible when the price policy blocks a model', () => {
+  const row = modelRows(
+    [
+      {
+        ...model('foundation-v2', 'studio', { window: 16384 }),
+        available: false,
+        routeId: 'default',
+        connectionStatus: 'usd_rate_required',
+      },
+    ],
+    undefined,
+    NAME,
+    undefined,
+    undefined,
+    true,
+  ).find((r) => r.label === 'foundation-v2');
+  expect(row?.detail).toBe('studio · 16K ctx');
+  expect(row?.effect).toMatch(/spending policy/u);
+  expect(row?.enterVerb).toBe('details');
 });

@@ -24,6 +24,8 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly catalogRouteId?: string;
   /** ADR-0255. Display reference only. Never a runtime or token budget input. */
   readonly catalogContextReference?: number;
+  /** An official provider limit cannot describe a custom or unchecked endpoint. */
+  readonly unverifiedWindow?: true;
   /** Current built-in transport, independent of the published deployment. */
   readonly nativeApi?: string;
   readonly nativeEndpoint?: 'official' | 'custom';

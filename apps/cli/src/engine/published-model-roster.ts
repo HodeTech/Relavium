@@ -307,13 +307,12 @@ export function nativeApiFacts(
 }
 
 /** The native selector cannot bind a named route or change the adapter's protocol. */
-function nativePriceMatches(
+function matchesNativeEndpoint(
   definition: ProviderDefinitionV1,
-  model: PublishedModel,
   provider: BuiltInLlmProviderId,
   endpoint: string | undefined,
 ): boolean {
-  if (endpoint === undefined || (model.route ?? 'default') !== 'default') return false;
+  if (endpoint === undefined) return false;
   const route = prepareProviderRouteReview(definition, 'default');
   const wire = NATIVE_WIRE[provider];
   if (
@@ -368,6 +367,7 @@ export function projectPublishedBuiltInModels(
     if (!isBuiltInLlmProviderId(provider)) continue;
     const keyed = input.keyedProviders?.has(provider) ?? true;
     const endpoint = input.endpointBaseIdentity?.(provider);
+    const matchesEndpoint = matchesNativeEndpoint(definition, provider, endpoint);
     if (provider === 'anthropic' && input.presentation === 'picker' && endpoint !== undefined)
       collapsePins = true;
     const seen = new Set<string>();
@@ -386,7 +386,7 @@ export function projectPublishedBuiltInModels(
       seen.add(id);
       const price = input.prices?.get(id);
       const override = price?.provider === provider ? price : undefined;
-      const exactNativeRoute = nativePriceMatches(definition, model, provider, endpoint);
+      const exactNativeRoute = matchesEndpoint && (model.route ?? 'default') === 'default';
       const tariff =
         override === undefined && input.roster.tariff !== undefined && exactNativeRoute
           ? input.roster.tariff(definition, model)
@@ -450,11 +450,21 @@ export function projectPublishedBuiltInModels(
         model.limits?.context_tokens === undefined ? undefined : decision.limits.context;
       const output =
         model.limits?.max_output_tokens === undefined ? undefined : decision.limits.output;
+      // A named publication may also have an independent native ceiling.
+      // Never show that provider's window on a different destination.
+      const verifiedWindow =
+        exactNativeRoute ||
+        (matchesEndpoint &&
+          nativeModel !== undefined &&
+          nativeModel.contextWindowTokens === context);
       entries.push({
         modelId: id,
         provider,
         ...native,
         catalogRouteId: model.route ?? 'default',
+        ...(input.presentation === 'picker' && !verifiedWindow
+          ? { unverifiedWindow: true as const }
+          : {}),
         ...(input.presentation === 'picker' &&
         provider === 'anthropic' &&
         exactNativeRoute &&

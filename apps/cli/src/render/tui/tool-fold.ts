@@ -99,6 +99,7 @@ export function groupToolCalls(
   let pending: ToolCallView[] = [];
   let first: ToolEntry | undefined;
   let lastTurn: number | undefined;
+  let lastSlot: number | undefined;
   let kind: ReturnType<typeof foldKind>;
   const repeats = new Map<string, number>();
   const flush = () => {
@@ -149,15 +150,19 @@ export function groupToolCalls(
     }
     for (const call of entry.calls) {
       const display = displays?.get(call.id);
-      const turn = parseSessionToolCallId(call.id)?.turnKey;
+      const identity = parseSessionToolCallId(call.id);
+      const turn = identity?.turnKey;
       const nextKind = foldKind(call, display);
       if (
         turn !== lastTurn ||
         kind !== nextKind ||
-        (nextKind === 'workflow' && turn === undefined && first !== entry)
+        // Restoration lifts successful delegations into a separate notice.
+        // A gap still breaks the workflow sequence in both views.
+        (nextKind === 'workflow' && (lastSlot === undefined || identity?.slot !== lastSlot + 1))
       )
         flush();
       lastTurn = turn;
+      lastSlot = identity?.slot;
       kind = nextKind;
       if (kind) {
         first ??= entry;
@@ -190,7 +195,7 @@ export function groupToolCalls(
 export interface DetailRow extends Pick<ToolDisplay, 'toolId' | 'outcome' | 'target' | 'stats'> {
   readonly callId?: string | undefined;
   readonly stop?: TurnSummary;
-  readonly disclosure?: { summary: string; note?: boolean; accepted?: boolean };
+  readonly disclosure?: { summary: string; note?: boolean; body?: string; accepted?: boolean };
   readonly group?: { id: string; size: number; expanded: boolean } | undefined;
 }
 
@@ -212,7 +217,7 @@ export function detailRows(
         toolId: 'Note',
         outcome: 'unknown',
         group: { id, expanded: !!expanded, size: 1 },
-        disclosure: { summary, note: true },
+        disclosure: { summary, note: true, ...(expanded ? { body: item.text } : {}) },
       });
       continue;
     }
@@ -240,7 +245,16 @@ export function detailRows(
           callId: display?.callId,
           toolId: call.toolId,
           outcome: toolOutcome(call, display),
-          ...(group?.workflows ? { disclosure: workflowOverview([call], displays) } : {}),
+          ...(call.toolId === 'run_workflow' &&
+          call.resolved &&
+          toolOutcome(call, display) !== 'running'
+            ? {
+                disclosure:
+                  call.workflowStatus === 'queued'
+                    ? { summary: 'Workflow · queued for confirmation', accepted: true }
+                    : workflowOverview([call], displays),
+              }
+            : {}),
           ...(display?.target === undefined ? {} : { target: display.target }),
           ...(display?.stats === undefined ? {} : { stats: display.stats }),
           group,

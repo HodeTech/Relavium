@@ -775,8 +775,8 @@ export function callListView(input: {
               : []),
             ...(current?.callId
               ? [{ keys: 'Enter', verb: 'open' }]
-              : current?.disclosure
-                ? [{ text: 'View in chat' }]
+              : current?.disclosure?.note
+                ? []
                 : [{ text: 'Details expired' }]),
           ],
           exitKey.close(),
@@ -801,7 +801,19 @@ export function callListView(input: {
       hint: exitRow([], exitKey.close()),
       height: 3,
     };
-  const capacity = callListCapacity(input.terminalRows);
+  // The host's retained note can be far outside the transcript viewport.
+  // Make it readable here, without moving the user's position in chat.
+  const space = callListCapacity(input.terminalRows);
+  const note =
+    current?.disclosure?.body?.split('\n').flatMap((line) =>
+      wrapWords(sanitizeUntrustedInline(line), width - 4).map((text) => ({
+        selected: false,
+        text: escapedFit('    ' + text, width),
+        tone: 'dim' as const,
+      })),
+    ) ?? [];
+  const extra = note.slice(0, space - 1);
+  const capacity = space - extra.length;
   const selected = Math.min(Math.max(0, input.selected), count - 1);
   const start = Math.max(0, Math.min(selected - Math.floor(capacity / 2), count - capacity));
   const visible = input.calls.slice(start, start + capacity);
@@ -814,13 +826,15 @@ export function callListView(input: {
     ),
   );
   const rows = visible.map((call, index): CallListRow => {
-    if (call.disclosure && call.group) {
+    if (call.disclosure) {
       const selectedRow = start + index === selected;
       return {
         text: escapedFit(
           (selectedRow ? glyph('selection') : ' ') +
-            (call.group.expanded ? ' [-] ' : ' [+] ') +
-            sanitizeUntrustedInline(call.disclosure.summary),
+            (call.group ? (call.group.expanded ? ' [-] ' : ' [+] ') : '   ') +
+            sanitizeUntrustedInline(call.disclosure.summary).replaceAll(' · ', separator()) +
+            (!call.callId && !call.disclosure.note ? separator() + 'Details expired' : '') +
+            (call.target ? separator() + sanitizeUntrustedInline(call.target) : ''),
           width,
         ),
         selected: selectedRow,
@@ -868,11 +882,12 @@ export function callListView(input: {
       tone: outcome.tone,
     };
   });
+  rows.splice(selected - start + 1, 0, ...extra);
   const older = start;
   const newer = count - start - visible.length;
   const stops = input.calls.some((row) => row.stop !== undefined);
   const status = [
-    `${stops || input.calls.some((call) => call.group && !call.group.expanded) ? 'row' : 'call'} ${selected + 1} of ${count}`,
+    `${stops || input.calls.some((call) => call.disclosure?.note || (call.group && !call.group.expanded)) ? 'row' : 'call'} ${selected + 1} of ${count}`,
     older > 0 ? `${older} older above` : '',
     newer > 0 ? `${newer} newer below` : '',
   ]

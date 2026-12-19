@@ -217,11 +217,13 @@ export function currentProviderOf(
 }
 
 function rowFacts(entry: ModelPickerEntry, provider: string | undefined): string[] {
-  const ctx = formatContextWindow(entry.contextWindowTokens);
-  const listed = formatContextWindow(entry.catalogContextReference);
+  const ctx = formatContextWindow(entry.unverifiedWindow ? undefined : entry.contextWindowTokens);
+  const listed = formatContextWindow(
+    entry.unverifiedWindow ? undefined : entry.catalogContextReference,
+  );
   return [
     ...(provider ? [provider] : []),
-    ctx || (listed ? listed + ' (catalog)' : 'Context unknown'),
+    ctx || (listed ? '(catalog) ' + listed : 'Context unknown'),
     ...(entry.favorite === true ? ['favorite'] : []),
     ...(entry.toolRestriction === undefined
       ? []
@@ -439,12 +441,12 @@ export function modelRows(
         : label,
       enterVerb: entry.available && entry.hidden !== true ? 'review' : 'details',
       ...(isCurrent && entry.available ? { tag: 'current' } : {}),
-      ...selectionEffect(entry, isCurrent, status),
-      detail:
-        inspection && reason !== undefined
-          ? reason
-          : rowFacts(entry, qualify ? undefined : scrub(name)).join(' · '),
+      ...(inspection && reason !== undefined
+        ? { effect: reason }
+        : selectionEffect(entry, isCurrent, status)),
+      detail: rowFacts(entry, qualify ? undefined : scrub(name)).join(' · '),
       match: [
+        isCurrent ? 'current' : '',
         scrub(entry.displayName),
         reference,
         scrub(name),
@@ -679,7 +681,7 @@ const SCOPE_NEXT = 'once';
 
 /** One line that names the model chosen: its id, its size, its price and its provider. */
 function summaryOf(entry: ModelPickerEntry, providerName: (id: string) => string): string {
-  const ctx = formatContextWindow(entry.contextWindowTokens);
+  const ctx = formatContextWindow(entry.unverifiedWindow ? undefined : entry.contextWindowTokens);
   const facts = [
     ...(entry.streamAttempt || entry.toolAttempt
       ? [

@@ -1,3 +1,4 @@
+import { callListView } from './tool-review-screen.js';
 import { wrapTranscript } from './chat-projection.js';
 import { expect, it } from 'vitest';
 import { detailRows, groupToolCalls as fold } from './tool-fold.js';
@@ -156,4 +157,26 @@ it('expands only host-designated notes without interpreting text in ordinary not
   expect(entry?.group?.id).toBe(disclosure.id);
   const open = wrapTranscript(fold(source, new Set([disclosure.id])), 72);
   expect(open.filter((r) => r.text.includes('Full safe history details'))).toHaveLength(2);
+});
+
+it('labels expired workflow previews and never upgrades a request to completed', () => {
+  const req = { ...call(1, 0), toolId: 'run_workflow' };
+  const source = [
+    entry(req, { ...req, id: 'session-tool:1:1' }, call(1, 2), {
+      ...req,
+      id: 'session-tool:1:3',
+      workflowStatus: 'queued' as const,
+    }),
+  ];
+  const closed = detailRows(source, new Set(), new Map());
+  const group = closed[0]?.group;
+  if (!group) throw new Error('No group');
+  for (const calls of [closed, detailRows(source, new Set([group.id]), new Map())]) {
+    const view = callListView({ calls, selected: 0, columns: 80, terminalRows: 24 });
+    expect(view.hint.text).toContain('Details expired');
+    expect(view.rows[0]?.text).toContain('accepted');
+    expect(view.rows[0]?.text).toContain('Details expired');
+    expect(view.rows.at(-1)?.text).toContain('queued for confirmation');
+    expect(view.rows.at(-1)?.text).not.toContain('completed');
+  }
 });
