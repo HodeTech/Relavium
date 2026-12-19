@@ -97,6 +97,38 @@ function entry(fake: FakeProvider, model: string, maxAttempts = 1): FallbackPlan
 
 describe('request admission at provider dispatch', () => {
   it.each(['generate', 'stream'])(
+    'cancels held %s admission and classifies local refusal before dispatch',
+    async (kind) => {
+      for (const reason of ['reject', 'throw', 'abort']) {
+        const fake = makeProvider({ id: 'openai', generate: resolves('private') });
+        const controller = new AbortController();
+        const chain = new FallbackChain([entry(fake, 'gpt-4o')], {
+          keyFor: () => 'key',
+          sleep: () => Promise.resolve(),
+          dispatchHold: () => {
+            if (reason === 'throw') throw new Error('PRIVATE');
+            if (reason === 'reject') return Promise.reject(new Error('PRIVATE'));
+            queueMicrotask(() => controller.abort());
+            return new Promise<void>(() => {});
+          },
+        });
+        const req = { ...userReq, signal: controller.signal };
+        const expected =
+          reason === 'abort'
+            ? { kind: 'cancelled' }
+            : { kind: 'bad_request', code: 'dispatch_admission_refused' };
+        if (kind === 'generate')
+          await expect(chain.generate(req)).rejects.toMatchObject({ llmError: expected });
+        else
+          expect((await collect(chain.stream(req))).at(-1)).toMatchObject({
+            type: 'error',
+            error: expected,
+          });
+        expect(fake.calls).toHaveLength(0);
+      }
+    },
+  );
+  it.each(['generate', 'stream'])(
     'rechecks eligibility after two holds inside key resolution for %s',
     async (kind) => {
       for (const active of [true, false]) {

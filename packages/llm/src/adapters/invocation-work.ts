@@ -1,3 +1,4 @@
+import { waitForDispatch } from '../dispatch-hold.js';
 import type { AbortSignalLike } from '@relavium/shared';
 import type {
   LlmInvocationOptions,
@@ -287,7 +288,16 @@ export class ProviderInvocationWork {
           throw new ProviderInvocationCancelledError();
         if (!deferDispatch) {
           const hold = this.dispatchHold?.();
-          if (hold) return hold.then(send);
+          if (hold) {
+            const cancelled = () => new ProviderInvocationCancelledError();
+            const waiting = waitForDispatch(hold, this.signal, cancelled);
+            const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+            return (
+              signal && signal !== this.signal
+                ? waitForDispatch(waiting, signal, cancelled)
+                : waiting
+            ).then(send);
+          }
           this.assertChatDispatch();
           this.markChatDispatched();
         }

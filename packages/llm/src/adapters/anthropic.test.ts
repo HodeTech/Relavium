@@ -311,7 +311,8 @@ describe('AnthropicAdapter', () => {
       messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }],
     };
 
-    await adapter.generate({ ...base, reasoningEffort: 'high' }, 'k');
+    const reply = await adapter.generate({ ...base, reasoningEffort: 'high' }, 'k');
+    expect(reply.requestEvidence).toEqual({ effort: 'high', outputTokens: 8192 });
     // The ceiling is 80% of the request's own cap — NOT the whole cap. Thinking that eats every token leaves no
     // ANSWER: `budget_tokens: max_tokens - 1` is accepted by Anthropic and returns one token of reply, which is
     // a turn the user pays for in full and gets nothing from. floor(8192 * 0.8) = 6553.
@@ -458,7 +459,8 @@ describe('AnthropicAdapter', () => {
       messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }],
     };
     // All five tiers, so a valid-but-wrong within-domain swap on any row is caught (medium is the picker default).
-    await adapter.generate({ ...base, reasoningEffort: 'low' }, 'k');
+    const reply = await adapter.generate({ ...base, reasoningEffort: 'low' }, 'k');
+    expect(reply.requestEvidence).toEqual({ effort: 'low', outputTokens: 1024 });
     expect(sent['thinking']).toEqual({ type: 'adaptive' });
     expect(sent['output_config']).toEqual({ effort: 'low' });
     await adapter.generate({ ...base, reasoningEffort: 'medium' }, 'k');

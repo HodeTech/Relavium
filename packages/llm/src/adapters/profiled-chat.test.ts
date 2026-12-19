@@ -5,12 +5,15 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 
 import { LlmProviderError } from '../llm-error.js';
+import { prepareOutputCapPlan } from '../output-cap.js';
 import { validTitleWire } from '../title-route.js';
 import { CostTracker } from '../cost-tracker.js';
 import { bindReviewedEfforts } from '../reasoning-wire.js';
 import { FallbackChain } from '../fallback-chain.js';
 import {
   protectScopedProvider,
+  prepareScopedSpend,
+  bindScopedSpend,
   scopedChargeUncertainty,
   supportsChatTitle,
 } from '../scoped-spending.js';
@@ -1726,6 +1729,14 @@ describe('ADR-0244 title route isolation', () => {
       { messages: [{ role: 'assistant', content: [{ type: 'text', text: 'reply' }] }] },
       { messages: [{ role: 'user', content: [{ type: 'text', text: 'ş'.repeat(1025) }] }] },
       { maxTokens: 129 },
+      { maxTokens: 0 },
+      { maxTokens: 1.5 },
+      { system: '' },
+      { messages: [{ role: 'user', content: [{ type: 'text', text: '' }] }] },
+      { tools: [{ name: 'echo', description: 'Echo', parameters: { type: 'object' } }] },
+      { outputModalities: [] },
+      { responseFormat: { type: 'text' } },
+      { stopSequences: ['stop'] },
       { toolChoice: 'auto' },
       { reasoningEffort: 'high' },
       { temperature: 1 },
@@ -1748,11 +1759,95 @@ describe('ADR-0244 title route isolation', () => {
       expect(supportsChatTitle(candidate, model)).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
   });
-  it.each(['stalled', 'oversize', 'malformed'] as const)(
+  it('allows only one zero USD title call within the reviewed output limit', async () => {
+    const fetch = vi.fn<ProviderFetch>();
+    const open = vi.fn(() => ({
+      beforeDispatch: () => {},
+      finish: () => ({ kind: 'unsent' as const }),
+    }));
+    const safe = { ...request, exactOneShot: true, temperature: 0, maxTokens: 28 } as const;
+    const owner = {
+      kind: 'session',
+      id: 'chat',
+      chatTitle: { attemptId: 'title', purpose: 'automatic' },
+    } as const;
+    const estimate = {
+      unit: 'USD',
+      scale: 8,
+      reserved: 0,
+      routeKey: 'route',
+      priceSha256: 'price',
+      inputLimit: 2048,
+      outputLimit: 28,
+    };
+    const provider = protectScopedProvider(
+      adapter(fetch, false, false, false, {}, local),
+      () => ({ estimate, open }),
+      () => {},
+    );
+    const plan = prepareOutputCapPlan({
+      provider: provider.id,
+      model,
+      maxTokens: 28,
+      providerOptions: undefined,
+      endpoint: 'custom',
+    });
+    const prepare = () => prepareScopedSpend(provider, safe, plan, owner);
+    expect(() => prepareScopedSpend(provider, request, plan, owner)).toThrow(LlmProviderError);
+    for (const unit of ['CREDIT', 'USD']) {
+      estimate.unit = unit;
+      estimate.reserved = unit === 'USD' ? 1 : 0;
+      expect(prepare).toThrow(LlmProviderError);
+    }
+    estimate.reserved = 0;
+    estimate.outputLimit = 27;
+    expect(prepare).toThrow(LlmProviderError);
+    estimate.outputLimit = 28;
+    const options = () =>
+      bindScopedSpend({ retainWork: (factory) => factory() }, prepare(), { owner });
+    await expect(collect(provider.stream(safe, '', options()))).rejects.toThrow(LlmProviderError);
+    await expect(provider.generate({ ...safe, maxTokens: 29 }, '', options())).rejects.toThrow(
+      LlmProviderError,
+    );
+    expect(open).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it('reads bounded usage from a completed late response', async () => {
+    const controller = new AbortController();
+    const provider = adapter(
+      () => {
+        controller.abort();
+        return Promise.resolve(
+          Response.json({
+            ...structuredReply,
+            usage: {
+              prompt_tokens: 16,
+              prompt_tokens_details: { cached_tokens: 0 },
+              completion_tokens: 4,
+              total_tokens: 20,
+            },
+          }),
+        );
+      },
+      false,
+      false,
+      false,
+      {},
+      local,
+    );
+    await expect(
+      provider.generate({ ...request, exactOneShot: true, signal: controller.signal }, ''),
+    ).resolves.toMatchObject({
+      usage: { kind: 'complete', usage: { inputTokens: 16, outputTokens: 4 } },
+    });
+  });
+  it.each(['stalled', 'stuck-cancel', 'oversize', 'malformed'] as const)(
     'bounds a %s body arriving after cancellation',
     async (mode) => {
       const controller = new AbortController();
-      const cancel = vi.fn();
+      const cancel = vi.fn(() =>
+        mode === 'stuck-cancel' ? new Promise<void>(() => {}) : Promise.resolve(),
+      );
       const fetch = vi.fn<ProviderFetch>((_url, _init, work) => {
         work?.markChatDispatched?.();
         controller.abort();

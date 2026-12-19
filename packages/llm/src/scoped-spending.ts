@@ -169,7 +169,11 @@ function scopedQuote(
   if (quote === undefined) return undefined;
   const { unit, reserved, scale } = quote.estimate;
   if (
-    (owner?.chatTitle !== undefined && (unit !== 'USD' || reserved !== 0)) ||
+    (owner?.chatTitle !== undefined &&
+      (unit !== 'USD' ||
+        reserved !== 0 ||
+        !Number.isSafeInteger(quote.estimate.outputLimit) ||
+        (request.maxTokens ?? Infinity) > quote.estimate.outputLimit)) ||
     !Number.isSafeInteger(reserved) ||
     reserved < 0 ||
     !Number.isSafeInteger(scale) ||
@@ -278,7 +282,12 @@ export function protectScopedProvider(
     const { attempt, context } = scoped;
     attempt.consumed = true;
     // A title admission cannot be repurposed to stream or send different capabilities.
-    if (context.owner?.chatTitle && (!request || !validTitleWire(adapter, request)))
+    if (
+      context.owner?.chatTitle &&
+      (!request ||
+        !validTitleWire(adapter, request) ||
+        (request.maxTokens ?? Infinity) > attempt.quote.estimate.outputLimit)
+    )
       throw scopeRefused(adapter);
     const lease = attempt.quote.open(context);
     const upstream = chatDispatchObserver(options);

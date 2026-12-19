@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { requestEvidenceFields } from './adapters/request-evidence.js';
 import { LlmRequestEvidenceSchema, ownRequestEvidenceFields } from './request-evidence.js';
 
 describe('bounded optional terminal diagnostics', () => {
@@ -30,5 +31,20 @@ describe('bounded optional terminal diagnostics', () => {
     const revoked = Proxy.revocable(requestEvidence, {});
     revoked.revoke();
     expect(ownRequestEvidenceFields({ requestEvidence: revoked.proxy })).toEqual({});
+  });
+});
+
+it('does not infer effort through a native override', () => {
+  const req = { model: 'example', messages: [], reasoningEffort: 'high' as const };
+  for (const key of [
+    'thinking',
+    'thinkingConfig',
+    'reasoning',
+    'reasoning_effort',
+    'output_config',
+  ])
+    expect(requestEvidenceFields({ ...req, providerOptions: { [key]: {} } }, 123)).toEqual({});
+  expect(requestEvidenceFields(req, 123, false)).toEqual({
+    requestEvidence: { effort: 'omitted', outputTokens: 123 },
   });
 });

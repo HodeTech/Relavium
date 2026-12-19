@@ -25,6 +25,7 @@ import {
   type DeadlineScope,
   type SetDeadlineTimer,
 } from './attempt-deadline.js';
+import { waitForDispatch } from './dispatch-hold.js';
 import { isRetryable, LlmProviderError, makeLlmError, snapshotLlmError } from './llm-error.js';
 import { RESPONSES_TOOLS_REQUIRED } from './capabilities.js';
 import { ownRequestEvidenceFields } from './request-evidence.js';
@@ -1056,7 +1057,11 @@ export class FallbackChain {
       if (coverage !== undefined) record = { ...record, invocation: coverage };
       const key = await this.#resolveKey(entry.provider.id, entryReq);
       // Lookup and the first usage reservation both allow the operator to pause.
-      for (let wait = this.#options.dispatchHold?.(); wait; wait = this.#options.dispatchHold?.()) {
+      for (
+        let wait = this.#dispatchHold(entry.provider.id, entryReq.signal);
+        wait;
+        wait = this.#dispatchHold(entry.provider.id, entryReq.signal)
+      ) {
         await wait;
         this.#throwIfAborted(entryReq, entry.provider.id);
       }
@@ -1463,7 +1468,11 @@ export class FallbackChain {
       if (coverage !== undefined) record = { ...record, invocation: coverage };
       const key = await this.#resolveKey(entry.provider.id, entryReq);
       // Lookup and the first usage reservation both allow the operator to pause.
-      for (let wait = this.#options.dispatchHold?.(); wait; wait = this.#options.dispatchHold?.()) {
+      for (
+        let wait = this.#dispatchHold(entry.provider.id, entryReq.signal);
+        wait;
+        wait = this.#dispatchHold(entry.provider.id, entryReq.signal)
+      ) {
         await wait;
         this.#throwIfAborted(entryReq, entry.provider.id);
       }
@@ -2015,6 +2024,38 @@ export class FallbackChain {
         : `provider cannot serve the request: ${unsupported}`;
     }
     return undefined;
+  }
+
+  #dispatchHold(
+    provider: ProviderId,
+    signal: AbortSignalLike | undefined,
+    onFailure?: (failure: NativeBoundaryFailure) => void,
+  ) {
+    const refuse = (): never => {
+      const error = new LlmProviderError(
+        signal?.aborted
+          ? this.#cancelledError(provider)
+          : makeLlmError({
+              provider,
+              kind: 'bad_request',
+              code: 'dispatch_admission_refused',
+              message: 'The request could not be authorized for dispatch.',
+            }),
+      );
+      onFailure?.({ kind: 'admission', error });
+      throw error;
+    };
+    try {
+      const pending = this.#options.dispatchHold?.();
+      if (!pending) return undefined;
+      return waitForDispatch(
+        pending,
+        signal,
+        () => new LlmProviderError(this.#cancelledError(provider)),
+      ).catch(refuse);
+    } catch {
+      return refuse();
+    }
   }
 
   #throwIfAborted(req: OwnedLlmRequest | LlmRequest, provider: ProviderId): void {
@@ -2648,16 +2689,11 @@ export class FallbackChain {
         }
         assertActive();
         for (
-          let wait = this.#options.dispatchHold?.();
+          let wait = this.#dispatchHold(provider.id, request.signal, boundaryFailure);
           wait;
-          wait = this.#options.dispatchHold?.()
+          wait = this.#dispatchHold(provider.id, request.signal, boundaryFailure)
         ) {
-          try {
-            await wait;
-          } catch (error) {
-            boundaryFailure({ kind: 'admission', error });
-            throw error;
-          }
+          await wait;
           assertActive();
         }
       },
@@ -2683,11 +2719,7 @@ export class FallbackChain {
           ? undefined
           : () => {
               assertActive();
-              const pending = this.#options.dispatchHold?.();
-              return pending?.catch((error: unknown) => {
-                boundaryFailure({ kind: 'admission', error });
-                throw error;
-              });
+              return this.#dispatchHold(provider.id, request.signal, boundaryFailure);
             },
       ),
       this.#scopedSpending.get(info),

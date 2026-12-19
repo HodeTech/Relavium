@@ -61,6 +61,7 @@ export function validTitleWire(provider: LlmProvider, req: LlmRequest): boolean 
     part.text.length <= CHAT_TITLE_BYTES &&
     utf8ByteLength(part.text) <= CHAT_TITLE_BYTES &&
     req.maxTokens !== undefined &&
+    Number.isSafeInteger(req.maxTokens) &&
     req.maxTokens > 0 &&
     req.maxTokens <= (chatTitleOutputLimit(provider, req.model) ?? 0) &&
     !req.tools?.length &&

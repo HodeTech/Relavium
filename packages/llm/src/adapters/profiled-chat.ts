@@ -466,7 +466,8 @@ async function lateReceipt(response: Response): Promise<unknown> {
   } finally {
     clearTimeout(timer);
     cancel();
-    await cancelled;
+    // cancel closes the reader synchronously. Its underlying transport
+    // cleanup can stay pending indefinitely and has its own rejection handler.
     reader.releaseLock();
   }
 }

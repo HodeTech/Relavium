@@ -383,3 +383,23 @@ for (const faulty of [false, true])
         await Promise.all(parent.admitted);
       }
     });
+
+it('aborts a held fetch without waiting for permission or dispatching later', async () => {
+  const waiter = deferred<void>();
+  const parent = owner();
+  const work = new ProviderInvocationWork(
+    withChatDispatchObserver(parent.options, undefined, undefined, undefined, () => waiter.promise),
+    undefined,
+  );
+  let sent = false;
+  const request = work.bindFetch(() => {
+    sent = true;
+    return Promise.resolve(new Response());
+  })('https://example.test');
+  work.retire();
+  await expect(request).rejects.toBeInstanceOf(Error);
+  await Promise.all(parent.admitted);
+  waiter.resolve();
+  await tick();
+  expect(sent).toBe(false);
+});
