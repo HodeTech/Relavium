@@ -373,7 +373,9 @@ weight. The cases above support only the stated conclusions.
   the [required aggregate](https://github.com/HodeTech/Relavium/actions/runs/50530074265/job/155928006108)
   and [SonarCloud](https://sonarcloud.io/dashboard?id=HodeTech_Relavium&pullRequest=110)
   failed. The [PR correction record](pr-110-corrections.md) separates
-  local retests from remote checks. A passing run on the revision to
+  local retests from remote checks. The [native follow-up](implementation-log.md#native-profile-follow-up)
+  records the failed Unix inventory check on `9870766da` and its
+  fix at `5dafce7d3`. A passing run on the revision to
   merge and a disposition of the migration warning remain necessary.
 
 - **Terminal and usability.** The development inventory covers

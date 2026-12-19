@@ -7317,3 +7317,17 @@ catalog and workflow evidence descriptions.
   has one development asset. The eight-target package and map controls,
   remote analysis and platform qualification retain their own gates.
   These checks do not certify a merge or a release.
+
+### Native profile follow-up
+
+The [push run on `9870766da`](https://github.com/HodeTech/Relavium/actions/runs/50547993930)
+stopped Unix profile production at the exact Rust test inventory.
+The new failed-stamp cleanup test had run locally but its name was
+absent from the [profile catalog](../../../../tools/native-fs/profile-catalog.mjs).
+Commit `5dafce7d3` requires that case on Linux and macOS and keeps it
+out of Windows. All 19 profile tests passed. The four Linux listings
+and the macOS arm64 listing from that run matched the corrected
+parser. Local `node tools/native-fs/build.mjs --verify-profile` passed
+on macOS arm64 with 86 Rust parents, five ignored fixtures and 13
+Node lifecycle cases. The [current PR checks](https://github.com/HodeTech/Relavium/pull/110/checks)
+remain the authority for the other targets and the installed CLI.
