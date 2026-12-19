@@ -4,7 +4,7 @@ Oturum kimliği konuşmayı, çalıştırma kimliği bir iş akışının yürü
 
 ## Önceki konuşmaya dönün
 
-Home’da veya sohbette `/resume` açın. Sayfalar arasında yukarı ve aşağı oklarla ilerleyin, yazmaya başlayarak listeyi süzün. Tab klasör kapsamını değiştirir. İşlem yapmak için sohbetin klasörüne dönün. Eski bir ad gizliyse filtreyi temizleyip referans, tarih ve ajanı karşılaştırın. Benzer satırlar arasında tahminde bulunmayın. Enter seçili sohbeti açar.
+Home’da veya Home üzerinden açtığınız sohbette `/resume` yazın. Bağımsız sohbet için terminalde `relavium chat resume` komutunu kullanın. Sayfalar arasında yukarı ve aşağı oklarla ilerleyin, yazmaya başlayarak listeyi süzün. Tab klasör kapsamını değiştirir. İşlem yapmak için sohbetin klasörüne dönün. Eski bir ad gizliyse filtreyi temizleyip referans, tarih ve ajanı karşılaştırın. Benzer satırlar arasında tahminde bulunmayın. Enter seçili sohbeti açar.
 
 Devam etmeden önce geri yüklenen mesajları, ajanı ve bağlantıyı inceleyin. Yarım kalan turdan bir kesinti işareti kalabilir. İşi tekrarlatmadan önce dosyaları veya dış hizmetleri kontrol edin. `/activity` içindeki önceki alt ajan özetlerini açmak ajanları yeniden başlatmaz.
 
@@ -12,7 +12,7 @@ Devam etmeden önce geri yüklenen mesajları, ajanı ve bağlantıyı inceleyin
 
 CLI ilk anlamlı görevinizin en fazla 40 karakterini cihazda ad olarak kullanır. Yalnızca selam verdiyseniz **Untitled** görebilirsiniz. Çevrimdışıyken Resume’da satırı seçin. Ctrl+R veya Ctrl+X ardından **Rename** kullanın. Boştaki sohbette `/rename` veya `/rename KDV incelemesi` yazın. Ctrl+X ardından `r` mevcut taslağınızı korur.
 
-Tek satırda 1–80 görünür karakter yazın. Birleşik karakterler 512 bayt veya 256 UTF-16 birimi sınırına daha erken ulaşabilir. Tab tuşuna basın, adın tamamını okuyun. **Save name** üzerinde Enter ile kaydedin veya **Keep this name** ile mevcut adı otomatik değişikliklerden koruyun. Esc iptal eder. Ad başka bir yerde değiştiyse yeniden yükleyip karşılaştırın. Resume’da tam adı yapıştırıp sonucu kontrol edin. Ad değişse de dışa aktarılan iş akışının kimliği korunur. Ctrl+X ardından **Review export** ile hedefi ve içeriği inceleyin.
+Tek satırda 1–80 görünür karakter yazın. Birleşik karakterler 512 bayt veya 256 UTF-16 birimi sınırına daha erken ulaşabilir. Tab tuşuna basın, adın tamamını okuyun. **Save name** üzerinde Enter ile kaydedin veya **Keep this name** ile mevcut adı otomatik değişikliklerden koruyun. Esc iptal eder. Ad başka bir yerde değiştiyse yeniden yükleyip karşılaştırın. Resume’da tam adı yapıştırıp sonucu kontrol edin. Ad değişse de dışa aktarılan iş akışının kimliği korunur. Dışa aktarmadan önce konuşmada özel bilgiler olup olmadığını kontrol edin. Resume’da Ctrl+X tuşlarına basıp **Review export** seçeneğini açın. Hedefi ve varsa üzerine yazılacak dosyayı görürsünüz. Bu ekranda YAML içeriği gösterilmez. Onayladığınızda konuşma metnini içerebilen dosya hemen yazılır. Konum paylaşılıyorsa veya emin değilseniz iptal edin. Kaydedilen [iş akışını](../agents/authoring.md) çalıştırmadan veya paylaşmadan önce inceleyin.
 
 ## Sohbetlere modelin ad verip veremeyeceğini seçin
 

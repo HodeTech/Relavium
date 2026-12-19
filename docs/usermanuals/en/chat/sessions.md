@@ -4,7 +4,7 @@ A session ID identifies a conversation. A run ID identifies a workflow execution
 
 ## Continue an earlier conversation
 
-On Home or in chat open `/resume`. Use Up and Down across pages and type to filter. Tab changes the folder scope. Return to the original folder for actions. If an older label is hidden, clear the filter and use the reference, date and agent to identify the chat. Avoid guessing between similar rows. Enter opens the selected conversation.
+Open `/resume` on Home or in a chat opened from Home. For a standalone chat, use `relavium chat resume` from the shell. Use Up and Down across pages and type to filter. Tab changes the folder scope. Return to the original folder for actions. If an older label is hidden, clear the filter and use the reference, date and agent to identify the chat. Avoid guessing between similar rows. Enter opens the selected conversation.
 
 Review the restored messages, agent and connection before continuing. An interrupted turn can leave a marker. Check files or external services before asking to repeat work. Earlier worker summaries in `/activity` do not restart workers.
 
@@ -12,7 +12,7 @@ Review the restored messages, agent and connection before continuing. An interru
 
 The CLI uses up to 40 characters from your first useful task locally. A greeting can leave a chat **Untitled**. To choose your own name offline, highlight the row in Resume and press Ctrl+R or Ctrl+X then **Rename**. In an idle chat use `/rename` or `/rename VAT review`. Ctrl+X then `r` keeps your existing draft.
 
-Edit one line of 1–80 visible characters. Long combined characters can reach the 512-byte or 256 UTF-16 unit limit earlier. Press Tab, read the complete name, then press Enter on **Save name** or **Keep this name** to protect the current label from automatic changes. Esc cancels. If it changed elsewhere, reload and compare. Paste the full name in Resume to check it. A later rename preserves the original workflow export identity. Use Ctrl+X then **Review export** to check the destination and contents.
+Edit one line of 1–80 visible characters. Long combined characters can reach the 512-byte or 256 UTF-16 unit limit earlier. Press Tab, read the complete name, then press Enter on **Save name** or **Keep this name** to protect the current label from automatic changes. Esc cancels. If it changed elsewhere, reload and compare. Paste the full name in Resume to check it. A later rename preserves the original workflow export identity. Before exporting, check the conversation for private content. In Resume press Ctrl+X and choose **Review export**. This shows the destination and whether a file will be replaced. It does not preview the YAML. Confirmation writes the file, which can include conversation text. Cancel if the location is shared or you are unsure. Inspect the saved [workflow](../agents/authoring.md) before running or sharing it.
 
 ## Decide whether a model can name chats
 

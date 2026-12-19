@@ -58,6 +58,8 @@ Open the saved `support-….txt` file locally and read it again. Share only the 
 
 ## Handle gaps and remove files
 
+Before changing the folder or **Stop after**, use **Save now** in each participating CLI with pending events. Even extending the deadline ends the previous recording. Other CLIs can lose pending events and stop participating. Recheck the status in each CLI and look for lost events under **Previous**.
+
 If access changes or the disk fills up, check the pending count. Restore access to the original private folder or make space, then retry the write. A folder change starts a separate recording with the existing deadline. Read the second review carefully. You may lose pending events, or the old recording may lack a confirmed end even if every event was saved. Old recordings stay in place. A crash, forced exit or expired window can leave missing events.
 
 If the writer disconnects, recording pauses until the CLI verifies the same permission. A later **Recording interrupted** message means events may be missing even after a successful save. Check for gaps in the preview.

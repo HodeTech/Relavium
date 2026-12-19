@@ -58,6 +58,8 @@ Kaydettiğiniz `support-….txt` dosyasını cihazınızda açıp tekrar okuyun.
 
 ## Eksik kayıtları kontrol edin ve dosyaları silin
 
+Klasörü veya **Stop after** ayarını değiştirmeden önce bekleyen olayları olan her CLI’da **Save now** seçeneğini kullanın. Süreyi uzatsanız bile önceki kayıt sona erer. Diğer CLI’larda bekleyen olaylar kaybolabilir ve kayıt durabilir. Her CLI’da kayıt durumunu tekrar kontrol edin. **Previous** satırında kayıp olay olup olmadığına bakın.
+
 Erişim değişirse veya disk dolarsa bekleyen olay sayısına bakın. Özgün özel klasöre erişimi geri kazanın veya yer açın, ardından yazmayı yeniden deneyin. Klasör değişikliği aynı bitiş zamanı ile ayrı bir kayıt başlatır. İkinci onay ekranını dikkatle okuyun. Bekleyen olaylar kaybolabilir. Tüm olaylar kaydedilmiş olsa bile önceki kaydın sona erdiği doğrulanamayabilir. Eski kayıtlar yerinde kalır. Çökme, zorla çıkış veya sürenin dolması olay kaybına neden olabilir.
 
 Yazıcı bağlantısı kesilirse CLI aynı izni doğrulayana kadar kayıt duraklar. Sonrasında **Recording interrupted** görürseniz kaydetme başarılı olsa bile eksik olaylar olabilir. Önizlemede boşlukları kontrol edin.
