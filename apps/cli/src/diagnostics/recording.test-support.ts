@@ -6,7 +6,7 @@ import { readDiagnosticLine, type DiagnosticSite } from '@relavium/shared';
 import { DiagnosticController } from './controller.js';
 import { diagnosticNative } from './native.js';
 import { DiagnosticService } from './service.js';
-import { duringCommand } from './source.js';
+import { duringCommand, type Slot } from './source.js';
 
 /** Exercise a producer inside an invocation, including intake, canonical
  * serialization, private publication and an independent read after close. */
@@ -16,6 +16,7 @@ export const recordingCase: (name: string, work: () => Promise<void>) => void = 
 export async function verifyRecording(
   expected: DiagnosticSite[],
   work: () => Promise<void> | void,
+  slot: Slot = {},
 ) {
   const native = await diagnosticNative();
   const home = mkdtempSync(join(realpathSync(tmpdir()), 'private-evidence-'));
@@ -32,7 +33,8 @@ export async function verifyRecording(
     if (review.kind !== 'review') throw new Error('missing review');
     const applied = await current.request({ kind: 'confirm', ticket: review.ticket });
     if (applied.kind !== 'view' || !applied.state.active) throw new Error('missing authority');
-    await duringCommand({ current }, work);
+    slot.current = current;
+    await duringCommand(slot, work);
     await current.drain();
     const files = readdirSync(settings.folder);
     const events = [];
@@ -52,6 +54,7 @@ export async function verifyRecording(
     expect(current.health().saved).toBe(expected.length);
     return events;
   } finally {
+    delete slot.current;
     await current.drain();
     service.close();
     rmSync(home, { recursive: true, force: true });
