@@ -1290,18 +1290,35 @@ unpriced_grant = { model = "${model}", max_input_tokens = 1024, max_output_token
       if (retiringUnpriced === undefined) throw new Error('No adapter for the unpriced route.');
       const retirementChain = new FallbackChain(
         [{ provider: retiringUnpriced, model, maxAttempts: 1 }],
-        { keyFor: resolver.keyFor, costTracker: tracker, sleep: () => Promise.resolve(),
-          scopedSpendOwner:{kind:'run',id:'inline-test',inlineSessionId:'parent',runNodeId:'review',runStartedAt:beforeRetirement},
+        {
+          keyFor: resolver.keyFor,
+          costTracker: tracker,
+          sleep: () => Promise.resolve(),
+          scopedSpendOwner: {
+            kind: 'run',
+            id: 'inline-test',
+            inlineSessionId: 'parent',
+            runNodeId: 'review',
+            runStartedAt: beforeRetirement,
+          },
         },
       );
       await expect(retirementChain.generate(req)).rejects.toMatchObject({
         llmError: { code: 'model_retired' },
       });
       expect(requests).toHaveLength(11);
-      const grants = openReadOnlyClient(join(directory,'history.db'));
+      const grants = openReadOnlyClient(join(directory, 'history.db'));
       try {
-        expect(grants.sqlite.prepare("SELECT parent_session_scope_sha256 AS parent FROM route_unpriced_grants WHERE status='released'").all()).toContainEqual({parent:spendOwnerSha256({kind:'session',id:'parent'})});
-      } finally { grants.sqlite.close(); }
+        expect(
+          grants.sqlite
+            .prepare(
+              "SELECT parent_session_scope_sha256 AS parent FROM route_unpriced_grants WHERE status='released'",
+            )
+            .all(),
+        ).toContainEqual({ parent: spendOwnerSha256({ kind: 'session', id: 'parent' }) });
+      } finally {
+        grants.sqlite.close();
+      }
       // The same grant remains usable because the refused call never dispatched.
       writeFileSync(workflowFile, approvalWorkflow.replace(/^ {2}budget:.*\n/mu, ''));
       const first = await enter('run', { positionals: [workflowFile], options: {} });

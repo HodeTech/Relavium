@@ -24,7 +24,7 @@ import type { ResolvedNotesConfig } from '../config/resolve.js';
 
 import { commitNotesExport, prepareNotesExport } from './export.js';
 import { encodeNote } from './format.js';
-import { proposalContent,manualNote } from './gate.js';
+import { proposalContent, manualNote } from './gate.js';
 import { ChatNotes } from './port.js';
 import { eligibleNotes, recallNotes } from './projection.js';
 import { eligibleNoteSegments, hasLossyNoteInput, oversizedNotePaste } from './quote-sources.js';
@@ -443,9 +443,17 @@ describe('Notes storage and session policy', () => {
     expect(() =>
       prepareNotesExport(current, 'project', 'AGENTS.md', rig.cwd, rig.home, extras),
     ).toThrow();
-    expect(()=>prepareNotesExport(current,'project','.relavium/hidden.md',rig.cwd,rig.home,extras)).toThrow();
-    symlinkSync(rig.home,join(rig.cwd,'alias-home'),process.platform==='win32'?'junction':'dir');
-    expect(()=>prepareNotesExport(current,'project','alias-home/notes.md',rig.cwd,rig.home,extras)).toThrow('without symbolic links');
+    expect(() =>
+      prepareNotesExport(current, 'project', '.relavium/hidden.md', rig.cwd, rig.home, extras),
+    ).toThrow();
+    symlinkSync(
+      rig.home,
+      join(rig.cwd, 'alias-home'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    expect(() =>
+      prepareNotesExport(current, 'project', 'alias-home/notes.md', rig.cwd, rig.home, extras),
+    ).toThrow('without symbolic links');
     writeFileSync(bundle.target, 'Existing file');
     await expect(commitNotesExport(bundle, () => current)).rejects.toThrow();
     expect(readFileSync(bundle.target, 'utf8')).toBe('Existing file');
@@ -600,10 +608,10 @@ describe('quote eligibility and bounds', () => {
     expect(proposalContent(summary, body, preference)).toMatchObject({ kind: 'ready', reason });
   });
 
-  it('refuses secret-shaped text before retention, even in the quoted source',()=>{
-    const secret = ['sk-','ant-','api03-','AbCdEf0123456789xyz'].join('');
-    expect(manualNote(secret)).toEqual({kind:'secret'});
-    expect(proposalContent('Use short commits.',undefined,secret)).toEqual({kind:'secret'});
+  it('refuses secret-shaped text before retention, even in the quoted source', () => {
+    const secret = ['sk-', 'ant-', 'api03-', 'AbCdEf0123456789xyz'].join('');
+    expect(manualNote(secret)).toEqual({ kind: 'secret' });
+    expect(proposalContent('Use short commits.', undefined, secret)).toEqual({ kind: 'secret' });
   });
 
   it('keeps sentences starting with capitalised product names eligible for capture', () => {
