@@ -192,5 +192,8 @@ export async function runBootstrap(packageRoot = join(repository, 'apps/cli')) {
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   assert.equal(process.argv.length, 2, 'use the exported tooling runner for installed artifacts');
-  console.log(JSON.stringify(await runBootstrap()));
+  const bootstrap = await runBootstrap();
+  const { verifyDiagnostics } = await import('./diagnostics.mjs');
+  await verifyDiagnostics(join(repository, 'apps/cli/dist/index.js'));
+  console.log(JSON.stringify(bootstrap));
 }
