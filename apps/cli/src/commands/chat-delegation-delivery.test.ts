@@ -868,7 +868,12 @@ it.each([true, false])(
   async (inline) => {
     const requests: LlmRequest[] = [];
     const providers = scriptedResolver(
-      [textTurn('First.'), textTurn('Second.'), textTurn('Choose a saved graph.')],
+      [
+        textTurn('First.'),
+        textTurn('Second.'),
+        textTurn('Reports.'),
+        textTurn('Choose a saved graph.'),
+      ],
       'openai',
       (request) => requests.push(request),
     );
@@ -891,8 +896,12 @@ it.each([true, false])(
         expect(request?.system).not.toContain('Project workflow instructions for this turn');
         expect(request?.tools?.some((tool) => tool.name === name)).toBe(true);
       }
-      await handler.processLine('Run my saved multi-agent workflow.');
+      await handler.processLine('Delegate two independent workers to review these reports.');
       expect(requests).toHaveLength(3);
+      expect(requests.at(-1)?.system).not.toContain('Project workflow instructions for this turn');
+      expect(requests.at(-1)?.tools?.some((tool) => tool.name === 'delegate_task')).toBe(true);
+      await handler.processLine('Run my saved multi-agent workflow.');
+      expect(requests).toHaveLength(4);
       const saved = requests.at(-1);
       expect(saved?.system).not.toContain('Project workflow instructions for this turn');
       expect(
@@ -2656,6 +2665,12 @@ it.each(
         ).toMatchObject({ status: 'completed', summary: [{ status: 'completed' }] });
         expect(second?.id).not.toBe(summary.id);
         expect(JSON.stringify(roots.at(-1)?.messages)).toContain('linked reviewer');
+        const linked = requests
+          .slice(before)
+          .flatMap((r) => r.tools?.filter((tool) => tool.name === 'run_workflow') ?? []);
+        expect(linked.length).toBeGreaterThan(0);
+        for (const tool of linked)
+          expect(JSON.stringify(tool)).not.toMatch(/lookup|repair|revise/iu);
         expect(sent).toBeDefined();
         expect(JSON.stringify(sent).includes('Read the file.')).toBe(earlier);
         expect(jobs.slice(-2)).toEqual(['synthesis', 'area0']);

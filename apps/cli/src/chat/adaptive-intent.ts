@@ -46,11 +46,13 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
     );
   const coalesce =
     /\b(?:reconcile|synthesize|combine|merge|synthesis)\b|birleştir|sentez|uzlaştır/u.test(text);
-  if (
-    !named &&
-    !(scout && divide && (coalesce || /project|repo|proje|depo|workflow|iş akış/u.test(text)))
-  )
-    return;
+  // A report or projection is not a project reference. Include Turkish
+  // case and possessive endings without matching the English stems.
+  const projectScope =
+    /(?<![\p{L}\p{M}\p{N}_])(?:projects?|repos?|repositor(?:y|ies)|workflows?|proje(?:[dlmnsyt]\p{L}*)?|depo(?:(?:[dlmny]|su)\p{L}*)?|iş akış\p{L}*)(?![\p{L}\p{M}\p{N}_])/u.test(
+      text,
+    );
+  if (!named && !(scout && divide && (coalesce || projectScope))) return;
   const scoped = /^(?:please\s+)?(?:run|execute|start|launch)\b/u.test(text)
     ? text
         .replace(/\bread[-‐\s]only\b/gu, 'read-restricted')
@@ -122,15 +124,34 @@ export function requestedSynthesis(brief: string) {
  * are compared privately. An unmatched name never selects a substitute. */
 export function requestedRecipient(brief: string, role: 'scout' | 'synthesis' | 'review') {
   const normalized = brief.normalize('NFKC');
+  // Resolve named assignments before generic phrases. In "review with
+  // A for discovery and B for synthesis", neither name binds reviewers.
+  const assignments =
+    /(?:^|[,;:]\s*|\b(?:ask|use|using|choose|require|assign|select|with|and|then)\s+)([\w.-]+)\s+(?:for|as)\s+(?:(?:the|all|our|my|a)\s+)?(scout(?:ing)?|discovery|synthesis|synthesi[sz]er|final (?:model|synthesis|answer)|reviews?|reviewers?|review jobs)\b/giu;
+  let required: string | undefined;
+  const remaining = normalized.replace(
+    assignments,
+    (phrase: string, model: string, duty: string) => {
+      if (/^(?:it|them|that|this|the|a|an)$/iu.test(model)) return phrase;
+      const target = /^(?:scout|discovery)/iu.test(duty)
+        ? 'scout'
+        : /^review/iu.test(duty)
+          ? 'review'
+          : 'synthesis';
+      if (target === role) required ??= model.toLowerCase();
+      return ' ';
+    },
+  );
+  if (required) return required;
   const text =
     role === 'review'
-      ? normalized.replace(
+      ? remaining.replace(
           // The grouping verb owns "by", whatever dimension follows.
           // Do not discard later explicit recipient instructions.
           /\b(?:split|divide|organi[sz]e|group|separate|partition|arrange|sort|break\s+down)(?:\s+up)?\s+(?:(?:the|these|our|my|all)\s+)?(?:(?:independent|parallel|project|code|peer)\s+)?(?:reviews?|reviewers?)\s+by\b/giu,
           'grouped by',
         )
-      : normalized;
+      : remaining;
   const pattern =
     role === 'review'
       ? /(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:for (?:all |the )?(?:reviews|reviewers|review jobs)|to (?:perform|run|do) (?:the |all )?reviews)|\b(?:reviewers?|reviews?) (?:with|using|by) ([\w.-]+)|\b(?:reviewer model|review model)\s*[:=]?\s*([\w.-]+))/giu
@@ -166,7 +187,23 @@ export function requestedRecipient(brief: string, role: 'scout' | 'synthesis' | 
       (role === 'scout' && match[1]) ||
       (role === 'synthesis' && match[2] && /(?:with|using|by)\s+\S+$/iu.test(match[0]))
     ) {
-      const after = text.slice(match.index + match[0].length, match.index + match[0].length + 128);
+      const end = match.index + match[0].length;
+      const after = text.slice(end, end + 128);
+      // Effort and scope qualifiers modify the work. They do not name
+      // models. A separate directive can still name a model like High.
+      if (
+        /^\s+(?:reasoning\s+)?effort\b/iu.test(after) ||
+        /^(?:effort|focus|attention|emphasis|priority|care|scope|constraints?|details?|instructions?|feedback|read-only)$/iu.test(
+          hint,
+        ) ||
+        (/^(?:no|special|extra|particular|strict|full|limited|maximum|minimum|thorough|detailed|high|low|medium)$/iu.test(
+          hint,
+        ) &&
+          /^\s+(?:attention|care|focus|detail|reasoning|emphasis|scope|priority|access|tools?|checks?)\b/iu.test(
+            after,
+          ))
+      )
+        continue;
       if (
         /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|multiple|several|independent|parallel|separate|speciali[sz]ed|different|dedicated|additional|concurrent|read-only)$/iu.test(
           hint,

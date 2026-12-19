@@ -65,6 +65,10 @@ describe('interactive project origin', () => {
       'Run my saved workflow to inspect the project in parallel.',
       'Kayıtlı iş akışını başlat, projeyi paralel incele.',
       'Delegate two tasks.',
+      'Delegate two independent workers to review these reports.',
+      'Have independent reviewers examine the projections.',
+      'Inspect these deposit records in parallel.',
+      'Review the workflowsheet in parallel.',
       'Please review the project.',
     ])
       expect(adaptiveIntent(text)).toBeUndefined();
@@ -72,6 +76,10 @@ describe('interactive project origin', () => {
       adaptiveIntent('Create and run a dynamic project review. Save a reusable workflow too.'),
     ).toBe('review');
     expect(adaptiveIntent('Run an adaptive workflow after I approve the scope.')).toBe('review');
+    for (const scope of ['the repo', 'the repository', 'our project', 'these repositories'])
+      expect(adaptiveIntent('Inspect ' + scope + ' with independent workers.')).toBe('review');
+    for (const scope of ['Depoyu', 'Projeyi', 'Projemizde', 'Depodaki dosyaları'])
+      expect(adaptiveIntent(scope + ' paralel incele.')).toBe('review');
     expect(adaptiveIntent('Run a multi-agent workflow.')).toBe('review');
     expect(adaptiveIntent('Draft an adaptive multi-agent workflow.')).toBe('preview');
     expect(adaptiveIntent('Create a dynamic multi-agent workflow for this project.')).toBe(
@@ -135,6 +143,19 @@ describe('interactive project origin', () => {
     end();
     expect(owner.workflowOffer('write_file')).toBe(true);
     expect(owner.adaptive).toBeUndefined();
+  });
+  it('only offers supported recovery for linked reports', () => {
+    const owner = new WorkMandate();
+    const end = owner.begin('user');
+    owner.restrict({ ...host, linked: true, started: true });
+    const correction = owner.check([
+      call('run_workflow', {
+        adaptive: { action: 'observe', operation: 'poll', after: 0, extra: 1 },
+      }),
+    ]);
+    expect(correction).toContain('Copy run and base');
+    expect(correction).not.toMatch(/lookup|repair|preview/);
+    end();
   });
   it.each(['derived', 'assignment', 'automatic', 'attachment'] as const)(
     'denies a start in a %s frame',
@@ -267,4 +288,25 @@ it('keeps scanning beyond non-recipients and preserves actual model names', () =
   expect(
     requestedRecipient('Synthesize with two agents. Ask Grok to reconcile.', 'synthesis'),
   ).toBe('grok');
+});
+
+it.each([
+  'high effort',
+  'medium reasoning effort',
+  'focus on correctness',
+  'particular attention to UI',
+  'emphasis on speed',
+])('does not bind reviewers to %s', (qualification) => {
+  const brief = 'Run an adaptive project review with ' + qualification + '.';
+  expect(requestedRecipient(brief, 'review')).toBeUndefined();
+  expect(requestedRecipient(brief + ' Reviews by Savant.', 'review')).toBe('savant');
+  expect(requestedRecipient(brief + ' Use High for reviews.', 'review')).toBe('high');
+});
+it('assigns named roles before interpreting the general request', () => {
+  const brief = 'Run an adaptive project review with Savant for the scout and Grok for synthesis.';
+  expect(requestedRecipient(brief, 'scout')).toBe('savant');
+  expect(requestedRecipient(brief, 'review')).toBeUndefined();
+  expect(requestedRecipient(brief, 'synthesis')).toBe('grok');
+  expect(requestedRecipient(brief + ' Use PolarVista for reviews.', 'review')).toBe('polarvista');
+  expect(requestedRecipient('Use it for reviews.', 'review')).toBeUndefined();
 });
