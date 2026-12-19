@@ -566,8 +566,8 @@ published file. Neither value counts filesystem write syscalls.
 The interactive root can bind `run_workflow` to one foreground project
 review under [ADR-0241](../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md).
 This binding replaces the YAML and slug inputs for that turn. Ordinary
-workflows retain the inputs in the table. Production activation requires
-the independent generated execution and recipient reviews.
+workflows retain the inputs in the table. A script, a pasted example or
+a workflow output cannot activate the interactive execution path.
 
 Use `{ adaptive: { action, operation, … } }` with one decision per reply.
 The [strict request schema](../../../packages/shared/src/adaptive-workflow.ts)
@@ -632,7 +632,10 @@ See [decision outcomes](tool-registry.md) and [Activity](../cli/chat-session.md#
 One clock covers all revisions. The default is 15 minutes with a maximum
 of 30. Lower operator limits apply. Allow up to 16 tasks, depth and fan-out
 eight, four concurrent tasks, 16 revisions, 32 decisions and four repairs,
-at most one per task. Count physical requests including planning, retries
+at most one per task. A recorded refusal uses a decision. Use a fresh
+operation ID for each observation, including the final read after a
+separate synthesis. At the revision limit a matching question may
+still be skipped. Count physical requests including planning, retries
 and synthesis against 32 per revision and 128 total. Allow up to eight
 retries, one per logical request. Bound evidence to 64 KiB per task and
 1 MiB per run. A handle expires with its owner. No saved workflow, history

@@ -5112,3 +5112,66 @@ CLI passed 37,311 with 84 skips in 1,442 files. Core passed 6,859
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Activation in interactive chat
+
+General review and the separate defensive security sitting on
+`a6a79a5dc..8345eaaaa` cleared D64 with the interactive path treated
+as enabled. The latter covered generated execution and recipients
+under 2.6.O. These were independent inspections of source, controls and
+recorded results. They do not establish live account, model, physical
+terminal or participant qualification.
+
+The remaining low observation concerned a wasted correction. The host
+already rejected a synthesis when the brief excluded one, but the
+model could still see the optional field. Carry the same three-state
+role through the host, authored instructions and opening schema. Omit
+the field under exclusion and keep the execution check independent
+of model behaviour. Nineteen prompt tests (three new role cases in
+preview and review) passed.
+
+Removed the temporary gate and all five test overrides. Both paths
+share the interactive host check. Keep ordinary drafting in plain
+chat, and the inherited workers, static executor and saved routes.
+The five focused CLI suites passed all 340 tests with the real entry
+condition. CLI and core type checks, purity and changed-file lint
+passed.
+
+**Local rollback and shell baseline.** The CLI owner kept the disabled
+build `8345eaaaa` outside the tree with its migrations and the same
+dependencies. The first rehearsal lacked the sibling `drizzle` directory
+and status exited 9. Including the build's actual migration set cleared
+that rehearsal. On copies of four fresh histories (success, failure,
+input park, simultaneous approval and review) read JSON status and logs
+with activated, disabled and activated builds in order. All 24 reads
+matched on both channels and exit. The runs and run events stayed
+unchanged. The log sequence matched the original events. This is
+built CLI evidence, not an installed consumer or a live provider run.
+
+- Compared 94 discovery and shell invocations, 168 loaded history
+  commands (243 runs and chats), and 36 aggregate pause checks.
+  No differences after normalizing temporary project paths. None
+  of the 46 discovery fixtures wrote operator state. Exclude one
+  earlier baseline attempt that overlapped dist replacement and
+  exited 9 on a 100-column status read. The stable repeat and new
+  build each completed all 36 controls.
+- Compared 24 actual local workflow processes. Four outcomes ran
+  over redirection, CI, JSON, quiet and verbose. The success and
+  failure also ran in 80 and 100 column pseudo-terminals. All matched
+  after normalizing generated IDs, durations and timestamps. Compare
+  the final terminal blocks, excluding transient cursor frames. Four
+  additional Ctrl+C checks on one and two gates confirmed cancellation.
+  The stale running label in the last block belongs to unit 9.
+- To withdraw the offer, stop new interactive sessions on this build.
+  Stop active reviews and let in-flight work settle. Use the disabled
+  entry condition on restart. No new persistence format. The in-memory
+  handles cannot restore authority. Retain safe history and review
+  unsettled requests before trying work again. Neither this exercise
+  nor the performance evidence
+  qualifies a live account.
+
+All 28 integrated checks (12 cached) and seven builds passed.
+CLI passed 37,311 with 84 skips in 1,442 files. Core passed 6,862
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.

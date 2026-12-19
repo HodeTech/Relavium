@@ -1726,8 +1726,7 @@ session's ledger; its node summary and bounded output are inspectable in
 ## Adaptive project reviews
 
 The [adaptive workflow](../shared-core/built-in-tools.md#adaptive-project-workflow)
-is gated pending independent review. When enabled, use the Home chat or
-standalone interactive chat. For example, ask “Run an adaptive project
+runs in the Home chat and standalone interactive chat. For example, ask “Run an adaptive project
 review. Inspect the repository, split the reviews by topic and combine
 the findings.” Ask for a preview to inspect a proposal without starting
 tasks. Planning itself can use the model and incur charges. Check which
@@ -1740,24 +1739,42 @@ hard spending limit. Say “No synthesis” to exclude a separate final
 model call. Planning and review calls can still incur charges. If the
 proposal misses a constraint, decline it and restate the request.
 
+Compare candidate models without assigning work to all of them.
+A **Comparison only** entry contributes model facts. It receives no
+assignment in that role. Check the recipients separately. Withdrawing
+a contributing permission can also stop the review.
 A plan can ask you to confirm its read scope before discovery. Check
 the effort, the account for each role and the difference between a fresh
 assignment and one that carries prior instructions and answers. An
 approved final model receives all usable reviews, including optional ones.
+The workflow checks verified prices against its parent budget, including
+a positive chat warning threshold. A separate specialist limit does not
+apply to a workflow role. A request can return multiple reports while
+the review runs.
 
 Open `/activity` to inspect the live project. Pause new tasks to let
 in-flight requests finish. Only the operator can release this pause.
 Resume when ready, stop a branch or stop the whole review. A pause
-keeps the original deadline. Use **Guide** on a task to request a
+keeps the original deadline. If the final request finishes during
+the pause, resuming checks the inputs again before publishing the
+outcome. Stopping the initial scout, the sole follow-up or the final
+synthesis stops the whole review. Sent calls can still incur charges.
+Use **Guide** on a task to request a
 checkpoint or send direction. Read the destination and message before
 confirming. The planner receives the text at the next update. The named
 task can receive it on a future attempt. Sent requests stay unchanged. Review a proposed
 repair or named omissions before agreeing. Check the final coverage
-and unknown charges even if some branches succeeded.
+and unknown charges even if some branches succeeded. Check each attempt
+in Activity. A successful repair can follow a charged failure. Compare
+the cited values yourself when reports disagree. A model may overlook
+a conflict or describe work before the review has finished. Check the
+workflow status and confirm any saved file separately.
 
 If an input changes, the planner discards the affected evidence and
 refreshes the task list. Independent reviewers can finish. Check the
-changed task before approving a repair. The earlier answer to a
+changed task before approving a repair. Once the final model has
+its source list, a change to those inputs requires a new review.
+The earlier answer to a
 question about the changed file does not carry over. A new effort
 limit for the workflow or the final model can also halt further calls
 for that role.
@@ -1776,8 +1793,14 @@ input files, including files read before a question, require fresh work.
 In the same open chat, select an eligible reviewer in Activity and send
 `Follow up: ` with the next instruction. Use `New reviewer: ` after
 selecting that option for a fresh assessment without earlier answers.
-Review who will receive the assignment. A changed project or connection
-can make continuation unavailable. **Run from the brief again** shows
+Review who will receive the assignment. If you skip a question from
+that single reviewer, the follow-up ends without a report. The original
+context remains eligible under its existing limits.
+A changed project or connection
+can make continuation unavailable. A long conversation can leave a
+usable report without enough retained history to continue the exchange.
+Skip an unavailable question or stop and start fresh.
+**Run from the brief again** shows
 the earlier brief. Copy it into the composer and edit it before sending
 a fresh request. If **Save a fixed workflow** is available,
 select it and type `Save fixed workflow` to inspect the destination and
