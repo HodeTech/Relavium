@@ -6221,3 +6221,45 @@ The workspace passed all 28 tasks (24 cached) and seven builds (six
 cached). CLI passed 37,530 and skipped 84. All 177 bootstrap controls
 and the closure check passed with 256 outputs, 1,218 inputs and 18
 dependencies.
+
+### Step 8b · Seventh cumulative D64 review
+
+The general reviewer ran 336 focused tests in 20 files and 26 paired
+comparisons. The separate defensive reviewer ran 205 tests and eight
+paired comparisons. Both identified the same attachment classification
+gap on `af0e78617`. The alternate-config case came from the defensive
+sitting. The general review identified two other medium findings.
+
+- Count rejected private agent and workflow draft candidates before
+  correction. An exhausted retry presents the existing failure. Classify
+  a truncated or oversized response and a local metadata read separately.
+  In self-review, filtering and a failed provider stop gave eight rows
+  instead of six in the combined test. Leave those two events to the
+  provider. The regression now has exactly six.
+- Preserve validation of selected agent YAML and Home workflow
+  definitions. Keep the public error types, messages and exits. Only
+  explicit wrappers can transfer an existing observation of the same
+  object in one command.
+- Preserve MCP resolution failures at both attachment scopes and on
+  the alternate configuration path. Exercise healthy authority stores,
+  including waiting for a valid program. A missing registration, even a
+  long name, is a lookup miss and remains silent.
+
+The private draft reproduction and the built named-input agent control
+failed before correction. The focused run passed 1,652 cases in 93 files
+and skipped one. The three-file rerun after the stop correction passed
+32 cases. The source scan found 2,084 catch clauses in 1,357 files.
+Tool type checking, lint, formatting and the mutation anchors passed.
+
+A trial during concurrent checks returned 1 instead of 2 on the unwired
+workflow import. Another concurrent probe received an unavailable native
+response at startup. Keep the assertions unchanged and run the compiled
+suite after the workspace build. The earlier workspace run observed the
+new six-row test against the old eight-row implementation. Repeat on
+the fixed tree.
+
+The repeat passed all 28 tasks (24 cached), CLI 37,531 passed,
+84 skipped, and seven builds (six cached). The isolated compiled
+suite passed all 177 controls including the human and JSON cases.
+The closure check passed with 256 outputs, 1,218 inputs and 18
+dependencies.

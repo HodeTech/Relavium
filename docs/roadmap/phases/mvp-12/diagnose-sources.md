@@ -146,10 +146,16 @@ covers the shared save used by the wizard and the workflow tool.
 Keep classifications in memory while the review can change. Emit
 them once after verifying the published file identity. A separate
 [correction check](../../../../apps/cli/src/authoring/draft.test.ts)
-counts each rejected model candidate once. The compiled controls
+and the [private path](../../../../apps/cli/src/authoring/private-drafts.test.ts)
+count each rejected model candidate once, including recovery, exhaustion
+and incomplete output. A provider filter or failed stop remains
+one provider occurrence. Local catalog read failures keep their storage
+classification. Error projection transfers an existing observation only
+for the same object inside the same command. The compiled controls
 distinguish a missing input (`invocation_refused`) from an invalid
 definition and an unwired tool (`validation_failed` in both `run`
-and `import`). The existing exit remains 2.
+and `import`). The `agent run` control exercises an invalid agent file.
+All these validation refusals retain exit 2.
 
 [Turn checks](../../../../apps/cli/src/diagnostics/stream.test.ts)
 cover a truncated terminal, including the absence of an exception.
@@ -172,7 +178,10 @@ stdio digest gives `invocation_refused`. A requested connection whose
 program cannot be resolved gives `mcp_failed`. Waiting for explicit
 permission to run a valid program is quiet. The connection and
 attachment review ports also classify resolution errors before
-returning the existing refusal. The OS adapter marks its opaque
+returning the existing refusal. With a healthy authority store the
+compiled cases include both attachment scopes (exit 9) and a test
+using an alternate operator config (exit 2). Consent pending on
+a valid program stays quiet on either config path. The OS adapter marks its opaque
 error so a credential refusal does not count the same access twice.
 The attachment, test, registration and credential commands in `commands/mcp-*.ts`
 cover handled authority, access and custody failures. A pending cleanup
@@ -208,7 +217,7 @@ in coverage persists independently of numeric losses.
 ### Change scan and limits
 
 The TypeScript syntax scan of the seven source roots went from 1,332 to
-1,357 files, 2,039 to 2,083 catch clauses (907 to 936 without a binding)
+1,357 files, 2,039 to 2,084 catch clauses (907 to 936 without a binding)
 and 332 to 335 property calls to `catch`. Both scans saw 101 `writeErr`
 calls and zero direct console calls. Exclude test, spec and declaration
 suffixes, test and fixture directories and `test-support.ts`. Count
