@@ -2326,6 +2326,12 @@ it.each(
         'scope',
       ] as const
     ).map((scenario) => ({ inline, count: 2, scenario, earlier: false })),
+    ...(['scope', 'preview'] as const).map((scenario) => ({
+      inline,
+      count: 2,
+      scenario,
+      earlier: true,
+    })),
   ]),
 )(
   'coordinates a real project workflow ($count reviews, standalone $inline, $scenario, prior $earlier)',
@@ -2417,9 +2423,13 @@ it.each(
       }
       await handler.processLine(
         scenario === 'scope'
-          ? 'Run an adaptive workflow limited to docs/.'
+          ? earlier
+            ? 'Run a read-only adaptive workflow limited to docs/ only.'
+            : 'Run an adaptive workflow limited to docs/.'
           : scenario === 'preview'
-            ? 'Translate the next sentence. Run an adaptive workflow.'
+            ? earlier
+              ? 'Only preview a read-only adaptive workflow.'
+              : 'Translate the next sentence. Run an adaptive workflow.'
             : scenario === 'default' && count === 1
               ? earlier === inline
                 ? 'Run an adaptive project review. Inspect the repository, split the reviews by topic and combine the findings.'

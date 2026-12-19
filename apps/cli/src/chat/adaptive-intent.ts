@@ -15,14 +15,17 @@ export function adaptiveEnabled() {
 export function adaptiveIntent(raw: string): ProjectIntent | undefined {
   if (directDraftSample(raw) !== undefined || explicitlyReplacesDraft(raw)) return;
   const text = raw.normalize('NFKC').toLowerCase().replaceAll('i\u0307', 'i').trim();
+  // A read restriction describes the requested scope. It cannot grant
+  // execution. The exact imperative check below still uses the raw words.
+  const namedText = text.replace(/\bread[-‐\s]only\b\s*/gu, ' ').replace(/\s+/gu, ' ');
   // Multiple agents describe a topology. Both a saved graph and a
   // workflow being drafted can use it without enabling live planning.
   const adaptive =
     /\b(?:adaptive|dynamic)\s+(?:multi[- ]agent\s+)?(?:workflow|project review)\b|(?:dinamik|uyarlamalı) (?:çok aracılı )?iş akış/u.test(
-      text,
+      namedText,
     );
   const multiple = /\bmulti[- ]agent\s+(?:workflow|project review)\b|çok aracılı iş akış/u.test(
-    text,
+    namedText,
   );
   const named = adaptive || multiple;
   if (
@@ -48,12 +51,21 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
     !(scout && divide && (coalesce || /project|repo|proje|depo|workflow|iş akış/u.test(text)))
   )
     return;
+  const scoped = /^(?:please\s+)?(?:run|execute|start|launch)\b/u.test(text)
+    ? text
+        .replace(/\bread[-‐\s]only\b/gu, 'read-restricted')
+        .replace(
+          /(\b(?:limited to|restricted to|scoped to|confined to|on|in|under)\s+[\p{L}\p{N}_./-]+)\s+only(?=\s*[.!]?$)/u,
+          '$1',
+        )
+    : text;
   if (
     /[?"“”«»‘’`<>]|\p{Cf}|(?:^|\n)\s*(?:user|assistant|tool|system|kullanıcı|asistan)\s*:|(?:^|\s)'[^']+'|(?:\b(?:not|never|without|tomorrow|later|tonight|avoid|example|pretend|explain|describe|illustrate|document|only|draft|preview|sample|quoted|transcript|translate|translation|rewrite|repeat|paraphrase|grammar|summarize|proofread|test case|quotation|simulate|instead|dry.run|hypothetical|would|if|how|what|why|whether|cannot|unless|before)\b|n['’]t\b|yarın|daha sonra|çevir|tekrarla|alıntı|örnek|sadece|yalnızca|taslak|anlat|tanımla|açıklar|açıkla|çalıştırma|başlatma|yürütme|koşma|önizle|yapma|istemiyorum)/u.test(
-      text,
+      scoped,
     )
   )
     return 'preview';
+  if (scoped !== text) return 'review';
   if (
     /\b(?:after|pending|until|approve|approval|permission|once|when|assuming|provided|subject to|conditional|wait)\b|onay|iznim|koşul|şart|bekle|sonrasında/u.test(
       text,

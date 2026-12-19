@@ -214,3 +214,24 @@ it('withholds every offer and rejects mixed batches in a text explanation', () =
   end();
   expect(owner.workflowOffer('read_file')).toBe(true);
 });
+
+it.each([
+  'Run a read-only adaptive workflow for this project.',
+  'Run an adaptive workflow limited to docs/ only.',
+  'Please run an adaptive read-only workflow.',
+  'Launch a read only dynamic project review.',
+  'Execute a multi-agent workflow restricted to docs/ only.',
+])('keeps a scope restriction subject to explicit review · %s', (text) => {
+  expect(adaptiveIntent(text)).toBe('review');
+  expect(adaptiveIntent('Only preview this. ' + text)).toBe('preview');
+  expect(adaptiveIntent('Do not ' + text)).toBe('preview');
+  expect(adaptiveIntent('“' + text + '”')).toBe('preview');
+});
+it.each([
+  'Only preview a read-only adaptive workflow.',
+  'Run a read-only adaptive workflow only as a simulation.',
+  'Run an adaptive workflow limited to docs/ only if I ask.',
+  'Run an adaptive workflow in preview only.',
+])('keeps preview restrictions even with a read qualifier · %s', (text) =>
+  expect(adaptiveIntent(text)).toBe('preview'),
+);
