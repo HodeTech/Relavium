@@ -65,7 +65,11 @@ import {
 } from '../process/native-process-owner.js';
 import { CliError } from '../process/errors.js';
 
-import { assertGenerationRequest, generatePrivateDraft } from './private-drafts.js';
+import {
+  assertGenerationRequest,
+  generatePrivateDraft,
+  incompleteDraft,
+} from './private-drafts.js';
 import { assertCatalogDraftBindings, type CatalogDraftBinding } from './catalog-draft-route.js';
 import { MAX_AUTHORING_REQUEST_CHARS, MAX_DRAFT_CHARS } from './limits.js';
 
@@ -542,8 +546,8 @@ export async function generateDraft(
           : 'The authoring request did not complete. Try again when ready.',
       );
     if (result.text.length > MAX_DRAFT_CHARS || result.stopReason !== 'stop')
-      throw new CliError(
-        'invalid_invocation',
+      throw incompleteDraft(
+        result.stopReason,
         'The draft was incomplete or too large. Ask for a smaller workflow.',
       );
     try {

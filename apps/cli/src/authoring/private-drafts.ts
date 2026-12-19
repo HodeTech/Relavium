@@ -1,3 +1,4 @@
+import { classified, propagateFailure } from '../diagnostics/source.js';
 import {
   AuthoringError,
   REVIEWED_DRAFT_MAX_CHARS,
@@ -134,6 +135,15 @@ function agentCandidateGuidance(cause: AgentParseError): string {
 
 function sameRoute(candidate: DraftRoute | undefined, expected: DraftRoute): boolean {
   return candidate?.provider === expected.provider && candidate.model === expected.model;
+}
+
+export function incompleteDraft(stop: string, message: string): CliError {
+  const error = new CliError('invalid_invocation', message);
+  // The provider observer owns these normalized stops, before a
+  // candidate exists. Only an unusable response needs a validation row.
+  return stop === 'content_filter' || stop === 'error'
+    ? propagateFailure(error)
+    : classified('validation_failed', error, { stage: 'validation' });
 }
 
 function refuse(message: string): never {
@@ -360,7 +370,7 @@ export async function generatePrivateDraft(
           : 'The authoring request did not complete.',
       );
     if (result.stopReason !== 'stop' || result.text.length > REVIEWED_DRAFT_MAX_CHARS)
-      refuse('The draft was incomplete or too large.');
+      throw incompleteDraft(result.stopReason, 'The draft was incomplete or too large.');
     try {
       const prepared = preparePrivateDraft(
         kind,
@@ -387,12 +397,15 @@ export async function generatePrivateDraft(
         )
       )
         throw error;
+      classified('validation_failed', error, { stage: 'validation' });
       correction = candidateGuidance(kind, error);
     }
   }
-  throw new CliError(
-    'invalid_invocation',
-    `The model could not produce a valid ${kind} draft in two attempts. ${correction} No draft was created. Edit your description and retry.`,
+  throw propagateFailure(
+    new CliError(
+      'invalid_invocation',
+      `The model could not produce a valid ${kind} draft in two attempts. ${correction} No draft was created. Edit your description and retry.`,
+    ),
   );
 }
 

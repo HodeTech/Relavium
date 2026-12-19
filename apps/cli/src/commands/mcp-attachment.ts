@@ -10,7 +10,7 @@ import {
   withMcpOperatorClaim,
 } from '../config/write.js';
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
-import { fingerprint, isMcpConsentDigest } from '../engine/mcp-consent.js';
+import { fingerprint, isMcpConsentDigest, StdioResolutionError } from '../engine/mcp-consent.js';
 import {
   closePreparedMcp,
   connectAgentMcp,
@@ -432,6 +432,7 @@ export function mcpAttachmentCommand(
       }
     } catch (error) {
       if (work?.signal.aborted === true) return cancelled();
+      if (error instanceof StdioResolutionError) throw classified('mcp_failed', error);
       if (
         error instanceof ConfigRevisionChangedError ||
         (error instanceof McpAuthorityDatabaseError && error.reason === 'conflict')

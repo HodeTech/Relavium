@@ -34,6 +34,13 @@ export function propagateFailure<E extends object>(error: E): E {
   observation.getStore()?.seen.add(error);
   return error;
 }
+/** Transfer only an existing observation of this exact cause to its
+ * presentation wrapper. Never inspect properties or follow a cause chain. */
+export function relayClassification<E extends object>(cause: unknown, wrapper: E): E {
+  return typeof cause === 'object' && cause !== null && observation.getStore()?.seen.has(cause)
+    ? propagateFailure(wrapper)
+    : wrapper;
+}
 export function classified<E>(
   site: DiagnosticSite,
   error: E,

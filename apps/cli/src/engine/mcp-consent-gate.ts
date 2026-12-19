@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { join, relative, sep } from 'node:path';
 
 import { CliError } from '../process/errors.js';
@@ -375,7 +376,7 @@ async function resolveOrRefuse(
     );
   } catch (error) {
     if (error instanceof StdioResolutionError) {
-      throw new CliError('invalid_invocation', `${error.message}.`);
+      throw classified('mcp_failed', new CliError('invalid_invocation', `${error.message}.`));
     }
     throw error;
   }

@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import {
   assertAuthoredLaunchIdentity,
   type AuthoredLaunchIdentity,
@@ -545,7 +546,11 @@ export function createProjectCatalog(options: {
         );
       } catch (cause) {
         if (cause instanceof WorkflowParseError)
-          throw new CliError('invalid_invocation', cause.message, { cause });
+          throw classified(
+            'validation_failed',
+            new CliError('invalid_invocation', cause.message, { cause }),
+            { stage: 'validation' },
+          );
         throw cause;
       }
     },
@@ -579,7 +584,11 @@ export function createProjectCatalog(options: {
         };
       } catch (cause) {
         if (cause instanceof WorkflowParseError)
-          throw new CliError('invalid_invocation', cause.message, { cause });
+          throw classified(
+            'validation_failed',
+            new CliError('invalid_invocation', cause.message, { cause }),
+            { stage: 'validation' },
+          );
         throw cause;
       }
     },
