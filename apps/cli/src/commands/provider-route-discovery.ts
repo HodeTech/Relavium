@@ -73,6 +73,7 @@ function refused(
 ): ExitCode {
   if (reason === 'registry_unavailable' || reason === 'cache_unavailable')
     incident('storage_failed');
+  if (reason === 'invalid_route') incident('invocation_refused');
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
       { schemaVersion: 1, action, ...identity, status: 'refused', reason },

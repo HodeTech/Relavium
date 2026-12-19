@@ -1,4 +1,4 @@
-import { classified } from '../diagnostics/source.js';
+import { classified, incident } from '../diagnostics/source.js';
 import { multiselect } from '@clack/prompts';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 
@@ -104,12 +104,20 @@ export function mcpAttachmentCommand(
       else io.writeErr(message + '\n');
       return code;
     };
-    const refuse = (reason: string, message: string, conflict = false) =>
-      report(
+    const refuse = (reason: string, message: string, conflict = false) => {
+      if (
+        reason === 'invalid_scope' ||
+        reason === 'invalid_name' ||
+        reason === 'invalid_stdio_digest' ||
+        reason === 'selection_too_large'
+      )
+        incident('invocation_refused');
+      return report(
         { status: 'refused', reason, ...(conflict ? { outcome: 'conflict' } : {}) },
         message,
         EXIT_CODES.invalidInvocation,
       );
+    };
     const cancelled = () =>
       report({ status: 'ok', outcome: 'cancelled' }, 'MCP attachment review cancelled.');
     const committed = (revision: string, message: string) =>

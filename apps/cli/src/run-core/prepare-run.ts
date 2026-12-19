@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import {
   assertAuthoredLaunchIdentity,
   observePathIdentity,
@@ -626,6 +627,7 @@ export async function prepareRun(
     deps.noticeSurface === 'tui' ? 'home' : 'shell',
   );
   const providers = retainUnavailableProviders(resolver, unavailable.values());
+  if (advisories.length) incident('authoring_advisory');
   for (const line of advisoryLines(advisories)) deps.io.writeErr(line);
   lifetime.checkpoint();
 

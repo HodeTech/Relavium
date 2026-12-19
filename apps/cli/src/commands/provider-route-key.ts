@@ -111,6 +111,13 @@ function keyOutcome(
     reason === 'invalid_saved_draft' ||
     reason === 'commit_failed';
   if (failed) incident(reason === 'invalid_saved_draft' ? 'validation_failed' : 'storage_failed');
+  else if (
+    reason === 'invalid_definition' ||
+    reason === 'binding_policy_invalid' ||
+    reason === 'invalid_draft_version' ||
+    reason === 'credential_invalid'
+  )
+    incident('validation_failed');
   const declined = action === 'provider remove-key' && reason === 'cancelled';
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [

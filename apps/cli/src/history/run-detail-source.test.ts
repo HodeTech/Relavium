@@ -266,6 +266,22 @@ describe('a run whose terminal is held in the outbox is not in progress', () => 
     expect(read.terminalHeld).toBe(false);
   });
 
+  recordingCase('reports outbox failure once until a successful detail read', async () => {
+    await seedLiveRun('run-live');
+    let failed = true;
+    const load = createRunDetailLoader({
+      reader,
+      projectRoot: HOME_DIRECTORY,
+      listHeld: () => (failed ? Promise.reject(new Error('PRIVATE_OUTBOX')) : Promise.resolve([])),
+    });
+    await verifyRecording(['history_partial', 'history_partial'], async () => {
+      for (const next of [true, true, false, true]) {
+        failed = next;
+        expect(ready(await load('run-live')).heldUnread).toBe(failed);
+      }
+    });
+  });
+
   it('reads the outbox first: a run named there is held, an outbox that cannot be read is said so for an unfinished run only', async () => {
     await seedLiveRun('run-live');
     await seedRun(client.db, { slug: 'wf', runId: 'run-done', state: 'completed', atMs: T0 });

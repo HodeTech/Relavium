@@ -1,4 +1,4 @@
-import { classified } from '../diagnostics/source.js';
+import { classified, incident, CLI_FAILURE_SITE } from '../diagnostics/source.js';
 import { shellDetails, shellTableLine } from '../render/shell-table.js';
 import { interactiveReport } from '../process/terminal-display.js';
 import { select } from '@clack/prompts';
@@ -203,12 +203,19 @@ export function mcpRegistrationCommand(
       text: string,
       code: ExitCode = EXIT_CODES.success,
     ) => writeOutcome(owned, action, fields, text, code);
-    const refuse = (reason: string, text: string, outcome?: 'conflict') =>
-      report(
+    const refuse = (reason: string, text: string, outcome?: 'conflict') => {
+      if (
+        reason === 'invalid_offset' ||
+        reason === 'invalid_name' ||
+        reason === 'invalid_bearer_destination'
+      )
+        incident('invocation_refused');
+      return report(
         { status: 'refused', reason, ...(outcome === undefined ? {} : { outcome }) },
         text,
         EXIT_CODES.invalidInvocation,
       );
+    };
     try {
       await preparePermissionState();
       if (action === 'list') {
@@ -464,9 +471,12 @@ export function mcpRegistrationCommand(
       }
       if (error instanceof McpBearerEndpointError)
         return refuse('invalid_bearer_destination', error.message);
-      if (error instanceof McpRegistrationCredentialFieldsError)
+      if (error instanceof McpRegistrationCredentialFieldsError) {
+        classified('validation_failed', error);
         return refuse('invalid_registration', error.message);
+      }
       if (error instanceof ConfigError) classified('configuration_invalid', error);
+      else if (error instanceof CliError) classified(CLI_FAILURE_SITE[error.code], error);
       if (error instanceof ConfigError || error instanceof CliError)
         return refuse('invalid_registration', 'Check the MCP registration and operator config.');
       throw error;

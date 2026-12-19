@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import type { EffortGateResult } from '@relavium/core';
 import {
   catalogModel,
@@ -296,6 +297,7 @@ export function onceEffortNotice(sink: (note: string) => void): (note: string) =
   return (note: string): void => {
     if (said.has(note)) return;
     said.add(note);
+    incident('effort_withheld');
     sink(note);
   };
 }

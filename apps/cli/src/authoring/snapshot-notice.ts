@@ -3,7 +3,10 @@ import { types } from 'node:util';
 import { parseTemplate } from '@relavium/core';
 import { scrubSecrets } from '@relavium/llm';
 
+import { incident } from '../diagnostics/source.js';
 import type { CliIo } from '../process/io.js';
+
+export type SnapshotNotice = 'snapshot_review' | 'scan_incomplete';
 
 const MAX_NODES = 4_096;
 const MAX_DEPTH = 64;
@@ -25,7 +28,11 @@ const MAX_TOTAL_CHARS = 262_144;
  * Only inert own enumerable data is visited; accessors, cycles, proxies and unfamiliar objects
  * cause an incomplete notice. Proxies are detected without invoking their traps.
  */
-export function warnSnapshotLiterals(definition: unknown, io: Pick<CliIo, 'writeErr'>): void {
+export function warnSnapshotLiterals(
+  definition: unknown,
+  io: Pick<CliIo, 'writeErr'>,
+  observe: (site: SnapshotNotice) => void = incident,
+): void {
   const seen = new WeakSet<object>();
   let nodes = 0;
   let chars = 0;
@@ -118,11 +125,13 @@ export function warnSnapshotLiterals(definition: unknown, io: Pick<CliIo, 'write
 
   visit(definition, 0);
   if (matches > 0) {
+    observe('snapshot_review');
     io.writeErr(
       `Warning: authored definition has ${matches} string(s) matching known credential shapes. Authored content is preserved in files and run snapshots; review literals before sharing or running. This check is best effort.\n`,
     );
   }
   if (incomplete) {
+    observe('scan_incomplete');
     io.writeErr(
       'Warning: authored credential scan is incomplete (scan limit or unsupported structure). Review authored content before sharing or running; unexamined content may contain credentials.\n',
     );

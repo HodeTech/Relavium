@@ -47,6 +47,8 @@ function refuse(ctx: DispatchContext, reason: string, message: string): ExitCode
   const failed = reason === 'storage_unavailable';
   if (failed || reason === 'registry_unavailable') incident('storage_failed');
   if (reason === 'invalid_price') incident('validation_failed');
+  if (reason === 'invalid_route_pricing' || reason === 'invalid_revision')
+    incident('invocation_refused');
   if (ctx.global.json)
     writeRecordLines(ctx.io, [
       { schemaVersion: 1, action: 'models pricing', status: failed ? 'failed' : 'refused', reason },

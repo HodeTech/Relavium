@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { homedir } from 'node:os';
 
 import { assertProjectArtifactPath } from '../config/project-directory.js';
@@ -121,6 +122,7 @@ export async function createCommand(
     pinDirectory: true,
   });
   warnSnapshotLiterals(parsed.definition, deps.io);
+  if (prepared.advisories.length) incident('authoring_advisory');
   for (const line of advisoryLines(prepared.advisories)) deps.io.writeErr(line);
   // The destination is spelled from the directory names under the project, which a link inside it can make anything: one row, no controls.
   deps.io.writeOut(`Created ${parsed.kind} '${parsed.slug}' at ${sanitizeInline(targetDisplay)}\n`);

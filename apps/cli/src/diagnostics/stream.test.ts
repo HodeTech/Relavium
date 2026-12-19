@@ -148,6 +148,26 @@ recordingCase(
   },
 );
 recordingCase(
+  'records truncated final replies once and keeps normal and aborted turns quiet',
+  async () => {
+    await verifyRecording(['turn_failed'], () => {
+      const session = ownSessionSubscriber(undefined, () => undefined);
+      for (const [sequenceNumber, stopReason] of ['stop', 'length', 'aborted'].entries()) {
+        const event = SessionEventSchema.parse({
+          type: 'session:turn_completed',
+          timestamp,
+          sessionId: 'PRIVATE_CHAT',
+          tokensUsed,
+          sequenceNumber,
+          stopReason,
+        });
+        session(event);
+        session(event);
+      }
+    });
+  },
+);
+recordingCase(
   'ignores returned properties that would require calling untrusted getters',
   async () => {
     let reads = 0;

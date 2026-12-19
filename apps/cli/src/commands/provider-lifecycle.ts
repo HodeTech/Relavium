@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { select } from '@clack/prompts';
 import { CustomProviderIdentitySchema } from '@relavium/shared/provider-definition';
 
@@ -45,8 +46,10 @@ export function providerLifecycleCommand(
       } else owned.io.writeErr(`${detail}\n`);
       return code;
     };
-    if (!provider.success)
+    if (!provider.success) {
+      incident('invocation_refused');
       return report('invalid_provider', 'Choose an exact imported provider ID.');
+    }
     const { io } = owned;
     const lifetime = owned.commandLifetime;
     const tty =

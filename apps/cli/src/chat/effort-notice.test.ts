@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { describe, expect, it } from 'vitest';
 
 import type { EffortGateResult } from '@relavium/core';
@@ -147,6 +148,18 @@ describe('reasoningWithheldByCapFor — the CLI cap-check the hosts inject (revi
 });
 
 describe('onceEffortNotice — a standing condition is not an event', () => {
+  recordingCase(
+    'observes a withheld effort warning only when issued, without its text',
+    async () => {
+      const shown: string[] = [];
+      const sink = onceEffortNotice((note) => shown.push(note));
+      await verifyRecording(['effort_withheld'], () => {
+        sink('PRIVATE_NOTICE');
+        sink('PRIVATE_NOTICE');
+      });
+      expect(shown).toEqual(['PRIVATE_NOTICE']);
+    },
+  );
   it('says it ONCE, however many turns consult the gate', () => {
     // The gate runs on every turn and every agent-node execution. A stale `off` bound on `gemini-2.5-pro` (which
     // cannot disable thinking at all) is withheld on turn one and on turn fifty — without this the transcript grows

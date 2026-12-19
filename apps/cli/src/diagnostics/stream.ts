@@ -11,6 +11,7 @@ export function observeStream(source: object = {}) {
   const sink = streamSink(source);
   if (!sink) return;
   let timedOut = false;
+  let lastCompletion = -1;
   // The ledger mints increasing ordinals for the whole stream. A late
   // retirement of an open partial receipt is still the same unknown call.
   // Keep only bounded numeric correlation, never a model or dispatch ID.
@@ -104,6 +105,10 @@ export function observeStream(source: object = {}) {
           sink(event.sequenceNumber, event.type, 'budget_exhausted');
           return;
         case 'session:turn_completed': {
+          // Session terminals are ordered within this live reader. A
+          // repeated notification does not represent another attempt.
+          if (event.sequenceNumber <= lastCompletion) return;
+          lastCompletion = event.sequenceNumber;
           const code = event.error?.code;
           let site: DiagnosticSite | undefined;
           if (event.toolStop?.uncertain) site = 'write_uncertain';
@@ -115,8 +120,7 @@ export function observeStream(source: object = {}) {
             event.toolStop?.refusal === 'declined'
           )
             return;
-          else if (code || event.stopReason === 'error' || event.stopReason === 'content_filter')
-            site = 'turn_failed';
+          else if (code || event.stopReason !== 'stop') site = 'turn_failed';
           if (site)
             sink(
               event.sequenceNumber,

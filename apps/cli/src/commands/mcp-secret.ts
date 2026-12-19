@@ -49,12 +49,20 @@ export function mcpSecretCommand(
       else io.writeErr(message + '\n');
       return code;
     };
-    const refuse = (reason: string, message: string, outcome?: 'conflict') =>
-      report(
+    const refuse = (reason: string, message: string, outcome?: 'conflict') => {
+      if (
+        reason === 'invalid_scope' ||
+        reason === 'invalid_secret_name' ||
+        reason === 'invalid_input' ||
+        reason === 'credential_invalid'
+      )
+        incident('invocation_refused');
+      return report(
         { status: 'refused', reason, ...(outcome === undefined ? {} : { outcome }) },
         message,
         EXIT_CODES.invalidInvocation,
       );
+    };
     const cancelled = () =>
       report({ status: 'ok', outcome: 'cancelled' }, 'MCP credential change cancelled.');
     const name = input.positionals[0];

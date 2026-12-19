@@ -40,6 +40,8 @@ function refuse(
 ): ExitCode {
   if (code === EXIT_CODES.workflowFailed)
     incident(reason === 'invalid_saved_draft' ? 'validation_failed' : 'storage_failed');
+  if (reason === 'invalid_model_reference' || reason === 'invalid_route')
+    incident('invocation_refused');
   if (ctx.global.json) {
     const status = code === EXIT_CODES.workflowFailed ? 'failed' : 'refused';
     writeRecordLines(ctx.io, [{ ...record, status, reason, message, ...detail }]);

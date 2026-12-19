@@ -4,6 +4,7 @@
  * scripted reader (450 runs cost nothing to build, and the reader refuses an over-long lease list exactly as the real one does); the
  * classification claims run over a real in-memory `history.db`, so a damaged log is a damaged log.
  */
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -693,6 +694,24 @@ describe('the asynchronous read', () => {
     const result = await read();
     expect(rowOf(result.rows, 'run-a').class).toBe('held');
     expect(result.heldUnread).toBe(false);
+  });
+
+  recordingCase('reports each outbox outage once across automatic refreshes', async () => {
+    let failed = true;
+    const read = createActiveReader({
+      reader,
+      projectRoot: HERE,
+      hostedRunId: () => undefined,
+      listHeld: () => (failed ? Promise.reject(new Error('PRIVATE_OUTBOX')) : Promise.resolve([])),
+      now: () => NOW,
+      leaseTtlMs: TTL,
+    });
+    await verifyRecording(['history_partial', 'history_partial'], async () => {
+      for (const next of [true, true, false, false, true, true]) {
+        failed = next;
+        expect((await read()).heldUnread).toBe(failed);
+      }
+    });
   });
 
   it('an outbox that cannot be read leaves the held set empty and says so; it never fails the read', async () => {

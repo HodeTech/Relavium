@@ -12,6 +12,7 @@ import {
   serializeAuthored,
   writeAuthoredFile,
 } from '../authoring/authoring.js';
+import { incident } from '../diagnostics/source.js';
 import { advisoryLines, prepareAuthoredDocument } from '../authoring/preflight.js';
 import { CliError } from '../process/errors.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -51,6 +52,7 @@ export interface ExportPlan {
   readonly bytes: number;
   readonly force: boolean;
   readonly warnings?: readonly string[];
+  readonly hasAdvisories?: true;
 }
 
 /**
@@ -120,6 +122,7 @@ export function prepareExport(
     bytes: Buffer.byteLength(content, 'utf8'),
     force: args.force,
     ...(warnings.length === 0 ? {} : { warnings }),
+    ...(prepared.advisories.length ? { hasAdvisories: true } : {}),
   };
 }
 
@@ -129,6 +132,7 @@ export function prepareExport(
  */
 export function commitExport(plan: ExportPlan): void {
   writeAuthoredFile(plan.target, plan.targetDisplay, plan.content, plan.force);
+  if (plan.hasAdvisories) incident('authoring_advisory');
 }
 
 /**

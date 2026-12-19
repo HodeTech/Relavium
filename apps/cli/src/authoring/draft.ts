@@ -195,7 +195,12 @@ export function draftFromParsed(
       'The draft is too large to review. Make a smaller workflow.',
     );
   const warnings = advisoryLines(prepared.advisories);
-  warnSnapshotLiterals(prepared.parsed.definition, { writeErr: (line) => warnings.unshift(line) });
+  // Draft construction is repeatable and may never reach a review.
+  warnSnapshotLiterals(
+    prepared.parsed.definition,
+    { writeErr: (line) => warnings.unshift(line) },
+    () => undefined,
+  );
   return Object.freeze({
     kind: prepared.parsed.kind,
     slug: prepared.parsed.slug,
