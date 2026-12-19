@@ -4698,3 +4698,33 @@ CLI passed 37,157 with 84 skips in 1,442 files. Core passed 6,846
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Ninth cumulative D64 review
+
+General review held `a6a79a5dc..b4941a166` on two medium findings.
+The separate defensive sitting passed with two low findings. Resolve
+all four before opening the interactive entry.
+
+- A join freezes the reviewed source set. If a source changes while
+  synthesis is running, mark the affected result stale and explain
+  why a fresh review is needed. Refuse the impossible repair before
+  asking for approval or spending a revision. A failed attempt with
+  unchanged dependencies still supports its reviewed repair. Exercise
+  both paths by changing a real directory listing during synthesis.
+- The sole linked assignment, discovery and the committed synthesis
+  each have no substitute after a stop. Indicate this in Activity.
+  Cancel the run from a targeted stop, including a paused follow-up.
+  Block further requests immediately. Wait for in-flight work and keep
+  unknown outcomes. Ordinary branch cancellation remains local.
+- Clarify to the planner that only a continuation includes earlier
+  context. Keep the repeatable input and tool scope in a file witness.
+  Remove the redundant instruction and temporary model key. Count
+  the reduced payload in the retention budget.
+
+All 49 scheduler cases passed. Lint caught untyped asymmetric matchers
+in the new regression. Use the exact reason in both assertions.
+All 161 focused CLI cases passed. All 28 integrated checks (12 cached)
+and seven builds passed. CLI passed 37,161 with 84 skips in 1,442
+files. Core passed 6,850 with one skip. Startup passed 177 controls.
+Closure passed with 252 outputs, 1,191 inputs and 18 externals. The
+571 CLI controls and all 23 usage and 141 secrets anchors matched.
