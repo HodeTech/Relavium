@@ -111,6 +111,28 @@ describe('interactive project origin', () => {
       }),
     ).toBe(false);
   });
+  it.each(["Grok'la", 'Grok’la', 'Grok ajanıyla'])(
+    'routes the complete request using %s to scope review',
+    (recipient) => {
+      const brief =
+        'SubQ Savant ile projeyi keşfet. Keşiften çıkan işleri paralel inceleme ajanlarına dağıt. Her ajan için işin zorluğuna göre uygun reasoning düzeyini seç. Bulguları ' +
+        recipient +
+        ' birleştir ve akışı şimdi çalıştır.';
+      for (const request of [brief, brief.replace('Savant ile', 'Savant’la')]) {
+        expect(adaptiveIntent(request)).toBe('review');
+        expect(requestedRecipient(request, 'scout')).toBe('savant');
+        expect(requestedRecipient(request, 'synthesis')).toBe('grok');
+        for (const quote of [
+          '‘' + request + '’',
+          '“' + request + '”',
+          "'" + request + "'",
+          'Örnek: ' + request,
+          request.replace('şimdi çalıştır', 'çalıştırma'),
+        ])
+          expect(adaptiveIntent(quote)).toBe('preview');
+      }
+    },
+  );
   it.each([
     'Bulguları',
     'Bütün raporları',
@@ -284,6 +306,10 @@ it('withholds every offer and rejects mixed batches in a text explanation', () =
 });
 
 it.each([
+  'Run an adaptive project review without editing files.',
+  'Launch an adaptive workflow without making any changes.',
+  'Start a dynamic project review without writing to the project.',
+  'Execute a multi-agent workflow without modifying the repository.',
   'Run a read-only adaptive workflow for this project.',
   'Run an adaptive workflow limited to docs/ only.',
   'Please run an adaptive read-only workflow.',
@@ -299,6 +325,12 @@ it.each([
   expect(adaptiveIntent('“' + text + '”')).toBe('preview');
 });
 it.each([
+  'Run an adaptive project review without editing files or running the workflow.',
+  'Run an adaptive project review without starting any tasks.',
+  'Run an adaptive project review without editing files. Do not start it.',
+  'Run an adaptive workflow without making any changes, as a simulation only.',
+  'Run an adaptive project review without executing it.',
+  'Run an adaptive workflow without actually running anything.',
   'Only preview a read-only adaptive workflow.',
   'Run a read-only adaptive workflow only as a simulation.',
   'Run an adaptive workflow limited to docs/ only if I ask.',

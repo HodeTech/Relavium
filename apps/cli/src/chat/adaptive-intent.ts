@@ -56,6 +56,12 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
   const scoped = /^(?:please\s+)?(?:run|execute|start|launch)\b/u.test(text)
     ? text
         .replace(/\bread[-‐\s]only\b/gu, 'read-restricted')
+        // Only a complete, sentence-final file restriction qualifies.
+        // A coordinated negation can also forbid execution itself.
+        .replace(
+          /\bwithout\s+(?:(?:making|applying)\s+(?:any\s+)?(?:file\s+|code\s+)?(?:changes|edits)|(?:editing|modifying|changing|deleting|writing(?:\s+to)?)\s+(?:(?:the|any|project|source)\s+){0,2}(?:files?|code|project|repo(?:sitory)?|workspace)|(?:file|code)\s+(?:changes|edits|writes))(?=\s*(?:[.!](?:\s|$)|$))/gu,
+          'read-restricted',
+        )
         // A deliverable of this run still requires scope review. Keep
         // unrelated examples, negations and preview qualifiers intact.
         .replace(
@@ -69,7 +75,12 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
     : text;
   if (
     /[?"“”«»‘’`<>]|\p{Cf}|(?:^|\n)\s*(?:user|assistant|tool|system|kullanıcı|asistan)\s*:|(?:^|\s)'[^']+'|(?:\b(?:not|never|without|tomorrow|later|tonight|avoid|example|pretend|explain|describe|illustrate|document|only|draft|preview|sample|quoted|transcript|translate|translation|rewrite|repeat|paraphrase|grammar|summarize|proofread|test case|quotation|simulate|instead|dry.run|hypothetical|would|if|how|what|why|whether|cannot|unless|before)\b|n['’]t\b|yarın|daha sonra|çevir|tekrarla|alıntı|örnek|sadece|yalnızca|taslak|anlat|tanımla|açıklar|açıkla|çalıştırma|başlatma|yürütme|koşma|önizle|yapma|istemiyorum)/u.test(
-      scoped,
+      // An internal Turkish suffix on a recipient is not a closing
+      // quotation. Preserve all enclosing punctuation and negations.
+      scoped.replace(
+        /(?<=[\p{L}\p{M}\p{N}])’(?=y?l[ae]\s+(?:projeyi\s+)?(?:incele|keşfet|birleştir|uzlaştır|sentez))/gu,
+        "'",
+      ),
     )
   )
     return 'preview';
