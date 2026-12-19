@@ -34,6 +34,7 @@ Preserve the draft, Settings filter and focus on return. Esc cancels an edit. He
 |---|---|---|
 | [ADR-0234](../../../decisions/0234-record-classified-cli-failures-without-user-content.md) | Where classified facts may cross a package boundary and how to reconcile the logging standard with D34. | For each missing fact show why existing results and events are insufficient. Record review of any new port. Keep [2.5.5.H](../phase-2.5.5-hardening-and-remediation.md) and its separate obligations visible. |
 | [ADR-0235](../../../decisions/0235-keep-diagnostic-recordings-under-local-operator-control.md) | Authority for activation, expiry and stop across processes, private folders, retention and separate support copies. | Verify the destination, permission checks, publication and revocation strategy on each target platform. Unproven protection leaves that path unavailable with an explanation. |
+| [ADR-0250](../../../decisions/0250-coordinate-private-diagnostic-files-in-the-cli-adapter.md) | Serialize publication and withdrawal in the existing CLI adapter. Keep the writer inside the invocation lifetime. | Prove private access, generation checks, writer settlement and the installed entry for each supported profile. |
 
 Begin the inventory and synthetic reproductions with unit 0. Follow the [decision record](findings.md#implementation-decisions--2026-12-17). Verify each storage path, review any new engine boundary and keep all reports local.
 

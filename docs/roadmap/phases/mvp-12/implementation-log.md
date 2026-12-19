@@ -5498,3 +5498,76 @@ including 2.6.O. No blocker, high or medium finding remained.
 After the correction 168 history and 36 gate processes again changed
 only the 56 and 12 terminal displays. Preserve the separate Wave 3,
 installed-package, physical terminal and Q18–Q19 qualifications.
+
+## Step 8b · Local incident recording
+
+Before implementation, review the [unit](diagnose-mode.md), its
+[analysis](../../../analysis/diagnose-mode-2026-12-16.md), ADRs 0234
+and 0235, the operator settings, approval and delivery standards
+and the MVP-7/9 handover records. Unit 9's output inventory traces
+visible effects. Extend it to the operations behind those effects
+and to outcomes with no display. Reconcile with the revised CLI and
+provider work. The native and termination boundary needs its own
+[decision](../../../decisions/0250-coordinate-private-diagnostic-files-in-the-cli-adapter.md).
+
+1. Start with producer outcomes and ownership. Validate a new record
+   containing only fixed facts. Reject unknown fields, unsupported
+   versions, accessors and excess input before storage. Reconstruct
+   the same fixed vocabulary from reviewed rows. Test a normal
+   negative probe, a warning that never prints, a returned failure,
+   a handled child and an uncertain call. Observe live events once.
+   Never read an exception, terminal buffer or arbitrary payload to
+   guess an incident.
+2. Prove one complete failed tool path, from initial activation through
+   private write and review. Keep a narrow presence check ahead of
+   real-command admission. No database or config recovery can restore
+   consent. Bind the operator generation and folder identity at
+   publication. Run two writers, a competing stop, loss of a writer
+   and accidental file damage. Reserve space before a stage, attest
+   closure before removal and give support copies separate custody.
+3. Add the recording owner and the remaining producers. Time from
+   the oldest pending event. Recheck pauses, shortened intervals,
+   pressure, failure, retry, uncertainty, crash, expiry and withdrawal
+   with both synthetic clocks and real processes. Keep diagnostic
+   faults out of command result selection. Hold the existing exit
+   deadline including the final attempt to save.
+4. Expose Settings only after the storage tests. Review the private
+   destination, effect on future commands and end time. Preserve
+   keyboard focus and drafts across both chats and Home. Keep warnings
+   readable at narrow widths. Rebuild a single selected incident and
+   optional surrounding events. Only the confirmed local preview
+   bytes may become a separate report. Check recovery, removal, the
+   [two integration journeys](verification.md#repeatable-integration-journeys)
+   and the [feature documentation](manuals.md#after-diagnose-mode).
+
+**Preflight.** The integrated CLI at `62a559e14` passed 345 tests
+in the fifteen settings, execution, cleanup and lazy-entry suites from
+the [baseline](../../../analysis/diagnose-mode-2026-12-16.md#planning-evidence).
+Using the same source filter as unit 9, the new syntax inventory has
+999 CLI sources and 333 package sources. Of 2,039 catch clauses, 907
+omit a binding. There are 332 direct promise catch calls, 101 direct
+`writeErr` calls and no direct console call. These counts measure
+syntax only. Neither terminal output nor a catch is the definition
+of an incident. The [logging standard](../../../standards/logging-and-observability.md#cli-failure-observations)
+already incorporates D34 for the CLI. The other hardening items
+stay separate.
+
+The [provider handover](../mvp-9/handover-2026-12-15.md),
+[PR 106 corrections](../mvp-9/pr-106-corrections.md) and
+[Web results](../mvp-7/results.md) keep partial discovery, a failed
+provider check, delivery uncertainty and policy decisions distinct.
+A diagnostic record cannot be used to confer access or establish
+a payment. No live credential, model call or network request is
+needed to qualify the local recording path.
+
+**Decision review.** Independent reads of the design and written
+ADR addressed ordering across homes, the private staging and quota
+boundary, crash recovery, writer shutdown and expiry at publication.
+Require actual settlement on normal teardown, use the same compiled
+entry and preserve the original fatal deadline. The final design
+review found no blocker, high or medium issue. The remaining low
+clarification is in the decision. An existing participant discards
+its retired queue and cannot automatically join a new recording.
+The [dated amendment](../../../decisions/0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md)
+preserves the earlier native design. Implementation and platform
+qualification remain separate obligations.
