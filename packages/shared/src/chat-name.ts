@@ -71,7 +71,7 @@ function compactChatName(text: string, project: Projection): LocalChatName | und
 // The first capture distinguishes Turkish capitalization. The delimiter is
 // part of the match, so an opening word inside a task is left alone.
 const SALUTATION =
-  /^(?:((?:merhaba|selam)(?: (?:ekip|arkadaşlar|herkese))?|[iİ]yi (?:günler|akşamlar|sabahlar))|(?:hello|hi|hey)(?: (?:there|everyone|team|all))?|good (?:morning|evening|afternoon))(?:[,!.?…]+(?: |$)|$)/iu;
+  /^(?:((?:merhaba|selam)(?: (?:ek[iİ]p|arkadaşlar|herkese))?|[iİ]y[iİ] (?:günler|akşamlar|sabahlar))|(?:hello|hi|hey)(?: (?:there|everyone|team|all))?|good (?:morning|evening|afternoon))(?:[,!.?…]+(?: |$)|$)/iu;
 const GREETING =
   /^(?:hi|hello|hey|thanks|thank you|ok|okay|yes|no|selam|merhaba|teşekkürler|teşekkür ederim|tamam|evet|hayır)[\s.!,?…]*$/iu;
 
@@ -150,7 +150,7 @@ function localTopic(prose: string, original: LocalChatName, project: Projection)
   const request = launch?.[2] ?? withoutPreface;
   const clause = request.split(/[.!?](?: |$)|[,;] /u, 1)[0] ?? '';
   // A salutation with an unfamiliar addressee is never the whole task.
-  if (clause !== request && /^(?:hello|hey|hi|merhaba|selam|good|[iİ]yi) /iu.test(clause))
+  if (clause !== request && /^(?:hello|hey|hi|merhaba|selam|good|[iİ]y[iİ]) /iu.test(clause))
     return original;
   let topic = clause.length >= 8 && clause.includes(' ') ? clause : request;
   if (topic.length > COMPACT_LIMIT) {
