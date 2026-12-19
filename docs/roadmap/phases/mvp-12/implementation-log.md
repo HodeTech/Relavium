@@ -7022,3 +7022,68 @@ last-result views without losing safety evidence.
   28 lint, type and test tasks (24 cached), with 37,678 CLI tests
   passing and 84 skipped, and 14,067 library tests passing with 13
   skipped. All seven build tasks passed, six cached.
+
+### Step 10 · First independent review
+
+Three independent reviewers examined `830597594..e18cd3bce`. The
+product reviewer passed 220 targeted CLI tests, the database reviewer
+114 tests and the separate D64 reviewer 180 tests. The original build
+passed 177 bootstrap controls, bundle closure (256 outputs, 1,221
+inputs, 18 externals) and migration sync. Six additional terminal trials
+opened bare Settings, chose Maintenance, then repeated the move and
+partial restore. The resulting databases each contained one expected
+removal and passed foreign key checks.
+
+Treat the stale result as high. Two reviewers reproduced the issue
+with real gated workflows on isolated WAL connections. One Home hands
+off a paused run and another completes it and exits. The first Home
+moves the run successfully, but Activity still offers to read a
+paused run. Verify visibility before keeping the earlier handoff.
+Test move and archive with a second host and preserve a current pause,
+retained work and exit facts.
+
+Resolve the following medium findings together.
+
+- The all-eligible preview became stale on lease expiry without a
+  database revision. Bind the folder review to the earliest relevant
+  expiry. Test the archive too and keep unrelated explicit choices valid.
+- A retained contradictory worker link could make a different summary
+  appear or disappear when moving its parent. Check retained lineage
+  across both lists. Keep missing ancestors valid. Block contradictions
+  in both directions. Correct the low documentation finding as well.
+  Eight reviewed members can have one additional bounded lookahead.
+- Compare by the workflow ID used in History, start time and a shared
+  Activity reference in the context of the parent chat. For an
+  incomplete ledger, identify the affected runs without emitting IDs in
+  errors. Move none and let the operator review the other choices again.
+- Cover literal phrases such as `delete chats`, `workflow history` and
+  `agent runs` and name all three Home choices in the in-chat guidance.
+- Read selected batches by primary key with the scope check intact.
+  Check cancellation and the database revision throughout replay.
+  Read the full held-run set at review boundaries and under lock,
+  avoiding one outbox parse per event page. Add plan and read-count
+  tests. With 32,000 synthetic summaries and 2,048 selected, the
+  database reviewer's in-memory probe measured 402/742 ms for
+  preparation/publication initially and 53/99 ms on the first key
+  correction before the additional lineage check. The matching run
+  probe counted 2,071 full outbox reads during review, then two.
+  These are diagnostic comparisons, not a timing guarantee.
+- A follow-up load check found repeated lineage validation across
+  pages. Retain just one boolean per parent during a single reviewed
+  revision. Recheck members and the database under exclusive access.
+  The synthetic probe used 1,000 chats of 32 worker summaries each,
+  with 2,048 selected by time across those chats. With empty JSON and
+  a counting inspector it visited 65,536 sibling records in preparation
+  and 65,536 in publication before the change. Afterward it visited
+  32,000 and zero. This isolates repeat reads from payload processing.
+  A regression test verifies that a changed revision invalidates the
+  review and that a new review checks lineage again.
+- The first complete run passed all 28 tasks, 37,694 CLI tests
+  (84 skipped), 14,070 library tests (13 skipped), seven builds,
+  177 bootstrap checks and bundle closure. The website checks passed
+  after regenerating both editions. Repeat the full run because
+  the last per-review optimization landed during testing.
+- With the final lineage change, all 28 tasks passed (21 cached).
+  37,694 CLI tests passed with 84 skipped and 14,071 library tests
+  passed with 13 skipped. All seven build tasks passed, six cached.
+  All 574 permanent CLI cases remained in the inventory.
