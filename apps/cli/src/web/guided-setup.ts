@@ -344,6 +344,7 @@ function guided(
             assertProject();
             const next = connection(context);
             return (
+              !next.blocked &&
               next.name === name &&
               next.entry?.source === 'operator' &&
               operatorMcpRegistrationVersion(resolveHomeDir(context), next.entry.registration) ===

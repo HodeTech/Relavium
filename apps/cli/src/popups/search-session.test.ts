@@ -983,6 +983,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     expect(auto().state).toBe('off');
   });
   const aliases = [
+    'https://mcp.exa.ai/mcp',
     'https://mcp.exa.ai:443/mcp',
     'https://MCP.exa.ai/mcp',
     'https://mcp.exa.ai/mcp?',
@@ -1006,7 +1007,10 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       'tools',
     );
     if (!general) throw new Error('no target');
+    const previous = read().manage;
+    if (target === 'https://mcp.exa.ai/mcp') expect(previous?.isSearchCurrent?.()).toBe(true);
     approveMcpAttachment(general, live, ['mcp_team_web_search_exa'], undefined, accept);
+    if (target === 'https://mcp.exa.ai/mcp') expect(previous?.isSearchCurrent?.()).toBe(false);
     expect(read().reason).toContain('/mcp');
     const conflict = read();
     expect(conflict).not.toHaveProperty('save');

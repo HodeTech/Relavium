@@ -29,6 +29,7 @@ import { McpBearerEndpointError } from '../mcp/endpoint.js';
 import {
   describeMcpRegistrationImpact,
   exactMcpRegistrationReview,
+  publishMcpChange,
 } from '../mcp/registration-review.js';
 import { scrubPopupText } from '../popups/popup-text.js';
 import { MCP_MANAGEMENT_PAGE_SIZE, readMcpManagementView } from '../mcp/management-view.js';
@@ -437,10 +438,18 @@ export function mcpRegistrationCommand(
         return report({ status: 'ok', outcome: 'cancelled' }, 'Registration change cancelled.');
       if (commandLifetime?.work.signal.aborted === true)
         return report({ status: 'ok', outcome: 'cancelled' }, 'Registration change cancelled.');
-      const saved = draft.publish(commandLifetime?.work.assertAdmitting);
+      const saved = publishMcpChange(home, selected, draft, commandLifetime?.work.assertAdmitting);
+      if (saved.cleanupPending) incident('cleanup_pending');
       return report(
-        { status: 'ok', outcome: 'committed', durability: saved.durability, preview },
-        'MCP registration change saved.',
+        {
+          status: 'ok',
+          outcome: 'committed',
+          durability: saved.durability,
+          preview,
+          ...(saved.cleanupPending !== undefined ? { cleanupPending: saved.cleanupPending } : {}),
+        },
+        'MCP registration change saved.' +
+          (saved.cleanupPending ? ' Some cached tool details could not be removed.' : ''),
       );
     } catch (error) {
       if (error instanceof McpRegistrationRestrictedError) {

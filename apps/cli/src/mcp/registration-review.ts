@@ -30,6 +30,7 @@ import {
   readMcpRegistrations,
   stdioCredentialNames,
   type McpRegistrationContext,
+  type LocalMcpRegistration,
 } from './registrations.js';
 
 export interface McpRegistrationSelection {
@@ -373,11 +374,18 @@ export function prepareMcpRegistrationReview(
             ? ['Save only. No connection or tools will run.']
             : []),
     ],
-    publish: (admit?: () => void) => {
-      const result = prepared.publish(admit);
-      if (!previous || previous.source !== 'operator' || !prepared.changed) return result;
-      const cleanupPending = !retireMcpDisplay(home, previous);
-      return { ...result, cleanupPending };
-    },
+    publish: (admit?: () => void) => publishMcpChange(home, previous, prepared, admit),
   };
+}
+
+/** Registration authority commits first. A display cleanup fault cannot roll it back. */
+export function publishMcpChange(
+  home: string,
+  previous: LocalMcpRegistration | undefined,
+  prepared: PreparedMcpRegistration,
+  admit?: () => void,
+) {
+  const result = prepared.publish(admit);
+  const changed = previous?.source === 'operator' && prepared.changed;
+  return { ...result, ...(changed ? { cleanupPending: !retireMcpDisplay(home, previous) } : {}) };
 }

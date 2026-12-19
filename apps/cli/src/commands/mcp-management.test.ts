@@ -131,6 +131,69 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
     prepareMcpRegistration(context, { action: 'add', registration: local }).publish();
   });
 
+  it.each(['disable', 'remove', 'edit'] as const)(
+    'retires stored tool details after shell %s',
+    async (action) => {
+      const [entry] = readMcpRegistrations(context);
+      if (!entry) throw new Error('Missing fixture');
+      const partition = await discoveryCache.mcpDiscoveryKey(context, entry);
+      if (!partition) throw new Error('Missing fixture partition');
+      expect(
+        await discoveryCache.retainMcpDiscovery(
+          context,
+          entry,
+          partition,
+          {
+            identity: {
+              protocolVersion: '2025-11-25',
+              peerVersion: 'fixture',
+              toolListRevision: 0,
+            },
+            tools: [{ name: 'echo', inputSchema: { type: 'object' } }],
+          },
+          Date.now() - 1000,
+          () => undefined,
+          () => true,
+        ),
+      ).toBe(true);
+      const options = action === 'edit' ? { arg: ['--version'] } : { force: true };
+      const draft = await run(action, { ...options, dryRun: true });
+      expect((await readMcpToolDisplay(context, entry))?.rows).toHaveLength(1);
+      const revision = prepareMcpRegistration(
+        context,
+        action === 'edit'
+          ? { action, registration: { ...local, args: ['--version'] } }
+          : { action, name: local.name },
+      ).revision;
+      expect(draft.record).toMatchObject({ revision });
+      expect(await run(action, { ...options, ifRevision: revision })).toMatchObject({
+        code: 0,
+        record: { outcome: 'committed', cleanupPending: false },
+      });
+      expect(await readMcpToolDisplay(context, entry)).toBeUndefined();
+    },
+  );
+  it('keeps a committed registration visible when cleanup fails', async () => {
+    const draft = prepareMcpRegistration(context, { action: 'disable', name: local.name });
+    vi.spyOn(discoveryCache, 'retireMcpDisplay').mockReturnValue(false);
+    expect(await run('disable', { ifRevision: draft.revision })).toMatchObject({
+      code: 0,
+      record: { outcome: 'committed', cleanupPending: true },
+    });
+  });
+  it.each(['operator', 'project'])(
+    'reports an unresolved stdio attachment in %s scope',
+    async (scope) => {
+      prepareMcpRegistration(context, {
+        action: 'edit',
+        registration: { ...local, command: './missing-program' },
+      }).publish();
+      expect(await run('attach', { scope })).toMatchObject({
+        code: 2,
+        record: { status: 'refused', reason: 'stdio_unavailable' },
+      });
+    },
+  );
   it('reviews network discovery and the exact selection before interactive shell attachment', async () => {
     prepareMcpRegistration(context, {
       action: 'edit',

@@ -432,7 +432,13 @@ export function mcpAttachmentCommand(
       }
     } catch (error) {
       if (work?.signal.aborted === true) return cancelled();
-      if (error instanceof StdioResolutionError) throw classified('mcp_failed', error);
+      if (error instanceof StdioResolutionError) {
+        classified('mcp_failed', error);
+        return refuse(
+          'stdio_unavailable',
+          'Check the local MCP program path and permissions, then try again.',
+        );
+      }
       if (
         error instanceof ConfigRevisionChangedError ||
         (error instanceof McpAuthorityDatabaseError && error.reason === 'conflict')

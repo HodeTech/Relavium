@@ -179,7 +179,7 @@ program cannot be resolved gives `mcp_failed`. Waiting for explicit
 permission to run a valid program is quiet. The connection and
 attachment review ports also classify resolution errors before
 returning the existing refusal. With a healthy authority store the
-compiled cases include both attachment scopes (exit 9) and a test
+compiled cases include both attachment scopes (structured `stdio_unavailable`, exit 2) and a test
 using an alternate operator config (exit 2). Consent pending on
 a valid program stays quiet on either config path.
 
