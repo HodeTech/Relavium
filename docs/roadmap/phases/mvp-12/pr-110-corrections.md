@@ -136,13 +136,19 @@ the full import, export and private storage suites.
 
 ## Review and verification
 
+The [final local checks](implementation-log.md#final-correction-checks)
+passed 37,847 CLI tests, 14,138 package tests and all 23 W8 controls.
+The W8 permanent group passed 652 cases. Counts from focused runs
+overlap these totals. Local packaging still requires CI assets.
+
 Two rounds used independent reviewers. The first round covered storage,
 adaptive work and native paths, with a separate security review. It led
 to whole-transaction retry, inline identity, route and exclusion fixes,
 recovery after a lost reservation, orphan retirement and repair-accounting
 tests. Fresh reviewers then found interrupted MCP stages, inconsistent
 legacy names, reentrant title admission and additional negative role
-phrases. Regression tests cover each correction.
+phrases. Regression tests cover each correction. A final cumulative check
+also verified the shared rule for seven negative final-role phrases.
 
 The CLI bundle check caught 258 emitted modules after integration.
 The chat launcher was already reachable through static imports. Reusing

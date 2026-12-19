@@ -7281,3 +7281,39 @@ test isolation, catalog contract, dependency and bundle checks passed.
 The CLI, media packaging, overflow capture and budget replay smokes
 passed, as did all 21 reviewer evaluations. The manual and site checks
 are in the [manual record](manuals.md).
+
+### Final correction checks
+
+2026-12-20 · A fresh cumulative review found a negated final role that
+could be parsed as a model name. Seven failing examples drove the
+shared rule at `d385a37ab`. The reviewer verified the change. The
+separate defensive review through `d0d41b699` found no remaining
+blocker, high or medium issue in its scope. It preceded that grammar
+change. The reference review also corrected consent, legacy name,
+catalog and workflow evidence descriptions.
+
+- On `3dd5db748`, the CLI passed 37,847 tests in 1,451 files with 85
+  tests skipped. The run used `pnpm --dir apps/cli exec vitest run --minWorkers=1 --maxWorkers=9`.
+  The Home performance group passed. An earlier keychain fixture left
+  its simulated Home running after teardown. The test now unmounts and
+  joins Home before closing SQLite. All 133 Home driver tests passed
+  separately and in the full run, with no unhandled errors. Intermediate
+  runs that loaded code while it was changing are excluded.
+- The package coverage run passed 14,138 tests with 13 skipped, 94.08%
+  lines and 91.29% branches. The enforced floors apply to LLM and MCP.
+  All 1,233 acceptance-tool tests passed on `3dd5db748`.
+- The full `pnpm check:usage-mutations` ran on an isolated local copy
+  of `development` at `d385a37ab`. All 23 mechanisms detected their
+  mutations and passed after restoration. All 652 permanent cases passed
+  with 71 joined native children. An earlier local run on `49c2ae6b2`
+  passed the original logs case but two native worker deadlines expired
+  under load. The repeat preserved the deadlines and case checks.
+- The final product build at `d385a37ab` passed the 247-module closure,
+  177 bootstrap controls, CLI, media, overflow and budget smokes. Workspace
+  lint and type checks passed. The only subsequent test change passed
+  lint and CLI type checks. Formatting passed after three test files
+  were formatted. No runtime dependency changed.
+- The local `smoke:cli-package` check stopped at `INCOMPLETE`. This host
+  has one development asset. The eight-target package and map controls,
+  remote analysis and platform qualification retain their own gates.
+  These checks do not certify a merge or a release.
