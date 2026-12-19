@@ -1,6 +1,6 @@
 # MVP-12 unit 3I — Build and steer a workflow as evidence arrives
 
-> Planned · 2026-12-17 · MVP-A41 · Phase 2.6.N/O · [Incident analysis](../../../analysis/dynamic-workflows-2026-12-17.md) · [ADR-0240](../../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md) · [ADR-0241](../../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md) · [Q20–Q25](verification.md#repeatable-integration-journeys)
+> [Development results](results.md#live-choices-adaptive-work-and-continuity) · Plan · 2026-12-17 · MVP-A41 · Phase 2.6.N/O · [Incident analysis](../../../analysis/dynamic-workflows-2026-12-17.md) · [ADR-0240](../../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md) · [ADR-0241](../../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md) · [Q20–Q25](verification.md#repeatable-integration-journeys)
 
 **Outcome.** A person describes a result, names any required models and
 lets the root decide how to get there. The root can discover usable

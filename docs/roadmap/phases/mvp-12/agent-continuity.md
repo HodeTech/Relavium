@@ -1,6 +1,6 @@
 # MVP-12 unit 3J — Return to a specialist or start fresh
 
-> Planned · 2026-12-17 · MVP-A42 · [ADR-0242](../../../decisions/0242-continue-eligible-agents-across-chat-turns.md) · [Observed behaviour](../../../analysis/dynamic-workflows-2026-12-17.md#what-survives-a-completed-task) · [Q26–Q29](verification.md#repeatable-integration-journeys)
+> [Development results](results.md#live-choices-adaptive-work-and-continuity) · Plan · 2026-12-17 · MVP-A42 · [ADR-0242](../../../decisions/0242-continue-eligible-agents-across-chat-turns.md) · [Observed behaviour](../../../analysis/dynamic-workflows-2026-12-17.md#what-survives-a-completed-task) · [Q26–Q29](verification.md#repeatable-integration-journeys)
 
 **Promise.** After an agent finishes, the root can find it again several
 turns later and ask it to take the work further. It can also choose a

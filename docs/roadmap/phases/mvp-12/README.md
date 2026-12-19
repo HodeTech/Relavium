@@ -1,6 +1,6 @@
 # MVP-12 · Implementation guide
 
-> In progress · [Implementation record](implementation-log.md) · Reviewed 2026-12-16 · Scope extended 2026-12-17 · [Phase and decisions](../mvp-12.md) · [Current order](../../current.md#next-work--the-cli-mvp) · [Phase 2.6](../phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04)
+> In qualification on `development` · [Integrated results](results.md) · [Implementation record](implementation-log.md) · Reviewed 2026-12-16 · Scope extended 2026-12-17 · [Phase and decisions](../mvp-12.md) · [Current order](../../current.md#next-work--the-cli-mvp) · [Phase 2.6](../phase-2.6-conversational-authoring.md#cli-mvp-additions--2026-11-04)
 
 Check [readiness and the accepted decisions](../mvp-12.md#readiness-on-2026-12-16) first. Use the [finding register](findings.md) for the reason behind a change. Follow the [delivery order](../mvp-12.md#delivery-order) for dependencies. For each slice reproduce the issue, change the owning behaviour, test it in context and attach a result to the [evidence record](verification.md). The files below are implementation plans. The [CLI reference](../../../reference/cli/README.md) describes what can be used today.
 

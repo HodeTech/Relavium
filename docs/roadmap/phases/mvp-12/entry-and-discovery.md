@@ -1,6 +1,6 @@
 # MVP-12 unit 5 — First use, Home and command discovery
 
-> Planned for the [CLI experience phase](../mvp-12.md). Examples are design targets. The [Home reference](../../../reference/cli/home.md) and [surface language](../../../reference/cli/surface-language.md) describe the running product.
+> [Development results](results.md#entry-decisions-and-shell) · Plan for the [CLI experience phase](../mvp-12.md). Examples are design targets. The [Home reference](../../../reference/cli/home.md) and [surface language](../../../reference/cli/surface-language.md) describe the running product.
 
 A person opening Relavium for the first time should see something run locally without supplying a key. A returning person should be able to tell which folder is in view, what needs attention and how to get back to a [chat or run](../../../glossary.md). Keep Home two pages deep. Reserve visual prominence for the next action and the result of the last one.
 

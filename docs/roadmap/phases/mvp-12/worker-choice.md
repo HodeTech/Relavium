@@ -1,6 +1,6 @@
 # MVP-12 unit 3H — Select a live model and effort for each job
 
-> Planned · 2026-12-17 · MVP-A37 and MVP-A41 · [ADR-0240](../../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md) · [Dynamic workflows](dynamic-workflows.md) · [Usage](usage-and-budgets.md)
+> [Development results](results.md#live-choices-adaptive-work-and-continuity) · Plan · 2026-12-17 · MVP-A37 and MVP-A41 · [ADR-0240](../../../decisions/0240-select-live-models-for-specialists-and-workflow-nodes.md) · [Dynamic workflows](dynamic-workflows.md) · [Usage](usage-and-budgets.md)
 
 The interactive root must be able to answer “which models can do this job
 right now?” before it creates a specialist **or** an agent node. Supply

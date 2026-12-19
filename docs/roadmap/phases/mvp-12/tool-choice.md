@@ -1,6 +1,6 @@
 # MVP-12 unit 3G — Prefer an available command for the same task
 
-> Planned · 2026-12-16 · [Grant inventory](delegation.md#3c--make-the-actual-grant-legible) · [Access](access.md) · [MCP](mcp.md)
+> [Development results](results.md#integrated-chat-and-history) · Plan · 2026-12-16 · [Grant inventory](delegation.md#3c--make-the-actual-grant-legible) · [Access](access.md) · [MCP](mcp.md)
 
 A person asks about pull request 42 in a named repository. Both a command
 and an attached server can answer. Prefer a direct invocation of the installed

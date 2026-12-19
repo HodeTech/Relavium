@@ -1,6 +1,6 @@
 # MVP-12 unit 10.4 — Show usage and set a budget without guessing a price
 
-> Planned · 2026-12-16 · [Settings](management.md) · [Chat](transcript.md#2c-fit-the-status-and-keep-the-answer-visible) · [Shell](scripting.md) · [Activity](delegation.md)
+> [Development results](results.md#integrated-chat-and-history) · Plan · 2026-12-16 · [Settings](management.md) · [Chat](transcript.md#2c-fit-the-status-and-keep-the-answer-visible) · [Shell](scripting.md) · [Activity](delegation.md)
 
 When the price is missing, answer “How much did this work use?” in tokens.
 For a remaining provider allowance direct the person to their provider.

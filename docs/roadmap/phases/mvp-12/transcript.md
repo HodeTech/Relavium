@@ -1,6 +1,6 @@
 # MVP-12 unit 2 — Read a turn and keep unsent work
 
-> Planned on 2026-12-14 · [Phase](../mvp-12.md) · [Terminal rules](visual-system.md) · [Activity](delegation.md) · [Recovery](recovery.md)
+> [Development results](results.md#entry-decisions-and-shell) · Plan dated 2026-12-14 · [Phase](../mvp-12.md) · [Terminal rules](visual-system.md) · [Activity](delegation.md) · [Recovery](recovery.md)
 
 Start with the [chat](../../../reference/cli/chat-session.md) in both the
 Home and `relavium chat`. Apply the same rules to live, settled and resumed

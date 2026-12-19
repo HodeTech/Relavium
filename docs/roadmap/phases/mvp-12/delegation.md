@@ -1,6 +1,6 @@
 # MVP-12 unit 3 — Follow delegated work from the chat
 
-> Planned on 2026-12-14 · [Phase plan](../mvp-12.md) · [Failed turns and result reuse](recovery.md)
+> [Development results](results.md#integrated-chat-and-history) · Plan dated 2026-12-14 · [Phase plan](../mvp-12.md) · [Failed turns and result reuse](recovery.md)
 
 A person who starts a large review should see the answer take shape, know which worker needs attention and be able to check the assignment, model and result of a worker three levels down. Opening Activity must never change what the main agent receives.
 

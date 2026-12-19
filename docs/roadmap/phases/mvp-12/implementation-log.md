@@ -6484,3 +6484,90 @@ controls and bundle closure passed with 256 outputs, 1,220 inputs
 and 18 dependencies. The 23 usage and 141 secret targets remained
 unique. Carry the corrected revision into both integrated rounds
 with the final interactive and documentation work.
+
+## Step 8c · Integrated interaction and documentation checks
+
+Start at `480b2f3ff` and group the remaining interactive checks,
+corrections and bilingual record in one unit. Use two fresh rounds,
+each with an integrated product review, a separate defensive sitting
+and an independent documentation review. Include the corrected
+[recording work](#step-8b--local-incident-recording) in the cumulative
+scope. See [development results](results.md) for the scenarios,
+source dispositions and qualification holds.
+
+### Decision and language coverage
+
+The engine refused ordinary conjuncts before they could reach an
+approval card. Two independent reviewers checked the proposed
+[ADR-0253](../../../decisions/0253-admit-bounded-conjuncts-in-structured-questions.md)
+against the engine and host, including storage, replay and sizing.
+Clarify the 24-byte header limit, retained original text and the
+difference between an accepted answer and its display. Reserve the
+next free number after separate Managed work. Decision commit
+`81d4a6423` precedes the engine change. Keep the existing segmenter,
+normalization, control checks and every field and total byte limit.
+No dependency, platform import or vendor type enters the engine.
+
+The tests reproduced the refusal before correction. The focused
+trial passed 194 core tests and 120 question tests. Select
+`राष्ट्रीय` and compare the actual answer on both chat hosts in
+inline and alternate renderers at 80×24. Keep the Auto explanation
+and stop controls available. No claim of font coverage follows from
+terminal column measurements.
+
+### Entry points, consent and recovery
+
+- Exercise the real [drivers](../../../../apps/cli/src/render/tui/surface-matrix/driver-entries.test.ts).
+  The matrix includes the first automatic Home setup and twelve
+  resize cases below the floor. The measured inventory is 98 Home,
+  60 hosted chat, 59 standalone chat and one run, including 65 popup
+  placements. Remove the obsolete popup allowances and synthetic
+  mode surface. Keep the independent static header test. The two
+  focused checks passed 150 and 94 tests.
+- Both mounted command cards exceeded the 12-row allocation on a
+  long protected command. The masked denial advertised an inspection
+  key while that key typed into the reason box. Combine the warnings,
+  retain the omission counts, command risks and scope and show only
+  usable instructions. The first corrected trial passed 112 tests.
+  On author review the trial also said “Blocked” where ADR-0174
+  requires a one-time decision. Added a protected operand alongside
+  a remote stop. Three checks reproduced the wrong label, then all
+  five focused checks passed, including the actual one-time answer
+  in both hosts. No command was run. Discard the interrupted workspace
+  run and its overlapping bootstrap attempt, which could not witness
+  the untouched build. Repeat from the corrected source.
+- A built-in workflow instruction must consult the current tool list
+  after a mode change. If a generic validation failure follows tool
+  activity, offer a model check and warn about repeating work. The
+  two regressions failed first and the focused trial passed 209 tests.
+  The compiled 80×24 [worker case](results.md#integrated-chat-and-history)
+  repeated on the corrected build. Three fixture requests, 84 tokens,
+  one finished worker and a delivery pause. Both `/models` and
+  `/activity` were visible.
+- Repeat the two-process duration change with the shorter Stop
+  receipt. The first assertion on the earlier build failed on a row
+  break. After correction both the panel and the receipt kept
+  `Previous · 0 saved · 0 pending · 1 lost` together at 80×24.
+  The draft remained, consent ended and the provider saw no request.
+
+### Manuals and website
+
+Review the English and Turkish sources by unit, including the earlier
+10.6d update. Amend 26 topic pairs, including the Projects link correction. The [manual register](manuals.md#unit-11-results)
+links all 30 pairs and the [generated site](../../../../site/docs/index.html).
+Python 3.13 regeneration and byte comparison passed at 276,473 bytes.
+Chromium 156 passed the six-language site smoke including both manual
+editions at 375 pixels, search by title, source links, switching the
+same topic, keyboard focus and the English fallback without scripts.
+The browser logged display-link and fragment autofocus notices. The
+explicit focus checks passed. Website and tools type checks, tools
+lint and the seven installer tests passed. The final repeat belongs
+after both reviews.
+
+The tested changes are in `c827cc295..f73c65b58` including
+`c827cc295`. All 28 workspace tasks and seven builds passed, with
+24 and six cached. CLI passed 37,641 and skipped 84. Core passed
+6,873 and skipped one. All 177 bootstrap controls and the closure
+check passed with 256 outputs, 1,220 inputs and 18 dependencies.
+The 23 usage and 141 secret targets remained unique. The permanent
+CLI inventory stayed at 574.

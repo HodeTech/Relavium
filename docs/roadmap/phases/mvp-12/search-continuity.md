@@ -1,6 +1,6 @@
 # MVP-12 unit 7B — Keep a search understandable when a service stops
 
-> Planned · CLI Web and permissions · Full D64 review plus MVP-7 qualification · [Phase](../mvp-12.md) · [Setup](access.md) · [2026-12-14 service assessment](../../../analysis/account-free-search-2026-12-14.md)
+> [Development results](results.md#entry-decisions-and-shell) · Plan · CLI Web and permissions · Full D64 review plus MVP-7 qualification · [Phase](../mvp-12.md) · [Setup](access.md) · [2026-12-14 service assessment](../../../analysis/account-free-search-2026-12-14.md)
 
 **Unit 7B** will show one selected service, a recoverable limitation, source and attempt details, a visible off switch and a local alternative. **Hold automated switching** because the [service assessment](../../../analysis/account-free-search-2026-12-14.md) could not qualify two independent account-free backups. This is the stop condition in the [operator notes](findings.md#input-inventory). Do not draw a working backup checkbox, imply that opening the CLI contacts Exa or count personal credits as a fallback.
 

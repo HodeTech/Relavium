@@ -1,19 +1,19 @@
 # Deferred tasks — planned work
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-19
 
 [PR #109](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
 put all 16 [B and C fixes](deferred-tasks-history.md#before-mvp-12--b-and-c)
-on `main`. The [roadmap](current.md#next-work--the-cli-mvp) puts MVP-12 next,
+on `main`. The [roadmap](current.md#next-work--the-cli-mvp) tracks MVP-12 qualification,
 with Web qualification in parallel and MVP-10 owning the release.
 
 ## How to read the register
 
-| State | Where to record it | Entries on 2026-12-17 |
+| State | Where to record it | Entries on 2026-12-19 |
 |---|---|---:|
-| `[ ]` Planned | This file. Keep phase work and release checks distinct. | 22 |
+| `[ ]` Planned | This file. Keep phase work and release checks distinct. | 13 |
 | `[~]` Parked | [Unscheduled work and later phases](deferred-tasks-parked.md). Keep any trigger, severity and owner with the finding. | 638 |
-| `[x]` Closed | [History](deferred-tasks-history.md). Record the fix, superseding decision or reason for declining. | 133 in the [sweep](deferred-tasks-history.md#sweep-of-2026-12-16) and 16 in [B and C](deferred-tasks-history.md#before-mvp-12--b-and-c) |
+| `[x]` Closed | [History](deferred-tasks-history.md). Record the fix, superseding decision or reason for declining. | 133 in the [sweep](deferred-tasks-history.md#sweep-of-2026-12-16), 16 in [B and C](deferred-tasks-history.md#before-mvp-12--b-and-c) and 9 in [MVP-12](deferred-tasks-history.md#mvp-12-interactive-checks) |
 
 Move the entry when its state changes. Keep the unresolved part of a mixed finding
 visible. The [earlier review links](#earlier-review-links) lead to the original
@@ -36,27 +36,9 @@ the layout at the time of the review.
 
 ## MVP-12
 
-Use the [unit plan](phases/mvp-12.md#delivery-order) for scope and acceptance.
-These findings supply cases for the relevant units. A unit number alone does
-not settle an outstanding maintainer decision.
-
-### Baseline and inventory
-
-Check these against the [unit 0 baseline](phases/mvp-12/verification.md)
-and [unit 10.2 inventory](phases/mvp-12/management.md).
-
-- [ ] **Check command coverage against the registry.** The hand-maintained
-  matrix in `surface-matrix/product-surfaces.ts` has no completeness test.
-  Check `home.first-run-setup` and `run-app.live`, marked `NOT_COVERED_YET`,
-  and the unused `chat.mode-prompt` card. Revisit automatic coverage when a
-  command or the matrix changes. *(MVP-11 close-out)*
-
-- [ ] **Verify built popup placements from the registry.** The PR #103 review
-  (F9, E15) and MVP-11 close-out found 36 placements still listed under
-  `POPUP_NOT_BUILT_YET`, with `POPUP_MODULES = {}`. Account for built modules
-  in [the registry test](../../apps/cli/src/commands/repl-registry.test.ts).
-  Check the `BUILT_BY` notes and whether `placement.surface` is declarative.
-  A new placement must not pass without coverage.
+The [interactive checks](deferred-tasks-history.md#mvp-12-interactive-checks)
+have local results on `development`. [Qualification](phases/mvp-12/results.md#qualification-and-rollback)
+remains open.
 
 ### PR 107 provider label timeout
 
@@ -74,45 +56,6 @@ and [unit 10.2 inventory](phases/mvp-12/management.md).
   concurrent instrumented picker checks the popup closed, the expected
   session builder ran once and Home regained control in about 10.7 s.
   The cause remains unconfirmed. The timeout and assertions are unchanged.
-
-### Layout and input
-
-- [ ] **Protect an unsent Home draft on a second `Ctrl+C`.** Capture the
-  current behaviour on Home and standalone chat before [unit 2a](phases/mvp-12/transcript.md).
-  Verify [ADR-0221](../decisions/0221-protect-unsent-work-and-keep-decisions-in-context.md) and keep the first-run secret exclusion. *(MVP-11, low)*
-
-- [ ] **Settle the inspection body height (D1).** MVP-11 unit 8 and PR #103
-  describe the same decision. The popup has 12 rows at 80×24. [ADR-0148](../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md) §7
-  specifies 14, and keeping the target and message rows leaves at most 13.
-  Measure the [unit 1 layout](phases/mvp-12/visual-system.md) with unit 6,
-  then record the maintainer’s decision.
-
-- [ ] **Review the approval card’s 12-row budget (D7).** At 80×24 the
-  controls and command facts used 13–15 rows in PR #103 and 13–18 in PR #101
-  Report B. The reported false “Review unavailable” message was refuted.
-  Verify the critical actions in [unit 6](phases/mvp-12/reviews-and-questions.md).
-  Decide whether to cap the facts or revise the budget. *(medium)*
-
-- [ ] **Review `plainTextRefusal` for conjunct scripts.** Under ICU 78,
-  `ask_user` can refuse ordinary Hindi words such as `स्वास्थ्य` and `राष्ट्रीय`,
-  as well as Bengali and Khmer text. Review the shared core rule in units 1
-  and 6.4. Test combining marks and invisible controls before deciding
-  whether to change the grapheme limit. *(MVP-11 unit 9 and PR #103)*
-
-### Reviews and permissions
-
-- [ ] **Complete a parked input gate from Home.** [Unit 6.3](phases/mvp-12/reviews-and-questions.md)
-  owns the missing text field. Test explicit submission, refusal, pasted text and
-  stale decisions. *(MVP-8 step 5)*
-
-- [ ] **Explain effective access across permission sources.** Track the
-  project, session and outbound access summary in [MVP-12 unit 7](phases/mvp-12/access.md#72-permissions-as-an-answer).
-
-- [ ] **Withdraw a remembered local MCP program approval (U01-2).**
-  [Unit 8](phases/mvp-12/mcp.md) owns the user action. The [consent store](../../apps/cli/src/engine/mcp-consent.ts)
-  has `appendRevocation` with no production caller. Test digest identity,
-  concurrent reapproval and failed writes independently of attachment
-  withdrawal and network credentials. *(PR #102, low to medium)*
 
 ## Qualification and release preparation
 
@@ -245,6 +188,6 @@ Older decisions and phase records link here. Use the review name for the remaini
 | <a id="mvp-8-step-2-review-2026-11-22--the-lows-left-open-on-purpose"></a>[MVP-8 step 2](deferred-tasks-parked.md#mvp-8-step-2-review-2026-11-22--the-lows-left-open-on-purpose) | — | [History](deferred-tasks-history.md#mvp-8-step-2-review-2026-11-22--the-lows-left-open-on-purpose--december-sweep) |
 | <a id="mvp-8-step-3-review-2026-11-23--the-lows-left-open-on-purpose"></a>[MVP-8 step 3](deferred-tasks-parked.md#mvp-8-step-3-review-2026-11-23--the-lows-left-open-on-purpose) | — | [History](deferred-tasks-history.md#mvp-8-step-3-review-2026-11-23--the-lows-left-open-on-purpose--december-sweep) |
 | <a id="mvp-8-step-4-review-2026-11-23--round-1-closed-by-the-fixes-and-what-is-left-open"></a>[MVP-8 step 4](deferred-tasks-parked.md#mvp-8-step-4-review-2026-11-23--round-1-closed-by-the-fixes-and-what-is-left-open) | — | [History](deferred-tasks-history.md#mvp-8-step-4-review-2026-11-23--round-1-closed-by-the-fixes-and-what-is-left-open--december-sweep) |
-| <a id="mvp-8-step-5-review-2026-11-23--what-the-reviews-closed-and-what-is-left-open"></a>[MVP-8 step 5](deferred-tasks-parked.md#mvp-8-step-5-review-2026-11-23--what-the-reviews-closed-and-what-is-left-open) | [Input gate](#reviews-and-permissions) | [History](deferred-tasks-history.md#mvp-8-step-5-review-2026-11-23--what-the-reviews-closed-and-what-is-left-open--december-sweep) |
-| <a id="pr-102-review-2026-11-24--findings-answered-refuted-and-deferred"></a>[PR #102](deferred-tasks-parked.md#pr-102-review-2026-11-24--findings-answered-refuted-and-deferred) | [MCP consent](#reviews-and-permissions) | [History](deferred-tasks-history.md#pr-102-decisions-and-catalog-limits--december-sweep) |
-| <a id="mvp-11-pr-103-review-follow-ups-2026-11-28"></a>[MVP-11 and PR #103](deferred-tasks-parked.md#mvp-11-pr-103-review-follow-ups-2026-11-28) | [Layout and input](#layout-and-input) | [History](deferred-tasks-history.md#mvp-11-pr-103-review-follow-ups-2026-11-28--december-sweep) |
+| <a id="mvp-8-step-5-review-2026-11-23--what-the-reviews-closed-and-what-is-left-open"></a>[MVP-8 step 5](deferred-tasks-parked.md#mvp-8-step-5-review-2026-11-23--what-the-reviews-closed-and-what-is-left-open) | [Input gate](deferred-tasks-history.md#reviews-and-permissions) | [History](deferred-tasks-history.md#mvp-8-step-5-review-2026-11-23--what-the-reviews-closed-and-what-is-left-open--december-sweep) |
+| <a id="pr-102-review-2026-11-24--findings-answered-refuted-and-deferred"></a>[PR #102](deferred-tasks-parked.md#pr-102-review-2026-11-24--findings-answered-refuted-and-deferred) | [MCP consent](deferred-tasks-history.md#reviews-and-permissions) | [History](deferred-tasks-history.md#pr-102-decisions-and-catalog-limits--december-sweep) |
+| <a id="mvp-11-pr-103-review-follow-ups-2026-11-28"></a>[MVP-11 and PR #103](deferred-tasks-parked.md#mvp-11-pr-103-review-follow-ups-2026-11-28) | [Layout and input](deferred-tasks-history.md#layout-and-input) | [History](deferred-tasks-history.md#mvp-11-pr-103-review-follow-ups-2026-11-28--december-sweep) |

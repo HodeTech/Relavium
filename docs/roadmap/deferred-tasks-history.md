@@ -1,11 +1,55 @@
 # Deferred tasks — closed record
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-19
 
 Use [planned work](deferred-tasks.md) and [parked findings](deferred-tasks-parked.md)
 for outstanding work. This record preserves fixes, decisions and their evidence.
 Earlier descriptions reflect the review date. The dated disposition governs each
 entry, including older plain `DONE` and `DECLINED` bullets.
+
+## MVP-12 interactive checks
+
+On 2026-12-19 the nine implementation items below had local evidence
+on `development`. See [integrated results](phases/mvp-12/results.md)
+for qualification limits. The [PR #107 timeout](deferred-tasks.md#pr-107-provider-label-timeout)
+keeps its recurrence trigger.
+
+### Baseline and inventory
+
+- [x] **Command coverage.** The [matrix](../../apps/cli/src/render/tui/surface-matrix/surface-matrix-completeness.test.ts)
+  matches 218 states. Include automatic first-run setup and a live
+  standalone run. Exercise the old native mode prompt only as a
+  synthetic full-height header fixture.
+- [x] **Popup placements.** The [registry](../../apps/cli/src/commands/repl-registry.test.ts)
+  checks actual module ownership. A new placement needs a witness
+  on its host. The three inventories cover 65 popup placements.
+
+### Layout and input
+
+- [x] **Unsent work.** [Step 2a](phases/mvp-12/implementation-log.md#step-2a--unsent-work)
+  records the Home and chat interruptions and the protected discard
+  path. First-run secrets stay outside draft retention.
+- [x] **D1 inspection.** Keep the [78×23 frame](phases/mvp-12/visual-system.md)
+  at 80×24. Its 12 body rows leave the target and message visible.
+  The earlier 14-row estimate did not account for those rows.
+- [x] **D7 approval.** Keep 12 rows. Combine related warnings and
+  show keys that work in the current state. The [command host cases](../../apps/cli/src/render/tui/command-card-host.test.tsx)
+  include masked and shortened commands and a denial in both chats.
+  Omitted evidence keeps Allow locked until reviewed.
+- [x] **Conjunct scripts.** [ADR-0253](../decisions/0253-admit-bounded-conjuncts-in-structured-questions.md)
+  permits a bounded single cluster. Keep the field byte limits,
+  normalization, invisible control and combining-mark checks.
+
+### Reviews and permissions
+
+- [x] **Parked input.** [Step 2b](phases/mvp-12/implementation-log.md#step-2b--answering-a-gate-and-reviewing-consent)
+  covers text, paste, submit, refusal and stale decisions in Home.
+- [x] **Effective access.** [Step 5](phases/mvp-12/implementation-log.md#step-5--entry-access-and-tool-choice)
+  checks the project and session decisions and outbound access.
+- [x] **Local MCP approval U01-2.** [Withdrawal](phases/mvp-12/mcp.md)
+  targets the reviewed program grant independently of attachment
+  removal or credential custody. The [Step 5 evidence](phases/mvp-12/implementation-log.md#step-5--entry-access-and-tool-choice)
+  includes changed identity and concurrent state.
 
 ## Before MVP-12 · B and C
 

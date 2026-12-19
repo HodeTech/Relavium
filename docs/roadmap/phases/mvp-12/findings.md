@@ -1,6 +1,6 @@
 # MVP-12 · Finding register
 
-> Planning inventory · Updated 2026-12-17 · [Phase](../mvp-12.md) · [Unit index](README.md) · [Evidence protocol](verification.md)
+> [Implementation outcomes](results.md#source-dispositions) · Planning inventory · Updated 2026-12-17 · [Phase](../mvp-12.md) · [Unit index](README.md) · [Evidence protocol](verification.md)
 
 This register connects a reported observation to a work item and an observable outcome. **Assigned** means covered by a plan. Only a reviewed implementation with an evidence row can mark a finding resolved. Preserve the original source key when attaching a regression, correction of premise or explicit deferral. A single regression can cover multiple sources.
 

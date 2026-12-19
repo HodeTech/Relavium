@@ -1,6 +1,6 @@
 # MVP-12 unit 10.6 — Diagnose mode and local support reports
 
-> Planned · 2026-12-16 · MVP-A40 · Phase 2.6.L · [Management](management.md) · [Research and design](../../../analysis/diagnose-mode-2026-12-16.md) · [Q18–Q19](verification.md#repeatable-integration-journeys) · [Manuals and website](manuals.md)
+> [Development results](results.md#diagnostics-and-chat-titles) · Plan · 2026-12-16 · MVP-A40 · Phase 2.6.L · [Management](management.md) · [Research and design](../../../analysis/diagnose-mode-2026-12-16.md) · [Q18–Q19](verification.md#repeatable-integration-journeys) · [Manuals and website](manuals.md)
 
 **Outcome.** A user who encounters a failure can start a short recording in Settings, reproduce the issue if safe, see whether the failure was saved and inspect exactly one report before deciding whether to share it. A support engineer can identify the failed operation, its layer, any recovery and whether a repeat could duplicate an effect.
 
@@ -80,4 +80,4 @@ Once the feature works on the built CLI, update the [Settings reference](../../.
 - [ ] Measure startup, interaction latency, memory, disk usage and shutdown under sustained warnings with mode Off and On. Record platform-specific limitations. Keep strict TypeScript, no `any` or unsafe casts, import-zone checks, `pnpm run ci`, `pnpm coverage:enforced` and the [90% line and branch targets](../../../standards/testing.md#coverage-expectations) for core, LLM and MCP. Report core separately from the enforced LLM and MCP gates.
 - [ ] Complete [D64](../../current.md#next-work--the-cli-mvp) rigor and a fresh cumulative round with zero blocker, high or medium findings plus a separate [security review](../../../standards/security-review.md). Capture macOS, Linux and Windows evidence. This review cannot grant release approval or close unrelated roadmap items.
 - [ ] Verify the report's bytes match the last confirmed preview exactly. Demonstrate removal, interrupted shutdown and rollback with recording disabled, private copies under user control and existing commands still working.
-- [ ] Record the [English and Turkish manuals and generated website](manuals.md#after-diagnose-mode) against the same build. Carry the independent phase-wide check into unit 11.
+- [x] Record the [English and Turkish manuals and generated website](manuals.md#after-diagnose-mode) against the same build. Carry the independent phase-wide check into unit 11.

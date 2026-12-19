@@ -1,6 +1,6 @@
 # MVP-12 unit 1 — Terminal layout, controls and accessibility
 
-> Planned on 2026-12-14. [Phase](../mvp-12.md) · [Pastel colours](palette.md) · [Reading the conversation](transcript.md) · [Glossary](../../../glossary.md)
+> [Development results](results.md#entry-decisions-and-shell) · Plan dated 2026-12-14. [Phase](../mvp-12.md) · [Pastel colours](palette.md) · [Reading the conversation](transcript.md) · [Glossary](../../../glossary.md)
 
 A person should be able to find the active input, identify a failure, read every
 choice and leave safely with a keyboard. The same tasks must work with colour

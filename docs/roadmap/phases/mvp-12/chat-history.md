@@ -1,6 +1,6 @@
 # MVP-12 units 5.4 and 10.5 — Find, remove and restore saved chats
 
-> Planned · 2026-12-16 · [Home](entry-and-discovery.md) · [Settings](management.md) · [Protect unsent work](transcript.md#2a-stop-discard-and-leave)
+> [Development results](results.md#integrated-chat-and-history) · Plan · 2026-12-16 · [Home](entry-and-discovery.md) · [Settings](management.md) · [Protect unsent work](transcript.md#2a-stop-discard-and-leave)
 
 A developer returns after a week, recognizes a title on the third page and
 continues the right chat. Later they remove two test conversations and

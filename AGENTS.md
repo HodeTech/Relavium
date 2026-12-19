@@ -24,7 +24,7 @@ that `apps/cli` uses in this Turborepo and pnpm workspace. They include
 **cloud** (BYOK-central, Phase 2), and **managed** (Relavium's own keys via a metered egress
 gateway; engine stays local, Phase 2) — split across build phase 5 (managed inference) and
 phase 6 (cloud execution + portal); the engine is identical across all three (ADR-0012..0015).
-**Status (2026-12-17): the CLI MVP comes first.** Phases 1, 2 and 2.5 are complete (`relavium@0.1.1` is
+**Status (2026-12-19): the CLI MVP comes first.** Phases 1, 2 and 2.5 are complete (`relavium@0.1.1` is
 published); Phase 2.6.5 is complete with approved deferrals (49/51, PR #92). Phase 2.5.5's Waves 0–2 and Wave 3
 Steps 1–8 are merged (PR #94, PR #95), and Steps 9a.1–9b.2 and NI are accepted and on `main` since the
 `development`→`main` checkpoint (PR #96, 2026-11-04). On 2026-10-26
@@ -79,9 +79,10 @@ the site deployment and the [open installer finding](docs/roadmap/deferred-tasks
 fixes into `main` on 2026-12-17 (`24d861616`). Read the
 [merge checkpoint](docs/roadmap/deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
 before changing workflow execution, MCP discovery or URL masking.
-[MVP-12](docs/roadmap/phases/mvp-12.md) starts with the
-[unit 0 baseline](docs/roadmap/phases/mvp-12/verification.md#unit-0--capture-before-changing-behaviour)
-under D106, with Web production checks in parallel and MVP-10 afterward.
+[MVP-12](docs/roadmap/phases/mvp-12.md) is in qualification on `development`
+under D106. Read the [implementation record](docs/roadmap/phases/mvp-12/implementation-log.md)
+and [integrated results](docs/roadmap/phases/mvp-12/results.md) before changing these paths.
+Web production checks continue in parallel. MVP-10 follows acceptance.
 
 The interim release guard blocks npm publication until the pre-1.0 release ADR (D59) is Accepted. The acceptance bar is tiered (D64), with security-touching increments keeping a full review round and
 a separate security sitting. CLAUDE.md carries the full summary.

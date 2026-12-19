@@ -1,6 +1,6 @@
 # MVP-12 unit 10.7 · Name a chat and find it again
 
-> Planned · 2026-12-17 · MVP-A43 · Phase 2.6.E/G/Q · [Phase](../mvp-12.md) · [Saved chats](chat-history.md) · [Usage](usage-and-budgets.md) · [Q30–Q33](verification.md#repeatable-integration-journeys)
+> [Development results](results.md#diagnostics-and-chat-titles) · Plan · 2026-12-17 · MVP-A43 · Phase 2.6.E/G/Q · [Phase](../mvp-12.md) · [Saved chats](chat-history.md) · [Usage](usage-and-budgets.md) · [Q30–Q33](verification.md#repeatable-integration-journeys)
 
 Two chats begin with the same long introduction. One concerns a login
 timeout and the other a failed import. Use the known reference for the

@@ -1,6 +1,6 @@
 # MVP-12 unit 7 — Settings, Web access and Permissions
 
-> Planned · [Phase](../mvp-12.md) · [MCP lifecycle](mcp.md) · [Vocabulary](management.md)
+> [Development results](results.md#entry-decisions-and-shell) · Plan · [Phase](../mvp-12.md) · [MCP lifecycle](mcp.md) · [Vocabulary](management.md)
 
 A developer wants search, accepts a limited free service, then notices a surprising request. They need two different starting points. **Settings** answers “How do I make this work?” **Permissions** answers “What can happen here, why, and how do I stop it?” Either route must lead to the same effective facts. A new user should never have to guess what `w` means.
 

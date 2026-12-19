@@ -1,6 +1,6 @@
 # MVP-12 unit 8 — Find a server, inspect its tools and control access
 
-> Planned · [Phase](../mvp-12.md) · [Permissions](access.md) · [Current MCP contract](../../../reference/shared-core/mcp-integration.md)
+> [Development results](results.md#entry-decisions-and-shell) · Plan · [Phase](../mvp-12.md) · [Permissions](access.md) · [Current MCP contract](../../../reference/shared-core/mcp-integration.md)
 
 **Success means a person can answer “Which tools did this server offer, which did I allow here, and which can run without asking?”** They can do this after a test, again after reopening, and after disabling or removing access. They can see the difference between a server with no tools and one that has never been checked.
 

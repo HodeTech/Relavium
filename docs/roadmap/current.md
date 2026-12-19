@@ -19,9 +19,10 @@ merged into `main` as `24d861616`. All 16 pre-MVP-12 corrections and the
 workflow, MCP and credential review fixes are complete. The
 [merge checkpoint](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17)
 records what changed and which revision each check covered.
-[MVP-12 unit 0](phases/mvp-12/verification.md#unit-0--capture-before-changing-behaviour)
-is in progress on `development`. The [implementation record](phases/mvp-12/implementation-log.md) tracks the checks. The workflow and chat title designs landed with the plan.
-Their implementation remains open.
+[MVP-12](phases/mvp-12.md) is in qualification on `development`. The
+[implementation record](phases/mvp-12/implementation-log.md) covers the
+baseline, changes and review rounds. See the [integrated results](phases/mvp-12/results.md)
+for measured outcomes and remaining acceptance conditions.
 
 **MVP-9 is complete for the packaged scope** as of [PR #108](https://github.com/HodeTech/Relavium/pull/108)
 under [ADR-0227](../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).
@@ -46,9 +47,9 @@ missed retrieval targets in both languages. Repeat both routes and complete
 the [production checks](phases/mvp-7/results.md#what-remains-to-qualify)
 before approving a profile.
 
-**Next under D106 · [MVP-12](phases/mvp-12.md), followed by MVP-10.** Collect the
-[unit 0 baseline](phases/mvp-12/verification.md#unit-0--capture-before-changing-behaviour)
-on `development`. Compare the running build with the integrated PR #109 tree. The [December 16 review](phases/mvp-12.md#readiness-on-2026-12-16)
+**Current under D106 · [MVP-12](phases/mvp-12.md), followed by MVP-10.**
+The development baseline compared the running CLI to the PR #109 tree.
+The [December 16 review](phases/mvp-12.md#readiness-on-2026-12-16)
 recorded open worker, history, budget and diagnostic decisions.
 The maintainer added [Diagnose mode](phases/mvp-12/diagnose-mode.md) as MVP-A40.
 On 2026-12-17 the maintainer added **MVP-A41** covering [live model choice](phases/mvp-12/worker-choice.md)
@@ -57,12 +58,9 @@ settle that design. **MVP-A42** adds [agent continuity](phases/mvp-12/agent-cont
 under [ADR-0242](../decisions/0242-continue-eligible-agents-across-chat-turns.md)
 across later turns of the same chat. **MVP-A43** adds [editable chat names
 and optional model titles](phases/mvp-12/chat-titles.md) in 10.7a and 10.7b.
-Its [twelve review controls](phases/mvp-12/verification.md#title-review-controls)
-remain open for implementation and evidence.
-Include [Q20–Q33](phases/mvp-12/verification.md#repeatable-integration-journeys)
-in the baseline and final verification. Implementation remains open.
-[Update both manuals and website Docs](phases/mvp-12/manuals.md) after the feature
-and again across MVP-12 before handover. MVP-10 owns the v0.2.0 release.
+See the [title controls](phases/mvp-12/verification.md#title-review-controls),
+[Q01–Q33 results](phases/mvp-12/results.md) and
+[manual checks](phases/mvp-12/manuals.md). MVP-10 owns the v0.2.0 release.
 
 **Previous milestones.** MVP-5 merged in [PR #104](https://github.com/HodeTech/Relavium/pull/104)
 as `670c2386`. [MVP-6](phases/mvp-6.md) is complete and on `main` through
@@ -141,7 +139,7 @@ evidence summary, the recorded Wave 3 splits and the process amendments.
 | Phase 2.5 — CLI Consolidation | Complete (M2.5-4, PR #69, 2026-07-08) |
 | Phase 2.6.5 — Core reliability | Complete with approved deferrals, 49/51 (PR #92, 2026-10-11; [merge checkpoint](phases/phase-2.6.5-core-reliability-remediation.md#w8-merge-checkpoint--2026-10-11)). CR-70, CR-93 and CR-95's long half stay deferred in [deferred-tasks.md](deferred-tasks.md) |
 | Phase 2.5.5 — Hardening | Waves 0–2 merged (Wave 2: PR #94, 2026-10-15). Wave 3 Steps 1–8 merged (PR #95, 2026-10-18); PR95, 9a.1, 9a.2a, 9a.2b, NI, 9b.1 and 9b.2 accepted and merged to `main` with the D61 checkpoint (PR #96, 2026-11-04). **Steps 9c–19 paused** (25 of 32 increments). NI's Windows clause closed on 2026-10-26 |
-| Phase 2.6 — Conversational authoring | MVP-1 through MVP-9 and MVP-11 are on `main`. See the [phase record](phases/phase-2.6-conversational-authoring.md). Web production qualification, MVP-12 and release remain open. |
+| Phase 2.6 — Conversational authoring | MVP-1 through MVP-9 and MVP-11 are on `main`. See the [phase record](phases/phase-2.6-conversational-authoring.md). [MVP-12 qualification](phases/mvp-12/results.md), Web production checks and release remain open. |
 | Phases 3–7 | Not started — desktop, VS Code, then Product Phase 2 (managed inference, cloud) |
 | Publication | npm serves `0.1.1`. Nothing newer can be published yet: Step 9a.1's interim guard, on `main` since PR #96, refuses every artifact until D59's superseding release ADR is Accepted |
 | Branches | On 2026-12-17 [PR #109](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17) merged `development` at `bebf3729c` into `main` as `24d861616`. Both revisions have the same tree. |
@@ -193,9 +191,9 @@ inputs, MCP startup, export and recovery behaviour.
 
 ## Next work — the CLI MVP
 
-Continue [MVP-12 unit 0](phases/mvp-12/verification.md#unit-0--capture-before-changing-behaviour)
-on the [PR #109 baseline](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17).
-Follow the [delivery order](phases/mvp-12.md#delivery-order) and continue
+Check the [MVP-12 qualification record](phases/mvp-12/results.md)
+against the [PR #109 baseline](deferred-tasks-history.md#pr-109-merge-checkpoint-2026-12-17).
+Keep participant, platform and package work open. Continue
 [Web qualification](phases/mvp-7/results.md#what-remains-to-qualify) in parallel.
 MVP-10 owns publication of v0.2.0.
 
@@ -773,7 +771,7 @@ Wave 3 split as `row <n>` in the [increment table](phases/phase-2.5.5-hardening-
 
    **Live progress (2026-11-28, merged as PR #103):** units 1 to 10 were built on `development` (unit 10 is the close-out: the evidence record, the surface-language reference page, the owed ADR notes, the CHANGELOG entry and the pull request; unit 9, the chat's transcript grid, after six review rounds and security sittings: its last wave was verified by a differential against tmux and not by a seventh sitting, by the maintainer's ruling of 2026-11-28; its decisions, accepted limits and the autowrap-off question are in the log's "Unit 9" section; unit 8 — sheets with the wait clock (ADR-0147), the sheet-owned inspection popup, the Home's `/workflows`, `/agents`, `/permissions` and `/help` as popups with the run browser narrowed to a Runs screen (D83), and the one-list `/mode` (D84) — as one increment, after three review rounds (ten reviewers in rounds 1 and 2, three in the focused round 3) and a separate security sitting in each; the log is [phases/mvp-11/implementation-log.md](phases/mvp-11/implementation-log.md), its "Unit 8" section holds the decisions the maintainer is asked to confirm: the 12-row inspection body, the one-key widening in `/mode`, the missing blank row before popup legends); **unit 10 (close-out and the pull request) is built: [PR #103](https://github.com/HodeTech/Relavium/pull/103) (`development`→`main`) was opened on 2026-11-28 and was **merged the same day as `79479a62`**.** Its records are the [close-out evidence](phases/mvp-11/closeout-evidence.md) (the 17 acceptance criteria and the repository measures) and the new reference page [surface-language.md](../reference/cli/surface-language.md); the Windows runbook rows, the usability protocol and the maintainer decisions the log lists stay owed.
 
-12. **[MVP-12 — A readable CLI that keeps work in view](phases/mvp-12.md).** Planned 2026-12-14 under D106. Protect drafts and pending decisions, make a real local sample available, inspect worker assignments and results, resume safely after a tool failure, and separate Web and MCP setup from effective permissions. Include terminal colour and accessibility, truthful human output and [integrated usability checks](phases/mvp-12/verification.md). Include [MVP-A41](phases/mvp-12/dynamic-workflows.md) for adaptive teams and live model selection and [MVP-A42](phases/mvp-12/agent-continuity.md) for continuing with the same agent or starting fresh. [MVP-A43](phases/mvp-12/chat-titles.md) adds local naming, editing from chat and Resume, and optional generation on the selected connection. The [reviewed work](phases/mvp-12/findings.md#readiness-review--2026-12-16) covers command preference, Activity counts and navigation, worker choice, chat history and token budgets. [Unit 10.6](phases/mvp-12/diagnose-mode.md) adds local Diagnose mode under Settings with configurable storage, a write interval and private support reports. [Two documentation checkpoints](phases/mvp-12/manuals.md) cover the feature and the final integrated CLI. No service activation follows from this plan.
+12. **[MVP-12 — A readable CLI that keeps work in view](phases/mvp-12.md).** In qualification on `development` under D106. Protect drafts and pending decisions, make a real local sample available, inspect worker assignments and results, resume safely after a tool failure, and separate Web and MCP setup from effective permissions. Include terminal colour and accessibility, truthful human output and [integrated usability checks](phases/mvp-12/verification.md). Include [MVP-A41](phases/mvp-12/dynamic-workflows.md) for adaptive teams and live model selection and [MVP-A42](phases/mvp-12/agent-continuity.md) for continuing with the same agent or starting fresh. [MVP-A43](phases/mvp-12/chat-titles.md) adds local naming, editing from chat and Resume, and optional generation on the selected connection. The [reviewed work](phases/mvp-12/findings.md#readiness-review--2026-12-16) covers command preference, Activity counts and navigation, worker choice, chat history and token budgets. [Unit 10.6](phases/mvp-12/diagnose-mode.md) adds local Diagnose mode under Settings with configurable storage, a write interval and private support reports. [Two documentation checkpoints](phases/mvp-12/manuals.md) cover the feature and the final integrated CLI. No service activation follows from this plan.
 
 **Earlier execution order (D75 and D79, 2026-11-24)** ran from MVP-1 through MVP-10 in this sequence. MVP-1, MVP-2, MVP-3, MVP-4, **MVP-8**, **MVP-11**, MVP-5, MVP-6, MVP-7, MVP-9,
 MVP-10. The milestones keep their numbers, which are cited across the documents.

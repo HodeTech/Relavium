@@ -1,6 +1,6 @@
 # MVP-12 unit 9 — Understand a result in the shell
 
-> Planned for [MVP-12](../mvp-12.md). This is a work plan. The [CLI commands](../../../reference/cli/commands.md), [events](../../../reference/contracts/sse-event-schema.md) and [error standard](../../../standards/error-handling.md) govern shipped output.
+> [Development results](results.md#entry-decisions-and-shell) · Plan for [MVP-12](../mvp-12.md). This is a work plan. The [CLI commands](../../../reference/cli/commands.md), [events](../../../reference/contracts/sse-event-schema.md) and [error standard](../../../standards/error-handling.md) govern shipped output.
 
 A developer reviewing a CI log should be able to identify the [run](../../../glossary.md), understand the outcome, tell whether the price is complete and find the next safe command. A script consuming that same run should observe unchanged records and exit codes.
 
