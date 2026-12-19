@@ -6439,3 +6439,48 @@ skipped 84. All seven builds passed, six cached. All 177 bootstrap
 controls passed, with 256 outputs, 1,220 inputs and 18 dependencies
 in the closure check. All 23 usage and 141 secret control targets
 remained unique.
+
+### Step 8b · Twelfth cumulative D64 review
+
+Independent product and defensive reviewers checked `18885df0e..063ceab8a`
+apart from the unrelated Phase 6 documentation. No blocker or high.
+The product reviewer passed 1,092 tests and exercised the inline Home,
+a second command and a private 273-byte report. The separate sitting
+passed 635 tests and checked consent, withdrawal, storage and output.
+Its supplemental 194 tests overlapped local edits and do not count as
+pinned results.
+
+Three medium findings kept acceptance open. A confirmed Undo can
+preserve a reverse intent and return a result that needs inspection.
+The caller observed only thrown errors. A project save can fail before
+binding and one entire Notes scope can be unavailable while the other
+loads. Finally, preparing or rechecking a Notes export can lose a
+storage problem or misreport a changed note as an access failure.
+The reviewers used temporary homes, a real journal, Notes, popups
+and the native recording service. All three reproduced. The clipboard
+also submitted one failed write twice. This last finding is low. The
+normal test drain saved two events but the compiled shutdown saved
+one with one pending. No duplicate on disk was demonstrated at exit.
+
+Observe the reverse write where the host knows whether it entered
+publication. Check evidence copies separately. Classify Notes reads
+before the export check, including the two partial scopes. Retain
+ordinary project and digest changes as quiet outcomes. Give the
+registry ownership of the session write error before it reaches the
+clipboard. The [source register](diagnose-sources.md) links the
+regressions. Keep classification optional. No new stored fields,
+privileges, dependencies or engine imports.
+
+The first checks reproduced missing and duplicate events. The test
+of cleanup initially waited on an intentionally unretired owner.
+Check intake and the closed recording instead. The initial Notes
+fixture also had to start before project binding. After correction
+106 focused tests passed and four optional cases skipped. The first
+type check required a literal union on the simulated chord answer.
+
+All 28 workspace tasks and seven builds passed, 24 and six cached
+respectively. CLI passed 37,565 and skipped 84. The 177 bootstrap
+controls and bundle closure passed with 256 outputs, 1,220 inputs
+and 18 dependencies. The 23 usage and 141 secret targets remained
+unique. Carry the corrected revision into both integrated rounds
+with the final interactive and documentation work.

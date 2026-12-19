@@ -329,14 +329,23 @@ a stale review, a redraw or an empty list.
   quiet. [Notes](../../../../apps/cli/src/popups/notes-session.test.ts)
   keep explicit operator actions separate from model requests. A failed
   save, unavailable read, partial read and uncertain write have
-  distinct outcomes. A [clipboard delivery](../../../../apps/cli/src/render/clipboard.test.ts)
-  failure uses `output_failed`. A refused empty selection is not a write.
-  Do not include a name, reference, destination, selection or content.
+  distinct outcomes. Include the initial project binding, either
+  unavailable scope and reads at export preparation and confirmation.
+  A changed digest or declined review stays quiet.
+- A [clipboard delivery](../../../../apps/cli/src/render/clipboard.test.ts)
+  failure uses `output_failed`. The [session owner](../../../../apps/cli/src/chat/session-control-writes.test.ts)
+  and the clipboard can receive the same rejection. Count it once.
+  A refused empty selection is not a write.
+- During [Undo](../../../../apps/cli/src/undo/journal.test.ts), a missing
+  or damaged copy is a storage failure. After reverse intent, an
+  uncertain apply uses `write_uncertain` with unknown delivery. Keep
+  changed-since refusals quiet. Do not include a name, reference,
+  destination, selection or content.
 
 ### Change scan and limits
 
 The TypeScript syntax scan of the seven source roots went from 1,332 to
-1,359 files, 2,039 to 2,087 catch clauses (907 to 916 without a binding)
+1,359 files, 2,039 to 2,088 catch clauses (907 to 915 without a binding)
 and 332 to 335 property calls to `catch`. Both scans saw 101 `writeErr`
 calls and zero direct console calls. Exclude test, spec and declaration
 suffixes, test and fixture directories and `test-support.ts`. Count
