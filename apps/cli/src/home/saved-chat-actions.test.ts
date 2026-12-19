@@ -143,6 +143,7 @@ it.each(['home', 'chat', 'standalone'] as const)(
         }
         const chord = await show('chord');
         expect(chord.details).toContain(target);
+        expect(chord.details.join(' ')).not.toContain('PRIVATE_EXAMPLE');
         expect(chord.details.join(' ')).toMatch(/new file.*scaffold/i);
         expect(existsSync(path)).toBe(false);
       };
@@ -167,7 +168,15 @@ it.each(['home', 'chat', 'standalone'] as const)(
           role: 'user',
           sequenceNumber: 0,
           timestamp: createdAt,
-          content: [{ type: 'text', text: 'New turn' }],
+          content: [{ type: 'text', text: 'PRIVATE_EXAMPLE' }],
+        });
+        store.appendMessage({
+          id: 'm2',
+          sessionId: 'a',
+          role: 'assistant',
+          sequenceNumber: 1,
+          timestamp: createdAt,
+          content: [{ type: 'text', text: 'Received.' }],
         });
         ui.input('y', ctrl);
         expect((await selected()).note).toContain('Export unavailable');
@@ -175,6 +184,7 @@ it.each(['home', 'chat', 'standalone'] as const)(
         await review();
         ui.input('y', ctrl);
         expect((await show('select')).details).toContain(target);
+        expect(readFileSync(path, 'utf8')).toContain('PRIVATE_EXAMPLE');
         expect(readSessionExportMarker(readFileSync(path, 'utf8'))).toBe('a');
         expect(store.readExport('a')?.seed).toBe('fixed');
         expect(store.readExport('b')?.seed).toBe('pending');

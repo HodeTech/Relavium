@@ -2600,9 +2600,15 @@ it.each(
       if (count === 1 && summary) {
         const path = join(cwd, '.relavium', 'workflows', 'project-review.relavium.yaml');
         const before = requests.length;
+        const instruction = earlier ? 'Sabit iş akışını kaydet' : 'Save fixed workflow';
+        const priorReviews = approvals.mock.calls.length;
+        await handler.processLine(instruction);
+        expect(approvals).toHaveBeenCalledTimes(priorReviews);
+        expect(requests).toHaveLength(before);
+        expect(existsSync(path)).toBe(false);
         const save = async () => {
           expect(built.inlineWorkflows?.actions?.(summary.id)?.select('', 'save')).toBe(true);
-          await handler.processLine('Save fixed workflow');
+          await handler.processLine(instruction);
           expect(requests).toHaveLength(before);
         };
         approvals.mockRejectedValueOnce(new Error('Cancelled'));

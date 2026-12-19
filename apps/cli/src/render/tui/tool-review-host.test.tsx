@@ -3172,6 +3172,7 @@ describe.each(['chat', 'home'] as const)(
         size?: readonly [number, number];
         toolRequest?: ToolApprovalRequest;
         cacheable?: boolean;
+        why?: 'mode_ask';
         /** Binds the review clipboard, so the legend offers `[c] copy page`. */
         clipboard?: boolean;
       } = {},
@@ -3189,10 +3190,17 @@ describe.each(['chat', 'home'] as const)(
       await f.ready();
       let outcome: unknown;
       void f.store
-        .requestApproval(options.toolRequest ?? editRequest, options.cacheable ?? true, undefined, {
-          callId: 'readable',
-          preview,
-        })
+        .requestApproval(
+          options.toolRequest ?? editRequest,
+          options.cacheable ?? true,
+          undefined,
+          {
+            callId: 'readable',
+            preview,
+          },
+          undefined,
+          options.why === undefined ? undefined : { why: options.why, onShown: () => undefined },
+        )
         .then((value) => {
           outcome = value;
         });
@@ -3255,6 +3263,25 @@ describe.each(['chat', 'home'] as const)(
         f.input.push(CTRL_Y);
         await vi.waitFor(() => expect(outcome()).toEqual({ outcome: 'approve', scope: 'once' }));
         expect(f.errors).toEqual([]);
+      },
+    );
+
+    it.each([
+      { why: undefined, body: 12, next: 38 },
+      { why: 'mode_ask' as const, body: 11, next: 37 },
+    ])(
+      'paginates the $body evidence rows available at 80×24 with reason $why',
+      async ({ why, body, next }) => {
+        const { f, outcome } = await openFull(SIXTY(), {
+          size: [80, 24],
+          ...(why === undefined ? {} : { why }),
+        });
+        const first = view(f);
+        expect(first?.diff).toHaveLength(body);
+        expect(first?.rows).toContain('target src/app.ts');
+        expect(first?.rows[first.rule + 1]).toBe('');
+        await move(f, KEY.pageDown, (screen) => screen.diff[0] === navLine(next));
+        expect(outcome()).toBeUndefined();
       },
     );
 
