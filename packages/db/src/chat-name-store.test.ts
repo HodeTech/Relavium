@@ -127,6 +127,18 @@ describe('ADR-0243 · independent names and first publication', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+  it('locks the first local topic for export and keeps it through a later rename', () => {
+    const { turn, store, read, write } = setup(client);
+    const request = 'Hello, could you please review the model picker? Thanks!';
+    turn(request);
+    expect(read()).toMatchObject({ source: 'local', title: 'Review the model picker' });
+    expect(store.loadSession(id)?.title).toBe('Review the model picker');
+    turn('Do something else', 2);
+    expect(read()?.title).toBe('Review the model picker');
+    write('Model selection', 1);
+    expect(read()?.title).toBe('Model selection');
+    expect(store.loadSession(id)?.title).toBe('Review the model picker');
+  });
   it('fixes the seed only with a retained turn and leaves later naming independent', () => {
     const { turn, store, read, write, initial, usage } = setup(client);
     expect(read()).toMatchObject({ seed: 'pending', revision: 0, source: 'none' });
