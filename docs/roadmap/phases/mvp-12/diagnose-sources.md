@@ -331,7 +331,9 @@ a stale review, a redraw or an empty list.
   save, unavailable read, partial read and uncertain write have
   distinct outcomes. Include the initial project binding, either
   unavailable scope and reads at export preparation and confirmation.
-  A changed digest or declined review stays quiet.
+  A changed digest or declined review stays quiet, including the
+  final check after staging. A separate cleanup failure can still
+  make the write uncertain.
 - A [clipboard delivery](../../../../apps/cli/src/render/clipboard.test.ts)
   failure uses `output_failed`. The [session owner](../../../../apps/cli/src/chat/session-control-writes.test.ts)
   and the clipboard can receive the same rejection. Count it once.
@@ -339,7 +341,11 @@ a stale review, a redraw or an empty list.
 - During [Undo](../../../../apps/cli/src/undo/journal.test.ts), a missing
   or damaged copy is a storage failure. After reverse intent, an
   uncertain apply uses `write_uncertain` with unknown delivery. Keep
-  changed-since refusals quiet. Do not include a name, reference,
+  changed-since and scope refusals quiet. A fresh unreadable path or
+  a file in use reports one access failure per failed operation.
+  The [popup](../../../../apps/cli/src/popups/undo-session.test.ts)
+  separates failures loading, checking and saving the journal from a
+  stale turn. Do not include a name, reference,
   destination, selection or content.
 
 ### Change scan and limits

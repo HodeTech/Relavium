@@ -8,7 +8,7 @@ This is a development checkpoint on 2026-12-19. The
 [baseline](implementation-log.md#development-baseline-on-2026-12-17)
 starts at `a2dbd73e6` on `development`. Each result belongs to the
 revision and fixture in its linked record. Codex implemented the changes
-and ran the local checks. Each increment has two independent review rounds. The log tracks
+and ran the local checks. Each increment requires two independent review rounds. The log tracks
 findings, corrections, the cumulative
 reviews and separate defensive reviews. The maintainer owns acceptance.
 
@@ -183,7 +183,7 @@ tokens. A finished worker alone does not establish parent delivery.
   30 to 60 minutes. The first chat stopped participating and showed
   one lost event both before and after Stop. The draft survived.
   The receipt wrapped the number and the word “lost” onto separate
-  lines. Unit 11 shortens that label and repeats the check.
+  lines. On the Unit 11 build the shorter label kept the count and its meaning on one row in both views.
 - A separate agent received only the two synthetic support files (313
   and 273 bytes). It distinguished a Node warning with uncertain
   completion from an early invocation refusal. That is an independent
@@ -298,7 +298,7 @@ and participant evidence remains subject to the holds below.
 | C05–08, C17–19, F1–18, S P0-1–4, P1-3–6, P2-1/2/8/9, P3-1–3/6/7 · CLI renderer | Verified 84/96/132-cell limits, the 82–87 transition and contrast of at least 4.5 to 1 against the sample backgrounds. Two inline mounts emitted zero bytes and frames during the observed ten idle seconds. OSC 52 verifies a local write only. | [Step 3](implementation-log.md#step-3--terminal-transcript-and-budgets), [colours](../../../../apps/cli/src/render/tui/display-colours.test.ts), [grid](../../../../apps/cli/src/render/tui/chat-grid-chrome.test.tsx), [emphasis](../../../../apps/cli/src/render/tui/emphasis-guard.test.ts) and [groups](../../../../apps/cli/src/render/tui/tool-groups.test.tsx). |
 | C11–15, S P0-5/6, P1-1/2/7/8/10–12, P2-3–7 · CLI entry and management | Verified sample, availability and return controls in their fixtures. The Settings inventory includes Web and Diagnostics. CLI translation remains with 2.6.L. | Q01, Q07–09 and Q14, [management](management.md). |
 | C16 · scripting | Verified human and machine comparisons for the listed commands. | Q10. |
-| C20 · verification | The registry has 40 commands and 89 placements. The inventory matches all 218 mounted states. Each of the 65 popup placements also has a module and a route witness. | [Matrix](../../../../apps/cli/src/render/tui/surface-matrix/surface-matrix-completeness.test.ts) and [limits](#qualification-and-rollback). |
+| C20 · verification | The registry has 40 commands and 89 placements. The inventory matches all 218 mounted states. Each of the 65 popup placements also has a declared module path and a route witness. | [Matrix](../../../../apps/cli/src/render/tui/surface-matrix/surface-matrix-completeness.test.ts) and [limits](#qualification-and-rollback). |
 | E 0–3.3, 3.5–7 · delegation | Verified restricted, rechecked and changed synthetic claims in three trials each. The reported 30/15 and 40/20 token pairs measure those fixtures. | [Delivery](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts). No general accuracy conclusion. |
 | E 3.4/8, W 0–4, 6, 8.1–2, 8.4–7 · grants | Corrected the root glob versus recursive scope and compared six manifest packages and the UI placeholder. | [Step 4](implementation-log.md#step-4--delegated-work-recovery-and-workflow-outcomes), [delegation](delegation.md). |
 | W 5, 9–11 · worker results | Verified scoped startup and delivery outcomes. | Q04 and Q06. |
@@ -341,7 +341,7 @@ conditional wording and the actual per-turn offers separately.
   98 Home states, 60 hosted chat states, 59 standalone chat states
   and one live RunApp. It includes automatic first-run setup. The
   [registry test](../../../../apps/cli/src/commands/repl-registry.test.ts)
-  checks popup ownership separately for 20, 23 and 22 placements.
+  checks declared module paths for 20, 23 and 22 placements.
   A synthetic native prompt remains a static header regression only.
   At 80×24, crowded command cards keep both the protected-path warning
   and the denial editor in their tested 12-row allocation. Structured

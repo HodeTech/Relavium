@@ -6571,3 +6571,76 @@ The tested changes are in `c827cc295..f73c65b58` including
 check passed with 256 outputs, 1,220 inputs and 18 dependencies.
 The 23 usage and 141 secret targets remained unique. The permanent
 CLI inventory stayed at 574.
+
+### Step 8c · First integrated review
+
+Three independent reviews covered `854c2bd1c`. The two cumulative
+D64 reviews started at `18885df0e` and excluded unrelated Managed
+planning. Product held acceptance for two medium findings. The
+separate defensive sitting passed with no blocker, high or medium
+security findings. It checked host custody, state, local storage,
+authority, privacy and measurement. Product passed 1,398 focused
+tests and security 894, each with three opt-in skips. Do not add
+overlapping counts.
+
+- **Undo.** Rechecking a path can return a blocked observation.
+  Applying the change can throw a typed refusal with no effect.
+  The negative cases for stale files had hidden access failures too.
+  Verify the current inspection, unreadable files, busy files, failed
+  journal operations and uncertain effects with a closed diagnostic
+  file. Keep stale files, changed scope and missing turns quiet.
+  Both new test paths initially failed. Sixteen focused tests
+  subsequently passed, three timing checks skipped.
+- **Notes.** A failed fourth snapshot read after staging became
+  both a storage incident and an uncertain write. A stale review
+  could also appear uncertain. Use the existing pre-publication
+  hook after capturing the creation mask. The native owner preserves
+  the original refusal on successful cleanup. Cleanup uncertainty
+  remains a separate outcome. Reproduced the duplicate, then
+  passed 57 focused tests, including both late cases without a
+  published target. See [source boundaries](diagnose-sources.md).
+- **Capacity.** A slow in-memory measurement prompted an independent
+  run through the compiled writer. With a missing ordinal, 157,747
+  synthetic rows across ten parts occupied 19,922,767 bytes. First
+  page 616 ms, later and cold pages 1,062–1,121 ms. With intact
+  ordering the sample took 537–569 ms. All eleven responses held
+  32 rows with the expected gap flag. None crossed the 2,500 ms
+  deadline. This fixture establishes no physical-device guarantee.
+- **Documentation.** The independent documentation review found
+  three medium items. Resume confirms a path and replacement status
+  before writing. It does not preview the YAML. A private marker
+  was absent at review and present after export. Activity requires
+  a selected revision before saving a fixed workflow. A brief opens
+  for reading or copying. All seven focused host cases passed,
+  including the English and Turkish instructions with and without
+  a selection. Update both editions and explain standalone resume
+  and the effect of a duration change on peer writers. Replace the
+  retired matrix allowances and distinguish existing module paths
+  from proof of routing. Narrow the grant wording and link actual
+  review and qualification results.
+- **D1.** The third documentation finding concerned the unanswered
+  height decision. The independent document and defensive reviewers
+  checked [ADR-0254](../../../decisions/0254-keep-twelve-inspection-rows-at-the-terminal-floor.md).
+  The latter measured eleven evidence rows with the Ask reason.
+  The decision in `63a321f6b` retains twelve **base** rows. Four
+  mounted cases in two hosts check both budgets, the target, the
+  message row and the first line after Page Down (38 or 37). The
+  independent 12-row command dock retains its own budget.
+- **Site.** Regenerate both editions together. An intermediate
+  one-language change was discarded as evidence. The corrected
+  278,989-byte page passed regeneration, browser and website type
+  checks. Lint requested the retained Undo spies in place of
+  detached session methods.
+
+On `854c2bd1c`, `pnpm run ci` passed test isolation, workspace
+checks, database sync, tool checks, build, formatting, the catalog
+contract, lint fences, engine boundaries and bundle closure. The
+first CLI package smoke stopped at `INCOMPLETE`. This is not a
+green CI result. `pnpm coverage:enforced` passed with 525 files,
+14,057 tests passing and 13 skipped. Package line and branch
+coverage were 93.96% and 91.23% respectively.
+
+On the first corrections, all 28 tasks and seven builds passed
+with 24 and six cached. CLI passed 37,646 and skipped 84.
+All 23 usage and 141 secret targets remained unique and the
+permanent CLI inventory stayed at 574.

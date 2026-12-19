@@ -21,21 +21,24 @@ keeps its recurrence trigger.
   standalone run. Exercise the old native mode prompt only as a
   synthetic full-height header fixture.
 - [x] **Popup placements.** The [registry](../../apps/cli/src/commands/repl-registry.test.ts)
-  checks actual module ownership. A new placement needs a witness
-  on its host. The three inventories cover 65 popup placements.
+  checks that every registered placement has a declared module path
+  that exists. The matrix requires a separate witness on its host. The three inventories cover 65 popup placements.
 
 ### Layout and input
 
 - [x] **Unsent work.** [Step 2a](phases/mvp-12/implementation-log.md#step-2a--unsent-work)
   records the Home and chat interruptions and the protected discard
   path. First-run secrets stay outside draft retention.
-- [x] **D1 inspection.** Keep the [78×23 frame](phases/mvp-12/visual-system.md)
-  at 80×24. Its 12 body rows leave the target and message visible.
+- [x] **D1 inspection.** [ADR-0254](../decisions/0254-keep-twelve-inspection-rows-at-the-terminal-floor.md) adopts the [78×23 frame](phases/mvp-12/visual-system.md)
+  at 80×24. Keep the target and message visible. A one-row Ask reason
+  reduces the twelve-row base to eleven evidence rows.
   The earlier 14-row estimate did not account for those rows.
 - [x] **D7 approval.** Keep 12 rows. Combine related warnings and
   show keys that work in the current state. The [command host cases](../../apps/cli/src/render/tui/command-card-host.test.tsx)
   include masked and shortened commands and a denial in both chats.
-  Omitted evidence keeps Allow locked until reviewed.
+  Shortened targets and masked values keep Allow locked until inspected.
+  Off-screen argument rows can limit wider grants while still allowing
+  a one-time decision.
 - [x] **Conjunct scripts.** [ADR-0253](../decisions/0253-admit-bounded-conjuncts-in-structured-questions.md)
   permits a bounded single cluster. Keep the field byte limits,
   normalization, invisible control and combining-mark checks.
