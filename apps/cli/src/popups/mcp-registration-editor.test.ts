@@ -1,4 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,6 +16,8 @@ import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { loadResolvedConfig } from '../config/load.js';
 import { McpRegistrationRestrictedError, prepareMcpRegistration } from '../config/write.js';
 import { popupBoxOf } from '../render/tui/surface-matrix/popup-fixture.js';
+import * as consent from '../engine/mcp-consent.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { appendGrant, readGrants } from '../engine/mcp-consent.js';
 import { mcpConsentPath } from '../engine/mcp-consent-gate.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
@@ -156,7 +165,7 @@ async function editExisting(
 }
 
 describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
-  it('opens device approvals independently of the current registration and defaults to Keep', async () => {
+  async function reviewWithdrawal(interrupt?: 'write' | 'read') {
     await preparePermissionState();
     const home = mkdtempSync(join(tmpdir(), 'mcp-approval-popup-'));
     try {
@@ -199,8 +208,25 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
         editor.enter();
         editor.enter();
         expect(readGrants(path)?.has(digest)).toBe(true);
-        editor.approve();
-        expect(readGrants(path)?.has(digest)).toBe(false);
+        if (interrupt) {
+          if (interrupt === 'read') writeFileSync(path, '{PRIVATE_UNREADABLE');
+          const append = vi.spyOn(consent, 'appendRevocation').mockImplementationOnce((file) => {
+            appendFileSync(file, '\n{PRIVATE_INCOMPLETE');
+            throw new Error('PRIVATE_WRITE');
+          });
+          try {
+            editor.approve();
+            await vi.waitFor(() => expect(editor.rows().highlighted).toBe('reload'));
+            expect(append).toHaveBeenCalledTimes(interrupt === 'read' ? 0 : 1);
+            editor.enter();
+            await vi.waitFor(() => expect(editor.rows().highlighted).toBe('reload'));
+          } finally {
+            append.mockRestore();
+          }
+        } else {
+          editor.approve();
+          expect(readGrants(path)?.has(digest)).toBe(false);
+        }
         expect(editor.mcpTest).not.toHaveBeenCalled();
       } finally {
         editor.host.dispose();
@@ -208,7 +234,20 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
     } finally {
       rmSync(home, { force: true, recursive: true });
     }
-  });
+  }
+  it('opens device approvals independently of the current registration and defaults to Keep', () =>
+    reviewWithdrawal());
+  recordingCase(
+    'distinguishes automatic withdrawal refresh from a later explicit retry',
+    async () => {
+      await verifyRecording(['mcp_consent_unconfirmed', 'mcp_consent_unreadable'], () =>
+        reviewWithdrawal('write'),
+      );
+      await verifyRecording(['mcp_consent_unreadable', 'mcp_consent_unreadable'], () =>
+        reviewWithdrawal('read'),
+      );
+    },
+  );
   it('distinguishes saved local tools from the effective project selection after withdrawal', async () => {
     await preparePermissionState();
     const home = mkdtempSync(join(tmpdir(), 'mcp-scopes-'));

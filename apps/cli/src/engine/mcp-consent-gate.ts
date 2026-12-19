@@ -1,4 +1,4 @@
-import { classified, incident } from '../diagnostics/source.js';
+import { classified, incident, propagateFailure } from '../diagnostics/source.js';
 import { join, relative, sep } from 'node:path';
 
 import { CliError } from '../process/errors.js';
@@ -219,9 +219,12 @@ function refuseWithDigests(pending: readonly Subject[], deps: ConsentGateDeps): 
   for (const { spawn, digest } of pending) {
     deps.io.writeErr(listedProgram(spawn.serverId, spawn.resolvedCommand, digest));
   }
-  throw new CliError(
-    'invalid_invocation',
-    `this run would start ${String(pending.length)} local program(s) not approved on this machine (listed above). Approve them interactively, or pass --allow-mcp-stdio <digest> for each — the digest is a hash of the declaration, not a secret.`,
+  // Waiting for approval is a decision, even on a surface that exits 2.
+  throw propagateFailure(
+    new CliError(
+      'invalid_invocation',
+      `this run would start ${String(pending.length)} local program(s) not approved on this machine (listed above). Approve them interactively, or pass --allow-mcp-stdio <digest> for each — the digest is a hash of the declaration, not a secret.`,
+    ),
   );
 }
 
@@ -256,9 +259,11 @@ async function askAndRecord(
           );
     deps.signal?.throwIfAborted();
     if (!approved) {
-      throw new CliError(
-        'invalid_invocation',
-        `MCP server '${safe(spawn.serverId)}' was not approved, so the run did not start.`,
+      throw propagateFailure(
+        new CliError(
+          'invalid_invocation',
+          `MCP server '${safe(spawn.serverId)}' was not approved, so the run did not start.`,
+        ),
       );
     }
     const grantedAt = now();

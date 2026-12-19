@@ -15,11 +15,11 @@ export type ForgetApproval =
   | 'forgotten';
 
 /** No registration, program resolution, argument or environment data crosses this boundary. */
-export function readProgramApprovals(home: string) {
+export function readProgramApprovals(home: string, read: 'requested' | 'reconcile' = 'requested') {
   const path = mcpConsentPath(home);
   const snapshot = readGrantLog(path);
   if (!snapshot) {
-    incident('mcp_consent_unreadable');
+    if (read === 'requested') incident('mcp_consent_unreadable');
     return undefined;
   }
   return Array.from(snapshot.grants.values()).flatMap(({ digest, command, grantedAt }) => {

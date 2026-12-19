@@ -29,7 +29,7 @@ export function wasClassified(slot: Slot | undefined, error: unknown) {
     observed.get(slot)?.has(error) === true
   );
 }
-/** Mark a fresh command error that only presents an already observed outcome. */
+/** Mark a fresh command error that presents an observed outcome or a normal decision. */
 export function propagateFailure<E extends object>(error: E): E {
   observation.getStore()?.seen.add(error);
   return error;

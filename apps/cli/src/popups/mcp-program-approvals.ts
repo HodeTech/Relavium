@@ -61,7 +61,7 @@ export function openMcpProgramApprovals(
       'inspect',
     );
   };
-  const load = (context: PopupContext) => {
+  const load = (context: PopupContext, read: 'requested' | 'reconcile' = 'requested') => {
     entries = undefined;
     selected = undefined;
     context.setContent(0, loading, [], false);
@@ -71,7 +71,7 @@ export function openMcpProgramApprovals(
         const { readProgramApprovals } = await import('../mcp/program-approvals.js');
         if (context.signal.aborted) return;
         operator.assertAdmitting();
-        entries = readProgramApprovals(operator.home);
+        entries = readProgramApprovals(operator.home, read);
         display(context);
       },
       () => display(context),
@@ -171,7 +171,12 @@ export function openMcpProgramApprovals(
           operator.assertAdmitting();
         });
         context.goToStep(0);
-        load(context);
+        // Do not report a second failure while reconciling the same
+        // attempt. A later explicit retry is a separate inspection.
+        load(
+          context,
+          status === 'uncertain' || status === 'unreadable' ? 'reconcile' : 'requested',
+        );
         context.notify(result[status]);
       },
       closed(reason) {
