@@ -246,8 +246,13 @@ The optional `evidence` on `node:completed`, `node:failed` and `node:retrying`
 belongs to the reported node attempt. Older readers can ignore it.
 The shell's `run`, `gate` and `budget resume` commands use the original
 event shape under `--json` ([ADR-0139](../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)).
-The bus omits this optional diagnostic before persistence and delivery.
-The NDJSON renderer continues to serialize the event verbatim.
+The [event bus](../../../packages/core/src/engine/event-bus.ts) defaults
+`includeAttemptEvidence` to true. Home and interactive runs can persist
+this evidence. The CLI sets the option to false when preparing a workflow
+run or resumption under `--json`. Only then does the bus omit the field
+before persistence and delivery. The NDJSON renderer serializes the event
+it receives. Consequently `logs --json` can replay evidence already recorded
+by another surface.
 [The closed schema](../../../packages/shared/src/run-event.ts) carries
 the processing stage and what was observed at the model boundary.
 

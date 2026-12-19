@@ -93,7 +93,7 @@ printf '%s\n' "$ANTHROPIC_API_KEY" |
 relavium chat
 ```
 
-For screen readers or native terminal scrollback, use `relavium chat --no-alt-screen`.
+In a development build, use `relavium chat --no-alt-screen` for screen readers or native terminal scrollback. Version 0.1.1 predates that flag.
 The [inline view](docs/reference/cli/accessibility.md) keeps progress markers still
 and announces each new question once.
 
@@ -155,7 +155,9 @@ On a first launch of the development build, choose
 [Try a sample workflow](docs/reference/cli/home.md#try-a-sample-workflow).
 Review the inputs and press `Ctrl+Y` when **Run sample** is ready. Look for
 `Hello, Ada!` and `6`. This uses the same example as the file above, without
-a key or a saved run. Press `Esc` on the setup list to explore Home.
+a key or a saved run. From sample review, `Esc` returns to the list.
+Release the key, wait for `(wait)` to disappear and press `Esc` again
+on the setup list to explore Home.
 Use `/providers` to connect later, or `/resume` then Tab to find conversations
 in other folders.
 

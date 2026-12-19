@@ -690,8 +690,11 @@ claims to the parent session so they block archival, chat removal and
 Activity changes even without a summary. Check retained inline run IDs
 on both sides of the recovery list for outstanding effects and older
 grants. These references can only exclude a chat from a change. They
-cannot establish ownership. A predecessor claim without a parent digest
-or a surviving inline reference has no recoverable link to a chat.
+cannot establish ownership. The CLI now uses the engine run ID as the
+inline Activity reference. Earlier CLI versions generated independent
+Activity IDs. Even a surviving summary from those versions cannot link a
+claim to its parent unless another record provides the actual engine ID
+or a parent digest. Do not infer that link from timestamps or names.
 
 #### `step_executions`
 

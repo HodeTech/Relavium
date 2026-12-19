@@ -51,6 +51,13 @@ owns credential, discovery and dispatch authority.
 | Stop Auto use or Detach tools | Withdraw unattended use or end the scoped attachment. An already dispatched call may finish. |
 | Disable or remove | Review affected registrations, bindings and attachments. Removal defaults to **Keep server**. Withdraw a credential separately before removal if needed. History and remembered program approvals remain. |
 
+After an operator change, both the shell and the popup retire the old
+registration's cached display data. A committed shell result can include
+`cleanupPending: true` if removal could not be confirmed. Check the saved
+registration before retrying. A cached tool name grants no permission.
+An unresolved stdio program during `mcp attach` returns a structured
+`refused` outcome with `stdio_unavailable` and exit code 2.
+
 For a project-owned registration, **Copy to operator registration**
 requires a new name and separate destination and credential review.
 An add or copy focuses the new registration and clears the filter only

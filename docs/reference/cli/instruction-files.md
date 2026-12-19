@@ -226,7 +226,20 @@ Extension-like TLDs (the list is closed and test-pinned): `md sh py rs ts js jsx
 
 A system-started question is a **sheet** ([ADR-0147](../../decisions/0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md)). It is wired like the continue checkpoint: a host-side promise port, custody in the chat store, a pure key reducer, and the view binds the **measured-frame acknowledgement** to the sheet's own frame. The session is built before its store on the resumed and re-driven paths, so the port exposes **`whenBound()`**: a request made before the bind **parks** until the store mounts (or the abort signal fires) and never rejects for "no store yet"; where no store will ever bind there is no hook and the headless rule of [§8](#8-headless-and-the-flags) applies. The sheet is requested **eagerly, when the chat opens**, when at least one source of any layer (skills and rules included) needs consent. It takes the place of the prompt block, **the first turn waits for the answer** (a message submitted before the sheet opened is held and sent when it closes) and no key typed while it is open reaches the composer. **Who can ask** is the strict four-signal `isInteractiveTerminal` (stdout and stdin are terminals, no `--json`, not CI) **and** a bound prompter, or a Home chat tab (a native sheet by construction). The standalone driver and the instruction port use the same terminal check, so piped input uses the headless rule. One sheet serves every source a build finds that needs consent, **all-or-nothing**, project skills and rules included ([skills.md](skills.md)); a source found **later** (a nested file) opens the same sheet in the middle of a turn like an approval card, and the turn waits.
 
-The [sheet frame](surface-language.md) shows **Instruction files** and the wait clock. A single project file, a changed file with a known approval date and a project list have distinct questions. The title for mixed sources is **Read these instructions?** The list names the actual origin of each pending source. When other sources are already eligible, the sheet counts pending sources separately from exact approvals, automatically accepted changes and global guidance available by ownership. These counts precede context limits. Skip applies to the pending group only. An include can require review even when its parent needs none. An automatically accepted change to an include keeps that status in `/context`, including after withdrawal of a different source. Use `[a]` to review the current version for approval.
+The [sheet frame](surface-language.md) shows **Instruction files** and the wait clock. The [card](../../../apps/cli/src/render/tui/instruction-consent-card.ts) uses the following questions.
+
+| Pending sources | Question |
+|---|---|
+| Any source whose origin differs from `Project`, even a single include, rule or skill | Read these instructions? |
+| Multiple direct project files | Read N instruction files from this project? |
+| One direct project file due for renewal | Approval is due for renewal. Read this file again? |
+| One changed direct project file with a known approval date | File changed since approval on YYYY-MM-DD. Read it again? |
+| One previously approved direct project file without a usable date | Read this instruction file again? |
+| One new direct project file | Read this instruction file from this project? |
+
+The first matching row determines the question.
+
+The list names the actual origin of each pending source. When other sources are already eligible, the sheet counts pending sources separately from exact approvals, automatically accepted changes and global guidance available by ownership. These counts precede context limits. Skip applies to the pending group only. An include can require review even when its parent needs none. An automatically accepted change to an include keeps that status in `/context`, including after withdrawal of a different source. Use `[a]` to review the current version for approval.
 
 The sheet says **Files give advice to this chat. They grant no permissions.** It explains local fingerprint storage, when changes can prompt again and how to withdraw in `/context` with `t`. A new approval of changed text resets the change count. The unavailable-history notice takes precedence over any assurance of persistence.
 

@@ -1,6 +1,6 @@
 # Start a Chat Session (CLI)
 
-> Status: planned (build phase 2 — Product Phase 1; the first user-facing `AgentSession` surface) — to be expanded
+> This tutorial covers standalone CLI chat. Step 6 distinguishes version 0.1.1 from development builds.
 
 This is the **fastest** way into Relavium: open a conversation with an agent, watch it use
 tools on your machine, and get useful work done — **no YAML up front**. It is the
@@ -38,7 +38,7 @@ rather than restating it.
 
 You do **not** need a `.relavium.yaml` workflow to start a chat — that is the point.
 
-## Steps (to be expanded)
+## Steps
 
 1. **Launch the session.** With a TTY attached, `relavium chat` opens an `ink`-rendered
    interactive REPL. The session is **auto-persisted and resumable** from the moment it
@@ -112,16 +112,15 @@ You do **not** need a `.relavium.yaml` workflow to start a chat — that is the 
 
 ## What just happened
 
-To be expanded. This section will connect the chat run to the engine model: `relavium
-chat` opened an [agent session](../../reference/contracts/agent-session-spec.md) on the
-same `@relavium/core` engine `relavium run` uses, each turn drove the agent loop through
-the shared `ToolRegistry` and the `@relavium/llm` seam, every tool call ran under the same
-filesystem scope and command allowlist a workflow would enforce, and the whole transcript
-was checkpointed to `history.db` (unencrypted at rest, guarded by `0700`/`0600` owner-only file
-permissions per [ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md); Relavium-managed provider
-keys live in the OS keychain, while retained user/tool content can still contain sensitive data or credentials) — so it is resumable and, when you are
-ready, exportable. Harden once, both entry points inherit (see
-[shared-core-engine.md](../../architecture/shared-core-engine.md)).
+`relavium chat` opened an [agent session](../../reference/contracts/agent-session-spec.md)
+on the [same engine](../../architecture/shared-core-engine.md) that runs workflows.
+The agent used the tools allowed for this session. Each turn kept the
+workspace and approval rules in force.
+
+Relavium saves retained conversation history locally in `history.db`.
+The database is [unencrypted at rest](../../decisions/0050-cli-history-db-at-rest-posture.md).
+Keep sensitive text out of prompts and review any export before sharing it.
+Provider keys stored through Relavium stay in the OS keychain.
 
 ## Next steps
 

@@ -501,7 +501,12 @@ Every summariser construction fits every known attemptable entry's measured inpu
 bound. An individually oversized foldable message uses disclosed head-and-tail truncation;
 system text, running summary, kept exchange and pending user are never truncated. All passes
 must succeed with nonempty text before one summary/history replacement and one boundary event.
-Cancellation, refusal or failure installs no partial summary; engaged spend remains accounted.
+For a summary derived from protected evidence, both `compact()` and
+`session:compacted` expose only the omission marker. The host selects the
+protected value for the synchronous persistence boundary and clears that
+selection even when the sink throws. Reuse still requires the matching
+evidence grant. Cancellation, refusal or failure installs no partial
+summary. Engaged spend remains accounted.
 `keptTurnCount` includes retained legacy user slots and empty-final exchanges, excluding the
 pending user, so the persister advances only the dropped completed-history boundary.
 
