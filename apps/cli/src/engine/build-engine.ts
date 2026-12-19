@@ -1,4 +1,4 @@
-import { observeTurn, observeMcp } from '../diagnostics/source.js';
+import { incident, observeTurn, observeMcp } from '../diagnostics/source.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import {
   type AdaptiveAttemptGuard,
@@ -327,7 +327,10 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
     // ADR-0071 §K7: a workflow turn ran on a model we could not price, so `budget.max_cost_microcents` did not
     // apply to it. `run.ts` routes this to stderr (never stdout — `--json`); `budget.strict_cost_cap` is the
     // block-instead option for a run that must not proceed unpriced.
-    ...(options.onUnpriced === undefined ? {} : { onUnpriced: options.onUnpriced }),
+    onUnpriced: (model, cap, modalities) => {
+      incident('budget_unpriced');
+      options.onUnpriced?.(model, cap, modalities);
+    },
     ...(options.onLegacyMediaJobHold === undefined
       ? {}
       : { onLegacyMediaJobHold: options.onLegacyMediaJobHold }),

@@ -3279,6 +3279,21 @@ describe('buildGovernorWiring', () => {
     });
   });
 
+  recordingCase(
+    'distinguishes a deduplicated unpriced cap from missing usage and a strict refusal',
+    async () => {
+      await verifyRecording(['budget_unpriced'], async () => {
+        const settings = { ...EMPTY_CHAT, maxCostMicrocents: 1_000_000 };
+        const unknown = requestInfo({ model: 'my-self-hosted-model', maxTokens: 1000 });
+        const wiring = buildGovernorWiring(settings);
+        await wiring?.preEgress(unknown);
+        await wiring?.preEgress(unknown);
+        await expect(
+          buildGovernorWiring({ ...settings, strictCostCap: true })?.preEgress(unknown),
+        ).rejects.toBeInstanceOf(BudgetExceededError);
+      });
+    },
+  );
   it('an UNPRICED model degrades to allow AND forwards the note to onUnpriced (ADR-0071 §K7)', async () => {
     const notes: string[] = [];
     const wiring = buildGovernorWiring(

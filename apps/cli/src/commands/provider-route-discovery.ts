@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { join } from 'node:path';
 import { isOwnedStorageFailure, openExistingRegistryWriter } from '@relavium/db';
 import { ProviderDraftStorageError } from '@relavium/db/provider-drafts';
@@ -70,6 +71,12 @@ function refused(
   exit: ExitCode,
   identity?: { readonly provider: string; readonly route: string },
 ): ExitCode {
+  if (
+    reason === 'registry_unavailable' ||
+    reason === 'cache_unavailable' ||
+    reason === 'keychain_unavailable'
+  )
+    incident('storage_failed');
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
       { schemaVersion: 1, action, ...identity, status: 'refused', reason },

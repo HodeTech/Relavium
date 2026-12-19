@@ -1,7 +1,7 @@
 import { incident } from '../diagnostics/source.js';
 import { observeStream } from '../diagnostics/stream.js';
 import { inspectRoutes, type WorkerChoices, type WorkerRoute } from './worker-choices.js';
-import { ReportHistory } from './report-history.js';
+import { observeDelivery, ReportHistory } from './report-history.js';
 import { AgentRetention } from './agent-retention.js';
 import { isDeepStrictEqual } from 'node:util';
 import { redactSecretShapedText } from '@relavium/core';
@@ -980,15 +980,7 @@ export class DelegationHost {
       (details.frame === 'missing' && this.#parentId === undefined);
     worker.deliveryReceipt = update;
     if (!this.#projection.recordDelivery(id, revision, deliveryLabel(update), warning)) return;
-    if (
-      next &&
-      warning &&
-      details.state !== 'paused' &&
-      (details.state !== prior?.state ||
-        details.response !== prior?.response ||
-        details.clipped !== prior?.clipped)
-    )
-      incident('child_report_failed', { delivery: 'unknown' });
+    if (next) observeDelivery(details, this.#parentId === undefined);
     try {
       this.#options.onDelivery?.(update);
     } catch {

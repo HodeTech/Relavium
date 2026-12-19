@@ -1,6 +1,22 @@
+import { incident } from '../diagnostics/source.js';
 import type { DelegatedOutcome } from './host.js';
 import { deliveryLabel, type WorkerDeliveryUpdate } from '../chat/session-activity.js';
 import type { AgentRetention } from './agent-retention.js';
+
+// Only a terminal transition owns an observation. Preserve the actual
+// delivery when it is the excerpt, response or local frame that is partial.
+export function observeDelivery(
+  details: Pick<WorkerDeliveryUpdate, 'state' | 'clipped' | 'response' | 'frame'>,
+  root: boolean,
+) {
+  if (details.state === 'dropped') incident('child_report_failed', { delivery: 'not_sent' });
+  if (details.state === 'unknown') incident('child_report_unknown', { delivery: 'unknown' });
+  if (details.state !== 'sent') return;
+  if (details.clipped) incident('child_report_clipped', { delivery: 'sent' });
+  if (details.response === 'interrupted')
+    incident('child_response_interrupted', { delivery: 'sent' });
+  if (root && details.frame === 'missing') incident('child_frame_missing', { delivery: 'sent' });
+}
 
 export interface PreviousReport {
   readonly task: string;
@@ -168,6 +184,7 @@ export class ReportHistory {
       revision: row.revision,
       ...(parentId ? { parentId } : {}),
     });
+    observeDelivery(details, parentId === undefined);
     row.promise.stage = 'ready';
     if (row.collected || (details.state !== 'ready' && details.state !== 'paused'))
       this.#finish(row, label);
@@ -184,7 +201,7 @@ export class ReportHistory {
   /** Losing an immediate parent ends automatic delivery. Keep the
    * reports for local history. #finish preserves in-flight uncertainty. */
   releaseReturns(id: string) {
-    for (const row of this.#owned(id)) this.#finish(row, 'Delivery dropped');
+    for (const row of this.#owned(id)) this.#finish(row, 'Delivery dropped', true);
   }
   held(id: string) {
     return this.#owned(id).some((row) => row.promise !== undefined);
@@ -209,8 +226,10 @@ export class ReportHistory {
       row.details?.release();
     }
   }
-  #finish(row: RecordEntry, label: string) {
+  #finish(row: RecordEntry, label: string, dropped = false) {
     if (!row.promise) return;
+    if (row.promise.stage === 'in-flight') observeDelivery({ state: 'unknown' }, false);
+    else if (dropped) observeDelivery({ state: 'dropped' }, false);
     this.#ledger.take(row.frame);
     clearTimeout(row.promise.timer);
     row.label = row.promise.stage === 'in-flight' ? 'Delivery unknown' : label;

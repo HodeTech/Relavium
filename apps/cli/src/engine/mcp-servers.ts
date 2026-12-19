@@ -798,7 +798,6 @@ export async function connectAgentMcp(
   );
   try {
     opts.assertAdmitting?.();
-    if (client.partialDiscovery) incident('mcp_partial', { stage: 'admission' });
     if (checks === undefined) return client;
     checks.assertCurrent();
     for (const ref of inline) {
@@ -886,9 +885,11 @@ async function startMcpClientFailLoud(
   const start = custom ?? defaultStartMcpClient;
   const owned = work === undefined ? new EgressWorkScope() : undefined;
   try {
-    return await (lifecycle === undefined
+    const client = await (lifecycle === undefined
       ? start(configs, connectSignal, work ?? owned)
       : start(configs, connectSignal, work ?? owned, lifecycle));
+    if (client.partialDiscovery) incident('mcp_partial', { stage: 'admission' });
+    return client;
   } catch (err) {
     // Typed MCP refusals retain their existing public classifier below. An opaque failure must
     // reach its owner before a self-cleanup lifetime can hold this rejection indefinitely.

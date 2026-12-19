@@ -2899,6 +2899,75 @@ describe('bounded delegation tool reads', () => {
     }
   });
 
+  recordingCase(
+    'preserves confirmed delivery and records a reposted unknown revision once',
+    async () => {
+      const events = await verifyRecording(
+        ['child_report_unknown', 'child_report_clipped'],
+        async () => {
+          const { host, port, outcomes } = rig();
+          try {
+            const launch = await host.delegateTask({ name: 'Reader', task: 'Check queue' });
+            if (launch.status !== 'accepted') throw Error('Launch failed');
+            const id = launch.worker.id;
+            await host.status([id], 1000);
+            const sent = await toolRead(port.delegates, 'delegation_control', {
+              id,
+              action: 'send',
+              assignmentRevision: 1,
+              message: 'Verify patch',
+              deliverable: 'additional',
+            });
+            expect(sent.part.result).toMatchObject({ status: 'ok' });
+            await host.status([id], 1000);
+            const prior = outcomes[1],
+              latest = outcomes[2];
+            if (!prior || !latest) throw Error('Missing reports');
+            host.beginDelivery(prior);
+            host.recordDelivery(prior, { state: 'unknown' });
+            host.recordDelivery(prior, { state: 'unknown' });
+            host.beginDelivery(latest);
+            host.recordDelivery(latest, {
+              state: 'sent',
+              clipped: true,
+              response: 'finished',
+              frame: 'saved',
+            });
+            host.recordDelivery(latest, { state: 'dropped' });
+          } finally {
+            await host.close();
+          }
+        },
+      );
+      expect(events.map((r) => r.delivery)).toEqual(['unknown', 'sent']);
+    },
+  );
+  recordingCase(
+    'separates a parent interruption and lost frame from a delivery failure',
+    async () => {
+      const events = await verifyRecording(
+        ['child_response_interrupted', 'child_frame_missing'],
+        async () => {
+          const { host, outcomes } = rig();
+          try {
+            const launch = await host.delegateTask({ name: 'Reader', task: 'Check queue' });
+            if (launch.status !== 'accepted') throw Error('Launch failed');
+            await host.status([launch.worker.id], 1000);
+            const frame = outcomes[0];
+            if (!frame) throw Error('Missing report');
+            host.recordDelivery(frame, {
+              state: 'sent',
+              response: 'interrupted',
+              frame: 'missing',
+            });
+          } finally {
+            await host.close();
+          }
+        },
+      );
+      expect(events.every((r) => r.delivery === 'sent')).toBe(true);
+    },
+  );
   it.each(['additional', 'replacement'] as const)(
     'discovers without consumption and keeps each %s report attached to its assignment',
     async (deliverable) => {

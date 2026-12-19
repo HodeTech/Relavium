@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import {
   assertProviderRouteCatalogTrust,
   ProviderRouteAdmissionError,
@@ -81,6 +82,7 @@ function rebindOutcome(
     reason === 'registry_unavailable' ||
     reason === 'invalid_saved_draft' ||
     reason === 'commit_failed';
+  if (failed) incident(reason === 'invalid_saved_draft' ? 'validation_failed' : 'storage_failed');
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
       {

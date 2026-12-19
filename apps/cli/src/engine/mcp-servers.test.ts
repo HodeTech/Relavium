@@ -1199,6 +1199,47 @@ describe('connectWorkflowMcp (run path)', () => {
     (toolIdsByServer: ReadonlyMap<string, readonly string[]>) => (): Promise<McpClient> =>
       Promise.resolve(fakeClient({ toolIdsByServer }));
 
+  recordingCase(
+    'reports mixed workflow discovery once and ignores intentional omissions',
+    async () => {
+      await verifyRecording(['mcp_partial'], async () => {
+        for (const limited of [true, false]) {
+          const ref = limited ? ', tools_allowlist: [good]' : '';
+          const definition = wf(
+            '    - { id: scanner, model: claude-sonnet-4-6, provider: anthropic, system_prompt: go, mcp_servers: [{ id: fs, transport: stdio, command: node' +
+              ref +
+              ' }] }\n',
+          );
+          const runtime = await connectWorkflowMcp(definition, {
+            cwd: '/work',
+            consentGate: PASS_CONSENT,
+            startMcpClient: (configs) =>
+              startMcpClient(
+                configs.map((config) => ({
+                  ...config,
+                  open: () =>
+                    Promise.resolve({
+                      listTools: () =>
+                        Promise.resolve([
+                          { name: 'good', inputSchema: { type: 'object' } },
+                          {
+                            name: 'PRIVATE_TOOL',
+                            inputSchema: { type: 'object', oneOf: [{ type: 'string' }] },
+                          },
+                        ]),
+                      close: () => Promise.resolve(),
+                      callTool: () => Promise.resolve({ content: [], isError: false }),
+                    }),
+                })),
+              ),
+          });
+          expect(runtime?.client.skipped).toHaveLength(1);
+          expect(runtime?.client.toolIdsByServer.get('fs')).toHaveLength(1);
+          await runtime?.client.close();
+        }
+      });
+    },
+  );
   it('refuses missing stdio consent wiring as fixed infrastructure failure (ADR-0084 §1)', async () => {
     const def = wf(
       `    - { id: scanner, model: claude-sonnet-4-6, provider: anthropic, system_prompt: go, mcp_servers: [{ id: fs, transport: stdio, command: node }] }\n`,

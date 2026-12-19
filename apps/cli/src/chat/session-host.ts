@@ -4126,24 +4126,16 @@ export function buildGovernorWiring(
     ...(endpointKind === undefined ? {} : { resolveEndpoint: endpointKind }),
     // ADR-0071 §K7: a turn ran on a model we could not price, so the cap did not apply to it. Say so, once — a cost
     // cap that silently does not apply is a false sense of safety. `strict_cost_cap` is the block-instead option.
-    ...(onUnpriced === undefined
-      ? {}
-      : {
-          onUnpriced: (
-            model: string,
-            capMicrocents: number,
-            modalities?: readonly MediaBilledModality[],
-          ) =>
-            onUnpriced(
-              unpricedModelNote(
-                model,
-                capMicrocents,
-                '[chat] strict_cost_cap',
-                modalities,
-                surface,
-              ),
-            ),
-        }),
+    onUnpriced: (
+      model: string,
+      capMicrocents: number,
+      modalities?: readonly MediaBilledModality[],
+    ) => {
+      incident('budget_unpriced');
+      onUnpriced?.(
+        unpricedModelNote(model, capMicrocents, '[chat] strict_cost_cap', modalities, surface),
+      );
+    },
     emit: (event) => {
       if (event.type === 'budget:estimate_committed') {
         // ADR-0074 §2 on the SESSION surface, and the promise this returns IS the durability the governor's

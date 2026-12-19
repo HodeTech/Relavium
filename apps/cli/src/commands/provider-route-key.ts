@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import {
   assertProviderRouteCatalogTrust,
   ProviderRouteAdmissionError,
@@ -109,6 +110,7 @@ function keyOutcome(
     reason === 'registry_unavailable' ||
     reason === 'invalid_saved_draft' ||
     reason === 'commit_failed';
+  if (failed) incident(reason === 'invalid_saved_draft' ? 'validation_failed' : 'storage_failed');
   const declined = action === 'provider remove-key' && reason === 'cancelled';
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
