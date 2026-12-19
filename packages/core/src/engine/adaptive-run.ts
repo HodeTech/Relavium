@@ -400,7 +400,11 @@ export class AdaptiveRun {
         ? yes
         : refuse('The requested state is already set.');
     if (this.#phase === 'paused') return refuse('Resume before changing the plan.');
-    if (this.#revision >= cap.revisions && !(op.action === 'join' && !this.#plan?.synthesis))
+    if (
+      this.#revision >= cap.revisions &&
+      op.action !== 'skip' &&
+      !(op.action === 'join' && !this.#plan?.synthesis)
+    )
       return refuse('Revision limit reached.');
     if (op.action === 'follow') {
       const job = this.#linked;

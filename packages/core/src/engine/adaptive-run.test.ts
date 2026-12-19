@@ -699,3 +699,38 @@ it('declines a separate synthesis if it would leave no room to observe it', () =
   });
   expect(r.claim(0)).toBeUndefined();
 });
+
+it('can skip a current question and join without another dispatch at revision sixteen', () => {
+  const r = new AdaptiveRun(run, 0);
+  const { goal, required, scout, reviewers } = plan;
+  expect(
+    r.decide({ ...start, plan: { goal, required, scout, reviewers } }, 0, admission).accepted,
+  ).toBe(true);
+  success(r);
+  revise(r, [task('a'), { ...task('b'), optional: true }]);
+  success(r);
+  for (let n = 3; n <= cap.revisions; n++) {
+    const label = 'revision' + String(n);
+    expect(revise(r, [{ ...task('b'), optional: true, instruction: label }], label).accepted).toBe(
+      true,
+    );
+  }
+  r.settle(claim(r), { state: 'question', question: 'scope' }, 0);
+  const current = { run, base: cap.revisions, id: 'b', attempt: 1, question: 'scope' };
+  expect(
+    r.decide(
+      { ...current, action: 'answer', operation: 'attempt', answer: 'Proceed' },
+      0,
+      admission,
+    ).accepted,
+  ).toBe(false);
+  expect(
+    r.decide({ ...current, action: 'skip', operation: 'other', question: 'changed' }, 0, admission)
+      .accepted,
+  ).toBe(false);
+  const skip = { ...current, action: 'skip', operation: 'skip' };
+  expect(r.decide(skip, 0, admission)).toMatchObject({ accepted: true, revision: 16 });
+  expect(r.decide(skip, 0, admission).replayed).toBe(true);
+  expect(join(r).accepted).toBe(true);
+  expect(r.observe(0).status).toBe('complete');
+});
