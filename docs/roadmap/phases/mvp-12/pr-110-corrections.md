@@ -38,8 +38,13 @@ one correction cycle on `development`. Qualification is still open.
 reported 11 bugs, reliability E, 929 code smells and no vulnerabilities
 on new code. The correction changes the ten flagged TypeScript sites,
 including explicit sort comparators, regular expression grouping, the
-diagnostic library constructor check and title work settlement. A new
-analysis must confirm resolution. The smell count is a separate metric.
+diagnostic library constructor check and title work settlement.
+The analysis on `9a3d7796b` reported three bugs, 950 code smells
+and no vulnerabilities. Two bugs pointed to the distinction between
+refused entry and rejected title jobs. A failing regression test showed
+that a rejected job could block the next suggestion. The [title follow-up](implementation-log.md#compiled-recording-and-title-follow-up)
+covers the correction. A new analysis must confirm resolution.
+The smell count is a separate metric.
 
 The remaining finding, `plsql:DeleteOrUpdateWithoutWhereCheck`, is an
 intentional all-row backfill in [0064](../../../../packages/db/drizzle/0064_recoverable_run_history.sql).

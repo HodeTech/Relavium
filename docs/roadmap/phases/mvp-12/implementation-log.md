@@ -7331,3 +7331,33 @@ parser. Local `node tools/native-fs/build.mjs --verify-profile` passed
 on macOS arm64 with 86 Rust parents, five ignored fixtures and 13
 Node lifecycle cases. The [current PR checks](https://github.com/HodeTech/Relavium/pull/110/checks)
 remain the authority for the other targets and the installed CLI.
+
+### Compiled recording and title follow-up
+
+The [run on `9a3d7796b`](https://github.com/HodeTech/Relavium/actions/runs/50548325641)
+passed all eight native profiles, production of the packed CLI, product
+map controls and all four installed CLI consumer jobs. The [macOS arm64
+advisory job](https://github.com/HodeTech/Relavium/actions/runs/50548325641/job/155972347727)
+passed nine host mapping tests. Its compiled recording probe expected
+four concurrent incident logs and found zero. The support process had
+confirmed activation and returned the initial empty collection.
+
+The [compiled probe](../../../../tools/cli-bootstrap/diagnostics.mjs)
+at `a34073f1d` checks workflow lookup, a direct join with the exact
+consent identity, a single recording and four concurrent recordings.
+It still checks distinct log identities, incident sites, private content
+exclusion, closure, withdrawal and unchanged command output. The original
+failure did not reproduce on local macOS arm64 with matching native
+dependencies on Node 22.23.1 or 24.24.0. No timeout, permission or
+enrolment rule changed.
+
+SonarCloud reported two TypeScript findings in the title work owner
+and the [0064 backfill](pr-110-corrections.md#static-analysis-on-the-reviewed-revision).
+A regression test failed when a rejected request left the next suggestion
+unavailable. Commit `63d987e31` releases the unused request and distinguishes
+a closing owner from an admitted job that rejects. Both independent readers
+reviewed the change. The title and rename suites passed 40 tests with one
+skipped. CLI types, lint, build and the 247-module closure passed. The
+compiled entry passed 177 bootstrap controls on both Node versions.
+Tool lint and types passed. The acceptance-tool suite passed 1,233 tests.
+These focused checks overlap the earlier local runs.

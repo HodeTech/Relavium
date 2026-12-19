@@ -375,8 +375,13 @@ weight. The cases above support only the stated conclusions.
   failed. The [PR correction record](pr-110-corrections.md) separates
   local retests from remote checks. The [native follow-up](implementation-log.md#native-profile-follow-up)
   records the failed Unix inventory check on `9870766da` and its
-  fix at `5dafce7d3`. A passing run on the revision to
-  merge and a disposition of the migration warning remain necessary.
+  fix at `5dafce7d3`. The [run on `9a3d7796b`](https://github.com/HodeTech/Relavium/actions/runs/50548325641)
+  passed native production, packaging, map controls and installed consumers.
+  The [macOS diagnostic probe](https://github.com/HodeTech/Relavium/actions/runs/50548325641/job/155972347727)
+  failed. SonarCloud reported three bugs. See the [follow-up](implementation-log.md#compiled-recording-and-title-follow-up)
+  and [current revision checks](https://github.com/HodeTech/Relavium/pull/110/checks).
+  A passing run on the revision to merge and a disposition of the migration
+  warning remain necessary.
 
 - **Terminal and usability.** The development inventory covers
   98 Home states, 60 hosted chat states, 59 standalone chat states
