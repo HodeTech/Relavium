@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { cleanup } from 'ink-testing-library';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildChatSession } from '../../chat/session-host.js';
 import { scriptedResolver } from '../../chat/test-support.js';
@@ -133,10 +133,16 @@ describe.each(HOSTS)('a notification raised while a turn runs, in the %s host', 
   it('keeps inline feedback through silence, then advances once per paste or fresh key', async () => {
     const m = await mountIn(host, 'inline');
     try {
-      m.notifications.notify('Previous action saved');
-      m.notifications.notify('Check this choice');
+      // An inline notice must never schedule a timeout, even when queued.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        m.notifications.notify('Previous action saved');
+        m.notifications.notify('Check this choice');
+        await vi.advanceTimersByTimeAsync(3200);
+      } finally {
+        vi.useRealTimers();
+      }
       expect(await m.until(() => hintRow(m).includes('Previous action saved'))).toBe(true);
-      await new Promise<void>((resolve) => setTimeout(resolve, 3200));
       expect(hintRow(m)).toContain(
         'Previous action saved | [Ctrl+C] ' +
           (host === 'chat' ? 'back to Home (twice)' : 'end (twice)'),

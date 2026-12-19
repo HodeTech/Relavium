@@ -305,6 +305,10 @@ describe.each(['alt', 'inline'] as const)('Q15 · %s · 80×24', (renderer) => {
     await ui.yes();
     expect(ui.store.list('restore').rows.map((r) => r.id)).toEqual(['chat-13', 'chat-01']);
     expect(ui.history.changed).toHaveBeenCalledTimes(3);
+    ui.key('r');
+    await ui.ready();
+    expect(ui.draw()).toContain('Page 1');
+    expect(ui.draw()).not.toContain('History changed');
   });
 });
 

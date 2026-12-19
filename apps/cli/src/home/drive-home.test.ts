@@ -2285,22 +2285,23 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
         'Project',
       ]);
       expect(requests).toHaveLength(0);
-      const enterHomeLibrary = async () => {
+      const clock = vi.spyOn(performance, 'now');
+      const enterHomeLibrary = () => {
         homeNative.shown(homeNative.getSnapshot());
-        await new Promise((resolve) => setTimeout(resolve, 800));
+        clock.mockReturnValue(performance.now() + 800);
         homeNative.input('', NATIVE_RETURN);
       };
-      await enterHomeLibrary();
+      enterHomeLibrary();
       await vi.waitFor(
         () => expect(homeNative.getSnapshot().message).toContain('Bundled library'),
         { timeout: WAIT_MS },
       );
-      await enterHomeLibrary();
+      enterHomeLibrary();
       await vi.waitFor(
         () => expect(homeNative.getSnapshot().message).toContain('PR description reviewer'),
         { timeout: WAIT_MS },
       );
-      await enterHomeLibrary();
+      enterHomeLibrary();
       await vi.waitFor(() => expect(homeNative.getSnapshot().message).toContain('validated YAML'), {
         timeout: WAIT_MS,
       });

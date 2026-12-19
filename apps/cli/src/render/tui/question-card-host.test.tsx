@@ -122,15 +122,24 @@ function fixture(
     output.destroy();
     stderr.destroy();
   });
+  // Drive the keyboard dwell only after the real host has flushed its frame.
+  const clock = vi.spyOn(performance, 'now');
+  cleanups.push(() => clock.mockRestore());
+  const settle = async (ms = 320) => {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await instance.waitUntilRenderFlush();
+    clock.mockReturnValue(performance.now() + ms);
+  };
   const ready = async () => {
     if (host === 'home') {
       controller.handleKey('h', {});
       controller.handleKey('', { return: true });
       await vi.waitFor(() => expect(controller.getSnapshot().mode).toBe('chat'));
     }
-    await new Promise<void>((resolve) => setTimeout(resolve, 30));
+    await instance.waitUntilRenderFlush();
   };
   return {
+    settle,
     input,
     output,
     store,
@@ -154,7 +163,6 @@ function fixture(
 
 describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)', (host) => {
   // A choosing key counts only after the question has been on screen QUESTION_SETTLE_MS (250 ms); settle just past it.
-  const settle = (): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, 320));
 
   it.each([true, false])(
     'keeps conjunct labels, authority and the exact selection at 80×24 (alt=%s)',
@@ -174,7 +182,7 @@ describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)
         ],
       });
       await vi.waitFor(() => expect(f.text()).toContain('Question from the agent'));
-      await settle();
+      await f.settle();
       const frame = f.lastFrameWith('Question from the agent') ?? '';
       for (const word of words) expect(frame).toContain(word);
       expect(frame).toContain('not an approval');
@@ -192,7 +200,7 @@ describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)
     f.store.appendUser('EARLIER-CONVERSATION-LINE');
     const answer = f.store.requestQuestion(QUESTION);
     await vi.waitFor(() => expect(f.text()).toContain('Question from the agent'));
-    await settle();
+    await f.settle();
     const frame = f.lastFrameWith('Question from the agent') ?? '';
     expect(frame).toContain('EARLIER-CONVERSATION-LINE');
     expect(frame).toContain('not an approval');
@@ -222,7 +230,7 @@ describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)
     f.store.setMode(mode);
     const answer = f.store.requestQuestion(QUESTION);
     await vi.waitFor(() => expect(f.text()).toContain('Question from the agent'));
-    await settle();
+    await f.settle();
     const frame = f.lastFrameWith('Question from the agent') ?? '';
     if (shown) expect(frame).toContain('an answer is guidance, not a veto');
     else expect(frame).not.toContain('guidance, not a veto');
@@ -235,7 +243,7 @@ describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)
     await f.ready();
     const answer = f.store.requestQuestion(QUESTION);
     await vi.waitFor(() => expect(f.text()).toContain('Question from the agent'));
-    await settle();
+    await f.settle();
     f.input.push('1');
     await answer;
     await vi.waitFor(() => expect(f.text()).toContain('Asked: Pick'));
@@ -247,17 +255,17 @@ describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)
     await f.ready();
     const answer = f.store.requestQuestion(QUESTION);
     await vi.waitFor(() => expect(f.text()).toContain('Question from the agent'));
-    await settle();
+    await f.settle();
     f.input.push('\u001b[B'); // down
     f.input.push('\u001b[B'); // down: the own-answer row
-    await settle();
+    await f.settle();
     f.input.push('\r'); // open the field
     await vi.waitFor(() => expect(f.store.getSnapshot().question?.field).toBeDefined());
     f.input.push(bracketed('my own words'));
     await vi.waitFor(() =>
       expect(f.store.getSnapshot().question?.field?.text).toBe('my own words'),
     );
-    await settle();
+    await f.settle();
     // Drawn once — in the card's field. Had the paste ALSO reached the composer (this fixture's store is idle, so the composer
     // is open), the words would appear a second time on the prompt line.
     const withPaste = f.lastFrameWith('my own words') ?? '';
@@ -275,10 +283,10 @@ describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)
     await f.ready();
     const answer = f.store.requestQuestion(QUESTION);
     await vi.waitFor(() => expect(f.text()).toContain('Question from the agent'));
-    await settle();
+    await f.settle();
     f.input.push('\u001b[B'); // down
     f.input.push('\u001b[B'); // down: the own-answer row
-    await settle();
+    await f.settle();
     f.input.push('\r'); // open the field
     await vi.waitFor(() => expect(f.store.getSnapshot().question?.field).toBeDefined());
     f.input.push('half a thought');
@@ -312,12 +320,12 @@ describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)
       await f.ready();
       const answer = f.store.requestQuestion(QUESTION);
       await vi.waitFor(() => expect(f.text()).toContain('Question from the agent'));
-      await settle();
+      await f.settle();
       if (effect === 'back') f.input.push('\t');
       else {
         f.input.push('\x1b[B');
         f.input.push('\x1b[B');
-        await settle();
+        await f.settle();
         f.input.push('\r');
       }
       await vi.waitFor(() => expect(f.text()).toContain('Esc ' + effect));
@@ -344,7 +352,7 @@ describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)
     expect(f.lastFrameWith('Enlarge to 80x24') ?? '').toMatch(/Esc \/\s+\[Ctrl\+C\]/u);
     f.input.push('1');
     f.input.push('s');
-    await settle();
+    await f.settle();
     expect(f.store.getSnapshot().question).toBeDefined(); // the card was never acknowledged, so nothing chose
     f.store.sealToolPreviews();
     await expect(answer).rejects.toMatchObject({ name: 'AbortError' });
@@ -354,14 +362,12 @@ describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)
 describe.each(['chat', 'home'] as const)(
   'the question card in the INLINE renderer, %s (ADR-0132)',
   (host) => {
-    const settle = (): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, 320));
-
     it('is drawn and answers without the alternate screen', async () => {
       const f = fixture(host, false, false);
       await f.ready();
       const answer = f.store.requestQuestion(QUESTION);
       await vi.waitFor(() => expect(f.text()).toContain('Question from the agent'));
-      await settle();
+      await f.settle();
       f.input.push('1');
       expect(await answer).toEqual({ kind: 'answered', answers: [{ selected: ['alpha.ts'] }] });
       expect(f.errors).toEqual([]);
@@ -383,11 +389,11 @@ describe.each(['chat', 'home'] as const)(
           f.text().includes('Question unavailable') || f.text().includes('Question from the agent'),
         ).toBe(true),
       );
-      await settle();
+      await f.settle();
       f.resize(100, 70); // enlarge
-      await settle();
+      await f.settle();
       await vi.waitFor(() => expect(f.text()).toContain('Question from the agent'));
-      await settle();
+      await f.settle();
       f.input.push('2');
       expect(await answer).toEqual({ kind: 'answered', answers: [{ selected: ['beta.ts'] }] });
     });
@@ -397,7 +403,6 @@ describe.each(['chat', 'home'] as const)(
 describe.each(['chat', 'home'] as const)(
   'several questions in one call, %s (ADR-0132 §3)',
   (host) => {
-    const settle = (): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, 320));
     const THREE: AskUserRequest = {
       questions: ['One', 'Two', 'Three'].map((header) => ({
         header,
@@ -415,15 +420,15 @@ describe.each(['chat', 'home'] as const)(
       await f.ready();
       const answer = f.store.requestQuestion(THREE);
       await vi.waitFor(() => expect(f.text()).toMatch(/One {2,}<o> o o \| Review/u));
-      await settle();
+      await f.settle();
       // A held Enter repeats every few tens of milliseconds: only the first lands on a settled frame. (Keys pushed in the SAME
       // tick reach the card as one chunk, which it ignores whole, so they are spaced the way key repeat spaces them.)
       for (let n = 0; n < 3; n += 1) {
         f.input.push('\r');
-        await new Promise<void>((resolve) => setTimeout(resolve, 30));
+        await f.settle(30);
       }
       await vi.waitFor(() => expect(f.store.getSnapshot().question?.index).toBe(1));
-      await new Promise<void>((resolve) => setTimeout(resolve, 100));
+      await f.settle(100);
       expect(f.store.getSnapshot().question?.index).toBe(1); // not 2, and not submitted
       f.store.sealToolPreviews();
       await expect(answer).rejects.toMatchObject({ name: 'AbortError' });
@@ -434,7 +439,6 @@ describe.each(['chat', 'home'] as const)(
 describe.each(['chat', 'home'] as const)(
   'the question card, driven the way a person drives it, %s (ADR-0132 §3)',
   (host) => {
-    const settle = (): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, 320));
     const THREE: AskUserRequest = {
       questions: [
         {
@@ -472,12 +476,9 @@ describe.each(['chat', 'home'] as const)(
     const DOWN = String.fromCharCode(27) + '[B';
 
     /** Type one key and let the frame and the settle window pass, as a person pausing between keys does. */
-    const tap = async (
-      f: { input: { push: (text: string) => void } },
-      key: string,
-    ): Promise<void> => {
+    const tap = async (f: ReturnType<typeof fixture>, key: string): Promise<void> => {
       f.input.push(key);
-      await settle();
+      await f.settle();
     };
 
     it('Ctrl+S skips the whole call — and a typed `s` is just a letter', async () => {
@@ -485,7 +486,7 @@ describe.each(['chat', 'home'] as const)(
       await f.ready();
       const answer = f.store.requestQuestion(QUESTION);
       await vi.waitFor(() => expect(f.text()).toContain('Question from the agent'));
-      await settle();
+      await f.settle();
       f.input.push('s'); // starts the own-answer field; it must NOT skip
       await vi.waitFor(() => expect(f.store.getSnapshot().question?.field?.text).toBe('s'));
       expect(f.store.getSnapshot().question).toBeDefined();
@@ -499,7 +500,7 @@ describe.each(['chat', 'home'] as const)(
       await f.ready();
       const answer = f.store.requestQuestion(THREE);
       await vi.waitFor(() => expect(f.text()).toMatch(/Pick {2,}<o> o o \| Review/u));
-      await settle();
+      await f.settle();
       await tap(f, RIGHT); // look at question 2 without answering question 1
       await vi.waitFor(() =>
         expect(f.lastFrameWith('Which more?') ?? '').toMatch(/Also {2,}o <o> o \| Review/u),
@@ -536,7 +537,7 @@ describe.each(['chat', 'home'] as const)(
       await f.ready();
       const answer = f.store.requestQuestion({ questions: [THREE.questions[1]!] });
       await vi.waitFor(() => expect(f.text()).toContain('Which more?'));
-      await settle();
+      await f.settle();
       await tap(f, '2'); // tick "two"
       await tap(f, DOWN);
       await tap(f, DOWN);
@@ -544,12 +545,12 @@ describe.each(['chat', 'home'] as const)(
       await vi.waitFor(() => expect(f.store.getSnapshot().question?.field?.text).toBe('n'));
       f.input.push('ote');
       await vi.waitFor(() => expect(f.store.getSnapshot().question?.field?.text).toBe('note'));
-      await settle();
+      await f.settle();
       f.input.push('\r'); // SAVES the text — the question is still open
       await vi.waitFor(() => expect(f.store.getSnapshot().question?.field).toBeUndefined());
       expect(f.store.getSnapshot().question).toBeDefined();
       await vi.waitFor(() => expect(f.lastFrameWith('Saved.') ?? '').toContain('[x] e note'));
-      await settle();
+      await f.settle();
       f.input.push('\r'); // a repeat after settling still belongs to Save
       await vi.waitFor(() =>
         expect(f.text()).toContain('Release the key. Wait 2 seconds, then press again.'),
@@ -557,10 +558,10 @@ describe.each(['chat', 'home'] as const)(
       expect(f.store.getSnapshot().question).toBeDefined();
       for (const ambiguous of ['\x1b[13u', '\x1b[13;1:1u']) {
         f.input.push(ambiguous);
-        await settle();
+        await f.settle();
         expect(f.store.getSnapshot().question?.heldChoice).toBe(true);
       }
-      await new Promise<void>((resolve) => setTimeout(resolve, 2050));
+      await f.settle(2050);
       f.input.push('\x1b[13;1:1u');
       expect(await answer).toEqual({
         kind: 'answered',
@@ -573,7 +574,7 @@ describe.each(['chat', 'home'] as const)(
       await f.ready();
       const answer = f.store.requestQuestion(THREE);
       await vi.waitFor(() => expect(f.text()).toMatch(/Pick {2,}<o>/u));
-      await settle();
+      await f.settle();
       await tap(f, '1'); // alpha.ts → question 2
       await tap(f, LEFT);
       await vi.waitFor(() =>

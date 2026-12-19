@@ -390,6 +390,7 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
 
   it('keeps the closing Enter of a question away from the draft', async () => {
     const m = await mount();
+    const clock = vi.spyOn(performance, 'now');
     try {
       await m.settle();
       m.key('private draft');
@@ -410,7 +411,7 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
       });
       await m.settle();
       expect(m.text()).toContain('Which file?');
-      await new Promise((resolve) => setTimeout(resolve, 350));
+      clock.mockReturnValue(performance.now() + 350);
       m.key('\r');
       await m.settle();
       expect(m.store.getSnapshot().question).toBeUndefined();
@@ -424,6 +425,7 @@ describe.each(['hosted', 'standalone'])('%s discard', (host) => {
       await m.settle();
       expect(m.submitted).toEqual(['private draft']);
     } finally {
+      clock.mockRestore();
       m.unmount();
     }
   });
