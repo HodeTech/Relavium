@@ -6706,3 +6706,40 @@ on the single expected budget warning. The three focused suites passed
 seven builds, with 24 and six cached. CLI passed 37,650 and skipped
 84. Core passed 6,873 and skipped one. All 23 usage and 141 secret
 targets remained unique and the permanent CLI inventory stayed at 574.
+
+### Step 8c · First cumulative D64 review
+
+Two new reviewers checked `18885df0e..b4a5ab91e`, excluding the
+independent `b20440331` planning change. The separate defensive
+sitting passed with no findings. It exercised 27 suites, 994 tests
+passing and three timing probes skipped. The product review covered
+20 CLI files, with 759 passed and three skipped. The second-round
+corrections held. One medium recording omission prevented acceptance.
+
+After creating a directory, the host waits for the journal to save
+its identity. A failed write already left the effect unsettled and
+visible for inspection, but only the tool failure reached Diagnose.
+In an isolated real journal, extending the index outside the writer
+after its intent reproduced zero events instead of one. Use the same
+failure handler as notices and reversal records. The
+[regression](../../../../apps/cli/src/undo/journal.test.ts) checks a
+quiet successful parent record and one failed child record. It also
+checks that the original parent proof remains and the effect is still
+unsettled. The correction leaves the host outcome and retry policy
+unchanged. A fresh scan found 337 calls to `catch`, up by one.
+
+On `b4a5ab91e`, bootstrap passed 177 controls. Bundle closure passed
+with 256 outputs, 1,220 inputs and 18 declared external dependencies.
+The CI command passed its workspace, tools and build checks through
+closure, then stopped at the incomplete native inventory. A separate
+map run hit the same requirement. The CLI, media packaging, overflow,
+budget replay, 1,233 acceptance-tool and 21 reviewer checks passed
+independently. The replay had zero provider calls or fetches.
+
+The `packages/` coverage run started on `b4a5ab91e` and finished
+with the CLI-only correction in progress. 525 files passed, with
+14,057 passing tests, 13 skipped, 93.96% lines and 91.23% branches.
+On the corrected code all 28 workspace tasks and seven builds passed
+with 24 and six cached. CLI passed 37,651 and skipped 84. Core passed
+6,873 and skipped one. The 574 permanent CLI cases and 23 usage and
+141 secret anchors remained intact.

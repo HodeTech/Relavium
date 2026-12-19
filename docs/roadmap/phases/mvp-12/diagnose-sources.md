@@ -347,8 +347,9 @@ a stale review, a redraw or an empty list.
   separates failures loading, checking and saving the journal from a
   stale turn. The [journal](../../../../apps/cli/src/undo/journal.ts)
   records failed opens and capacity reads as storage failures, failed
-  captures, settlement and notices as persistence failures. Count a
-  failed [sweep](../../../../apps/cli/src/undo/sweep.ts) once per pass,
+  captures, directory checkpoints, settlement and notices as
+  persistence failures. Count a failed
+  [sweep](../../../../apps/cli/src/undo/sweep.ts) once per pass,
   independent of the number of candidates. A failed image or charge
   release after restoration warns separately. Both use `cleanup_failed`
   (W). A skipped pass, reaching a time or name budget and an excluded
@@ -359,7 +360,7 @@ a stale review, a redraw or an empty list.
 
 The TypeScript syntax scan of the seven source roots went from 1,332 to
 1,359 files, 2,039 to 2,088 catch clauses (907 to 914 without a binding)
-and 332 to 336 property calls to `catch`. Both scans saw 101 `writeErr`
+and 332 to 337 property calls to `catch`. Both scans saw 101 `writeErr`
 calls and zero direct console calls. Exclude test, spec and declaration
 suffixes, test and fixture directories and `test-support.ts`. Count
 syntax with the workspace TypeScript parser. Review returned errors,
