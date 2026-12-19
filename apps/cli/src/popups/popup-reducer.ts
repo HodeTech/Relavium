@@ -90,6 +90,7 @@ export interface PopupStep {
   readonly integerEntry?: true | undefined;
   /** A bounded text entry uses the text line and discards its draft on Esc. */
   readonly textEntry?: true | undefined;
+  readonly exactPaste?: true | undefined;
   /** A visible label for an input serving as a field. */
   readonly entryLabel?: string | undefined;
   /** A text-entry display projection. The edit value remains available to validation. */

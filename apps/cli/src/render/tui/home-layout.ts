@@ -193,6 +193,12 @@ export const THIN_RULE_MAX_WIDTH = 400;
  * width that is not a number or not finite: a terminal that reports `Infinity` columns while it is suspended must not make `repeat` throw a
  * `RangeError`). A width past {@link THIN_RULE_MAX_WIDTH} is drawn that wide.
  */
+export function promptRule(width: number, plain: boolean, diagnostic?: string): string {
+  if (!diagnostic || !/^Diagnostics (?:on|partial|paused|incomplete)$/u.test(diagnostic))
+    return thinRule(width, plain);
+  return diagnostic + ' ' + thinRule(width - diagnostic.length - 1, plain);
+}
+
 export function thinRule(width: number, ascii: boolean): string {
   const count = Number.isFinite(width)
     ? Math.min(THIN_RULE_MAX_WIDTH, Math.max(0, Math.floor(width)))

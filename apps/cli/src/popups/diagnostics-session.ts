@@ -72,6 +72,7 @@ const steps: PopupStep[] = [
     ...choose('Local parent', PREF),
     filter: true,
     textEntry: true,
+    exactPaste: true,
     entryLabel: 'Parent',
     entryDisplay: flowLine,
   },
@@ -84,7 +85,7 @@ const steps: PopupStep[] = [
   guarded('Review', MAIN, 'Confirm'),
   guarded('Removal', LIBRARY, 'Remove'),
   choose('Result', MAIN),
-  guarded('Discard pending', MAIN, 'Discard'),
+  guarded('Change review', MAIN, 'Confirm'),
   choose('Locations', MAIN),
 ];
 const control = (key: string, verb: string): PopupControl => ({ key, verb, firstPressOnly: true });
@@ -113,6 +114,7 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
   let event: DiagnosticRecord | undefined;
   let environment = false;
   let running = false;
+  let stale = false;
   let epoch = 0;
   let unsubscribe: (() => void) | undefined;
   let ctx: PopupContext;
@@ -199,16 +201,16 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       }
       access = link;
       unsubscribe ??= link.controller.subscribe(() => {
-        if (!running && ctx.stepIndex() === MAIN && state) {
-          const health = link.controller.health();
-          if (
-            !health.active &&
-            state.active &&
-            (health.paused === 'expired' || health.paused === 'withdrawn')
-          )
-            load();
-          else main();
-        }
+        if (!state) return;
+        const health = link.controller.health();
+        if (
+          state.active &&
+          (health.active
+            ? link.controller.revision() !== state.active.revision
+            : health.paused === 'expired' || health.paused === 'withdrawn')
+        )
+          stale = true;
+        if (!running && ctx.stepIndex() === MAIN) back();
       });
       const answer = await link.controller.request({ kind: 'state' });
       if (!current()) return;
@@ -217,11 +219,12 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
         return;
       }
       state = answer.state;
+      stale = false;
       main();
     });
   }
   function back() {
-    if (state && access) main();
+    if (state && access && !stale) main();
     else load();
   }
   function review(next: Review, lines: string[]) {
@@ -259,13 +262,15 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
           ticket: reply.ticket,
           settings: reply.settings,
           prompt:
-            discard !== undefined
-              ? 'Discard ' + String(discard) + ' pending events and apply this change?'
-              : start
-                ? 'Start local recording with the reviewed settings?'
-                : change === 'change'
-                  ? 'Apply these changes to the recording?'
-                  : 'Save these preferences and keep recording off?',
+            discard === 0
+              ? 'Change settings with the previous end unconfirmed?'
+              : discard !== undefined
+                ? 'Discard ' + String(discard) + ' pending events and apply this change?'
+                : start
+                  ? 'Start local recording with the reviewed settings?'
+                  : change === 'change'
+                    ? 'Apply these changes to the recording?'
+                    : 'Save these preferences and keep recording off?',
           ...(discard === undefined ? {} : { discard }),
         },
         reviewLines(reply, original, discard),
@@ -293,6 +298,7 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
         case 'view': {
           const was = state?.active;
           state = reply.state;
+          stale = false;
           main();
           const previous = link.controller.previousHealth();
           if (
@@ -333,10 +339,6 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
         case 'failed':
           if (reply.reason === 'incomplete' && item.settings) {
             const n = link.controller.health().pending;
-            if (!n) {
-              problem('uncertain');
-              return;
-            }
             running = false;
             prepare(item.settings, false, n);
             return;
@@ -439,7 +441,8 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       minutes: 'Stop after',
       days: 'Keep logs',
     };
-    show(PREF, menu(choices, title[field], choices.some((c) => c.id === value) ? value : 'custom'));
+    const focus = choices.some((c) => c.id === value) ? value : 'custom';
+    show(PREF, menu(choices, title[field], focus, focus));
   }
   function choosePreference(id: string) {
     if (!state || !access) return;
@@ -606,7 +609,7 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       ]);
     });
   }
-  function chooseIncident(selected: DiagnosticRecord) {
+  function chooseIncident(selected: DiagnosticRecord, fresh = true) {
     event = selected;
     const [, layer, operation, description] = DIAGNOSTIC_SITES[selected.site];
     const rows: PopupListRow[] = [
@@ -640,7 +643,12 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
     );
     show(
       CHOOSE,
-      menu(rows, '#' + String(selected.order) + ' · ' + layer + ' · ' + operation),
+      menu(
+        rows,
+        '#' + String(selected.order) + ' · ' + layer + ' · ' + operation,
+        'incident',
+        fresh ? 'incident' : undefined,
+      ),
       'preview',
     );
   }
@@ -857,7 +865,7 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       case CHOOSE:
         if (id === 'environment' && event) {
           environment = !environment;
-          chooseIncident(event);
+          chooseIncident(event, false);
         } else if (id === 'window' || id === 'operation' || id === 'incident') preview(id);
     }
   }

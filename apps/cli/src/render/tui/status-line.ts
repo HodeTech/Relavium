@@ -589,7 +589,7 @@ export function statusLine(
   const budget = budgetOf(columns, leftMargin);
   const render = (space: number) =>
     input.surface === 'home' ? homeStatus(input, space) : chatStatus(input, space);
-  if (diagnostic && budget >= 48) {
+  if (input.surface === 'home' && diagnostic && budget >= 48) {
     const badge = flowLine(diagnostic);
     const prefix = badge + (plainFormInForce() ? ' | ' : ' · ');
     const rest = budget - displayWidth(prefix);

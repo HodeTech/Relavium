@@ -1,4 +1,12 @@
-import { mkdtempSync, realpathSync, rmSync, readFileSync, readdirSync, mkdirSync } from 'node:fs';
+import {
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  readFileSync,
+  readdirSync,
+  mkdirSync,
+  renameSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -158,6 +166,117 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         expect(t.load).not.toHaveBeenCalled();
       },
     );
+    it.each([false, true])(
+      'tracks another command while a child page is open=%s',
+      async (nested) => {
+        const t = open();
+        await t.settle();
+        t.select('mode');
+        await t.consent();
+        const peer = new DiagnosticService(service.native, home);
+        try {
+          const read = peer.run({ kind: 'state' });
+          if (read.kind !== 'view' || !read.state.active) throw new Error('missing authority');
+          const { settings, revision, active } = read.state;
+          if (nested) {
+            t.select('folder');
+            expect(
+              peer.run({ kind: 'stop', generation: active.generation, revision: active.revision })
+                .kind,
+            ).toBe('stopped');
+            await vi.waitFor(() => expect(controller.health().active).toBe(false), {
+              timeout: 3000,
+            });
+            t.esc();
+            await t.settle();
+            expect(t.rows().all[0]).toBe('Diagnose mode Off');
+          } else {
+            const review = peer.run({
+              kind: 'prepare',
+              change: 'change',
+              revision,
+              settings: { ...settings, interval: 30 },
+            });
+            if (review.kind !== 'review') throw new Error('no review');
+            expect(peer.run({ kind: 'confirm', ticket: review.ticket }).kind).toBe('view');
+            await vi.waitFor(() => expect(t.rows().all).toContain('Write every 30 seconds'), {
+              timeout: 3000,
+            });
+            t.select('mode');
+            await t.settle();
+            const result = peer.run({ kind: 'state' });
+            expect(result.kind === 'view' && result.state.active).toBeNull();
+          }
+        } finally {
+          peer.close();
+        }
+      },
+    );
+    it.each([0, 1])(
+      'requires a separate review to switch an inaccessible destination with %i pending',
+      async (pending) => {
+        const t = open();
+        await t.settle();
+        t.select('mode');
+        await t.consent();
+        controller.observe({ site: 'tool_failed' });
+        expect(await controller.save()).toBe(true);
+        const before = service.run({ kind: 'state' });
+        if (before.kind !== 'view' || !before.state.active) throw new Error('inactive');
+        renameSync(before.state.settings.folder, join(home, 'away'));
+        if (pending) controller.observe({ site: 'tool_failed' });
+        await t.settle();
+        t.select('folder');
+        t.select('edit');
+        t.host.paste(home);
+        t.enter();
+        await t.consent();
+        const review = t.step().state.content;
+        if (review.kind !== 'report') throw new Error('missing follow-up review');
+        expect(review.lines.join(' ')).toContain(
+          pending ? 'Discard 1' : 'could not be marked closed',
+        );
+        await t.consent();
+        const after = service.run({ kind: 'state' });
+        if (after.kind !== 'view' || !after.state.active) throw new Error('inactive');
+        expect(after.state.settings.folder).toBe(join(home, '.relavium-diagnostics'));
+        expect(after.state.active.until).toBe(before.state.active.until);
+        expect(controller.previousHealth().discarded + controller.previousHealth().uncertain).toBe(
+          pending,
+        );
+      },
+    );
+    it('starts a new incident at a single event and a new preference at its own current value', async () => {
+      const t = open();
+      await t.settle();
+      t.select('interval');
+      expect(t.rows().highlighted).toBe('10');
+      t.esc();
+      t.key('', { upArrow: true });
+      t.select('folder');
+      expect(t.rows().highlighted).toBe('edit');
+      t.esc();
+      t.key('', { upArrow: true });
+      t.select('mode');
+      await t.consent();
+      controller.observe({ site: 'tool_failed' });
+      controller.observe({ site: 'worker_failed' });
+      expect(await controller.save()).toBe(true);
+      await t.settle();
+      t.select('logs');
+      await t.settle();
+      t.select('l0');
+      await t.settle();
+      t.select('e0');
+      t.key('', DOWN);
+      expect(t.rows().highlighted).toBe('window');
+      t.esc();
+      t.select('e1');
+      expect(t.rows().highlighted).toBe('incident');
+      t.enter();
+      await t.settle();
+      expect(copies).toHaveLength(1);
+    });
     it('rejects an incomplete review, pasted answers and stale settings', async () => {
       const t = open();
       await t.settle();
@@ -208,6 +327,8 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       await t.settle();
       t.select('folder');
       t.select('edit');
+      t.host.paste('aa\tbb');
+      expect(t.step().state.filter ?? '').toBe('');
       t.host.paste('relative');
       t.enter();
       await t.settle();

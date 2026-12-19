@@ -3,6 +3,8 @@
  * §2): its wording, the order in which it gives parts up, the words and the cost that are never cut or made to look clean, and the hostile
  * text every free string of it can carry. Texts are written out in full, so a drifted wording or a changed order shows as a diff.
  */
+import { promptRule } from './home-layout.js';
+import { withGlyphForm } from './glyphs.js';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -708,7 +710,28 @@ it('keeps diagnostic state, approval mode and the cost qualification readable at
     ]) {
       for (const input of [HOME, QUALIFIED]) {
         const line = statusLine({ ...input, mode: 'auto' }, columns, undefined, label);
-        expect(line.text).toContain(label);
+        if (input.surface === 'home') expect(line.text).toContain(label);
+        else
+          for (const plain of [true, false]) {
+            const rule = promptRule(68, plain, label);
+            expect(displayWidth(rule)).toBe(68);
+            expect(rule).toContain(label);
+            for (const partial of [true, false]) {
+              const facts = {
+                ...QUALIFIED,
+                mode: 'accept-edits',
+                effort: 'medium',
+                instructionsPartial: partial,
+                instructionsPending: !partial,
+              };
+              const floor = withGlyphForm(plain, () => statusLine(facts, 68, 0, label));
+              expect(floor.text).toContain('accept-edits mode');
+              expect(floor.text).toContain('effort medium');
+              expect(floor.text).toContain(partial ? 'instr partial' : 'instr pending');
+              expect(floor.text).toContain(QUALIFIED_SHORT);
+              expect(displayWidth(floor.text)).toBeLessThanOrEqual(68);
+            }
+          }
         expect(line.text).toContain('auto mode');
         expect(displayWidth(line.text)).toBeLessThanOrEqual(budgetOf(columns));
         if (input.surface === 'chat')

@@ -236,7 +236,7 @@ import {
   hasConversation,
   headerRow,
 } from './chat-layout.js';
-import { WORDMARK, thinRule } from './home-layout.js';
+import { WORDMARK, promptRule } from './home-layout.js';
 import {
   chatGrid,
   INLINE_ROLE_COLUMNS,
@@ -1262,13 +1262,13 @@ function hintFor(
 function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
   const { color, palette, grid } = props;
   const plain = usePlainGlyphs(color);
+  const diagnostic = useDiagnosticStatus();
   const rule = (
     <Text {...dimProps(color)} wrap="truncate-end">
-      {thinRule(grid.content, plain)}
+      {promptRule(grid.content, plain, diagnostic)}
     </Text>
   );
   const prefix = glyphOf('yourTurn', plain);
-  const diagnostic = useDiagnosticStatus();
   // The prompt, hints, status and rule share both edges of the rail.
   const status = useMemo(
     () =>
@@ -1277,7 +1277,6 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
           props.state,
           {
             mode: props.mode,
-            diagnostic,
             reasoningEffort: props.reasoningEffort,
             effortTiers: props.effortTiers,
             provider: props.provider,
@@ -1288,7 +1287,6 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
     [
       plain,
       grid,
-      diagnostic,
       props.state,
       props.mode,
       props.reasoningEffort,

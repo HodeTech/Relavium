@@ -45,8 +45,9 @@ export function menu(
   rows: readonly PopupListRow[],
   lead?: string,
   initialRow?: string,
+  focusRow?: string,
 ): PopupContent {
-  return { kind: 'list', safetyNotice: warning, lead, rows, initialRow };
+  return { kind: 'list', safetyNotice: warning, lead, rows, initialRow, focusRow };
 }
 export function destination(path: string) {
   const full = exactReviewPath(path);
@@ -204,7 +205,9 @@ export function reviewLines(review: Reply<'review'>, state: Snapshot, discard?: 
         : until <= Date.now()
           ? 'This shorter limit ends recording now.'
           : 'Stop at ' + when(until) + '.',
-    ...(settings.days < old.days ? ['Shorter retention can remove older closed logs.'] : []),
+    ...(settings.days < old.days
+      ? ['Closed recordings eligible for age cleanup now · ' + String(review.affected ?? 0) + '.']
+      : []),
     'Cleanup runs while active and on the next start. Reports stay until removed.',
     ...(change === 'preferences'
       ? []
@@ -218,11 +221,15 @@ export function reviewLines(review: Reply<'review'>, state: Snapshot, discard?: 
     ...(settings.folder !== old.folder ? ['Existing logs stay where they are.'] : []),
     ...(discard === undefined
       ? []
-      : [
-          'The old folder could not be written. Discard ' +
-            String(discard) +
-            ' pending events there. Some may have reached disk.',
-        ]),
+      : discard === 0
+        ? [
+            'All events were saved. The previous recording could not be marked closed. Its end may remain unconfirmed.',
+          ]
+        : [
+            'The old folder could not be written. Discard ' +
+              String(discard) +
+              ' pending events there. Some may have reached disk.',
+          ]),
   ];
 }
 export function listing(items: Reply<'incidents'>) {

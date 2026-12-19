@@ -1526,6 +1526,10 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
           : spec.textEntry === true
             ? sanitizeInline(text)
             : sanitizeInline(text).replace(/\s+/gu, ' ').slice(0, PASTE_LIMIT);
+      if (spec.exactPaste && line !== text) {
+        notify('Paste a single path without tabs or control characters.');
+        return true;
+      }
       const fold = foldPopupAction(record.frame, { kind: 'append', text: line }, 1);
       if (fold.kind === 'frame') {
         record.frame = fold.frame;
