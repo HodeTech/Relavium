@@ -55,6 +55,7 @@ describe('private turn observations', () => {
     attempt(0, { ...invoked, error, coverageOnly: true }, true);
     attempt(0, { ...invoked, error: { ...error, kind: 'protocol' }, contentReceived: true }, false);
     attempt(0, { ...success, attemptNumber: 2 }, false);
+    attempt.complete(0, 'stop');
     attempt(1, { ...base, providerInvoked: false, error }, false);
     attempt(2, success, false);
     expect(facts.map((f) => [f.reason, f.delivery])).toEqual([
@@ -82,7 +83,9 @@ describe('private turn observations', () => {
     attempt(0, { ...invoked, error: cancellation, deliveryUncertain: true }, false);
     other(0, { ...invoked, error }, false);
     other(0, success, false);
+    other.complete(0, 'stop');
     attempt(0, success, false);
+    attempt.complete(0, 'stop');
     const p = facts.filter((f) => f.kind === 'provider');
     expect(p.map((f) => f.reason)).toEqual(['unresolved', 'auth', 'recovered', 'recovered']);
     expect(p[0]?.operation).toBe(p[3]?.operation);

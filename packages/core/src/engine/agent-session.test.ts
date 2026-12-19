@@ -940,6 +940,43 @@ describe('AgentSession (1.V) — multi-turn entry point over the shared turn cor
     );
   });
 
+  it.each(['content_filter', 'error'] as const)(
+    'never reports recovery for a normalized %s stop after a retry',
+    async (stopReason) => {
+      const { deps } = harness([
+        [
+          {
+            type: 'error',
+            error: { kind: 'rate_limit', retryable: true, provider: 'anthropic', message: 'rl' },
+          },
+        ],
+        [
+          {
+            type: 'stop',
+            stopReason,
+            usage: { kind: 'complete', usage: { inputTokens: 5, outputTokens: 3 } },
+          },
+        ],
+      ]);
+      const observed: import('./turn-failure.js').TurnFailureObservation[] = [];
+      const s = session({
+        ...deps,
+        onTurnFailure: (fact) => {
+          observed.push(fact);
+        },
+      });
+      s.start();
+      await s.sendMessage('go');
+      const attempts = observed.filter((f) => f.kind === 'provider');
+      expect(attempts.map((f) => f.reason)).toEqual([
+        'rate_limit',
+        stopReason === 'error' ? 'unknown' : 'content_filter',
+      ]);
+      expect(attempts[1]?.operation).toBe(attempts[0]?.operation);
+      expect(attempts[1]?.occurrence).toBe(2);
+    },
+  );
+
   it('completes a turn with an error (stopReason error) when the provider chain is exhausted', async () => {
     const { deps, events } = harness([
       [

@@ -3626,6 +3626,10 @@ async function driveAgentTurn(
             () => activeModel,
           )
         : streamCatalogDraft(chain, round.request, params, usage, () => activeModel));
+      observeAttempt?.complete(
+        coverageRound,
+        turn.stopReason === 'tool_use' ? 'error' : turn.stopReason,
+      );
       throwIfAborted(params.signal); // cancel-wins independent of adapter cooperation (mirrors the stream path)
       if (turn.stopReason === 'tool_use') {
         // A media-output turn is single-shot/terminal (ADR-0046): generate() is one round-trip with no tool
@@ -3798,6 +3802,7 @@ async function driveAgentTurn(
               throw error;
             },
           ));
+      observeAttempt?.complete(coverageRound, turn.stopReason);
       // Cancel-wins independent of adapter cooperation: if the signal fired mid-stream but a
       // non-signal-honoring adapter still settled cleanly, fail `cancelled` rather than return a
       // stray completed result (mirrors the registry's post-await re-check).

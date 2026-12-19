@@ -1,3 +1,4 @@
+import type { StopReason } from '@relavium/shared';
 import type { AttemptRecord } from '@relavium/llm';
 import { ToolChoicePausedError, ToolDispatchError } from '../tools/errors.js';
 import type { ToolDispatchOutcome } from '../tools/types.js';
@@ -95,7 +96,10 @@ export function providerFailures(observer: TurnFailureObserver) {
   let operation: symbol | undefined;
   let round = -1;
   let occurrence = 0;
-  return (current: number, record: AttemptRecord, refused: boolean | undefined) => {
+  // A successful transport receipt can carry a filtered or failed stop.
+  // Hold only the attempt number until the normalized response arrives.
+  let received: number | undefined;
+  const attempt = (current: number, record: AttemptRecord, refused: boolean | undefined) => {
     if (record.receiptFinal || record.outcome === 'skipped') return;
     observe(observer, () => {
       if (round !== current) {
@@ -103,9 +107,12 @@ export function providerFailures(observer: TurnFailureObserver) {
         operation = undefined;
         occurrence = 0;
       }
-      const success = record.outcome === 'succeeded';
-      if (success && operation === undefined) return;
-      const reason = success ? 'recovered' : providerReason(record);
+      received = undefined;
+      if (record.outcome === 'succeeded') {
+        received = record.attemptNumber;
+        return;
+      }
+      const reason = providerReason(record);
       if (!reason) return;
       operation ??= Symbol();
       return {
@@ -118,16 +125,34 @@ export function providerFailures(observer: TurnFailureObserver) {
           ? 'unknown'
           : refused
             ? 'refused'
-            : success
-              ? 'received'
-              : record.contentReceived
-                ? 'partial'
-                : record.providerInvoked
-                  ? 'unknown'
-                  : 'not_sent',
+            : record.contentReceived
+              ? 'partial'
+              : record.providerInvoked
+                ? 'unknown'
+                : 'not_sent',
       };
     });
   };
+  attempt.complete = (current: number, stop: StopReason) => {
+    observe(observer, () => {
+      if (current !== round || received === undefined) return;
+      const number = received;
+      received = undefined;
+      const reason =
+        stop === 'content_filter' ? 'content_filter' : stop === 'error' ? 'unknown' : 'recovered';
+      if (reason === 'recovered' && operation === undefined) return;
+      operation ??= Symbol();
+      return {
+        kind: 'provider',
+        operation,
+        occurrence: ++occurrence,
+        attempt: number,
+        reason,
+        delivery: 'received',
+      };
+    });
+  };
+  return attempt;
 }
 
 function dispatchReason(error: unknown) {
