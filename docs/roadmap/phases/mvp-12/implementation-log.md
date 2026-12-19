@@ -4496,3 +4496,47 @@ Both core suites passed all 163 tests. All 28 workspace checks
 skips in 1,442 files. Core passed 6,842 with one skip. Verified
 177 startup controls, 252 outputs, 1,191 inputs, 18 externals,
 571 CLI controls, 23 usage and 141 secrets anchors.
+
+### Step 7b · Sixth cumulative review and corrections
+
+On `a6a79a5dc..be853dd27` the general review held three medium
+items. The separate generated execution and recipient sitting found
+no blocker, high or medium issue and returned three low findings.
+
+- Wait through an operator pause that arrives during source reads.
+  Revalidate after resuming, including a complete pause and resume
+  during the same check. Both root and child boundaries waited and
+  returned once. Keep cancellation and changed inputs authoritative.
+- Reject an answer or continuation when the corresponding conversation
+  was too large to retain. The check precedes new approval, assignment,
+  revision and cost. Three real upstream reports pushed the target's
+  assignment above 64 KiB. The report remained usable for the original
+  join. A question could still be skipped. Replaying the refusal did
+  not allocate more work.
+- Budget one operation for a separately scheduled final result.
+  Apply the identity, time, cursor and 32-operation checks to its
+  observation too. A synthesis held in the shared queue finished after
+  join returned. A reused join ID did not consume the result. The
+  fresh observation delivered the report once.
+- Retire echoed project handles in protected answers and summaries.
+  Keep typed instructions intact. A retained assignment inherits the
+  bound route without carrying its expired choice key. Report the
+  linked role on the wire. Show the current revision on review cards
+  and the proposed revision for edits, answers and repairs.
+- Both hosts now exercise the packaged EVREN route for synthesis as
+  well as Grok. The same four-review Savant path verifies one repair,
+  tool-free synthesis, reports without raw file bytes, actual adapter
+  effort and all tokens. This is controlled transport evidence.
+- The model trials exposed a recurring file input error and weak
+  comparison of results. Explain the file and directory distinction at
+  correction time. Ask both synthesis and the root to compare actual
+  findings even when individual reports list no disagreements.
+
+The focused suites passed 43 core and 158 CLI tests. The last
+queued-join control passed in the 27-case project suite. The first
+integrated run stopped on a test lint error. Await the actual
+admission check in the fixture. All 28 checks on the corrected tree
+(24 cached) and seven builds passed. CLI passed 37,146 with 84 skips
+in 1,442 files. Core passed 6,844 with one skip. Verified 177 startup
+controls, 252 outputs, 1,191 inputs, 18 externals, 571 CLI controls,
+23 usage and 141 secrets anchors.
