@@ -5037,3 +5037,24 @@ CLI passed 37,257 with 84 skips in 1,442 files. Core passed 6,859
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Twenty-second cumulative D64 review
+
+The defensive sitting passed `a6a79a5dc..7328dd903`. General review
+held a medium finding. In a request for a review **with no file
+changes**, the classifier took `no` for a model. It could refuse the
+correct plan even with a later named reviewer. Ten controls reproduced
+this before the fix.
+
+Check negative scope by the determiner and its following phrase for
+all three roles. Continue looking for a named recipient. Preserve an
+isolated model name and an explicit assignment. Test no assignment,
+the correct choice and a different model before the first approval.
+The two focused suites passed 156 controls. The integrated suite
+retains both original team size forms as well.
+
+All 28 integrated checks (24 cached) and seven builds passed.
+CLI passed 37,269 with 84 skips in 1,442 files. Core passed 6,859
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
