@@ -6177,3 +6177,47 @@ A full source archive of `b20440331` with unchanged native sources
 also passed `node tools/native-fs/build.mjs --verify-profile` for
 macOS arm64. It recorded 85 Rust passes, five ignored fixtures and
 13 Node lifecycle cases. The local scope remains `development-current`.
+
+### Step 8b · Sixth cumulative D64 review
+
+The independent complete and defensive reviews through `f0c0cf0c5`
+identified three medium gaps. The full reviewer ran 363 targeted
+cases and compared four output modes of a failed transform. The
+defensive reviewer ran 244, including the native recording path.
+The unrelated Phase 6 documentation in `b20440331` was out of scope.
+
+- A malformed consent digest in `mcp test` now records one
+  `invocation_refused`. A missing local executable came up separately
+  in the same check. Report `mcp_failed` for the resolution failure,
+  including from an interactive connection or attachment review.
+  No approval was given and no program needed to run. An ordinary
+  pending permission is still quiet.
+- A missing file remains an invocation error. An invalid document and
+  a valid document requesting an unsupported tool need the authoring
+  classification in both `run` and `import`. Keep `validation_failed`
+  through preflight. Count two independent correction attempts twice
+  and the propagation of a known error only once.
+- A successful draft publication lost its notices. Repeatable reviews
+  now retain closed kinds alongside their original display strings.
+  Only after verifying the published identity can the shared save
+  record the scan and advisory notices. The test reads the private
+  files and checks that the content marker did not appear.
+
+The publication test reproduced the empty list. The compiled controls
+first reproduced zero rows for the malformed digest and missing
+program, then the wrong class for the invalid workflow. All 27 paired
+cases subsequently passed in each of human and JSON modes with recording
+off and on. The focused suite passed 562 tests in 40 files. CLI and
+tool type checking and targeted lint passed. The six-package and CLI
+source scan found 2,083 catches in 1,357 files.
+
+On an isolated copy of `f0c0cf0c5` the snapshot import mutation
+produced 13, 10 and 13 passing cases before, during and after removal.
+The full usage controls passed all 23 mechanisms and 651 permanent
+cases with the original deadlines. The concurrent workspace suite
+was held until this series finished.
+
+The workspace passed all 28 tasks (24 cached) and seven builds (six
+cached). CLI passed 37,530 and skipped 84. All 177 bootstrap controls
+and the closure check passed with 256 outputs, 1,218 inputs and 18
+dependencies.

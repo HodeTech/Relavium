@@ -141,6 +141,16 @@ check their authored definition at preparation. A repeated
 [effort notice](../../../../apps/cli/src/chat/effort-notice.test.ts)
 produces `effort_withheld` (W) only when issued.
 
+The [draft publication check](../../../../apps/cli/src/authoring/workflow-tool.test.ts)
+covers the shared save used by the wizard and the workflow tool.
+Keep classifications in memory while the review can change. Emit
+them once after verifying the published file identity. A separate
+[correction check](../../../../apps/cli/src/authoring/draft.test.ts)
+counts each rejected model candidate once. The compiled controls
+distinguish a missing input (`invocation_refused`) from an invalid
+definition and an unwired tool (`validation_failed` in both `run`
+and `import`). The existing exit remains 2.
+
 [Turn checks](../../../../apps/cli/src/diagnostics/stream.test.ts)
 cover a truncated terminal, including the absence of an exception.
 A second notification of that terminal cannot create another
@@ -157,7 +167,12 @@ The price override in `commands/models-route-pricing.ts` distinguishes
 a failed registry from an invalid price. Malformed provider, model
 and MCP arguments after admission also have a returned-result path.
 The compiled controls exercise a bad provider name, pricing route
-and list offset in human and JSON mode. The OS adapter marks its opaque
+and list offset in human and JSON mode. For `mcp test` an invalid
+stdio digest gives `invocation_refused`. A requested connection whose
+program cannot be resolved gives `mcp_failed`. Waiting for explicit
+permission to run a valid program is quiet. The connection and
+attachment review ports also classify resolution errors before
+returning the existing refusal. The OS adapter marks its opaque
 error so a credential refusal does not count the same access twice.
 The attachment, test, registration and credential commands in `commands/mcp-*.ts`
 cover handled authority, access and custody failures. A pending cleanup
