@@ -29,7 +29,7 @@ export function stopBoundedChildren() {
 export function spawnBounded(
   args,
   options,
-  { timeoutMs = 10000, outputBytes = maxOutputBytes } = {},
+  { timeoutMs = 10000, outputBytes = maxOutputBytes, closeStdout = false } = {},
 ) {
   return new Promise((resolve) => {
     const grouped = process.platform !== 'win32';
@@ -38,6 +38,7 @@ export function spawnBounded(
       detached: grouped,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    if (closeStdout) child.stdout.destroy();
     const live = { child, grouped };
     if (child.pid !== undefined) liveChildren.add(live);
     const output = { stdout: [], stderr: [] };

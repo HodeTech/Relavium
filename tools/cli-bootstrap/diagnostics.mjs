@@ -152,7 +152,44 @@ export async function verifyDiagnostics(entry) {
     writeFileSync(join(home, '.relavium', 'mcp-authority.db'), 'not a database'.repeat(45), {
       mode: 0o600,
     });
+    writeFileSync(join(cwd, 'rates.json'), '{broken', { mode: 0o600, flag: 'wx' });
+    assert.equal((await cli(['provider', 'init', 'fake-ai', '--output', 'fake.toml'])).code, 0);
     const cases = [
+      {
+        args: ['--json', 'provider', 'validate', 'fake.toml'],
+        code: 9,
+        closedPipe: true,
+        site: 'output_failed',
+      },
+      {
+        args: ['--json', 'provider', 'import', 'fake.toml'],
+        code: 1,
+        reason: 'commit_failed',
+        malformed: true,
+      },
+      { args: ['--json', 'provider', 'checks'], code: 2, malformed: true, checks: true },
+      {
+        args: ['--json', 'provider', 'checks', '--page', '0'],
+        code: 2,
+        site: 'invocation_refused',
+        checks: true,
+      },
+      {
+        args: [
+          '--json',
+          'models',
+          'pricing',
+          'example/chat-v1',
+          '--provider',
+          'example-ai',
+          '--rate-file',
+          'rates.json',
+          '--dry-run',
+        ],
+        code: 2,
+        reason: 'invalid_rate_file',
+        site: 'validation_failed',
+      },
       {
         args: [
           '--json',
@@ -220,6 +257,22 @@ export async function verifyDiagnostics(entry) {
     const variants = cases.flatMap((sample) => [sample, { ...sample, args: sample.args.slice(1) }]);
     const config = join(home, '.relavium', 'config.toml');
     const runCase = async (sample) => {
+      if (sample.closedPipe)
+        return spawnBounded([entry, ...sample.args], options, {
+          timeoutMs: 12000,
+          closeStdout: true,
+        });
+      if (sample.malformed) {
+        const saved = database + '.directory';
+        renameSync(database, saved);
+        try {
+          writeFileSync(database, 'not a database'.repeat(64), { mode: 0o600, flag: 'wx' });
+          return await cli(sample.args);
+        } finally {
+          rmSync(database, { force: true });
+          renameSync(saved, database);
+        }
+      }
       if (!sample.config && !sample.networkRegistration) return cli(sample.args);
       // The unusable authority database stops admission before any connection.
       const input = sample.networkRegistration
@@ -236,7 +289,9 @@ export async function verifyDiagnostics(entry) {
     for (const sample of variants) {
       const result = await runCase(sample);
       assert.equal(result.code, sample.code, sample.args.join(' '));
-      if (sample.args[0] === '--json')
+      if (sample.closedPipe)
+        assert.match(result.stderr, /output_unavailable|CLI output could not be delivered/u);
+      else if (!sample.checks && sample.args[0] === '--json')
         assert.equal(JSON.parse(result.stdout).reason, sample.reason ?? 'registry_unavailable');
       controls.push(result);
     }
@@ -263,7 +318,7 @@ export async function verifyDiagnostics(entry) {
       );
       assert.deepEqual(
         details.lines.map((text) => JSON.parse(text).site),
-        [sample.config ? 'configuration_invalid' : 'storage_failed'],
+        [sample.site ?? (sample.config ? 'configuration_invalid' : 'storage_failed')],
       );
       logs.push(item);
     }
