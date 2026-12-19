@@ -93,6 +93,10 @@ the command observes withdrawal.
 A failure to verify consent stops intake in this CLI. If the writer
 disconnects, no new events enter the queue until a replacement verifies
 the same permission. Events during that gap cannot be recovered.
+After reconnection, **Recording interrupted** and **Partial** mark
+a break in coverage. A closed log can have a confirmed end and still
+show gaps in the support preview. No event count is inferred for the
+interruption.
 A failed write to
 a verified destination can leave events pending for Retry write. Follow
 the state in Diagnostics. An open overview can show changes made by

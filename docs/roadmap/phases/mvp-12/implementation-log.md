@@ -6038,3 +6038,47 @@ All 28 workspace tasks (24 cached), seven builds (six cached) and
 externals. The 23 usage and 141 secrets mutation anchors were unique
 and the 11 permanent CLI files contained 573 tests. The separate
 mutation runners check their semantic results.
+
+### Step 8b · Third cumulative D64 review
+
+Two independent readers assessed `18885df0e..916013027`. The general
+round found two high and two medium issues after 690 focused checks.
+The separate security sitting reported two of the same problems as
+medium after 603 checks and a compiled trial. Apply the higher rating.
+
+- One failed credential write produced two identical errors. A synthetic
+  MCP input, mock OS store and actual recording confirmed the duplicate.
+  Mark the normalized error at the adapter. Keep its cause private.
+  Carry classification through the built-in provider handler and route
+  admission. Do not report the same credential read as a second storage
+  error in discovery or probe output. The mock saw one write and the
+  closed file contained one `credential_failed`.
+- A broken registry, unreadable MCP authority database or invalid
+  configuration returned handled errors outside the top-level catch.
+  The expanded comparison first failed on `models pricing` with zero
+  rows. Include that path, `mcp list`, `mcp disable` and `mcp test`.
+  The latter stops at local authority before connecting. All 12 cases
+  now match across human and JSON output, Off and On. Each On case
+  produced one event.
+- Both reviewers saw an incorrect complete report after recovery.
+  Keep a single interruption flag beside numeric losses. Observe no
+  facts during a disconnect. Persist the flag without inferring the
+  number of missing events or rewriting an unacknowledged batch. A
+  test of the status and two native tests of a closed support preview
+  failed before correction. All passed with and without later events.
+  A type check rejected a generic stream in the new credential test.
+  Use a handle-free input socket. Importing the storage schema in the
+  popup added a 257th module. Kept the display calculation local.
+- With a trailing slash or two in HOME the same missing-workflow
+  command returned identical streams but failed to record. Remove
+  only trailing separators beyond the root at both entry points.
+  Keep internal path, link and identity checks. The four-command
+  compiled comparison now includes both spellings.
+
+The 43 focused cases, independent compiled comparison, 28 workspace
+tasks (24 cached), seven builds (six cached) and 177 bootstrap controls
+passed. CLI passed 37,516 with 84 skipped. Bundle closure verified
+256 outputs, 1,217 inputs and 18 external dependencies. The earlier
+`dfc0d019b` usage mutation run finished with 23 fixed, changed and
+restored controls and 650 permanent tests passing. This clears the
+readiness timeout observed on `9ed07ecba` for that rerun only.

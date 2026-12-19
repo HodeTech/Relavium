@@ -134,12 +134,20 @@ key check keeps its existing receipt and exit code.
 The handled model result in `commands/model-command-result.ts` uses the
 same site mapping as `run.ts`. Provider lifecycle failures are observed
 at `providers/provider-lifecycle.ts` for command and interactive callers.
-The attachment, registration and credential commands in `commands/mcp-*.ts`
+The price override in `commands/models-route-pricing.ts` distinguishes
+a failed registry from an invalid price. The OS adapter marks its opaque
+error so a credential refusal does not count the same access twice.
+The attachment, test, registration and credential commands in `commands/mcp-*.ts`
 cover handled authority, access and custody failures. A pending cleanup
 after a committed change is a separate warning. Do not count a cancelled
 review as a storage failure. The compiled startup control compares both
 human and JSON streams, exits and recording counts for a broken registry,
-a malformed configuration and a failed MCP authority read.
+a malformed configuration and a failed MCP authority read. The
+[credential test](../../../../apps/cli/src/secrets/keychain-diagnostics.test.ts)
+compares the native mock's single failed call with the closed recording.
+The [service tests](../../../../apps/cli/src/diagnostics/service.test.ts)
+exercise an interruption with and without a subsequent event. A break
+in coverage persists independently of numeric losses.
 
 ### Change scan and limits
 
