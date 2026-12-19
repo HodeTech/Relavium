@@ -7391,3 +7391,32 @@ All 1,599 database tests passed in 109 files. Database lint, types,
 formatting, migration sync, the CLI build, its migration copy and
 the 247-module bundle check passed. The remote analysis on `eb649b099`
 predates the SQL correction.
+
+### Workspace deadline after the full test suite
+
+On `eb649b099`, the [workspace job](https://github.com/HodeTech/Relavium/actions/runs/50549800498/job/155977278997)
+passed 37,859 CLI tests and 14,138 package tests. Lint, types and
+the serialized test run took 53m25s together. The build, bootstrap
+checks and migration sync passed. Formatting began 54m35s into the
+job. GitHub reported that the job exceeded its 55-minute limit.
+Eight subsequent checks were skipped. The [required aggregate](https://github.com/HodeTech/Relavium/actions/runs/50549800498/job/155993999860)
+rejected the cancelled workspace job. The other 28 jobs passed,
+including [W8 usage](https://github.com/HodeTech/Relavium/actions/runs/50549800498/job/155977278956)
+with 23 restored mechanisms and 652 permanent cases.
+
+The last three successful runs on each of `main` and `development`
+before this check took [105 seconds](https://github.com/HodeTech/Relavium/actions/runs/49052661724/job/150886020667)
+to [167 seconds](https://github.com/HodeTech/Relavium/actions/runs/49736851443/job/153217486833)
+from the start of formatting to job completion. Commit `d9b0bbec4`
+allows 75 minutes for `ci-work` to cover that work and runner variance.
+The [workspace tests](../../../../tools/ci/workspace-scheduling.test.mjs)
+and [source smoke tests](../../../../tools/ci/require-packed-cli.test.mjs)
+pin the limit. Test ordering, individual deadlines and the requirement
+for every job in the aggregate to succeed are unchanged.
+
+Local checks on `d9b0bbec4` passed formatting without a cache hit and
+all eight remaining workspace checks, including the offline budget replay.
+`actionlint` passed. Comparing the parsed workflow to `eb649b099` showed
+only the `ci-work` timeout changed. The scheduling and source smoke
+checks failed on the old value and passed with the correction. All
+1,234 acceptance-tool tests passed. A fresh hosted run is still required.

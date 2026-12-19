@@ -382,7 +382,10 @@ weight. The cases above support only the stated conclusions.
   and [current revision checks](https://github.com/HodeTech/Relavium/pull/110/checks).
   On [`eb649b099`](https://github.com/HodeTech/Relavium/actions/runs/50549800498)
   the [expanded macOS probe](https://github.com/HodeTech/Relavium/actions/runs/50549800498/job/155977279128)
-  passed. SonarCloud cleared the TypeScript findings and still flagged
+  and W8 passed. The workspace job reached its 55-minute limit during
+  formatting after the tests passed. The required aggregate failed.
+  See the [deadline correction and local checks](implementation-log.md#workspace-deadline-after-the-full-test-suite).
+  SonarCloud cleared the TypeScript findings and still flagged
   the unconditional SQL update. The [backfill correction](implementation-log.md#activity-backfill-and-sonarcloud)
   needs its own analysis. A passing run on the revision to merge remains
   necessary.
