@@ -127,6 +127,18 @@ export const DIAGNOSTIC_SITES = {
   budget_exhausted: ['error', 'Budget', 'Continue', 'The budget stopped this operation.'],
   turn_failed: ['error', 'Chat', 'Turn', 'The chat turn failed.'],
   compaction_failed: ['warn', 'Chat', 'Compact', 'The context could not be compacted.'],
+  checkpoint_deferred: [
+    'warn',
+    'Storage',
+    'Checkpoint',
+    'A database checkpoint is waiting for readers.',
+  ],
+  mcp_returned_error: [
+    'error',
+    'MCP',
+    'Invoke',
+    'The server reported an unsuccessful tool result.',
+  ],
   storage_failed: [
     'error',
     'Storage',
