@@ -111,26 +111,29 @@ function setup(
   return { project, live, choices, key, abort, execute, admit, release, retention };
 }
 describe('activity and recipient ownership', () => {
-  it.each(['Do not use two for synthesis.', 'Sentez için two kullanma.'])(
-    'refuses a denied recipient before consent or dispatch (%s)',
-    async (instruction) => {
-      const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
-      const { project, execute, key } = setup({
-        intent: 'review',
-        review,
-        brief: 'Run a project review. ' + instruction,
-      });
-      try {
-        const synthesis = await key('synthesis', 'two');
-        const reply = await project.run({ ...start, plan: { ...plan, synthesis } }, undefined);
-        expect(reply.status, reply.reason).toBe('refused');
-        expect(review).not.toHaveBeenCalled();
-        expect(execute).not.toHaveBeenCalled();
-      } finally {
-        await project.close();
-      }
-    },
-  );
+  it.each([
+    'Do not use two for synthesis.',
+    'Sentez için two kullanma.',
+    'Do not synthesize with two.',
+    'Do not use the two model for synthesis.',
+    "two'yu son model olarak kullanma.",
+  ])('refuses a denied recipient before consent or dispatch (%s)', async (instruction) => {
+    const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
+    const { project, execute, key } = setup({
+      intent: 'review',
+      review,
+      brief: 'Run a project review. ' + instruction,
+    });
+    try {
+      const synthesis = await key('synthesis', 'two');
+      const reply = await project.run({ ...start, plan: { ...plan, synthesis } }, undefined);
+      expect(reply.status, reply.reason).toBe('refused');
+      expect(review).not.toHaveBeenCalled();
+      expect(execute).not.toHaveBeenCalled();
+    } finally {
+      await project.close();
+    }
+  });
   it.each([0x7f, 0x9b])('refuses control %i in a reviewer question', async (code) => {
     const { project, execute } = setup();
     execute.mockResolvedValue({
@@ -245,6 +248,7 @@ describe('activity and recipient ownership', () => {
   });
   it.each([
     ['with no synthesis', 'excluded'],
+    ['Use two for synthesis. No synthesis', 'excluded'],
     ['with no final model', 'excluded'],
     ['Skip the final synthesis', 'excluded'],
     ['without a separate synthesis', 'excluded'],
@@ -1393,6 +1397,11 @@ it.each(['stale', 'confirmed', 'arrived', 'retained', 'skipped', 'cancel', 'stop
             }),
         });
         try {
+          const stale = await linked.run(
+            { action: 'observe', run: 'prior', base: 0, after: 0, operation: 'stale', waitMs: 0 },
+            undefined,
+          );
+          expect(stale.status).toBe('refused');
           const reply = await linked.run({ action: 'follow', operation: 'first' }, undefined);
           expect(reply.observation?.jobs[0]?.state, reply.reason).toBe('question');
           if (mode !== 'skipped') {

@@ -481,6 +481,9 @@ it.each([
 
 it.each([
   'Do not use Grok for synthesis.',
+  'Do not use the Grok model for synthesis.',
+  'Do not synthesize with Grok.',
+  "Grok'u son model olarak kullanma.",
   'Avoid using Grok for the final answer.',
   'Skip using Grok to reconcile.',
   'Sentez için Grok kullanma.',
@@ -496,6 +499,7 @@ it.each([
   expect(recipientAllowed(brief, 'synthesis', other)).toBe(true);
   expect(requestedRecipient(brief + ' Use Savant for synthesis.', 'synthesis')).toBe('savant');
   expect(recipientAllowed('Use Grok for synthesis. ' + brief, 'synthesis', grok)).toBe(false);
+  expect(recipientAllowed('Use Grok for synthesis. ' + brief, 'synthesis', other)).toBe(true);
 });
 it.each(['Do not use Grok for reviews.', 'İncelemeler için Grok kullanma.'])(
   'keeps a negative reviewer constraint on its role · %s',
@@ -506,3 +510,11 @@ it.each(['Do not use Grok for reviews.', 'İncelemeler için Grok kullanma.'])(
     expect(recipientAllowed(brief, 'scout', grok)).toBe(true);
   },
 );
+it('applies each coordinated exclusion, leaving other roles available', () => {
+  const brief = 'Do not use Grok for reviews or synthesis.';
+  const route = { provider: 'xai', model: 'grok-4.7' };
+  expect(recipientAllowed(brief, 'review', route)).toBe(false);
+  expect(recipientAllowed(brief, 'synthesis', route)).toBe(false);
+  expect(recipientAllowed(brief, 'scout', route)).toBe(true);
+  expect(synthesisPreference(brief)).toBe('optional');
+});

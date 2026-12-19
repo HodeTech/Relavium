@@ -134,29 +134,33 @@ type Role = 'scout' | 'synthesis' | 'review';
  * exclude the entire role. An unqualified exclusion applies to all roles. */
 function recipientConstraints(brief: string, role: Role) {
   const excluded = new Set<string>();
-  const exclude = (name: string, duty?: string) => {
+  const exclude = (name: string, duty?: string, second?: string, third?: string) => {
     const model = name.toLowerCase().replace(/\.$/u, '');
-    if (
-      !duty ||
+    const applies = (job: string | undefined) =>
+      job !== undefined &&
       role ===
-        (/^(?:scout|discover|inspect|explore|keş|incele$)/iu.test(duty)
+        (/^(?:scout|discover|inspect|explore|keş|incele$)/iu.test(job)
           ? 'scout'
-          : /^(?:review|inceleme)/iu.test(duty)
+          : /^(?:review|inceleme)/iu.test(job)
             ? 'review'
-            : 'synthesis')
-    )
-      excluded.add(model);
+            : 'synthesis');
+    if (!duty || applies(duty) || applies(second) || applies(third)) excluded.add(model);
     return ' ';
   };
   const positive = brief
     .normalize('NFKC')
     .replaceAll('İ', 'i')
     .replace(
-      /\b(?:(?:not|never|don['’]t|avoid|skip|without)\s+(?:use|using|include|including|choose|choosing|assign|assigning|require|requiring|ask|asking)|exclude|omit|avoid|skip)\s+(?!using\b|use\b|including\b|a\b|the\b|any\b|final\b|synthesis\b|synthesi[sz]e\b|reconcile\b|combine\b|merge\b)([\w.-]+)(?:\s+(?:for|as|to)\s+(?:(?:the|all|a)\s+)?(scout(?:ing)?|discovery|inspect|explore|synthesis|synthesi[sz]e|final (?:model|synthesis|answer)|combine|merge|reconcile|reviews?|reviewers?|review jobs)\b)?/giu,
-      (_: string, name: string, duty?: string) => exclude(name, duty),
+      /\b(?:(?:not|never|don['’]t|avoid|skip|without)\s+(?:use|using|include|including|choose|choosing|assign|assigning|require|requiring|ask|asking)|exclude|omit|avoid|skip)\s+(?:(?:the|an?)\s+)?(?!using\b|use\b|including\b|a\b|the\b|any\b|final\b|synthesis\b|synthesi[sz]e\b|reconcile\b|combine\b|merge\b|separate\b|an\b)([\w.-]+)(?:\s+(?:model|agent|provider)\b)?(?:\s+(?:for|as|to)\s+(?:(?:the|all|a)\s+)?(scout(?:ing)?|discovery|inspect|explore|synthesis|synthesi[sz]e|final (?:model|synthesis|answer)|combine|merge|reconcile|reviews?|reviewers?|review jobs)\b(?:(?:,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)(?:for\s+)?(?:the\s+)?(reviews?|reviewers?|scout(?:ing)?|discovery|synthesis|final (?:model|answer))\b)?(?:,?\s+(?:and|or)\s+(?:for\s+)?(?:the\s+)?(reviews?|reviewers?|scout(?:ing)?|discovery|synthesis|final (?:model|answer))\b)?)?/giu,
+      (_: string, name: string, duty?: string, second?: string, third?: string) =>
+        exclude(name, duty, second, third),
     )
     .replace(
-      /(?<![\p{L}\p{M}\p{N}_.-])(?:(sentez|birleştirme|inceleme\p{L}*|keşif|son (?:model|yanıt))\s+için\s+)?([\p{L}\p{M}\p{N}_.-]+)(?:['’][ıiuü]|['’]y[ıiuü]| modelini)?(?:\s+(sentez|birleştirme|inceleme\p{L}*|keşif|son (?:model|yanıt))\s+için)?\s+(?:kullanma|seçme|atama|istemi(?:yorum|yoruz))(?!\p{L})/giu,
+      /\b(?:not|never|don['’]t|avoid|skip|without)\s+(synthesi[sz](?:e|ing)|reconcil(?:e|ing)|combin(?:e|ing)|merg(?:e|ing)|reviews?|scout|inspect)(?:\s+the\s+(?:results|findings|reports|evidence))?\s+(?:with|using|by)\s+(?:(?:the|an?)\s+)?([\w.-]+)(?:\s+(?:model|agent))?/giu,
+      (_: string, duty: string, name: string) => exclude(name, duty),
+    )
+    .replace(
+      /(?<![\p{L}\p{M}\p{N}_.-])(?:(sentez|birleştirme|inceleme\p{L}*|keşif|son (?:model|yanıt))\s+için\s+)?([\p{L}\p{M}\p{N}_.-]+)(?:['’][ıiuü]|['’]y[ıiuü]| modelini)?(?:\s+(sentez|birleştirme|inceleme\p{L}*|keşif|son (?:model|yanıt))\s+(?:için|olarak))?\s+(?:kullanma|seçme|atama|istemi(?:yorum|yoruz))(?!\p{L})/giu,
       (phrase: string, prefix: string | undefined, name: string, suffix?: string) =>
         /^(?:model|modeli|sentez|birleştirme)$/iu.test(name)
           ? phrase
@@ -166,14 +170,19 @@ function recipientConstraints(brief: string, role: Role) {
       /(?<![\p{L}\p{M}\p{N}_.-])([\p{L}\p{M}\p{N}_.-]+)(?:['’]y?l[ae]|\s+(?:ile|ajanıyla|modeliyle))\s+(?:projeyi\s+)?(incele|keşfet|birleştir|uzlaştır|sentez yap)m[ae](?!\p{L})/giu,
       (_: string, name: string, duty: string) => exclude(name, duty),
     );
-  return { positive, excluded };
+  const named = positiveRecipient(positive, role);
+  const requested = named && !excluded.has(named) ? named : undefined;
+  return { positive, excluded, requested };
 }
 
 /** Derive the planner constraint and the admission check from one choice.
  * A file restriction in a different clause does not negate synthesis. */
 export function synthesisPreference(brief: string) {
-  const text = recipientConstraints(brief, 'synthesis')
-    .positive.normalize('NFKC')
+  return synthesisRule(recipientConstraints(brief, 'synthesis'));
+}
+function synthesisRule({ positive, requested }: ReturnType<typeof recipientConstraints>) {
+  const text = positive
+    .normalize('NFKC')
     .toLowerCase()
     .replaceAll('i\u0307', 'i')
     .replace(/\s+/gu, ' ');
@@ -184,7 +193,7 @@ export function synthesisPreference(brief: string) {
   )
     return 'excluded';
   // Align the opening schema with the same named-role check used at admission.
-  if (requestedRecipient(brief, 'synthesis')) return 'required';
+  if (requested) return 'required';
   return /(?:reconcile|synthesi[sz]|synthesis|final model|combine the|merge the|birleştir|sentez|uzlaştır)/u.test(
     text,
   )
@@ -222,9 +231,7 @@ function teamDescription(phrase: string) {
 /** Recognize explicit role requests conservatively. Model and provider
  * are compared privately. An unmatched name never selects a substitute. */
 export function requestedRecipient(brief: string, role: Role) {
-  const { positive, excluded } = recipientConstraints(brief, role);
-  const name = positiveRecipient(positive, role);
-  return name && !excluded.has(name) ? name : undefined;
+  return recipientConstraints(brief, role).requested;
 }
 
 export function recipientAllowed(
@@ -232,9 +239,11 @@ export function recipientAllowed(
   role: Role,
   route: { model: string; provider: string } | undefined,
 ) {
-  const { positive, excluded } = recipientConstraints(brief, role);
+  const constraints = recipientConstraints(brief, role);
+  if (role === 'synthesis' && synthesisRule(constraints) === 'excluded') return !route;
+  const { requested, excluded } = constraints;
   return (
-    matchesRecipient(positiveRecipient(positive, role), route) &&
+    matchesRecipient(requested, route) &&
     ![...excluded].some((name) => matchesRecipient(name, route))
   );
 }

@@ -1076,7 +1076,9 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       });
       extension?.finish(decision.accepted, () => this.stop('interrupted'));
       if (!decision.accepted) {
-        if (!this.#started) this.#routes.release(false);
+        // A linked follow-up has a single route bound when the operator
+        // selected the worker. A stale observation must not consume it.
+        if (!this.#started && !this.linked) this.#routes.release(false);
         if (this.#state.terminal) this.stop('failed');
         return { ...refused(decision.reason), observation: this.view.observation };
       }
