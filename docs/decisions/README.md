@@ -293,6 +293,7 @@ flowchart TD
 | 0247 | [Keep refused or uncertain actions from switching tools](0247-keep-refused-or-uncertain-actions-from-switching-tools.md) | Accepted | 2026-12-18 |
 | 0248 | [Confirm a fresh chat once at the point of departure](0248-confirm-a-fresh-chat-once-at-the-point-of-departure.md) | Accepted | 2026-12-18 |
 | 0249 | [Use one CLI child per title attempt for accounting](0249-use-one-cli-child-per-title-attempt-for-accounting.md) | Accepted | 2026-12-18 |
+| 0250 | [Coordinate private diagnostic files in the CLI adapter](0250-coordinate-private-diagnostic-files-in-the-cli-adapter.md) | Accepted | 2026-12-19 |
 
 ## Creating a new ADR
 

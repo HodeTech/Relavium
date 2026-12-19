@@ -241,3 +241,5 @@ adapter or of an untested native target.
 > **Amended 2026-12-01 by [ADR-0163](0163-linux-confinement-inspects-overlay-metadata-through-the-native-adapter.md).** The lazy adapter boundary also admits host-internal Linux inspection of a confined command’s private output and readiness checking during its eligible probe. This inspection supplies no model-visible read observation. Existing source binding, native review and package verification apply.
 
 > **Amended 2026-12-03 by [ADR-0178](0178-managed-macos-admission-retains-native-descriptors.md).** The existing adapter also supplies bounded host-private Darwin descriptor operations for managed APFS admission. The TypeScript host retains attachment, provisioning and command policy.
+
+> **Amended 2026-12-19 by [ADR-0250](0250-coordinate-private-diagnostic-files-in-the-cli-adapter.md).** The CLI adapter may coordinate private diagnostic files through a dedicated internal route. Each supported profile needs its own evidence before activation.
