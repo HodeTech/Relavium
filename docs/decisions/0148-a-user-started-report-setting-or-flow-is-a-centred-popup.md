@@ -239,3 +239,8 @@ letters are unchanged. Only the presentation differs; every form, chord, secret,
 still uses the centred or in-flow placement the earlier sections define.
 
 > Amended 2026-12-14 by [ADR-0220](0220-use-shared-terminal-roles-and-a-readable-content-grid.md). MVP-12 bounds the large inspection popup at 132 columns including the frame. Below the cap keep the two-column outer allowance. Preserve measured evidence, page ownership, guarded answers and the standard popup dimensions. This refinement awaits implementation.
+
+> **Amended 2026-12-19 by [ADR-0254](0254-keep-twelve-inspection-rows-at-the-terminal-floor.md).**
+> The delegated D1 decision resolves the 2026-11-28 correction. Section 7
+> now has a twelve-row base at 80×24, before reasons and extra controls.
+> Keep the target and message rows.

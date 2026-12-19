@@ -296,6 +296,7 @@ flowchart TD
 | 0250 | [Coordinate private diagnostic files in the CLI adapter](0250-coordinate-private-diagnostic-files-in-the-cli-adapter.md) | Accepted | 2026-12-19 |
 | 0251 | [Align Managed clients and account ownership](0251-align-managed-clients-and-account-ownership.md) | Proposed | 2026-12-19 |
 | 0253 | [Admit bounded conjuncts in structured questions](0253-admit-bounded-conjuncts-in-structured-questions.md) | Accepted | 2026-12-19 |
+| 0254 | [Keep twelve inspection rows at 80×24](0254-keep-twelve-inspection-rows-at-the-terminal-floor.md) | Accepted | 2026-12-19 |
 
 ## Creating a new ADR
 
