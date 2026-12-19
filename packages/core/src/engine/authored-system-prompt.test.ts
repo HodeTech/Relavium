@@ -190,16 +190,12 @@ describe('workflow planning under restricted read grants', () => {
           run: () => Promise.reject(new Error('unexpected dispatch')),
         });
         const occurrences = JSON.stringify(tool.llmVisibleParams).split('"synthesis"').length - 1;
-        expect(occurrences).toBe(
-          finalRole === 'excluded' ? 0 : mode === 'review' && finalRole === 'required' ? 2 : 1,
-        );
+        expect(occurrences).toBe(finalRole === 'excluded' ? 0 : finalRole === 'required' ? 2 : 1);
         expect(prompt.includes('Omit synthesis.')).toBe(finalRole === 'excluded');
         expect(prompt.includes('and optional synthesis')).toBe(
           mode === 'review' && finalRole === 'optional',
         );
-        expect(prompt.includes('A final model is required')).toBe(
-          mode === 'review' && finalRole === 'required',
-        );
+        expect(prompt.includes('A final model is required')).toBe(finalRole === 'required');
         if (finalRole === 'excluded') expect(prompt).not.toContain('Also check "synthesis"');
       }
     },

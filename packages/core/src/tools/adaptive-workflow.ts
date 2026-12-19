@@ -263,8 +263,11 @@ function variant(
     },
   };
 }
-const preview = variant(true);
-const previewWithoutFinal = variant(true, false, 'excluded');
+const preview = {
+  optional: variant(true),
+  required: variant(true, false, 'required'),
+  excluded: variant(true, false, 'excluded'),
+};
 const active = variant(false);
 const linked = variant(false, true);
 const opening = (role: AdaptiveWorkflowHost['finalRole']) => ({
@@ -298,7 +301,7 @@ export function workflowVariant(def: ToolDef, live: AdaptiveWorkflowHost | undef
   if (!live || def.source !== 'builtin') return def;
   if (def.id === 'delegation_status') return { ...def, ...discovery };
   if (def.id !== 'run_workflow') return def;
-  if (live.previewOnly) return live.finalRole === 'excluded' ? previewWithoutFinal : preview;
+  if (live.previewOnly) return preview[live.finalRole ?? 'optional'];
   if (live.linked) return linked;
   return live.started ? active : opening(live.finalRole);
 }

@@ -168,6 +168,11 @@ export function authoredSystemPrompt(source: AuthoredSystemPromptSource): Author
                 '. Set required to review outcomes, e.g. [{"id":"quality","deliverable":"Evaluate the discovered areas."}]. Discovery is separate. Give the scout only matching read tools. Use model choices such as [{"key":"inherit"}] for reviewers. ' +
                 (excluded ? '' : 'To reconcile include synthesis as one choice. ') +
                 'Revise after discovery.',
+            ...(source.finalRole === 'required'
+              ? [
+                  'A final model is required for this request. Include synthesis: {"key":"inherit"} or a reviewed final choice in plan.',
+                ]
+              : []),
             ...(excluded
               ? ['Omit synthesis. Do not request a final model. Return the reviews directly.']
               : []),
@@ -182,11 +187,6 @@ export function authoredSystemPrompt(source: AuthoredSystemPromptSource): Author
                   'To revise, send one adaptive object with action "revise", operation, run, base, reason and tasks. No plan field. Each review needs dependsOn ["scout"] or another dependency. Copy relevant IDs from requiredIds into covers. Use only granted reads for the exact paths from discovery. Only a directory can use ".". Join with omissions [] after all required outcomes are covered.',
                 ]),
             'Report actual outcomes, gaps, uncertainty and costs. Compare findings directly and flag conflicting values even if a synthesis lists no disagreements. Stop calling tools once the final report arrives.',
-            ...(source.mode === 'review' && source.finalRole === 'required'
-              ? [
-                  'A final model is required for this request. Include synthesis: {"key":"inherit"} or a reviewed final choice in plan.',
-                ]
-              : []),
           ]),
     ];
     return brand([source.base, ...instructions].join('\n'));
