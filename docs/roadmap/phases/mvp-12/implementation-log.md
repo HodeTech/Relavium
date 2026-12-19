@@ -4750,3 +4750,29 @@ seven builds passed. CLI passed 37,164 with 84 skips in 1,442 files.
 Core passed 6,850 with one skip. Startup passed 177 controls. Closure
 passed with 252 outputs, 1,191 inputs and 18 externals. The 571 CLI
 controls and all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Eleventh cumulative D64 review
+
+The defensive sitting cleared `a6a79a5dc..d8100d8eb`. The general
+check held two medium issues with natural language requests.
+
+- Recognize the grouping verb and its object independently of the
+  dimension. Splitting reviews by package, ownership boundary, folder
+  or feature does not require a model with that name. Continue to
+  enforce an explicit reviewer before or after that instruction.
+- An explicit request for `delegate_task` or `invoke_agent` can also
+  mention independent workers and a project. Preserve direct launches
+  unless the person requested a workflow or discovery and planning.
+  Keep preview, quoted content and conditional review checks first.
+
+The grouping cases passed with 151 intent and delivery cases.
+The subsequent focused checks covered the available tools and actual
+direct launches in both interactive hosts. A project request grouped
+by package and the original topic example both reached scope and
+assignment review.
+
+All 28 integrated checks (24 cached) and seven builds passed.
+CLI passed 37,177 with 84 skips in 1,442 files. Core passed 6,850
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
