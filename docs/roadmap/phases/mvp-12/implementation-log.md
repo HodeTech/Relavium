@@ -6743,3 +6743,59 @@ On the corrected code all 28 workspace tasks and seven builds passed
 with 24 and six cached. CLI passed 37,651 and skipped 84. Core passed
 6,873 and skipped one. The 574 permanent CLI cases and 23 usage and
 141 secret anchors remained intact.
+
+### Step 8c · Second cumulative D64 review
+
+On `18885df0e..8ddc00a1e`, two new independent reviewers found no
+blocker, high, medium or low issue. Product passed 2,335 tests in
+50 files with three opt-in skips. The separate security sitting passed
+1,198 tests in 34 files with three opt-in and one Windows-only skip.
+Both verified the failed checkpoint and retained parent proof. The
+bootstrap and closure checks passed 177 controls, 256 outputs, 1,220
+inputs and 18 declared external dependencies. The later walkthrough
+extends the development scope before final integration.
+
+## Maintainer walkthrough on 2026-12-19
+
+The maintainer supplied two terminal frames and five follow-ups. Finish
+the previous scope on `8ddc00a1e`, then review these in two increments.
+Preserve D64, both independent rounds and the separate security check.
+Repeat the final documentation check after the changes.
+
+- **9 · Reading a chat.** Compare all 138 published setup deployments
+  against the publisher. Put model, provider and context ahead of
+  secondary facts. Keep exact connection, pricing, support and spending
+  controls in inspection and review. Test compact notices and mixed
+  workflow results with mouse, keyboard, narrow layouts and the plain
+  form. Improve local names without granting permission for a model call
+  or changing a workflow identifier. Test both title surfaces and the
+  retained name after restart.
+- **10 · Managing local history.** Reorder Settings around common tasks,
+  put Diagnostics with support, expose the removal path and test it
+  end to end. Distinguish saved chats, workflows and historical Activity
+  records. Require a separate decision and review of retention, identity,
+  writer exclusion, settlement, compatibility and recovery before adding
+  single and batch actions. Keep active work, model context and accounting
+  intact. Do not operate on the maintainer's history.
+
+The sibling `relavium-catalog` was read locally at
+`3d7f957a95da8d5403afcacb0d353d2a87e530c4`. Its unrelated worktree
+changes were outside curation and releases. Decode the bundle in
+`releases/stable/1-4/offline.json` and compare numeric context tokens
+by provider, route (default when omitted) and model against
+[the embedded setup](../../../../apps/cli/src/engine/signed-catalog/setup-proposals.generated.ts).
+All 138 triples matched, including 37 without a number. Of those,
+eight Anthropic entries now have an exact value in the December 18
+curation, 1,000,000 tokens each. Check each model's `limits` table
+against the provider, model, default route and method in its referenced
+evidence file. The other 29 remain unknown in this comparison. No
+existing number changed. SubQ Savant 1.4 has 4,000,000 tokens and
+DeepSeek Flash has 1,048,576. A shared output window does not promise
+that many tokens of output. The 148-deployment browser inventory
+cannot replace the 138-deployment setup.
+
+The independent review of [ADR-0255](../../../decisions/0255-keep-compact-chat-views-separate-from-execution.md)
+requested an explicit exception to successful-only folding. Restrict
+it to consecutive typed workflow receipts within one turn. Keep each
+outcome count, separate omissions and warnings, and test parity with
+Details. The reviewer confirmed the revised decision and its links.

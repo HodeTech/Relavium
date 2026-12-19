@@ -179,7 +179,8 @@ S10 P1-4.
 
 - Partition by session, turn and contiguous **successful calls**, including
   mixed results in one entry. Fold at two. Use the same outcome precedence
-  as `toolCallText`. Preserve individual failures, denials, pending calls,
+  as `toolCallText`. Apply the [workflow exception](../../../decisions/0255-keep-compact-chat-views-separate-from-execution.md)
+  to contiguous workflow receipts only. Otherwise preserve individual failures, denials, pending calls,
   unknown outcomes, omissions, reviewer decisions and missing undo coverage.
   Keep a sanitized target when one exists. A missing display record must
   not be reconstructed from raw arguments. Unit 3 handles positively
