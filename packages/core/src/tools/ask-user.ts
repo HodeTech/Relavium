@@ -60,7 +60,9 @@ const INVISIBLE_LETTER = new RegExp(
 // differently-spelled twin of the same label.
 const NON_ASCII_SPACE = /\p{Zs}/u;
 const COMBINING_RUN = /\p{M}{4,}/u;
-/** A single grapheme cluster built from more than this many code points is refused (a 50-jamo Hangul run is ONE grapheme). */
+// ADR-0253. Check only a single segmented cluster. Three linked letters can
+// take five code points plus a vowel sign. A jamo run still has the old cap.
+const BOUNDED_CONJUNCT = /^\p{L}\p{M}\p{L}\p{M}\p{L}\p{M}?$/u;
 const MAX_CODE_POINTS_PER_GRAPHEME = 4;
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 // A marker a list could draw, which a model could use to impersonate the host's own numbers and ticks.
@@ -84,10 +86,10 @@ const APPROVAL_KEY_TOKEN = /\[(?:[yYaAnNcCvV]|[Cc][Tt][Rr][Ll]\+[A-Za-z]|[Ee][Ss
 const CHORD_SPELLING =
   /\[[^\]\n]{0,12}[+\uFF0B^][^\]\n]{0,12}\]|\[\s*(?:ctrl|ctl|control|esc|escape)\b[^\]\n]{0,8}\]/iu;
 
-/** True when some grapheme cluster of `value` is built from more than {@link MAX_CODE_POINTS_PER_GRAPHEME} code points. */
 function hasOversizedGrapheme(value: string): boolean {
   for (const { segment } of GRAPHEMES.segment(value))
-    if ([...segment].length > MAX_CODE_POINTS_PER_GRAPHEME) return true;
+    if ([...segment].length > MAX_CODE_POINTS_PER_GRAPHEME && !BOUNDED_CONJUNCT.test(segment))
+      return true;
   return false;
 }
 
