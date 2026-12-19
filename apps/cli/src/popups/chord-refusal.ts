@@ -11,7 +11,7 @@
  * is named (`[Ctrl+Y] send (wait)`, ADR-0145 §3). A line the page could no longer show whole (`cut`) is said as what happened to it.
  */
 
-import type { ChordRefusal } from './popup-host.js';
+import type { ChordRefusal, PopupContext } from './popup-host.js';
 
 /** What a key that came too soon is told: no time, because no one time is the wait the host enforces (see the module header). */
 const TOO_SOON = 'too soon';
@@ -27,3 +27,8 @@ export const CHORD_REFUSAL_PHRASE: Readonly<Record<ChordRefusal, string>> = {
   typed: 'a key was typed',
   cut: 'the line was cut',
 };
+
+/** MCP reviews return to their previous step on refusal. No change was applied. */
+export function mcpReviewRefused(context: PopupContext, reason: ChordRefusal): void {
+  context.notify(`Not confirmed (${CHORD_REFUSAL_PHRASE[reason]}). Review again.`);
+}

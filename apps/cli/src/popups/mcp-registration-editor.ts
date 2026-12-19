@@ -1,3 +1,4 @@
+import { mcpReviewRefused } from './chord-refusal.js';
 import { MCP_DEADLINES } from '@relavium/mcp';
 import { McpAuthorityDatabaseError } from '@relavium/db';
 import {
@@ -668,6 +669,7 @@ export function openMcpRegistrationEditor(
         const step = context.stepIndex();
         if (step !== undefined) answers.get(step)?.(context, row, text);
       },
+      chordRefused: mcpReviewRefused,
       chord: (context) => {
         const change = selected;
         const step = reviewStep;

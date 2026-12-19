@@ -165,7 +165,7 @@ async function editExisting(
 }
 
 describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
-  async function reviewWithdrawal(interrupt?: 'write' | 'read') {
+  async function reviewWithdrawal(interrupt?: 'write' | 'read' | 'early' | 'held' | 'expired') {
     await preparePermissionState();
     const home = mkdtempSync(join(tmpdir(), 'mcp-approval-popup-'));
     try {
@@ -208,7 +208,18 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
         editor.enter();
         editor.enter();
         expect(readGrants(path)?.has(digest)).toBe(true);
-        if (interrupt) {
+        if (interrupt === 'early' || interrupt === 'held' || interrupt === 'expired') {
+          expect(editor.step().state.chordArmed).toBe(true);
+          editor.host.shown(editor.host.getSnapshot());
+          if (interrupt === 'expired') editor.clock.advance(10001);
+          else editor.press('y', { ctrl: true });
+          if (interrupt === 'held') editor.press('y', { ctrl: true, eventType: 'repeat' });
+          expect(editor.step().spec.name).toBe('Approval details');
+          expect(editor.host.getSnapshot().notice).toContain(
+            interrupt === 'expired' ? 'time ran out' : 'too soon',
+          );
+          expect(readGrants(path)?.has(digest)).toBe(true);
+        } else if (interrupt) {
           if (interrupt === 'read') writeFileSync(path, '{PRIVATE_UNREADABLE');
           const append = vi.spyOn(consent, 'appendRevocation').mockImplementationOnce((file) => {
             appendFileSync(file, '\n{PRIVATE_INCOMPLETE');
@@ -226,6 +237,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
         } else {
           editor.approve();
           expect(readGrants(path)?.has(digest)).toBe(false);
+          expect(editor.host.getSnapshot().notice).toContain('Approval forgotten');
         }
         expect(editor.mcpTest).not.toHaveBeenCalled();
       } finally {
@@ -235,6 +247,10 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
       rmSync(home, { force: true, recursive: true });
     }
   }
+  it.each(['early', 'held', 'expired'] as const)(
+    'explains a refused %s MCP withdrawal without forgetting a grant',
+    reviewWithdrawal,
+  );
   it('opens device approvals independently of the current registration and defaults to Keep', () =>
     reviewWithdrawal());
   recordingCase(
@@ -248,6 +264,66 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
       );
     },
   );
+  it('reads saved tool evidence through the host without connecting or granting access', async () => {
+    await preparePermissionState();
+    const home = mkdtempSync(join(tmpdir(), 'mcp-saved-tools-'));
+    try {
+      prepareMcpRegistration(
+        { home, cwd: home },
+        {
+          action: 'add',
+          registration: { name: 'fixture', transport: 'http', url: 'https://fixture.invalid/mcp' },
+        },
+      ).publish();
+      const checkedAt = Date.now();
+      const generation = 'a'.repeat(64);
+      const editor = openEditor(home, {
+        mcpRead: async (_signal, request) => {
+          const page = await readMcpManagementView({ home, cwd: home }, request);
+          return {
+            ...page,
+            registrations: page.registrations.map((row) => ({
+              ...row,
+              lastCheck: 'complete' as const,
+              checkedAt,
+              tools: 2,
+              display: {
+                generation,
+                checkedAt,
+                rows: [
+                  { digest: 'b'.repeat(64), id: 'fixture__docs', name: 'docs' },
+                  { digest: 'c'.repeat(64), reason: 'withheld' as const },
+                ],
+              },
+            })),
+          };
+        },
+      });
+      try {
+        await vi.waitFor(() => expect(editor.rows().highlighted).toBe('server/operator/fixture'));
+        editor.enter();
+        for (let i = 0; i < 10 && editor.rows().highlighted !== 'tools'; i++) editor.down();
+        expect(editor.rows().highlighted).toBe('tools');
+        editor.enter();
+        await vi.waitFor(() => expect(editor.rows().highlighted).toBe('tool/' + generation + '/0'));
+        expect(editor.rows().all.join(' ')).toContain('Name withheld');
+        editor.enter();
+        expect(editor.step().spec.name).toBe('Tool details');
+        const detail = editor.body().join(' ');
+        expect(detail).toMatch(/Checked - \d{4}-\d\d-\d\d \d\d:\d\d UTC/u);
+        expect(detail).toContain('Not attached');
+        editor.back();
+        editor.down();
+        editor.enter();
+        expect(editor.body().join(' ')).toContain('No selection from this row');
+        expect(editor.mcpTest).not.toHaveBeenCalled();
+      } finally {
+        editor.host.dispose();
+      }
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  });
   it('distinguishes saved local tools from the effective project selection after withdrawal', async () => {
     await preparePermissionState();
     const home = mkdtempSync(join(tmpdir(), 'mcp-scopes-'));

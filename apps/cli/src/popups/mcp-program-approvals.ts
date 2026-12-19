@@ -1,3 +1,5 @@
+import { formatDateTime } from '../render/notation.js';
+import { mcpReviewRefused } from './chord-refusal.js';
 import type { ForgetApproval, readProgramApprovals } from '../mcp/program-approvals.js';
 import { wrapRows, type PopupContent } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
@@ -12,7 +14,7 @@ const result: Record<ForgetApproval, string> = {
   unreadable: 'Cannot read approvals. No change made.',
   uncertain: 'Could not confirm. Check the local approval log.',
   approved: 'Approved again. Review the current approval.',
-  forgotten: 'Approval absent at last check.',
+  forgotten: 'Approval forgotten on this device.',
 };
 function report(lines: string[]): PopupContent {
   return {
@@ -47,7 +49,7 @@ export function openMcpProgramApprovals(
           ...(entries ?? []).map((item) => ({
             id: item.digest,
             label: scrubPopupText(item.label),
-            detail: item.date,
+            detail: formatDateTime(item.date) || 'Date unavailable',
             tag: item.digest.slice(3, 15),
           })),
           {
@@ -119,7 +121,7 @@ export function openMcpProgramApprovals(
               1,
               report([
                 'Program · ' + scrubPopupText(selected.label),
-                'Approved · ' + selected.date,
+                'Approved · ' + (formatDateTime(selected.date) || 'Date unavailable'),
                 'Full declaration fingerprint',
                 selected.digest,
                 'Comparison data may be truncated or unavailable. Check the full fingerprint.',
@@ -162,6 +164,7 @@ export function openMcpProgramApprovals(
             break;
         }
       },
+      chordRefused: mcpReviewRefused,
       chord(context) {
         if (!selected || context.stepIndex() !== 3) return;
         const entry = selected;

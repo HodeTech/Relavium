@@ -1,3 +1,4 @@
+import { mcpReviewRefused } from './chord-refusal.js';
 import { formatTimestamp } from '../render/notation.js';
 import { ConfigError } from '../config/errors.js';
 import { keyToken } from '../render/tui/legend.js';
@@ -1069,6 +1070,7 @@ export function openMcpManagement(
         showActions(context, item);
         context.goToStep(ACTIONS);
       },
+      chordRefused: mcpReviewRefused,
       chord: (context) => {
         if (context.stepIndex() === CREDENTIAL && credential !== undefined) {
           const prepared = credential;
