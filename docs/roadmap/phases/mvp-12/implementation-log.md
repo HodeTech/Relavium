@@ -5853,3 +5853,64 @@ skipped. The compiled writer and 177 bootstrap controls passed. The
 bundle retained 256 outputs, 1,217 inputs and 18 external dependencies.
 All 23 usage and 141 secrets anchors matched. The eleven permanent CLI
 files still supplied 573 tests.
+
+### Step 8b · Review round two
+
+Three new reviewers covered `18885df0e..95b32f808`. They used
+isolated native storage, two terminals, a controlled provider, a
+mixed MCP inventory, real delegation state transitions and a held
+writer. Each requested changes.
+
+- An empty reservation had no rows to protect it from the first
+  sweep by a replacement writer. Keep it through normal retention.
+  If the inventory write itself fails, release and remove only our
+  exact claim after verifying the unchanged prior inventory. A first
+  injected lost reply was correctly confirmed by the native adapter.
+  Also fail confirmation to exercise an ambiguous publication. Check
+  retry with and without a committed inventory, a replacement poll
+  and the existing explicit removal controls.
+- Distinguish a control record that cannot be verified from a problem
+  writing to a destination. Stop local intake on the former even
+  when a later read succeeds. Do not read an accessor to schedule a
+  rejected event. Bind retention review to the affected set when
+  selecting a known destination again. Change the age in folder B
+  and return to A with two-day-old evidence. Peer removal invalidates
+  confirmation.
+- When a peer changes only the interval, a stale switch can seal the
+  current recording. After rereading the same generation allow that
+  participant to continue with a new queue. Keep the old end and
+  any lost rows distinct. Do not enroll another running command.
+- Recheck fatal reporting after terminal restoration while an
+  ordinary writer drain is pending. Join a late fatal suffix before
+  sending the end marker. Account for loss once that marker is on
+  the wire. Keep one stderr acknowledgement and the existing deadline.
+- Clear an obsolete pause after confirmed withdrawal. Report an
+  unconfirmed end separately even when every row has been saved.
+  Track changes on an open nonparticipant overview and on return
+  from its child pages. Check custom seconds at 1, 10, 11, 21 and
+  300. At 80 columns retain partial and incomplete status alongside
+  Accept edits and medium effort in both glyph forms.
+- Wait for the normalized response before linking a successful
+  provider recovery. A filter or error after a rate limit stays in
+  the same operation. Do not add a paid attempt, event or accounting
+  call. Distinguish an unpriced cost cap from missing usage.
+- Cover partial MCP discovery at shared startup, including workflows.
+  Check a mixed inventory and a deliberate allowlist. Observe returned
+  registry failures as well as thrown failures. Distinguish a clipped
+  report that arrived, interrupted response, missing frame, dropped
+  delivery and unconfirmed delivery. Check an earlier revision
+  reposted during a second assignment. Repeated callbacks stay quiet.
+
+The corrected focused runs passed 188 CLI lifetime, storage and
+interface checks, 585 producer checks with one skip and 470 core checks.
+The syntax inventory now has 2,082 catches. The vocabulary includes
+74 classified sites. The complete isolated wire controls passed.
+An earlier `pnpm run ci` on `95b32f808` reached formatting after all
+workspace, migration and tools checks. Apply the sole formatting fix to
+the visible-session paging change from `2a85505ea` and repeat CI.
+
+On the round-two tree all 28 workspace tasks passed without cache,
+including 37,498 CLI and 6,871 core tests with 84 and one skipped
+respectively. All seven builds, 177 bootstrap controls and the compiled
+writer check passed. Bundle closure stayed at 256 outputs, 1,217 inputs
+and 18 external dependencies. All 573 pinned CLI tests remained present.
