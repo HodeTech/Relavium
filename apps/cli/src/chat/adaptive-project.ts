@@ -27,7 +27,7 @@ import {
 import type { DelegationTree } from '../delegation/host.js';
 import type { WorkerRoute } from '../delegation/worker-choices.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
-import { AdaptiveEvidence } from './adaptive-evidence.js';
+import { AdaptiveEvidence, feasibleRead } from './adaptive-evidence.js';
 import { assessAssignment, assignmentPacket, type AcceptedReport } from './adaptive-report.js';
 import { AdaptiveRoutes, documentFor, type ChoiceHost } from './adaptive-routes.js';
 import type { RunAssignment } from './session-host.js';
@@ -97,7 +97,7 @@ function followAssignment(
   return {
     id: a.id,
     role: a.role,
-    choice: a.choice,
+    choice: { ...a.choice, key: 'inherit' },
     tools: a.tools,
     inputs: a.inputs,
     optional: false,
@@ -158,6 +158,15 @@ function review(
   return {
     title,
     lines: [
+      ...('base' in op
+        ? [
+            'Current revision ' +
+              String(op.base) +
+              (['answer', 'repair', 'revise'].includes(op.action)
+                ? ' · Proposed revision ' + String(op.base + 1)
+                : ''),
+          ]
+        : []),
       brief,
       ...(tasks.some((task) => task.inputs.some((i) => exactPath(i.path) !== i.path))
         ? ['Read paths show special characters as Unicode code points, e.g. \\u{20} for a space.']
@@ -331,14 +340,26 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       this.#parkedObservation = undefined;
       await this.#wait(sequence, cap.waitMs, this.#abort.signal);
     }
+    while (this.#state.waitingForFinal && this.#valid())
+      await this.#wait(this.#state.sequence, cap.waitMs, this.#abort.signal);
     if (this.#operatorHold) await this.#ready(this.#abort.signal);
+  }
+  // Operator input can arrive during a witness read, including a
+  // complete pause/resume cycle. Recheck the files after that hold.
+  async #verifyPlanner() {
+    for (;;) {
+      await this.#plannerReady();
+      const epoch = this.#pauseEpoch;
+      if (this.#started && !(await this.#refresh(this.#abort.signal)))
+        throw new Error('Workflow evidence unavailable.');
+      if (!this.#operatorHold && epoch === this.#pauseEpoch) return;
+      if (!this.#valid()) throw new Error('Workflow stopped.');
+    }
   }
   readonly attempts: AdaptiveAttemptGuard = {
     resetPlanner: async () => {
       if (!this.#started) return false;
-      await this.#plannerReady();
-      if (!(await this.#refresh(this.#abort.signal)))
-        throw new Error('Workflow evidence unavailable.');
+      await this.#verifyPlanner();
       if (!this.#stale) return false;
       this.#stale = false;
       this.#parkedObservation = undefined;
@@ -350,9 +371,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     },
     ready: async () => {
       // Also guard a direct provider admission or a new hold after preparation.
-      await this.#plannerReady();
-      if (this.#started && (!(await this.#refresh(this.#abort.signal)) || this.#stale))
-        throw new Error('Workflow evidence changed.');
+      await this.#verifyPlanner();
+      if (this.#started && this.#stale) throw new Error('Workflow evidence changed.');
     },
     confirmed: (results) => {
       for (const value of results) {
@@ -570,7 +590,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         (assignment.role === 'review' || assignment.role === 'verify')
       )
         contexts.push({
-          assignment,
+          // The host retains a route witness, never a one-run choice key.
+          assignment: { ...assignment, choice: { ...assignment.choice, key: 'inherit' } },
           history,
           route,
           current,
@@ -697,13 +718,11 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       )
         return refused('Review the workflow scope, protected inputs and permissions.');
       if (this.#state.terminal) {
-        if (
-          op.action !== 'observe' ||
-          op.run !== this.#id ||
-          op.base !== this.#state.revision ||
-          op.after > this.#state.sequence
-        )
+        if (op.action !== 'observe')
           return refused('Only the pending final observation is available.');
+        const read = this.#state.decide(op, this.#clock(), { authorize: () => false });
+        if (!read.accepted) return refused(read.reason);
+        if (read.replayed) return refused('Use a fresh operation ID for the final observation.');
         if (!(await this.#refresh(signal))) return refused('Review changed inputs.');
         return this.#reply();
       }
@@ -738,6 +757,16 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         );
       const empty = this.#receipts.get('scout')?.empty === true;
       const jobs = this.#state.proposal(op, empty);
+      if (
+        jobs &&
+        op.action === 'answer' &&
+        (!this.#questionEvidence.has(op.id) || !this.#history.has(op.id))
+      )
+        return withhold('Earlier conversation unavailable. Skip this question or stop.');
+      if (jobs?.some((job) => job.continueFrom && !this.#history.has(job.continueFrom.id)))
+        return withhold(
+          'Earlier conversation unavailable. Keep the report or request a fresh review.',
+        );
       const conflicts = () =>
         op.action === 'revise' &&
         jobs?.some(
@@ -776,10 +805,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
           issue =
             'Use only reviewed choices in this plan. Review contributing model permissions first.';
         if (!issue && !this.#routes.check(jobs))
-          issue = jobs.some((job) =>
-            job.inputs.some((input) => input.path.startsWith('./') || input.path.endsWith('/')),
-          )
-            ? 'Use exact project-relative paths from discovery. Omit the leading ./ and any trailing slash. Use . for the workspace.'
+          issue = jobs.some((job) => !feasibleRead(job))
+            ? 'Use exact project-relative paths from discovery. Omit a leading ./ or trailing slash. Only directories can use . and files need the actual filename.'
             : 'Review tools and selected recipients.';
         const confirmation =
           op.action === 'follow' || op.action === 'start'
@@ -909,6 +936,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
             this.#assignments.set(job.id, job);
         }
         if (op.action === 'pause' || op.action === 'resume') {
+          this.#pauseEpoch++;
           this.#paused = op.action === 'pause';
           if (!this.#paused) this.#resumeWaiting();
         }
@@ -1061,7 +1089,9 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         costComplete: costComplete === true,
         usageComplete: usageComplete === true,
         ...(tokens ? { tokens } : {}),
-        choice: this.#assignments.get(id)?.choice.key ?? 'unavailable',
+        choice: this.linked
+          ? 'linked reviewer'
+          : (this.#assignments.get(id)?.choice.key ?? 'unavailable'),
       });
       if (Buffer.byteLength(JSON.stringify(reply)) > limit) {
         information.usage.pop();
@@ -1202,15 +1232,19 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     const attempts: AdaptiveAttemptGuard = {
       ...(history ? { history } : {}),
       ready: async () => {
-        await this.#ready(signal);
-        if (
-          !current() ||
-          !(await this.#refresh(signal, a.dependsOn)) ||
-          !(await evidence.current(signal)) ||
-          !current()
-        ) {
-          if (current()) this.#state.invalidate(a.id);
-          throw new Error('Check changed evidence.');
+        for (;;) {
+          await this.#ready(signal);
+          const epoch = this.#pauseEpoch;
+          if (
+            !current() ||
+            !(await this.#refresh(signal, a.dependsOn)) ||
+            !(await evidence.current(signal)) ||
+            !current()
+          ) {
+            if (current()) this.#state.invalidate(a.id);
+            throw new Error('Check changed evidence.');
+          }
+          if (!this.#paused && this.#pauseEpoch === epoch) return;
         }
       },
       invoked: () => {

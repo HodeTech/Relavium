@@ -61,7 +61,7 @@ export function assignmentPacket(
     a.role === 'scout'
       ? 'Return {examined:[inputId],areas:[{input:inputId,detail:string}],uncertainty:string[]}. List actual findings and review areas. Only an empty unfiltered directory listing permits zero areas.'
       : a.role === 'synthesis'
-        ? 'Return {observations:[{source:jobId,detail:string}],hypotheses:string[],disagreements:string[],uncertainty:string[],omissions:string[]}. Cite each report. Copy the supplied gap IDs exactly into omissions.'
+        ? 'Return {observations:[{source:jobId,detail:string}],hypotheses:string[],disagreements:string[],uncertainty:string[],omissions:string[]}. Cite each report. Compare actual findings and record conflicting values even when individual reviewers did not label them as disagreements. Copy the supplied gap IDs exactly into omissions.'
         : 'Return {scope:jobId,examined:inputId[],conclusion:{kind:"findings",items:[{evidenceId:inputId,detail:string}]} OR {kind:"no-findings",basis:string},uncertainty:string[],omissions:inputId[]}. Examine each input with its read tool.';
   const sources = [...a.dependsOn].sort().map((job) => {
     const report = reports.get(job);

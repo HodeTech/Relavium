@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { AdaptiveEvidence } from './adaptive-evidence.js';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -421,29 +423,41 @@ it('keeps a pinned report through idle pressure and expires its unpinned row', a
   expect(retention.usage.held).toBe(0);
 });
 
-function scheduling() {
+function scheduling(large?: 'question' | 'report') {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'adaptive-scheduling-')));
   const workspaceDir = join(home, 'project');
   mkdirSync(join(workspaceDir, 'docs'), { recursive: true });
   writeFileSync(join(workspaceDir, 'docs', 'file'), 'note');
   const tree = new DelegationTree(2);
   const retain = vi.fn<NonNullable<ProjectOptions['retain']>>();
+  const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
   const { project } = setup({
+    review,
     slots: tree,
     retain,
     execute: (job, signal) => execute(job, signal),
   });
   const execute = vi.fn<ProjectOptions['execute']>(async (job) => {
     const packet = String(job.inputs['packet']);
-    const result = packet.includes('"jobId":"scout"')
-      ? { examined: ['folder'], areas: [{ input: 'folder', detail: 'docs' }], uncertainty: [] }
-      : {
-          scope: 'a',
-          examined: ['folder'],
-          conclusion: { kind: 'no-findings', basis: 'Checked the listing.' },
-          uncertainty: [],
-          omissions: [],
-        };
+    const scope = z.object({ jobId: z.string() }).parse(JSON.parse(packet)).jobId;
+    const result =
+      scope === 'target' && large === 'question'
+        ? { question: 'clarify', detail: 'Need direction' }
+        : packet.includes('"jobId":"scout"')
+          ? { examined: ['folder'], areas: [{ input: 'folder', detail: 'docs' }], uncertainty: [] }
+          : {
+              scope,
+              examined: ['folder'],
+              conclusion: {
+                kind: 'no-findings',
+                basis:
+                  large && scope !== 'target'
+                    ? 'Reviewed directory. '.repeat(1170)
+                    : 'Checked the listing.',
+              },
+              uncertainty: [],
+              omissions: [],
+            };
     return runInlineWorkflow({
       ...job,
       providers: scriptedResolver(
@@ -497,6 +511,7 @@ function scheduling() {
     await settled('scout');
   };
   return {
+    review,
     retain,
     tree,
     project,
@@ -808,6 +823,192 @@ it('attributes effective effort, unknown delivery and cost by assignment when si
     expect(JSON.stringify(store.detail('live'))).not.toMatch(/alpha|beta/);
   } finally {
     release?.();
+    await close();
+  }
+});
+
+it.each(['question', 'report'] as const)(
+  'does not spend another revision on an unavailable %s exchange',
+  async (kind) => {
+    const { project, review, begin, execute, settled, task, revise, send, close } =
+      scheduling(kind);
+    try {
+      await begin();
+      const sources = ['one', 'two', 'three'];
+      expect((await revise('initial', sources.map(task))).status).toBe('ok');
+      await Promise.all(sources.map(settled));
+      const observe = (operation: string) =>
+        send({ action: 'observe', operation, after: 0, waitMs: 0 });
+      for (const op of ['pagea', 'pageb', 'pagec']) await observe(op);
+      const target = { ...task('target'), dependsOn: sources };
+      expect((await revise('last', [target])).status).toBe('ok');
+      await vi.waitFor(
+        () =>
+          expect(project.view.observation.jobs.at(-1)?.state).toBe(
+            kind === 'question' ? 'question' : 'usable',
+          ),
+        { timeout: 4000 },
+      );
+      expect(
+        Buffer.byteLength(String(execute.mock.calls.at(-1)?.[0].inputs['packet'])),
+      ).toBeGreaterThan(65536);
+      await observe('read');
+      const before = project.view.observation;
+      const cards = review.mock.calls.length;
+      const operation = () =>
+        kind === 'question'
+          ? send({
+              action: 'answer',
+              operation: 'next',
+              id: 'target',
+              attempt: 1,
+              question: 'clarify',
+              answer: 'Continue',
+            })
+          : revise('next', [
+              {
+                ...task('extra'),
+                dependsOn: ['target'],
+                continueFrom: { id: 'target', attempt: 1 },
+              },
+            ]);
+      expect((await operation()).reason).toContain('Earlier conversation unavailable');
+      expect((await operation()).reason).toContain('Earlier conversation unavailable');
+      expect(project.view.observation.revision).toBe(before.revision);
+      expect(review.mock.calls).toHaveLength(cards);
+      expect(execute).toHaveBeenCalledTimes(5);
+      if (kind === 'report') {
+        expect(
+          (await send({ action: 'join', operation: 'finish', omissions: [] })).observation?.status,
+        ).toBe('complete');
+      } else {
+        expect(
+          (
+            await send({
+              action: 'skip',
+              operation: 'leave',
+              id: 'target',
+              attempt: 1,
+              question: 'clarify',
+            })
+          ).status,
+        ).toBe('ok');
+      }
+    } finally {
+      await close();
+    }
+  },
+  12000,
+);
+
+it.each(['planner', 'reviewer'] as const)(
+  'rechecks %s evidence after pausing during a read',
+  async (owner) => {
+    const { project, begin, task, revise, execute, settled, close } = scheduling();
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = vi.fn();
+    const boundary = vi.fn();
+    const read = vi.spyOn(AdaptiveEvidence.prototype, 'current');
+    try {
+      await begin();
+      const park = () =>
+        read.mockImplementationOnce(async () => {
+          started();
+          await held;
+          return true;
+        });
+      let ready: Promise<unknown> | undefined;
+      if (owner === 'planner') {
+        park();
+        ready = project.attempts.ready?.().then(boundary);
+      } else {
+        const run = execute.getMockImplementation();
+        if (!run) throw new Error('Missing executor');
+        execute.mockImplementationOnce(async (job, signal) => {
+          park();
+          await job.adaptive.attempts.ready?.();
+          boundary();
+          return run(job, signal);
+        });
+        await revise('first', [task('a')]);
+      }
+      await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+      expect(project.pause(true)).toBe(true);
+      const calls = read.mock.calls.length;
+      release?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(boundary).not.toHaveBeenCalled();
+      expect(project.pause(false)).toBe(true);
+      await ready;
+      if (owner === 'reviewer') await settled('a');
+      expect(boundary).toHaveBeenCalledOnce();
+      expect(read.mock.calls.length).toBeGreaterThan(calls);
+      expect(execute).toHaveBeenCalledTimes(owner === 'planner' ? 1 : 2);
+    } finally {
+      release?.();
+      read.mockRestore();
+      await close();
+    }
+  },
+);
+
+it('requires a fresh operation to deliver a synthesis settled after a queued join', async () => {
+  const { tree, project, execute, settled, task, revise, send, close } = scheduling();
+  try {
+    await project.run({ ...start, plan: { ...plan, synthesis: inherit } }, undefined);
+    await settled('scout');
+    await revise('initial', [task('a')]);
+    await settled('a');
+    await send({ action: 'observe', operation: 'read', after: 0, waitMs: 0 });
+    expect(tree.admit() && tree.admit()).toBe(true);
+    execute.mockImplementationOnce(async (job) => {
+      await job.adaptive.attempts.ready?.();
+      job.adaptive.attempts.invoked?.();
+      return {
+        status: 'completed',
+        workflowId: 'finish',
+        outputs: {
+          result: {
+            observations: [{ source: 'a', detail: 'Received' }],
+            hypotheses: [],
+            disagreements: [],
+            uncertainty: [],
+            omissions: [],
+          },
+        },
+        summary: [
+          {
+            nodeId: 'inspect',
+            status: 'completed',
+            evidence: {
+              stage: 'generation',
+              send: 'received',
+              stopReason: 'stop',
+              delivery: 'structured',
+            },
+          },
+        ],
+        tokens: { input: 4, output: 6 },
+        costMicrocents: 3,
+        durationMs: 10,
+        note: 'done',
+      };
+    });
+    expect(
+      (await send({ action: 'join', operation: 'finish', omissions: [] })).observation?.jobs.at(-1)
+        ?.state,
+    ).toBe('queued');
+    tree.release();
+    tree.release();
+    await settled('synthesis');
+    const read = (operation: string) => send({ action: 'observe', operation, after: 0, waitMs: 0 });
+    expect((await read('finish')).reason).toBe('Operation ID already used.');
+    expect((await read('last')).information).toMatchObject({ reports: [{ id: 'synthesis' }] });
+    expect(project.open()).toBe(false);
+  } finally {
     await close();
   }
 });

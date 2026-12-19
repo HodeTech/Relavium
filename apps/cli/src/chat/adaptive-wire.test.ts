@@ -26,7 +26,7 @@ import { buildChatSession } from './session-host.js';
 import { createStartingModeRuntime } from './starting-mode.js';
 
 const model = 'subq-savant-1.4';
-const final = 'grok-4.7';
+
 const wire = z.object({
   model: z.string(),
   tools: z.array(z.unknown()).optional(),
@@ -55,7 +55,7 @@ function stream(frames: readonly object[]) {
   };
 }
 const items = ['alpha', 'beta', 'gamma', 'delta'];
-function grok() {
+function synthesisReply(id: string, final: string) {
   const text = JSON.stringify({
     observations: items.map((source) => ({ source, detail: 'Checked.' })),
     hypotheses: [],
@@ -63,6 +63,7 @@ function grok() {
     uncertainty: [],
     omissions: [],
   });
+  if (final === 'glm-5.3') return savant(id, text, final);
   return stream([
     { type: 'response.output_text.delta', item_id: 'msg_fixture', delta: text, sequence_number: 0 },
     {
@@ -84,7 +85,7 @@ function grok() {
     },
   ]);
 }
-function savant(id: string, content: string | object) {
+function savant(id: string, content: string | object, recipient = model) {
   const choice =
     typeof content === 'string'
       ? { delta: { role: 'assistant', content }, finish_reason: 'stop' }
@@ -96,8 +97,8 @@ function savant(id: string, content: string | object) {
           finish_reason: 'tool_calls',
         };
   return stream([
-    { id, model, choices: [{ index: 0, ...choice }] },
-    { id, model, choices: [], usage },
+    { id, model: recipient, choices: [{ index: 0, ...choice }] },
+    { id, model: recipient, choices: [], usage },
   ]);
 }
 function tool(name: string, params: object) {
@@ -105,7 +106,7 @@ function tool(name: string, params: object) {
 }
 const low = { key: 'inherit', effort: 'low' };
 const high = { key: 'inherit', effort: 'high' };
-function decision(request: Wire, ordinal: number) {
+function decision(request: Wire, ordinal: number, final: string) {
   const messages = request.messages ?? [];
   const text = messages
     .flatMap((m) => (typeof m.content === 'string' ? [m.content] : [JSON.stringify(m.content)]))
@@ -178,13 +179,18 @@ function decision(request: Wire, ordinal: number) {
   return 'Done.';
 }
 
-it.each([true, false])(
-  'binds Savant workers and tool-free Grok on the real packaged transports (standalone %s)',
-  async (inline) => {
+it.each(
+  [true, false].flatMap((inline) => [
+    { inline, provider: 'xai', final: 'grok-4.7', name: 'Grok', input: 35, output: 16 },
+    { inline, provider: 'evren', final: 'glm-5.3', name: 'EVREN', input: 32, output: 12 },
+  ]),
+)(
+  'binds Savant workers and tool-free $name on the real packaged transports (standalone $inline)',
+  async ({ inline, provider, final, name, input, output }) => {
     await withPackagedChat(
       'subq',
       async ({ home, opened, addAccount }) => {
-        await addAccount('xai');
+        await addAccount(provider);
         const cwd = join(home, 'workspace');
         mkdirSync(cwd);
         for (const item of items) writeFileSync(join(cwd, item + '.txt'), 'WORKSPACE_FINGERPRINT');
@@ -292,7 +298,7 @@ it.each([true, false])(
           log.push(w);
           if (w.model === final) {
             seen.push('synthesis');
-            return Promise.resolve(grok());
+            return Promise.resolve(synthesisReply(id, final));
           }
           const worker = w.tools?.length === 1;
           if (worker) {
@@ -331,7 +337,7 @@ it.each([true, false])(
               ),
             );
           }
-          const planned = decision(w, roots.length);
+          const planned = decision(w, roots.length, final);
           roots.push(w);
           return Promise.resolve(savant(id, planned));
         });
@@ -339,7 +345,9 @@ it.each([true, false])(
           persister.start();
           built.session.start();
           await handler.processLine(
-            'Use Savant to inspect this project and divide the review into independent jobs. Run those reviews in parallel. Choose effort by complexity. Ask Grok to reconcile the evidence. Run it now.',
+            'Use Savant to inspect this project and divide the review into independent jobs. Run those reviews in parallel. Choose effort by complexity. Ask ' +
+              name +
+              ' to reconcile the evidence. Run it now.',
           );
           const summary = built.inlineWorkflows?.list().at(-1);
           const proof = JSON.stringify([
@@ -368,9 +376,7 @@ it.each([true, false])(
             'low',
             ...Array.from({ length: 10 }, () => 'high'),
           ]);
-          const synthesis = connect.mock.calls.find(
-            ([request]) => request.body?.includes(final) && !request.body.includes('"messages"'),
-          )?.[0];
+          const synthesis = connect.mock.calls.find((_, i) => log[i]?.model === final)?.[0];
           expect(synthesis?.body).toContain('REPORT_FINGERPRINT');
           expect(synthesis?.body).not.toContain('WORKSPACE_FINGERPRINT');
           expect(wire.parse(JSON.parse(synthesis?.body ?? '{}')).tools ?? []).toHaveLength(0);
@@ -378,13 +384,13 @@ it.each([true, false])(
           const ledger = store.loadSessionCostBreakdown(built.sessionId);
           expect(ledger.coverage.pendingInvocations).toBe(0);
           expect(ledger.rows.reduce((sum, row) => sum + row.inputTokens, 0)).toBe(
-            (log.length - 1) * 32 + 35,
+            (log.length - 1) * 32 + input,
           );
           expect(ledger.rows.reduce((sum, row) => sum + row.outputTokens, 0)).toBe(
-            (log.length - 1) * 12 + 16,
+            (log.length - 1) * 12 + output,
           );
           expect(summary?.reason).toContain(String(log.length) + ' requests including planning');
-          expect(summary?.tokens).toEqual({ input: 32 * 12 + 35, output: 12 * 12 + 16 });
+          expect(summary?.tokens).toEqual({ input: 32 * 12 + input, output: 12 * 12 + output });
         } finally {
           connect.mockRestore();
           resolve.mockRestore();

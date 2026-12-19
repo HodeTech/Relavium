@@ -2387,6 +2387,7 @@ it.each(
         if (scenario === 'partial' || scenario === 'decline') {
           const review = approvals.mock.calls.at(-1)?.[0].projectReview;
           expect(review?.title, evidence()).toBe('Review partial coverage');
+          expect(review?.lines.join(' ')).toContain('Current revision ');
           expect(review?.lines.join(' ')).toContain('job:area0 · Review area0');
           expect(jobs.includes('synthesis')).toBe(scenario === 'partial');
           if (scenario === 'partial') {
@@ -2503,6 +2504,7 @@ it.each(
           ]).slice(0, 1700),
         ).toMatchObject({ status: 'completed', summary: [{ status: 'completed' }] });
         expect(second?.id).not.toBe(summary.id);
+        expect(JSON.stringify(roots.at(-1)?.messages)).toContain('linked reviewer');
         expect(sent).toBeDefined();
         expect(JSON.stringify(sent).includes('Read the file.')).toBe(earlier);
         expect(jobs.slice(-2)).toEqual(['synthesis', 'area0']);

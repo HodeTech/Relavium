@@ -333,3 +333,19 @@ it('does not widen a network result into a worker grant or a mixed report into a
   );
   finish();
 });
+
+it('retires adaptive references in protected answers and summaries while preserving typed instructions', async () => {
+  const { durableReply, stageInstruction } = await import('./persisted-origin.js');
+  const { liveEvidence: live } = setup();
+  const id = 'adaptive-' + 'a'.repeat(32);
+  live.protect([{ source: 'workflow-report', id, revision: 1 }]);
+  const scope = live.current();
+  expect(scope).toBeDefined();
+  for (const purpose of ['answer', 'summary'] as const)
+    expect(durableReply('Report ' + id, purpose, live, scope)).toMatchObject({
+      type: 'session_derivative',
+      purpose,
+      body: 'Report [project review]',
+    });
+  expect(stageInstruction(id, live, undefined)).toEqual({ type: 'text', text: id });
+});
