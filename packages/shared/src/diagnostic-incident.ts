@@ -291,6 +291,12 @@ export const DIAGNOSTIC_SITES = {
     'Access',
     'The local store could not complete an operation.',
   ],
+  history_refresh_failed: [
+    'warn',
+    'History',
+    'Refresh',
+    'A change was saved but the updated history could not be verified.',
+  ],
   history_partial: ['warn', 'History', 'Read', 'Part of the history could not be read.'],
   persistence_failed: ['error', 'History', 'Save', 'The result may be missing from saved history.'],
   media_cleanup_failed: ['warn', 'Media', 'Cleanup', 'The media cleanup did not complete.'],
