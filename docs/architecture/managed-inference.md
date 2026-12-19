@@ -1,5 +1,28 @@
 # Managed inference and the Relavium gateway (Phase 2)
 
+```mermaid
+flowchart TB
+    Surface["Surface<br/>(desktop / VS Code / CLI)"] -->|engine.run| Core["@relavium/core<br/>AgentRunner<br/>(stays LOCAL)"]
+    Core -->|model id + messages + tools| Seam["@relavium/llm<br/>LLMProvider seam<br/>(Relavium/Zod types only)"]
+    Seam -->|executionMode === 'managed'| MGP["ManagedGatewayProvider<br/>(thin client over HTTPS)"]
+    MGP -->|"normalized request + device token<br/>(NO provider key on the client)"| GW
+
+    subgraph GW["Managed gateway (Phase 2)"]
+        direction TB
+        AUTHZ["1. authz<br/>(tenant + token)"] --> PRE["2. pre-flight<br/>quota / budget / cap check<br/>+ reserve"]
+        PRE --> ROUTE["3. model routing<br/>(cheap-default lane)"]
+        ROUTE --> POOL["4. key-pool selection<br/>(per provider, rotation,<br/>429-cooldown, fallback)"]
+        POOL --> LLM["5. @relavium/llm<br/>(SAME adapters, run server-side,<br/>with RELAVIUM's key)"]
+        LLM --> CAP["6. streaming usage capture"]
+        CAP --> METER["7. settle metering<br/>(reserve → settle on request_id)"]
+    end
+
+    LLM -->|HTTPS| Providers["LLM providers<br/>(Anthropic / OpenAI / Gemini / DeepSeek)"]
+    METER --> LEDGER[("usage_events<br/>(immutable ledger)")]
+    LLM -.->|normalized StreamChunk frames| MGP
+    MGP -.->|same StreamChunk union| Seam
+```
+
 > **Phase 2 — not shipped in Phase 1.** Everything in this document describes a
 > planned **managed-inference** layer. None of it exists in the local-first
 > Phase 1 product, where every LLM call goes directly from the user's machine to
@@ -19,35 +42,17 @@ because nothing vendor-shaped crosses the seam, a wholly new implementation
 (this time one that calls *across the network to a Relavium gateway* instead of
 straight to a provider) slots in behind the same contract.
 
-```mermaid
-flowchart TB
-    Surface["Surface<br/>(desktop / VS Code / CLI)"] -->|engine.run| Core["@relavium/core<br/>AgentRunner<br/>(stays LOCAL)"]
-    Core -->|model id + messages + tools| Seam["@relavium/llm<br/>LLMProvider seam<br/>(Relavium/Zod types only)"]
-    Seam -->|executionMode === 'managed'| MGP["ManagedGatewayProvider<br/>(thin client over HTTPS)"]
-    MGP -->|"normalized request + device token<br/>(NO provider key on the client)"| GW
-
-    subgraph GW["gateway.relavium.com (Phase 2)"]
-        direction TB
-        AUTHZ["1. authz<br/>(tenant + token)"] --> PRE["2. pre-flight<br/>quota / budget / cap check<br/>+ reserve"]
-        PRE --> ROUTE["3. model routing<br/>(cheap-default lane)"]
-        ROUTE --> POOL["4. key-pool selection<br/>(per provider, rotation,<br/>429-cooldown, fallback)"]
-        POOL --> LLM["5. @relavium/llm<br/>(SAME adapters, run server-side,<br/>with RELAVIUM's key)"]
-        LLM --> CAP["6. streaming usage capture"]
-        CAP --> METER["7. settle metering<br/>(reserve → settle on request_id)"]
-    end
-
-    LLM -->|HTTPS| Providers["LLM providers<br/>(Anthropic / OpenAI / Gemini / DeepSeek)"]
-    METER --> LEDGER[("usage_events<br/>(immutable ledger)")]
-    LLM -.->|normalized StreamChunk frames| MGP
-    MGP -.->|same StreamChunk union| Seam
-```
-
-> Status: design — grounded in the dual-mode managed-inference decision. The
+> **Design baseline.** [ADR-0251](../decisions/0251-align-managed-clients-and-account-ownership.md)
+> proposes changes to ownership, routing and commercial terms. The examples
+> below remain subject to [R5-00](../roadmap/phases/phase-5-managed-inference.md#r5-00-reconcile-product-decisions).
+> The [client plan](../roadmap/phases/phase-5-managed-inference.md#53-local-execution-through-the-gateway)
+> identifies the candidate origin. [ADR-0252](../decisions/0252-allow-isolated-managed-development.md)
+> authorizes only isolated development during Product Phase 1. The
 > seam types are the canonical property of
 > [../reference/shared-core/llm-provider-seam.md](../reference/shared-core/llm-provider-seam.md)
 > and are cited, not restated, here. The managed Postgres tables are canonical in
 > [../reference/shared-core/database-schema.md](../reference/shared-core/database-schema.md);
-> the gateway endpoints and tier model are canonical in
+> the draft gateway endpoints and tier model are recorded in
 > [../reference/portal/api-reference.md](../reference/portal/api-reference.md).
 > The decisions are recorded in
 > [ADR-0012](../decisions/0012-managed-inference-dual-mode.md),
@@ -109,7 +114,7 @@ These are two different planes and must not be conflated:
 |---|---|---|
 | What moves to the cloud | Only the **LLM egress** | The **whole engine run** |
 | Where `@relavium/core` runs | The user's machine | A BullMQ-dispatched cloud worker |
-| What the cloud component is | A **thin proxy gateway** (`gateway.relavium.com`) | A heavy execution plane (`apps/api` + Redis + workers) |
+| What the cloud component is | A **thin proxy gateway** | A heavy execution plane (execution API + Redis + workers) |
 | Whose key | Relavium's | The user's (server-side encrypted store) |
 | Enables | Zero-setup metered usage | 24/7 runs, webhooks, schedules, team runs |
 | Phase-2 order | **First** Phase-2 deliverable | Later Phase-2 |
@@ -123,13 +128,13 @@ execution plane.
 
 ## The gateway: control plane vs data plane
 
-`gateway.relavium.com` is intentionally minimal: it terminates a managed request,
+The proposed gateway is intentionally minimal. It terminates a managed request,
 authorizes it, checks budget, picks a key, replays the request through the
 **same** `@relavium/llm` adapters with Relavium's key, streams the response back,
 and records what was used. It is a **data-plane proxy** — it is in the request
 path for every managed token. It is deliberately *not* the portal.
 
-- **Control plane** — `apps/api` + `apps/portal` (see
+- **Control plane** — account and administration services (see
   [../reference/portal/api-reference.md](../reference/portal/api-reference.md)):
   identity, tier/subscription state, quota *policy*, usage dashboards, billing.
   It answers *who may spend how much*, and it owns the durable

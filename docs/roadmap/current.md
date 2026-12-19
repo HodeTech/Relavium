@@ -12,8 +12,8 @@
 
 **Parallel planning and development · 2026-12-19.** [ADR-0252](../decisions/0252-allow-isolated-managed-development.md)
 permits isolated [Phase 5 client work](phases/phase-5-managed-inference.md) under P00-08.
-Real integrations still require P00-07. The [Portal register](../../../relavium-portal/docs/roadmap/tracking.md#p00)
-owns the evidence. CLI MVP sequencing and acceptance remain unchanged.
+Real integrations still require P00-07. The [review summary](phases/phase-5-managed-inference.md#review-evidence)
+identifies the required evidence and the private Portal register. CLI MVP sequencing and acceptance remain unchanged.
 
 This page tracks what is active **right now** and the order of the next work. The full phase plan and the global
 milestone spine are in [README.md](README.md). Finished work keeps its record in the phase registers; this page

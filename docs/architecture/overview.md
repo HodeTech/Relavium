@@ -1,19 +1,10 @@
 # Architecture overview
 
-Relavium is a multi-surface, local-first AI agent workflow platform. Four
-surfaces — a Tauri v2 **desktop app**, a **VS Code extension**, a **CLI**, and a
-Phase-2 **web portal** — all drive the *same* pure-TypeScript execution engine
-(`packages/core`) talking to the *same* multi-LLM provider layer
-(`packages/llm`). Workflows and agents are git-committable YAML files; in Phase 1
-everything runs on the user's machine with no account, no server, and no cloud
-dependency. This document is the system map every other `docs/architecture/`
-document elaborates one piece of.
-
 ```mermaid
 flowchart TB
     subgraph Surfaces["Surfaces (UI / entry points)"]
-        Desktop["Desktop app<br/>Tauri v2 (Rust shell + React WebView)<br/>ReactFlow canvas · run monitor · cost"]
-        VSCode["VS Code extension<br/>standalone · bundles the engine"]
+        Desktop["Planned desktop app<br/>Tauri v2 (Rust shell + React WebView)<br/>ReactFlow canvas · run monitor · cost"]
+        VSCode["Planned VS Code extension<br/>standalone · bundles the engine"]
         CLI["CLI<br/>commander.js + ink"]
         Portal["Web portal<br/>(Phase 2)"]
     end
@@ -24,7 +15,7 @@ flowchart TB
         Shared["packages/shared<br/>Zod schemas + types"]
         DB["packages/db<br/>Drizzle schema (SQLite + Postgres)"]
         MCP["packages/mcp<br/>inbound MCP client · SDK fence<br/>SSRF-floored transports"]
-        UI["packages/ui<br/>shadcn/ui components"]
+        UI["packages/ui<br/>planned components"]
     end
 
     subgraph Local["Local machine (Phase 1)"]
@@ -36,7 +27,7 @@ flowchart TB
     Providers["LLM providers<br/>Anthropic · OpenAI · Gemini · DeepSeek"]
 
     subgraph Cloud["Cloud layer (Phase 2 — optional)"]
-        API["apps/api<br/>Hono + BullMQ"]
+        API["Execution API<br/>delegated access"]
         Postgres["PostgreSQL 16"]
         Redis["Redis 7 (queues + streams)"]
     end
@@ -58,6 +49,11 @@ flowchart TB
     API -.-> Redis
     API -.->|HTTPS| Providers
 ```
+
+The CLI uses the shared engine and LLM layer for chat and workflows.
+Desktop and VS Code are [planned surfaces](../project-structure.md#apps).
+The proposed Phase 2 web portal manages cloud runs through the execution
+API. Local execution has no account or cloud dependency.
 
 > This is a **logical package-dependency** map, not a per-host data flow. On the
 > desktop the keychain read and the authenticated provider egress do **not** happen
@@ -107,7 +103,7 @@ execution logic; a bug in any surface is treated as a bug in `packages/core`.
 | **Desktop app** | Tauri v2 (Rust + React WebView) | Engine runs **in the WebView's JS runtime**; run events are produced and consumed WebView-side (no IPC). Only the authenticated LLM egress is delegated to a Rust command, which streams `StreamChunk` frames back — the raw key never enters the WebView ([ADR-0018](../decisions/0018-desktop-execution-and-rust-egress.md)) | Primary surface — visual canvas, agent config, run monitoring, cost tracking. See [desktop-architecture.md](desktop-architecture.md). |
 | **VS Code extension** | VS Code Extension Host (Node) | Engine bundled in-process; no desktop app required | Inline triggering (right-click a file → run), status-bar monitor, sidebar panels. |
 | **CLI** | Node + commander.js + ink | Engine called directly; ink renders the live TUI | `relavium run` / `list` / `create` / `logs` / `gate`; CI/CD and scripting. Doubles as the canonical engine integration-test harness. |
-| **Web portal** | Vite + React SPA (browser) | **Phase 2 only** — talks to `apps/api` over HTTPS; engine runs in cloud workers | Usage, quota, team sharing, cloud-triggered runs. Not where local workflows run. |
+| **Web portal** | Vite + React SPA (browser) | **Phase 2 only** — talks to the execution API over HTTPS; engine runs in cloud workers | Usage, quota, team sharing, cloud-triggered runs. Not where local workflows run. |
 
 ## The shared packages
 
@@ -215,8 +211,9 @@ Key points:
 > Phase 2 is **not shipped in Phase 1**. It is included here only to show that the
 > architecture is designed for it.
 
-Phase 2 adds `apps/api` (Hono on Bun) and `apps/portal` without replacing the
-local surfaces. The same `packages/core` engine is invoked through BullMQ jobs on
+The proposed Phase 2 architecture integrates execution services with
+a web control plane. [Ownership](../roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review)
+remains open. The same `packages/core` engine is invoked through BullMQ jobs on
 Redis instead of direct function calls, state moves to PostgreSQL, and run events
 stream over HTTP SSE via Redis Streams. A user can link a cloud account and choose
 *per workflow* whether to run locally or in the cloud — the engine exposes an

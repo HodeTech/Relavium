@@ -285,7 +285,7 @@ settings and account observations retain their local authority. See the
   Canonical home: [decisions/0012-managed-inference-dual-mode.md](decisions/0012-managed-inference-dual-mode.md),
   [architecture/managed-inference.md](architecture/managed-inference.md).
 - **Inference gateway** *(Phase 2)* — the thin Relavium-hosted proxy
-  (`gateway.relavium.com`) that fronts managed inference: it injects Relavium's
+  for [Managed inference](roadmap/phases/phase-5-managed-inference.md#53-local-execution-through-the-gateway). It injects Relavium's
   keys, captures usage, enforces quota, and meters per request. It is *not* an
   execution plane. Spec: [architecture/managed-inference.md](architecture/managed-inference.md).
 - **Key pool** *(Phase 2)* — the set of multiple Relavium-held provider keys

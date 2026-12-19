@@ -44,12 +44,12 @@ The canonical managed-mode data-handling decision is
 [ADR-0252](../decisions/0252-allow-isolated-managed-development.md) permits private development
 with local substitutes and synthetic data while the project owner pursues the
 agreements. It clears none of these obligations. Verify all mandatory evidence
-at [P00-07](../../../relavium-portal/docs/roadmap/entry-review.md#real-integration)
-before real integration. Keep the separate live payment and public release decisions.
+at [P00-07](../roadmap/phases/phase-5-managed-inference.md#review-evidence)
+before building or connecting a real integration, including vendor test accounts and staging. Keep the separate live payment and public release decisions.
 
 These gates apply to **managed mode only**. BYOK-local needs none of them.
-The table records the baseline obligations. Use the [Portal register](../../../relavium-portal/docs/roadmap/tracking.md#p00)
-for current evidence and owner reviews. The two kinds of obligation have different deadlines.
+The table records the baseline obligations. The [review record](../roadmap/phases/phase-5-managed-inference.md#review-evidence)
+identifies the private Portal register for current evidence and owner reviews. The two kinds of obligation have different deadlines.
 
 - **Hard launch-blockers** — managed mode does **not** ship until these are cleared:
   the provider ToS / reselling go/no-go (**R1**), the merchant-of-record, the DPA +

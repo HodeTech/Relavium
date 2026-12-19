@@ -18,8 +18,9 @@ Code extension, and a CLI ([ADR-0024](docs/decisions/0024-agent-first-entry-poin
 [project structure](docs/project-structure.md#packages) lists the six shared packages
 that `apps/cli` uses in this Turborepo and pnpm workspace. They include
 `packages/authoring` and `packages/mcp`. `packages/ui`, `apps/desktop` and
-`apps/vscode-extension` are placeholders without manifests. `apps/api` and
-`apps/portal` are planned for **Phase 2**. A run executes in one of three
+`apps/vscode-extension` are placeholders without manifests. The
+[Phase 2 service ownership proposal](docs/roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review)
+is open. No API or Portal app is assigned to this workspace. A run executes in one of three
 **execution modes** behind the one `LLMProvider` seam — **local** (BYOK, Phase-1 default),
 **cloud** (BYOK-central, Phase 2), and **managed** (Relavium's own keys via a metered egress
 gateway; engine stays local, Phase 2) — split across build phase 5 (managed inference) and
@@ -134,8 +135,9 @@ Never `npm` or `yarn`. `workspace:*` for inter-package deps; no circular deps.
 
 ## Git workflow
 
-- Work lands on the long-lived `development` branch and reaches the protected `main` (required CI
-  checks) through a PR from `development`. Do not create other branches unless the maintainer asks.
+- Work lands on the long-lived `development` branch and reaches `main`
+  through a PR from `development`. Require passing CI before merge. Verify
+  [branch enforcement](docs/roadmap/deferred-tasks.md#watch-list) separately. Do not create other branches unless the maintainer asks.
 - Conventional Commits with a per-package scope (`feat(core):`, `fix(llm):`,
   `docs(decisions):`). Reference the ADR or task the change advances. See
   [docs/standards/commit-style.md](docs/standards/commit-style.md).

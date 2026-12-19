@@ -1,16 +1,17 @@
-# ADR-0251 — Align Managed clients and account ownership
+# ADR-0251: Align Managed clients and account ownership
 
-- **Status** Proposed · Product Phase 2 · Build Phase 5
-- **Date** 2026-12-19
-- **Related** [ADR-0012](0012-managed-inference-dual-mode.md), [ADR-0013](0013-managed-key-vault-and-pools.md), [ADR-0014](0014-managed-metering-quota-and-billing.md), [ADR-0015](0015-managed-mode-data-handling-and-compliance.md), [ADR-0150](0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md), [ADR-0188](0188-model-spend-uses-the-approved-route-and-records-its-basis.md), [Portal decisions](../../../relavium-portal/docs/analysis/private/product-decisions.md)
+- **Status**: Proposed
+- **Scope**: Product Phase 2 · Build Phase 5
+- **Date**: 2026-12-19
+- **Related**: [ADR-0012](0012-managed-inference-dual-mode.md), [ADR-0013](0013-managed-key-vault-and-pools.md), [ADR-0014](0014-managed-metering-quota-and-billing.md), [ADR-0015](0015-managed-mode-data-handling-and-compliance.md), [ADR-0150](0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md), [ADR-0188](0188-model-spend-uses-the-approved-route-and-records-its-basis.md), [Portal review evidence](../roadmap/phases/phase-5-managed-inference.md#review-evidence)
 
 ## Context
 
-The former plan describes default routing, a single markup and quota ladder. The product now includes selected offers, multiple sources of funding and different organization terms. Client choice, local budgets and billing evidence have to stay consistent. Phase 6 also refers to services that Portal now owns.
+The former plan describes default routing, a single markup and quota ladder. The product now includes selected offers, multiple sources of funding and different organization terms. Client choice, local budgets and billing evidence have to stay consistent. The Phase 6 plan also needs a decision on which services Portal would own.
 
-## Decision proposed for review
+## Decision
 
-Amend the conflicting commercial and routing clauses on acceptance. Preserve the local engine, provider seam, R1, vault, privacy and reconciliation obligations. No change to prior ADR status is implied by this proposal.
+Proposed for review under R5-00. Amend the conflicting commercial and routing clauses on acceptance. Preserve the local engine, provider seam, R1, vault, privacy and reconciliation obligations. No change to prior ADR status is implied by this proposal.
 
 | Existing provision | Proposed integration |
 | --- | --- |

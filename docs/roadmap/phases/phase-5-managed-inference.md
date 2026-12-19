@@ -14,18 +14,33 @@ history stay local. A selected request may contain context, file excerpts,
 media or tool results. Explain that transfer before use. Local BYOK remains
 the account-free default and works independently during a Managed outage.
 
-This file owns Relavium client work. The [Portal roadmap](../../../../relavium-portal/docs/roadmap/README.md)
-owns coordination and the [task register](../../../../relavium-portal/docs/roadmap/tracking.md)
-owns status, blockers, evidence and release decisions. These workspace links
-assume sibling checkouts. On GitHub open [relavium-portal](https://github.com/HodeTech/relavium-portal)
-and follow `docs/roadmap/README.md`. Use R5 identifiers in reviews. P and C5
-identifiers are prerequisites supplied by other repositories.
+This plan describes the Relavium client work. The proposed split in
+[ADR-0251](../../decisions/0251-align-managed-clients-and-account-ownership.md)
+places client selection, credentials and the gateway adapter here, account
+services, the gateway, pricing and metering in Portal, and official technical
+definitions in Catalog. **Ownership and commercial rules await R5-00.**
+The workstreams below describe candidate behavior and acceptance tests.
+Disputed behavior remains on hold. [Cloud execution](phase-6-cloud-execution-portal.md)
+has a separate review.
 
-**Scope.** This repository owns client contracts, the official provider
-reader, local credentials, selection, the gateway adapter and host behavior.
-Server operation, account services, checkout, pricing, metering and catalog
-publication have separate owners. [Cloud execution](phase-6-cloud-execution-portal.md)
-is independent of these tasks.
+## Review evidence
+
+The [accepted local decision](../../decisions/0252-allow-isolated-managed-development.md#decision)
+records the product owner's Option A and its limits. Portal ADR-0007 and
+the P-series register are private records in `relavium-portal`. Authorized
+reviewers can consult `docs/roadmap/tracking.md` for status and
+`docs/roadmap/entry-review.md` for evidence. The identifiers below let a
+reviewer check the boundaries without access to a sibling checkout.
+
+| Review | Evidence and effect |
+| --- | --- |
+| P00-08 | Isolated development only. Use private fixtures and synthetic data with no authority over external services. |
+| [R5-00](#r5-00-reconcile-product-decisions) | Record the product owner's resolution of ADR-0251, affected clauses, approved service origins and owners. A proposal alone grants no implementation authority. |
+| P00-07 | Before building or connecting a real integration, including staging and vendor test accounts, require Product Phase 1 field evidence, [R1](../../compliance/provider-tos.md#r1--the-gono-go-gate), merchant and processing controls, reconciled decisions and explicit owner approval. Payment, pilot and release still need their own decisions. |
+
+Use R5 identifiers for client work. P and C5 identifiers denote external
+prerequisites. Record the reviewed revision and approval for each dependency.
+Missing evidence keeps the corresponding gate open.
 
 ## Dependencies and release boundaries
 
@@ -35,16 +50,16 @@ is independent of these tasks.
   and [ADR-0015](../../decisions/0015-managed-mode-data-handling-and-compliance.md).
   [ADR-0252](../../decisions/0252-allow-isolated-managed-development.md) narrows only the start condition.
 - R5-00 remains a documentation review. In parallel, P00-08 permits R5-01 and
-  subsequent isolated client work as [technical inputs](../../../../relavium-portal/docs/roadmap/entry-review.md#isolated-development)
+  subsequent isolated client work as technical inputs
   become available. Use private builds, disposable identities, local endpoints
   and synthetic releases. Exercise BYOK behavior without sending Managed data.
   Keep customer credentials, external callbacks and public packages out of scope.
-- Require the [P00-07 review](../../../../relavium-portal/docs/roadmap/entry-review.md#real-integration)
+- Require the [P00-07 review](#review-evidence)
   before building real bindings or connecting to a service, including staging.
   Record isolated results separately. Repeat R5-13 with the approved joint release
   and return actual R5-14 evidence before candidate approval. Hold disputed
   behavior for R5-00. No authority to publish follows from either entry decision.
-- The public individual pilot exercises the CLI. R5-15 and R5-16 qualify their
+- The proposed public individual pilot exercises the CLI. R5-15 and R5-16 qualify their
   respective Managed surfaces separately. Preserve account-free regression
   coverage on every shipped surface throughout. R5-17 is for the first
   commercial release. A pilot result alone cannot certify these later paths.
@@ -59,7 +74,8 @@ is independent of these tasks.
 
 **Depends on** P00-05.
 
-Review [ADR-0251](../../decisions/0251-align-managed-clients-and-account-ownership.md) clause by clause with the product owner. Include ADRs 0012–0015, 0150 and 0188, the legacy API reference and [Phase 6](phase-6-cloud-execution-portal.md). Resolve model selection, account ownership, customer and safety limits, local budgets and billing basis. Keep existing ADR bodies intact and record any accepted amendment or successor in the index.
+Review [ADR-0251](../../decisions/0251-align-managed-clients-and-account-ownership.md) clause by clause with the product owner. Include ADRs 0012–0015, 0150 and 0188, the framework and runtime constraints in
+[ADR-0016](../../decisions/0016-api-framework-hono.md) and [ADR-0017](../../decisions/0017-cloud-runtime-bun.md), the legacy API reference and [Phase 6](phase-6-cloud-execution-portal.md). Resolve model selection, account ownership, customer and safety limits, local budgets and billing basis. Keep existing ADR bodies intact and record any accepted amendment or successor in the index.
 
 **Acceptance.** Return the reviewed resolution, affected references and named owners to P00-07. An open conflict or a proposal by itself cannot satisfy this review. No Managed code is needed to perform it.
 
@@ -101,8 +117,8 @@ Distinguish a Managed connection and a direct connection to the same underlying 
 
 Use the [Home](../../reference/cli/home.md), [provider manager](../../reference/cli/provider-and-model-management.md)
 and [CLI reference](../../reference/cli/commands.md) for interaction conventions.
-For the pilot, `relavium login` opens approval at `portal.relavium.ai`.
-Use `api.relavium.ai` for account interactions. The account credential
+The proposed pilot uses `relavium login` with `portal.relavium.ai` for approval
+and `api.relavium.ai` for account interactions. Use local substitutes under P00-08. The account credential
 establishes identity. Only an explicit model choice enables Managed use.
 
 ### R5-04 Connect from Home and the CLI
@@ -139,7 +155,9 @@ Use the authenticated view for the full offer list, plan-specific recommendation
 
 ## 5.3 Local execution through the gateway
 
-Use `gateway.relavium.ai` for Managed inference only. Preserve the
+The proposed inference origin is `gateway.relavium.ai`. The earlier
+`gateway.relavium.com` was illustrative. Neither is authorized for use by
+this plan. Use a local substitute until [review](#review-evidence). Preserve the
 [stream grammar](../../decisions/0082-the-stream-grammar-is-a-seam-obligation-and-every-attempt-has-a-deadline.md),
 [approved spend basis](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md)
 and [measured cache behavior](../../decisions/0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md).
@@ -182,7 +200,7 @@ Check the selected offer's operations and media combinations at load. Keep execu
 Show selected account, model, funding path, relevant percentages, reset times and 80% and 100% notifications. Surface queue reason, wait and cancellation. Link to applicable upgrade, top-up and consent actions. Show a BYOK option only for an existing compatible connection.
 
 **Acceptance.** Compare Free, all five paid plans and simultaneous devices. Ultra has no five-hour warning. Max has monthly warnings only. Cancelling a queued request never consumes allowance. Compare the Portal
-[F17 examples](../../../../relavium-portal/docs/roadmap/verification.md#f17-included-dispatch)
+F17 examples (private `docs/roadmap/verification.md`)
 with the CLI. Distinguish an absent limit from an unopened window at 0% used.
 Display a countdown only for a known server reset. Check an interrupted included
 call, simultaneous hosts and a completion after expiry. Provider costs stay private.
@@ -259,7 +277,7 @@ After the individual pilot, distinguish individual, Team and Enterprise contexts
 | Other surfaces and organizations | R5-15 to R5-17 | Separate results for the corresponding scope |
 
 The client contribution to **M6** requires R5-00 through R5-14 and the
-joint release decision in Portal. Report each later host independently.
+joint release decision recorded by the approved release owner. Report each later host independently.
 Keep the [release process](../README.md) and [current release restrictions](../current.md)
 in force. Completing documentation or a local test run never authorizes publication.
 

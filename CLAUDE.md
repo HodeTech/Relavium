@@ -33,7 +33,10 @@ packages with manifests in this **Turborepo + pnpm monorepo** and the planned UI
 | `apps/desktop` | Placeholder for the Tauri v2 agent-management center with a canvas and run monitoring. |
 | `apps/cli` | Terminal CLI (`commander.js` + `ink`). The engine's first real consumer + regression harness. |
 | `apps/vscode-extension` | Placeholder for the standalone extension that will bundle the engine. |
-| `apps/api`, `apps/portal` | **Phase 2** — backend + **control-plane** web portal (not a second canvas). |
+
+The **Product Phase 2** execution API and web control plane have no assigned
+app paths here. [Service ownership](docs/roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review)
+is proposed pending R5-00 and a separate cloud decision.
 
 A run executes in one of **three execution modes** behind the one `LLMProvider` seam —
 **local** (BYOK, the Phase-1 default), **cloud** (BYOK-central, Phase 2), and **managed**

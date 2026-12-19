@@ -1,38 +1,36 @@
 # Phase 6 — Cloud execution and web portal
 
-> **Scope correction · 2026-12-19 · Product Phase 2.** Read this before
-> scheduling the historical work below. Existing references to building
-> `apps/api`, `apps/portal`, billing or identity here no longer allocate
-> those services to this repository. Use the [Portal plan](../../../../relavium-portal/docs/roadmap/README.md).
-> Before 6.A, 6.D or 6.G–6.K, reconcile the [Phase 5 ownership review](phase-5-managed-inference.md#r5-00-reconcile-product-decisions)
-> with Portal P13-03. Retain only execution-specific extensions, such as
-> run dispatch, replay, cloud gates and delegated execution permissions.
-> Reuse account, workspace, role, usage and invoice identities. Verify that
-> enabling cloud execution creates no second customer, subscription or ledger.
-> A separate cloud proposal must identify the host and repository for each
-> extension. This leaves the Managed pilot independent of cloud execution.
-
 > Status: Not started — **PRODUCT PHASE 2**, the **second** Phase-2 deliverable (after [phase-5-managed-inference.md](phase-5-managed-inference.md)). Hard-gated on all of Product Phase 1 (Phases 0–4) being shipped and battle-tested by real users.
 
 - **Related**: [phase-5-managed-inference.md](phase-5-managed-inference.md) (prior phase, the first Phase-2 deliverable), [phase-4-vscode.md](phase-4-vscode.md) (closes Product Phase 1), [../README.md](../README.md), [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md), [../../architecture/managed-inference.md](../../architecture/managed-inference.md), [../../architecture/local-first-and-security.md](../../architecture/local-first-and-security.md), [../../architecture/shared-core-engine.md](../../architecture/shared-core-engine.md), [../../reference/portal/api-reference.md](../../reference/portal/api-reference.md), [../../reference/contracts/sse-event-schema.md](../../reference/contracts/sse-event-schema.md), [../../reference/shared-core/database-schema.md](../../reference/shared-core/database-schema.md), [../../decisions/0008-local-first-phase-1-cloud-phase-2.md](../../decisions/0008-local-first-phase-1-cloud-phase-2.md), [../../decisions/0012-managed-inference-dual-mode.md](../../decisions/0012-managed-inference-dual-mode.md), [../../decisions/0005-sqlite-drizzle-local-postgres-cloud.md](../../decisions/0005-sqlite-drizzle-local-postgres-cloud.md)
 
-> **Everything in this phase is Product Phase 2.** It must never be mistaken for
-> shipped Phase 1 behavior. The cloud layer is added *alongside* — not replacing —
-> the local-first surfaces; existing desktop/CLI/extension users keep running
-> locally with **no account**. This is the last phase in the roadmap. It is
-> **decoupled from and sequenced after** managed inference
-> ([phase-5-managed-inference.md](phase-5-managed-inference.md)): managed inference
-> proxies only LLM egress with the engine local, whereas this phase adds the heavy
-> **cloud-execution** plane (workers running the engine server-side) plus the web
-> portal. Cloud may also offer **BYOK-cloud** mode (the user's key, server-side); it
-> reuses the Phase-5 managed accounts/identity and billing where applicable, but it
-> does **not** block, and is not blocked by, managed inference. **BYOK stays
-> first-class** and no mode crosses silently
-> ([ADR-0012](../../decisions/0012-managed-inference-dual-mode.md)).
+## Ownership review
+
+**Planning only.** Resolve ownership for every workstream **6.A through
+6.L** and M7 before scheduling implementation. [ADR-0251](../../decisions/0251-align-managed-clients-and-account-ownership.md)
+is Proposed. The product owner must resolve it or adopt a replacement at
+[R5-00](phase-5-managed-inference.md#r5-00-reconcile-product-decisions).
+Reconcile that outcome with Portal P13-03 and record a separate cloud
+proposal naming the host, repository and accountable owner of each
+extension. [ADR-0252](../../decisions/0252-allow-isolated-managed-development.md)
+allows isolated Managed development only. It grants no Phase 6 authority.
+
+The workstreams below use these **candidate responsibilities**.
+
+| Owner | Contribution if approved |
+| --- | --- |
+| Relavium | Local hosts, shared engine and schema contracts, client integration and parity tests. |
+| Cloud execution | Infrastructure, workers, execution data and APIs, including triggers, replay and enforcement of delegated permissions. The host and repository remain open. |
+| Portal | Accounts, organizations, roles, gateway, billing, entitlements, usage and administration. Extend the control plane for cloud runs. |
+| Product owner | Resolve ownership, assess deployment evidence and decide launch. |
+
+No workstream assigns an API or portal app to this workspace. Use one
+customer, subscription and ledger throughout. Preserve the account-free
+local default and keep Managed inference independent of cloud execution.
 
 ## Goal
 
-Add an optional cloud **execution** layer and a web control-plane portal so teams
+Add optional cloud **execution** and views in the web control plane so teams
 can run workflows server-side (24/7 automation, sharing, cloud triggers), manage
 usage/quota/licensing, and govern access — with a **transparent local→cloud switch
 behind the engine's execution-mode interface**, so the *same* `@relavium/core`
@@ -51,15 +49,13 @@ bottlenecks are.
 
 - A stable **`ExecutionHost` interface** resolves local-vs-cloud once at engine
   creation; surfaces never branch on mode and never change code to run in the cloud.
-- **`apps/api`** (Hono on Bun) wraps `@relavium/core` with BullMQ dispatch,
-  Postgres 16 state via the same Drizzle schema, and HTTP SSE backed by Redis
-  Streams — emitting the canonical `RunEvent` union unchanged.
+- The **execution API** wraps `@relavium/core` with queue dispatch, durable
+  state and HTTP SSE, emitting the canonical `RunEvent` union unchanged.
 - **Cloud workers** pull BullMQ jobs and run the unmodified engine in isolated,
   egress-restricted processes; ephemeral storage is wiped on completion.
-- **Accounts and multi-tenancy** via Better Auth, with strict `org_id` isolation
-  enforced at the data layer (RLS) — not in application code alone.
-- **`apps/portal`** (Vite + React + TanStack Router) presents the control plane:
-  dashboard, usage, quota, runs, gates, team, audit, settings.
+- The execution API honors the account authority's tenant and permission
+  decisions. Data-layer isolation applies to every tenant-owned row.
+- The existing control plane presents runs, gates, usage and audit evidence.
 - **Webhook and schedule triggers** are functional; **human-gate notifications**
   go out over email/Slack with idempotent, first-decision-wins resolution.
 - **Billing and quota enforcement** (budget alerts, warn/pause/hard-stop) and a
@@ -72,21 +68,18 @@ bottlenecks are.
 
 - The **engine execution-mode switch** (`ExecutionHost` seam) so local and cloud
   share one engine and one event contract.
-- **`apps/api`** — Hono on Bun: run submission, BullMQ dispatch, Redis-Streams SSE
-  (`sequenceNumber` gap-detection + `Last-Event-ID` resync per the
-  [SSE event schema](../../reference/contracts/sse-event-schema.md)), Postgres 16
-  state via Drizzle, multi-tenant auth, gate fulfillment, trigger endpoints.
+- The **execution API** for run submission, dispatch, Redis Streams SSE
+  (`sequenceNumber` gap detection and `Last-Event-ID` resync per the
+  [SSE event schema](../../reference/contracts/sse-event-schema.md)), state,
+  tenant enforcement, gate fulfillment and triggers.
 - **Cloud workers** — BullMQ worker pools (orchestrator / node / system) running
   the same `@relavium/core` + `@relavium/llm` with a server-side AES-256-GCM key
   store and restricted egress.
-- **`apps/portal`** — control-plane SPA (usage/quota/license/enterprise: SSO, team
-  workspaces, audit), run-replay URLs, org-level cost aggregation + CSV export.
-  *Reuses `packages/ui` where it is a control plane, not a second canvas.*
-- **Accounts/auth** via Better Auth (email+password MVP; SSO at the Enterprise tier)
-  and device-flow login for surfaces.
+- Control-plane integrations for replay URLs, the gate inbox and cost
+  reporting, using the existing account, role and billing contracts.
 - **Triggers**: webhook endpoint enqueues a run; cron via BullMQ repeat jobs.
 - **Human-gate notifications** via email/Slack; unified gate inbox.
-- **Billing/quota enforcement**: budgets, 80%/100% alerts, enforcement actions.
+- Runtime enforcement of approved spending limits and reporting of usage.
 - A `sync to cloud` path on desktop + CLI driven by the engine mode switch.
 - A **multi-tenant security review** before ship.
 
@@ -99,8 +92,7 @@ bottlenecks are.
 - **Syncing full LLM transcripts.** The cloud is a control/execution plane, never
   a transcript archive — transcripts stay local (local mode) or in ephemeral
   worker storage wiped on completion (cloud mode).
-- **OAuth social providers in the MVP** — email+password for the portal MVP;
-  SAML/OIDC SSO is the Enterprise-tier add (workstream 6.K), not the MVP.
+- Building a second identity service, portal, subscription system or ledger.
 - **A shared public workflow marketplace** (later, if ever).
 - **Self-hosted / VPC / data-residency deployment** beyond design hooks — an
   Enterprise concern tracked, not delivered, this phase.
@@ -115,17 +107,19 @@ The dependency flow:
 flowchart TB
     A["6.A · gate review<br/>+ infra bootstrap"] --> B["6.B · packages/db<br/>Postgres target + RLS"]
     A --> C["6.C · ExecutionHost seam<br/>(mode switch)"]
-    B --> D["6.D · apps/api skeleton<br/>+ BullMQ dispatch"]
+    B --> D["6.D · execution API<br/>+ BullMQ dispatch"]
     C --> D
     D --> E["6.E · Redis-Streams SSE<br/>(gap-detect + resync)"]
     D --> F["6.F · cloud worker pool<br/>+ server key store"]
-    B --> G["6.G · Better Auth<br/>+ multi-tenancy"]
+    B --> G["6.G · account integration<br/>+ multi-tenancy"]
+    G --> D
     E --> H["6.H · triggers +<br/>gate notifications"]
     F --> H
-    G --> J["6.J · apps/portal<br/>(control plane)"]
+    G --> J["6.J · portal views<br/>(control plane)"]
     E --> J
-    G --> I["6.I · billing +<br/>quota enforcement"]
-    J --> K["6.K · enterprise<br/>(SSO/RBAC/audit)"]
+    G --> I["6.I · usage +<br/>quota enforcement"]
+    I --> J
+    J --> K["6.K · enterprise<br/>(permissions/audit)"]
     I --> K
     H --> L["6.L · security audit<br/>+ launch"]
     K --> L
@@ -133,47 +127,30 @@ flowchart TB
 
 ### 6.A — Phase-2 go-gate review and cloud infra bootstrap
 
-Confirm the hard gate is met and stand up the minimum infrastructure, before any
-cloud code. This is a deliberate checkpoint, not a formality.
+**Lead under proposal · Product owner.** Check the [ownership review](#ownership-review)
+and [ADR-0008](../../decisions/0008-local-first-phase-1-cloud-phase-2.md) gates
+before any cloud code or provisioning. Record field evidence from Phases
+0–4, requested triggers, run volume, approved account contracts and a
+named execution host. Check the platform-independent engine boundary.
+Only then may the cloud execution owner provision private staging,
+CI/CD, database, queues, object storage and secret custody for execution.
 
-**Tasks:**
-- Verify the [ADR-0008](../../decisions/0008-local-first-phase-1-cloud-phase-2.md)
-  gate: all of Phases 0–4 shipped and battle-tested by real users; record the
-  evidence (active surfaces, real run volume, the workflows/triggers users
-  actually ask for).
-- Confirm the engine's hosting boundary is genuinely swappable: the Phase-1
-  surfaces already call `WorkflowEngine.start(workflowId, input)` against an interface, with no
-  platform-specific imports in `@relavium/core` (the invariant verified since
-  Phase 1).
-- Provision dev/staging infra: Postgres 16, Redis 7, object storage for large
-  run-output artifacts, and a secrets manager for the server-side key store.
-- Stand up IaC + CI/CD for `apps/api` and `apps/portal` (build, migrate, deploy),
-  and a private staging environment.
-- **Reuse the Phase-5 managed foundations where they exist**: the accounts/identity
-  (device-flow auth), the billing rail (merchant-of-record primary; Stripe only as the
-  mutually-exclusive alternative, per [ADR-0014](../../decisions/0014-managed-metering-quota-and-billing.md)),
-  and the reconciled tier model already stood up
-  for managed inference ([phase-5-managed-inference.md](phase-5-managed-inference.md))
-  carry forward; this phase extends them with the org/team/RBAC model, not from
-  scratch. (If cloud ships without managed, reconcile the tier sketches in the
-  [portal API reference](../../reference/portal/api-reference.md#licensing-tiers)
-  here instead.)
-
-**Acceptance:** the gate is documented as met; staging Postgres/Redis/object-store
-are reachable from CI; the tier model is in place (reused from Phase 5 or reconciled
-here); no engine fork is required to proceed.
+**Acceptance.** Document the decision and approved scope. Demonstrate
+the staging dependencies from CI without a new account service or engine fork.
 
 ### 6.B — `packages/db`: Postgres target, multi-tenancy, and migrations
 
-Extend the **one Drizzle schema** to target Postgres 16 with tenancy, without
-forking the local SQLite model ([ADR-0005](../../decisions/0005-sqlite-drizzle-local-postgres-cloud.md)).
+**Lead under proposal · Cloud execution.** Relavium maintains the shared
+schema contract. Extend it to Postgres with tenancy while preserving local
+SQLite behavior ([ADR-0005](../../decisions/0005-sqlite-drizzle-local-postgres-cloud.md)).
 
 **Tasks:**
 - Target the existing `runs` / `run_events` / `run_costs` schema (canonical DDL in
   [database-schema.md](../../reference/shared-core/database-schema.md)) at Postgres,
   handling the documented SQLite-vs-Postgres dialect differences in `packages/db`.
-- Add the cloud-only tables: `orgs`, `users`, `memberships`, `api_tokens`,
-  `quotas`/`budgets`, `audit_events`, and `triggers` (webhook/schedule registry).
+- Store execution data, trigger registrations and audit references against
+  stable account, workspace and quota identifiers. Keep users, memberships,
+  authorization tokens and balances in the account service.
 - Add `org_id` to every multi-tenant row and enforce **Postgres Row-Level Security**
   so tenancy isolation lives at the data layer, not in app code alone.
 - Bring the `media_objects` / `media_references` tables (canonical DDL in
@@ -195,17 +172,16 @@ builds against SQLite with the Phase-1 surfaces green.
 
 ### 6.C — `ExecutionHost` seam: the transparent local→cloud switch *(critical path)*
 
-The load-bearing abstraction: a stable interface around the engine so surfaces
-never branch on mode. This precedes the API so the contract is fixed first.
+**Lead under proposal · Relavium.** Agree the host contract before the API.
 
 **Tasks:**
-- Define `ExecutionHost` (the hosting boundary) with `LocalExecutionHost`
-  (in-process worker threads, OS keychain, local SQLite) and `CloudExecutionHost`
-  (thin client over `apps/api`) as the two implementations.
-- Resolve mode **once at engine creation**, in the documented order: explicit
-  `executionMode` override → valid cloud auth token → stored preference →
-  default `local` (see
-  [cloud-phase-2.md](../../architecture/cloud-phase-2.md#the-transparent-localcloud-switch)).
+- Define `LocalExecutionHost` (local process, OS keychain and SQLite) and
+  `CloudExecutionHost` (client of the execution API).
+- Resolve a user's explicit execution choice once at creation. A stored
+  preference must still apply to this account and workflow. The default
+  is local. Signing in alone never moves execution or selects Managed.
+  Keep the [host boundary](../../architecture/cloud-phase-2.md#the-transparent-localcloud-switch)
+  separate from inference selection.
 - Guarantee both hosts emit the **identical** `RunEvent` union from the same
   `RunEventBus`; only the transport differs (in-process/IPC vs HTTP SSE). Add a
   parity test asserting event shape equality across hosts.
@@ -219,13 +195,14 @@ never branch on mode. This precedes the API so the contract is fixed first.
 staging) `CloudExecutionHost` with byte-identical `RunEvent` types and no surface
 code change; the no-silent-fallback and no-transcript-sync rules are covered by tests.
 
-### 6.D — `apps/api` skeleton + BullMQ dispatch *(critical path)*
+### 6.D — Execution API and dispatch *(critical path)*
 
-The Hono-on-Bun API that enqueues — never re-implements — execution.
+**Lead under proposal · Cloud execution.** The API enqueues work and
+delegates execution to workers.
 
 **Tasks:**
-- Scaffold `apps/api` (Hono on Bun) with health, config, and a typed router;
-  wire it to Postgres (via `packages/db`) and Redis.
+- Connect the execution router to Postgres and Redis. Accept identities
+  only through the approved account contract.
 - Implement run submission: `POST /runs` accepts `workflow + inputs + identity`,
   persists run state, enqueues a BullMQ job, returns a `runId`; `GET /runs/{runId}`
   returns current state, outputs, and an events replay (per the
@@ -235,8 +212,8 @@ The Hono-on-Bun API that enqueues — never re-implements — execution.
   job payload**.
 - Add a Redis sliding-window rate limiter and per-org concurrency caps.
 - Add the media byte-delivery endpoint `GET /media/{handle}` (with `?range` / HTTP `Range`): stream stored media from the object-store `MediaStore`, gated by the same `org_id`-scoped scope-set authz and byte-range bound as the engine's `read_media` gate ([ADR-0044](../../decisions/0044-media-access-governance-read-media-save-to-cost.md) §1 — the cloud host of the deferred `MediaReadAccess` impl + session-scope population). The browser consumer (a portal preview) is wired in 6.J; no media bytes ever reach a job payload or an SSE frame.
-- Enforce auth + `org_id` scoping on every route (full auth lands in 6.G; stub the
-  identity middleware here so routes are tenancy-scoped from day one).
+- Enforce authenticated `org_id` scoping on every route. Use fixtures only
+  for isolated contract tests. Require 6.G before admitting real callers.
 
 **Acceptance:** a `POST /runs` from `CloudExecutionHost` enqueues a job whose
 payload carries no secrets; `GET /runs/{runId}` reflects the queued/running state;
@@ -244,8 +221,9 @@ all routes reject requests outside the caller's `org_id`.
 
 ### 6.E — Redis-Streams SSE transport (gap-detection + resync) *(critical path)*
 
-Deliver the canonical event stream over HTTP SSE with lossless reconnection — the
-parity-defining piece versus local IPC.
+**Lead under proposal · Cloud execution.** Deliver the canonical event
+stream over HTTP SSE. Recheck account and run access on subscription,
+replay and resync, including after a permission change.
 
 **Tasks:**
 - Workers publish each `RunEvent` to a per-run Redis Stream; `GET /runs/{runId}/events`
@@ -266,13 +244,15 @@ identical to the same workflow run locally over IPC.
 
 ### 6.F — Cloud worker pool + server-side key store
 
-Worker processes that run the unmodified engine in isolation with cloud key handling.
+**Lead under proposal · Cloud execution.** Run the unmodified engine
+in isolation. Honor the delegated tenant, run and spend permissions.
+Keep provider credentials for Managed inference at the gateway.
 
 **Tasks:**
 - Build the BullMQ worker that pulls jobs and invokes the **same** `@relavium/core`
   + `@relavium/llm` (one worker thread per agent node, mirroring local execution).
-- Implement the server-side **AES-256-GCM** key store replacing the OS keychain for
-  cloud runs; keys are read at call time inside the worker and **never** serialized
+- Implement the server-side **AES-256-GCM** key store for
+  BYOK-cloud runs; keys are read at call time inside the worker and **never** serialized
   into job/checkpoint/log/event data.
 - Isolate workers: egress restricted to allowed LLM providers + declared MCP
   servers; ephemeral run storage wiped on completion; large outputs to object storage.
@@ -285,33 +265,23 @@ Worker processes that run the unmodified engine in isolation with cloud key hand
 encrypted key store with no key in any payload/log; a run paused at a human gate
 resumes on a *different* worker; egress to a non-allowed host is blocked.
 
-### 6.G — Accounts, Better Auth, and multi-tenancy *(critical path)*
+### 6.G — Delegated identity and tenancy *(critical path)*
 
-Identity and tenancy — the foundation for the portal, billing, and enterprise.
+**Lead under proposal · Cloud execution.** Consume Portal identity,
+workspace membership and scoped permissions. Validate them on each route,
+in queue consumers and at resume. Enforce 6.B row-level security.
+Keep device credentials in host custody. Account selection, revocation
+and refresh follow the [reviewed client contract](phase-5-managed-inference.md#52-device-identity-and-selection).
 
-**Tasks:**
-- Integrate **Better Auth v1** (Drizzle adapter) with email+password for the MVP;
-  model `orgs`, `users`, `memberships`, and roles (viewer / runner / editor / admin).
-- Implement **OAuth Device Flow (RFC 8628)** for interactive surfaces and long-lived
-  **API tokens** for CI/CD, per the
-  [auth section](../../reference/portal/api-reference.md#authentication); store
-  access tokens in the OS keychain on surfaces, never in plaintext files.
-- Replace the 6.D identity stub: every route and queue consumer enforces `org_id`
-  scoping against the authenticated principal, backed by the 6.B RLS.
-- Wire `relavium auth login` (device flow, ~10s) and `--with-token` (CI) into the
-  CLI; the engine sets `cloudAuthToken`, which the mode switch (6.C) reads to imply
-  cloud mode; refresh happens transparently before API calls.
-- Tenancy isolation tests: a member of org A can never see org B's runs, gates,
-  usage, or tokens — through the API *and* directly at the DB layer.
-
-**Acceptance:** a user signs up, creates an org, logs in via device flow from the
-CLI/desktop, and the engine picks up cloud mode from the token with no surface code
-change; cross-org access is provably impossible via API and DB.
+**Acceptance.** Verify access through the API and directly at the data
+layer. A revoked member loses access. A different tenant cannot see runs,
+gates, usage or tokens. Signing in leaves local execution unchanged.
 
 ### 6.H — Triggers and human-gate notifications
 
-Make always-on triggers and out-of-band gate delivery work — capabilities that only
-exist with a server.
+**Lead under proposal · Cloud execution.** Bind registrations, scheduled
+dispatch and gate decisions to current delegated permissions. Portal
+provides the authenticated inbox and delivery preferences.
 
 **Tasks:**
 - **Webhook triggers**: an authenticated endpoint validates the payload and enqueues
@@ -330,47 +300,36 @@ exist with a server.
 gate emails a deep link and approving it (from email or portal) resumes the run
 exactly once even if two channels respond concurrently.
 
-### 6.I — Billing and quota enforcement
+### 6.I — Usage reporting and quota enforcement
 
-Org-level cost governance built on usage telemetry — the commercial spine of Phase 2.
+**Lead under proposal · Cloud execution.** Read approved budget and
+entitlement decisions from Portal at submission and during a run.
+Enforce holds and stops. Send usage with stable run and dispatch
+identifiers so retries cannot create another charge. Keep direct BYOK
+available independently.
 
-**Tasks:**
-- Aggregate per-node cost (`cost:updated`) into org-level usage rolled up by model /
-  workflow / agent over date ranges; expose query + CSV export.
-- Persist **durable realized cost for a failed/cancelled paid media job**: snapshot the cumulative spend onto the terminal event so a billed-but-failed/cancelled async media-job LRO is reconstructable from the durable log, not only the live `cost:updated` stream (the deferred [ADR-0045](../../decisions/0045-async-media-job-loop-poll-checkpoint-resume-cancel.md) §5 durability obligation). Pricing stays from Relavium's own table; a generative model with no verified rate folds at 0 cost (never a fabricated rate).
-- Implement budgets with **80% / 100% alert thresholds** and enforcement actions —
-  **warn / pause / hard-stop** — per the
-  [quota area](../../reference/portal/api-reference.md#intended-api-surface) (Pro+).
-- Enforce quota at submission and mid-run: a hard-stop org cannot enqueue or
-  continue cloud runs once over budget; local runs are never gated (users pay their
-  own LLM bills).
-- Integrate the reconciled tier model (6.A): Free / Pro / Enterprise entitlements
-  gate cloud run-hours, history retention, and notifications.
-- Pricing is always from Relavium's own pricing table, never the provider response
-  (consistent with the Phase-1 cost model).
+Persist realized costs even on failed or cancelled paid media jobs
+([ADR-0045](../../decisions/0045-async-media-job-loop-poll-checkpoint-resume-cancel.md)
+§5). Keep unknown prices distinguishable from zero and enforce the
+[approved spend basis](../../decisions/0188-model-spend-uses-the-approved-route-and-records-its-basis.md).
+Portal provides alerts, customer terms, usage aggregates and exports.
 
-**Acceptance:** an org crossing its budget receives an 80% alert, then a 100% alert,
-then the configured enforcement action fires on the next cloud submission; usage and
-cost export to CSV match the per-run `cost:updated` totals.
+**Acceptance.** Test concurrent submissions, interruptions, denied
+continuation, terminal costs and replay. Reconcile the account ledger
+and exported usage against the same dispatches exactly once.
 
-### 6.J — `apps/portal`: the control-plane SPA *(critical path · M7)*
+### 6.J — Cloud views in the control plane *(critical path · M7)*
 
-The browser control plane — **not** a second execution engine or a new canvas.
+**Lead under proposal · Portal.** Add execution views to the existing
+control plane. Cloud execution supplies the APIs and enforces permissions.
 
 **Tasks:**
-- Scaffold `apps/portal` (Vite + React 19 + TanStack Router — not Next.js, per
-  [ADR-0002](../../decisions/0002-vite-react-tanstack-not-nextjs.md)); reuse
-  `packages/ui` for shared components.
-- Build the control-plane pages from the
-  [portal pages](../../reference/portal/api-reference.md#portal-pages) list:
-  `/dashboard`, `/usage`, `/quota`, `/runs`, `/gates`, `/team`, `/audit`,
-  `/settings/auth`.
 - Implement **run-replay URLs**: open a run by id, stream live `RunEvent`s over SSE
   (6.E), or replay a finished run from durable state — the same per-node status map
   and cost waterfall the desktop renders.
 - *(lower priority · record-only)* Progressive media-preview over portal SSE — the reserved streaming triad (`media_start`/`media_delta`/`media_end`) + `partialRef` partial-write semantics ([ADR-0046](../../decisions/0046-inline-media-out-via-generate-streaming-triad-deferred.md) §4; the reserved `partialRef` in [ADR-0044](../../decisions/0044-media-access-governance-read-media-save-to-cost.md)). Deferred: it touches the frozen `StreamChunk` seam and needs an output-side de-inline hook, so it lands only if a portal progressive-preview surface is genuinely demanded; a media-output turn is typically terminal/single-shot.
-- Wire usage/quota dashboards, the gate inbox (decide from the browser), and
-  org-level cost aggregation + CSV export to the 6.I/6.D APIs.
+- Connect the gate inbox to authorized decisions and link to the existing
+  account usage and export views.
 - Keep the browser out of the data path: it **never** calls LLM providers directly —
   all cloud LLM calls go through workers, so no key ever appears in a network tab.
 
@@ -378,30 +337,26 @@ The browser control plane — **not** a second execution engine or a new canvas.
 shares a run-replay URL a teammate can open, decides a pending gate from the
 browser, and views usage-vs-quota — with no provider key visible in any network tab.
 
-### 6.K — Enterprise: SSO, team workspaces/RBAC, and audit *(M7)*
+### 6.K — Enterprise permissions and audit *(M7)*
 
-The Enterprise tier on top of the MVP — gated by tier, additive to the portal.
+**Lead under proposal · Cloud execution.** Consume Portal SSO-backed
+identities, workspace membership, roles and retention policies. Apply
+the current decision at every protected action and at the data layer.
 
 **Tasks:**
-- Add **SAML / OIDC SSO** as the Enterprise auth path (the MVP stays
-  email+password); device flow routes through the corporate IdP.
-- Team workspaces + **RBAC** (viewer / runner / editor / admin), invites, and a
-  shared agent/template library scoped per org.
 - Implement the reserved **`{ kind: 'workspace', id }` `read_media` authz scope** — the additive scope kind that lets a shared-asset / team-workspace consumer read media across sessions within an org (its first real consumer is the workspace feature above; no handle-model migration), per [ADR-0044](../../decisions/0044-media-access-governance-read-media-save-to-cost.md) (which shipped the `session` kind at 1.AF and reserved `workspace`).
-- **SOC 2-style immutable audit log** (`audit_events`): who ran what, who fulfilled
-  which gate, membership/role changes; filter + CSV/JSON export for SIEM.
-- Enforced quota and retention policies at the Enterprise tier; design hooks (not
-  delivery) for self-hosted portal / VPC peering / data residency.
-- Audit and RBAC checks are enforced server-side at the data layer, consistent with
-  the 6.B RLS and 6.G tenancy model.
+- Emit tamper-resistant execution audit evidence with principal, workspace,
+  action and result. Link it to the account audit trail. Portal supplies
+  membership history and authorized exports.
 
-**Acceptance:** an Enterprise org logs in via SSO, an admin assigns roles that
-visibly gate actions, and every privileged action lands in an immutable, exportable
-audit log.
+**Acceptance.** Show that a role change affects the next action, including
+a pending gate or media read. Verify the tenant-scoped audit export.
 
 ### 6.L — Multi-tenant security audit and launch
 
-The pre-ship gate targeting the new attack surface; nothing launches until it passes.
+**Lead under proposal · Product owner.** Collect evidence for the named
+revisions of all three contributions. Keep launch subject to independent
+security review and an explicit decision.
 
 **Tasks:**
 - Audit the **four key-leak surfaces** named in
@@ -415,27 +370,26 @@ The pre-ship gate targeting the new attack surface; nothing launches until it pa
   quota-bypass / cost-abuse vectors; run the
   [security review](../../standards/security-review.md) checklist.
 - Verify every Phase 1 surface still runs fully locally with no account, unchanged
-  (regression gate), then cut the staged production rollout.
+  (regression gate). Record the product owner’s decision before rollout.
 
-**Acceptance:** the security audit passes with no open high/critical findings across
-the four leak surfaces and tenancy isolation; Phase 1 local-first regression is
-green; Product Phase 2 is shipped.
+**Acceptance.** The security audit passes with no open high or critical
+findings across the four leak surfaces and tenancy isolation. Local
+regression checks pass. Record the approved revisions and rollout result.
 
 ## Milestones
 
-In-phase milestones, ordered. **M7** is the global spine milestone for this phase:
-*Product Phase 2 — cloud execution + portal with transparent local→cloud switch*,
-achieved by `6.J + 6.G + 6.K`.
+M7 is a joint product milestone. The candidate owners above each supply
+their evidence, including the 6.L launch decision.
 
 | # | Milestone | Completed by |
 |---|-----------|--------------|
 | 6.M1 | Gate met; infra + one Drizzle schema target Postgres with RLS | 6.A, 6.B |
 | 6.M2 | `ExecutionHost` seam proven: same engine, identical `RunEvent`s, no fork | 6.C |
 | 6.M3 | Cloud engine end-to-end: submit → enqueue → worker run → lossless SSE | 6.D, 6.E, 6.F |
-| 6.M4 | Accounts + multi-tenancy live; surfaces pick up cloud mode from a token | 6.G |
-| 6.M5 | Triggers + gate notifications + quota enforcement working | 6.H, 6.I |
-| **M7** | **Control-plane portal + enterprise: transparent local→cloud, one engine** | **6.J, 6.G, 6.K** |
-| 6.M6 | Security audit passed; Phase 1 local-first regression green; cloud execution shipped | 6.L |
+| 6.M4 | Delegated identity and isolation verified | 6.G |
+| 6.M5 | Triggers, gate notifications and usage reconciliation verified | 6.H, 6.I |
+| 6.M6 | Cloud views, permissions and audit verified | 6.J, 6.K |
+| **M7** | **Joint cloud release after security and local regression checks** | **6.A–6.L, product owner approval** |
 
 ## Dependencies
 
@@ -449,8 +403,9 @@ achieved by `6.J + 6.G + 6.K`.
 - The **one Drizzle schema** and the SQLite↔Postgres dual-DB strategy
   ([ADR-0005](../../decisions/0005-sqlite-drizzle-local-postgres-cloud.md),
   [database-schema.md](../../reference/shared-core/database-schema.md)).
-- The **portal/control-plane API surface** and tier model
-  ([api-reference.md](../../reference/portal/api-reference.md)).
+- Reviewed control-plane contracts for accounts, usage and permission
+  decisions. The [API reference](../../reference/portal/api-reference.md)
+  is a draft pending the ownership review.
 - The cross-cutting **secret-handling rules**
   ([local-first-and-security.md](../../architecture/local-first-and-security.md))
   that carry forward into the server-side key store.
