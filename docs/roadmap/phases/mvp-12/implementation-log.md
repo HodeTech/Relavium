@@ -5175,3 +5175,165 @@ CLI passed 37,311 with 84 skips in 1,442 files. Core passed 6,862
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Check after activation
+
+A new general inspection and separate defensive inspection of the
+activation diff `8345eaaaa..2367fe261` agreed on a mismatch. There
+was no change to authorization. A required final model was still
+optional in a preview's model-facing schema and the instructions
+only mentioned the requirement for execution. A correct host
+refusal could cost another planning call.
+
+The schema assertion failed before the correction. Select the
+required variant for previews and share the role instruction.
+All 19 prompt tests passed. Three new host cases exercise six
+admissions with and without the final step for required, excluded
+and optional roles. No dispatch occurred. The existing execution
+check remains authoritative.
+
+## Step 8a · Scripting and command results
+
+[Unit 9](scripting.md) includes the command tables, settings cleanup,
+problem guidance and observable progress as well as the last workflow
+screen. It does not resume Wave 3. Before editing, an independent
+baseline review and a second read of the earlier plain-output
+regressions led to these decisions.
+
+1. Share a framework-free receipt and continuation model. Keep the
+   existing redirect, CI and JSON bytes, the reader's exit and the
+   event order. Reuse the original plain terminal line. Bind a parked
+   action to an aggregate pause, the actual gate type and exact
+   allowance. A command shown as a next step inspects the state.
+   Carry forward no choice or guessed answer. Use the validated
+   ID builders and preserve bounded, masked values.
+2. Join active, historical and followed facts at the same point in
+   the ordered stream. Keep native credits, reservations and settled
+   amounts separate. Qualify filtered and partial evidence. Test the
+   active empty prefix and late settlement. Share the existing usage
+   fold, including held estimates and unknown prices.
+3. Measure list columns in display cells, including wide and narrow
+   terminals. Fall back to a labelled layout that keeps IDs and
+   money whole. Apply the appropriate terminal, verbosity and channel
+   rules to progress, problem remedies, the legacy permission scope
+   and plain-chat help. No extra network request, blocking pager or
+   implicit consent.
+4. Compare builds and scripts with captured output, including failures
+   and unsupported grammar. Update the command reference against the
+   shipped parser. Keep the earlier aliases and explicit Wave 3
+   owner and tests for the planned parser and diagnostic transitions.
+
+### Output and incident inventory before Unit 9
+
+The syntax scan follows the [planning filter](../../../analysis/diagnose-mode-2026-12-16.md#planning-evidence).
+Its file counts on `36b0f6182` match the earlier seven counts. Applied
+to `97c8e9ec4` before activation, the same filter counted
+1,327 files and 2,034 catch clauses. These numbers describe the source.
+They count neither incidents nor coverage. Direct property calls to
+`writeErr` and `writeErrAcknowledged` are separate columns, as are the
+two stdout methods. There were no direct `console` calls.
+
+| CLI source | stderr | acknowledged | stdout | acknowledged |
+|---|---:|---:|---:|---:|
+| commands | 70 | 16 | 145 | 12 |
+| run-core | 10 | 0 | 1 | 0 |
+| process | 6 | 1 | 1 | 1 |
+| engine | 4 | 1 | 0 | 0 |
+| authoring | 2 | 0 | 0 | 0 |
+| home | 2 | 2 | 2 | 5 |
+| chat | 1 | 2 | 1 | 4 |
+| db | 0 | 1 | 0 | 0 |
+| mcp | 0 | 0 | 0 | 1 |
+| program.ts | 1 | 0 | 1 | 0 |
+| render | 1 | 0 | 10 | 1 |
+| run.ts | 0 | 0 | 1 | 0 |
+| secrets | 0 | 0 | 0 | 5 |
+
+Follow the producer behind each write. Preparation emits effort,
+listener and price warnings. The driver owns departure health, remote
+decisions and inline gate failures. The one-shot agent owns the stdin
+note and its runtime warnings. Listings can warn about a missing
+project or global lookup. The chat loop owns live, compaction,
+reselection and startup notices. Print chat separates verbose tool
+names, failure, missing text and incomplete replies from answer bytes.
+Separate those outcomes from renderer failures and cleanup. A
+suppressed warning, returned error or recovered attempt can occur
+without a write. No stream interception can supply that inventory.
+
+### Step 8a · Operator results and compatibility
+
+The CLI owner implemented the plan after the 7b activation. The last
+7b preview correction was verified in the same workspace run. Keep
+its commits separate.
+
+- The final run block and history distinguish a gate opening, a parked
+  run and a terminal outcome without a recorded result for one node.
+  Ctrl+C with one or two question cards previously left a running
+  label under the cancelled headline. Both cases failed in isolation
+  before the correction. The live view still owns progress. Use an
+  observed duration ahead of rounded wall time. On a fresh history
+  example the latter had made a measured 9 ms look like zero.
+  A follow cursor accumulates the same ordered usage facts through
+  settlement. Filtered output identifies its limits.
+- Keep shell lists complete in their existing scope. Human tables
+  measure display cells and move long fields below their labels.
+  The table checks cover 0, 1, 25, 26 and 243 rows. The settings
+  and permission messages identify global legacy removal, separate
+  key cleanup and the unchanged live controls. MCP confirmation
+  states that approval is remembered. A gate still starts with the
+  rejection choice.
+- Use the literal subcommands in help. Keep the alias executors,
+  current price grammar and the separate manifest. Mark future JSON
+  discovery as proposed. Plain chat teaches `/help`. Network progress
+  uses one fixed announcement per eligible operation. A redirected
+  error channel initially received the notice even with the other
+  streams interactive. The regression check failed first and now
+  passes.
+- Follow [ADR-0122 `2](../../../decisions/0122-the-home-is-the-interactive-product.md)
+  and [ADR-0139 `1](../../../decisions/0139-a-workflow-run-is-hosted-inside-the-home.md)
+  for the existing machine paths. SH-19's ASCII separators apply
+  to the new shell layout. Preserve existing punctuation in
+  byte-protected plain output. Keep Unicode in the recorded values
+  and strip terminal controls before joining fields. Help and
+  plain-chat guidance have their own reviewed copy changes.
+  [Wave 3](../phase-2.5.5-hardening-and-remediation.md) still owns
+  parser and diagnostic transitions.
+
+**Checks before review.** The 24 focused files passed 885 tests
+before the redirected stderr fix. The second focus passed 101 tests
+including the new preview cases, the chat list and redirected stderr.
+Changed-file lint caught counted spaces in two layout assertions.
+Use explicit quantifiers. The first full run passed 27 of 28 checks.
+Restore the exact permission unavailability sentence at dispatch.
+Keep discovery guidance in `/help`. Check the new gate type and
+allowance in both reducer expectations. All 156 cases across those
+three focused files passed. The six workload tests passed, including
+collection of 650 permanent cases (two more log examples) and
+45 parser tests (eleven new compatibility cases). All 71 joined
+native children remain required. A second run
+found a stale shell-guidance exception after the plain dispatch
+was restored. Remove that exception. The combined four focused
+files passed all 238 tests.
+
+**Built-command comparison against activated 7b.** No provider, remote
+server or paid operation. Reused the same synthetic histories and
+normalized temporary paths. Every compared exit matched.
+
+| CLI runs | Output and status |
+|---|---|
+| 46 discovery | No home writes. Fourteen text differences in help and parser help including both orders with `--json`. Help remains text. |
+| 48 fresh homes | Six differences. The two terminal widths now give interactive guidance for missing status and logs and scope on permission listing. |
+| 168 history | All 56 terminal layouts changed. The 112 other cases matched including CI, JSON, quiet and redirection. |
+| 36 gate states | Twelve terminal layouts changed. The other 24 matched. Recorded human questions and budgets remained distinct. |
+| 24 local workflows | All normalized results and event order matched, including both widths on success and failure. Exclude transient redraws from the terminal comparison as in 7b. |
+| Four interrupted prompts | The single input and two-decision cases at both widths ended with no result claimed for the interrupted nodes. Preserved exit 1 and the cleanup notice. |
+| 24 reader checks | Current, disabled and current again on new histories. JSON status and replay agreed. No changed run rows, events or business replay. |
+
+This is a check of the built development CLI. It cannot prove release
+packaging or a physical terminal.
+
+All 28 integrated checks (24 cached) and seven builds passed.
+CLI passed 37,345 with 84 skips in 1,443 files. Core passed 6,862
+with one skip. Startup passed 177 controls. Closure passed with 256
+outputs, 1,196 inputs and 18 externals. The 573 CLI controls and
+all 23 usage and 141 secrets anchors matched.

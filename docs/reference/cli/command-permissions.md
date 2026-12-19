@@ -1,6 +1,6 @@
 # Command permissions
 
-> Last updated: 2026-12-18
+> Last updated: 2026-12-19
 
 `auto` requires the current [risk acceptance](#the-acceptance). Use the [mode matrix](#the-auto-column-after-unit-9)
 and [hard-stop table](#the-hard-stops) for current behavior.
@@ -73,6 +73,10 @@ MVP-5 Unit 9 retired the Remember answer in every mode. New chats ignore the
 legacy grant file and its key when deciding a command. The terminal commands
 `relavium permissions list`, `relavium permissions revoke <number>`, and
 `relavium permissions revoke --all` remain available for housekeeping.
+A number selects one record for the current project. **`--all` affects
+every project** in this operator home. The CLI tries to remove the
+verification key separately. Neither form changes current tool, Web
+or MCP access. See [cleanup results](commands.md#relavium-permissions).
 
 The following grant-store, card and popup examples up to the
 [Unit 9 policy](#auto-acts-on-its-own--mvp-5-unit-9) preserve historical

@@ -106,7 +106,7 @@ You do **not** need a `.relavium.yaml` workflow to start a chat — that is the 
    ```
 
    The conversation is already persisted — resume it later with
-   `relavium chat-resume <sessionId>`, or list past sessions with `relavium chat-list`
+   `relavium chat resume <sessionId>`, or list past sessions with `relavium chat list`
    (see the [chat-session reference](../../reference/cli/chat-session.md)).
 
 ## What just happened

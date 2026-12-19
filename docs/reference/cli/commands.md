@@ -1,6 +1,6 @@
 # CLI Command Reference (`relavium`)
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-19
 
 - **Status**: Reference (partial — surface defined, exact flags to be finalized as the CLI is built)
 - **Surface**: CLI (`relavium`)
@@ -55,6 +55,22 @@ Use `--json` for machine output. Redirecting input or output and setting
 
 See [ADR-0049](../../decisions/0049-cli-machine-output-contract.md),
 [the JSON contract](#the---json-machine-output-contract) and [exit codes](#exit-codes).
+
+On a capable terminal, human lists use column headings when they fit.
+Long rows can place details under the identifier. The shell lists keep
+the full set of visible records, including when piped. Use `chat list`
+for saved chats and `list --runs` for workflow history. Lists and log
+replay use text labels. You can disable colour with `NO_COLOR`.
+The live workflow view, Home, chat and status indicators can use
+colour. A workflow's closing screen offers `logs` for a finished run
+and `status` to inspect a pause or uncertain end. A request for input
+from one step can arrive while another is still working. Wait for the
+run to pause before choosing a pending gate.
+
+An interactive catalog refresh, provider check or MCP check can write
+a short activity notice to stderr. `--quiet` hides that progress.
+Check the result for failures even if the command exits successfully.
+A paid check still needs its usual permission.
 
 Home and interactive chat need a cursor-capable terminal even with
 `--no-alt-screen`. If `TERM` is `dumb`, `unknown` or missing without a verified
@@ -113,19 +129,24 @@ a pipe/redirect, or `CI`.)
 
 Exit codes are CI-friendly (see [Exit codes](#exit-codes)).
 
-> **Agent-readable command surface — now realized by the command manifest.** Because Relavium's own
-> thesis is that work starts in an agent, the CLI is a natural *tool surface for other agents*. The two
-> affordances once proposed here — a **machine-readable help mode** (`--help` emitting the command/flag
-> surface as JSON, so an agent can discover the CLI without scraping prose) and a per-command **`effect`
-> annotation** (`read` / `write` / `destructive`) so an agent's tool policy can gate destructive commands
-> behind approval — are delivered by the [command manifest](#command-manifest)
-> ([ADR-0056](../../decisions/0056-cli-in-app-slash-command-system-and-manifest.md), 2.5.C). Approval
-> **enforcement** of a `destructive` entry is owned by [ADR-0057](../../decisions/0057-cli-chat-modes-and-per-tool-approval.md) (2.5.E).
+### Finding a command
+
+Use `relavium --help` for global flags and `relavium chat list --help`
+for a specific action. `relavium help chat list` currently shows the
+chat group. Help and version are text even with `--json`, in either
+flag order. A bare `relavium --json` prints program help. Use a command
+that documents machine output to obtain records.
+
+The model uses a separate [command manifest](#command-manifest)
+with the effect of each action. [Approval](../../decisions/0057-cli-chat-modes-and-per-tool-approval.md)
+is checked at use. The [proposed Wave 3 contract](#proposed-wave-3-cli-compatibility)
+describes future JSON help. A pure descriptor projection already
+exists in the source. The shell still uses the current parser.
 
 ### MVP-2 chat entry points
 
 The canonical `chat resume`, `chat list` and `chat export` spellings now share
-the existing flat aliases' executors. This activates only the chat family from
+the same executors as the compatibility aliases `chat-resume`, `chat-list` and `chat-export`. This activates only the chat family from
 the later grammar proposal. `chat resume` without an ID uses the native picker
 on a TTY and refuses before runtime services otherwise. `chat --continue` selects
 the newest saved session in the launch directory; it conflicts with `--agent`
@@ -149,8 +170,8 @@ before parsing the subcommand).
 | `--allow-fs-root <absolute-directory>` | Repeatable invocation-only filesystem grant for bare Home (and so a bare `relavium permissions` on a terminal, which opens the Home), `chat`, `chat-resume` and `agent run`; at most 16 arguments, at most 4096 characters each, naming existing accessible directories. Other commands, including workflow `run`, refuse it (exit `2`). [Project/workspace selectors](../contracts/config-spec.md#chat-filesystem-root-selectors) can narrow these grants. |
 | `--no-alt-screen` | Keep the live prompt and native scrollback in Home and chat. Useful with screen readers. Overrides `[preferences].alt_screen`. A standalone run already stays inline. See [accessibility](accessibility.md). |
 | `--no-mouse` | Disable terminal mouse reporting (DECSET 1002+1006) inside the full-screen renderer. The wheel stops scrolling the transcript (PgUp/PgDn + Ctrl+Home/Ctrl+End still page), in-app selection and copy-on-select go with it, and the emulator's own click-drag selection works again without a modifier. Overrides `[preferences].mouse`, and forces `[preferences].copy_on_select` off. Ignored outside the alt screen ([ADR-0068](../../decisions/0068-full-screen-tui-renderer-ink7-harness.md) §e, [accessibility.md](accessibility.md)). |
-| `-v, --verbose` | Print verbose diagnostics to stderr. |
-| `-q, --quiet` | Suppress non-essential output. (`--verbose` and `--quiet` cannot be combined → exit `2`.) |
+| `-v, --verbose` | Request additional diagnostic detail on commands that support it. |
+| `-q, --quiet` | Hide supported progress notices. Other warnings and requested results can still appear. Combining this with `--verbose` exits with `2`. |
 | `-V, --version` | Print the version and exit `0`. |
 | `-h, --help` | Print help for the program or a subcommand and exit `0`. |
 
@@ -164,9 +185,9 @@ The command set below is the confirmed surface. Commands ship **per workstream**
 |---------|---------|
 | `relavium run <workflow> [--input k=v] [--secret-inputs-stdin] [--allow-mcp-stdio <digest>]` | Execute a workflow. Streams progress; resolves with the workflow output. |
 | `relavium chat [--agent <ref>]` | Start an interactive [agent session](../contracts/agent-session-spec.md) (the agent-first REPL). See [chat-session.md](chat-session.md). |
-| `relavium chat-resume <sessionId>` | Reload a persisted session from `history.db` and continue the conversation. |
-| `relavium chat-list` | List past agent sessions (id, agent, last activity), the way `relavium list` lists workflows. |
-| `relavium chat-export <sessionId>` | Export a session to a `.relavium.yaml` scaffold for review ([ADR-0026](../../decisions/0026-session-export-to-workflow.md)). |
+| `relavium chat resume [sessionId]` | Reload a persisted session from `history.db` and continue the conversation. |
+| `relavium chat list` | List past agent sessions (id, agent, last activity), the way `relavium list` lists workflows. |
+| `relavium chat export <sessionId>` | Export a session to a `.relavium.yaml` scaffold for review ([ADR-0026](../../decisions/0026-session-export-to-workflow.md)). |
 | `relavium agent run <agent> [--fixture <path>] [--json] [--allow-mcp-stdio <digest>]` | Run a single agent **one-shot** (non-interactive) on the same AgentSession infra — the prompt is read from stdin, one turn, then exit. See [`relavium agent run`](#relavium-agent-run) and [agent-run-fixture.md](agent-run-fixture.md). |
 | `relavium list` | List discovered workflows (and, with a flag, agents) in the current project; with `--runs`, every recorded run. |
 | `relavium create [--force]` | Scaffold a new agent or a minimal single-agent workflow YAML via an interactive wizard (schema-validated before write). |
@@ -185,7 +206,7 @@ The command set below is the confirmed surface. Commands ship **per workstream**
 | `relavium models refresh --catalog` | Metadata only — the models.dev catalog. **Needs no provider key.** |
 | `relavium models pricing <model>` | Set or clear a built-in USD override or an approved route’s rate schedule. See [`relavium models`](#relavium-models). |
 | `relavium provider <subcommand>` | Manage providers and OS keychain entries, run explicit checks and read local [check history](#relavium-provider). |
-| `relavium permissions list` / `revoke <number>\|--all` | Review legacy command grants for this project and take one back (`revoke <number>`), or take back **every project's** (`revoke --all`, which removes the whole file, its write marks and the digest key). See [`relavium permissions`](#relavium-permissions). |
+| `relavium permissions list` / `revoke <number>\|--all` | Review legacy command grants for this project and take one back (`revoke <number>`), or take back **every project's** (`revoke --all`, which removes the inactive records and attempts to delete their write marks and verification key). See [`relavium permissions`](#relavium-permissions). |
 
 ## Command manifest
 
@@ -197,7 +218,7 @@ The **command manifest** is a derived, alias-free projection of the CLI descript
 {
   id          // stable id; a subcommand is dotted — `provider.set-key`, `agent.run`, `gate.list`
   label       // a short human label — "Run workflow", "Set provider key"
-  description // one-line help shared with the command descriptor
+  description // legacy model wording, which can differ from human help
   args?       // [{ name, type: 'string'|'number'|'boolean', required?, description? }]; name is the camelCase CommandInput key
   effect      // 'read' | 'write' | 'destructive'  (see below)
   modeScope?  // chat modes a command is available in; omit ⇒ all modes
@@ -413,7 +434,7 @@ The Home's **History** tab on the [Runs screen](home.md#the-runs-screen-active-a
 Two additive flags ([ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §7, recorded here as [ADR-0110](../../decisions/0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md) asks): every invocation without them is byte-identical to the one above, the usage and the exit codes are unchanged, and neither flag conflicts with the other.
 
 - **`--failed`** prints only the events that carry a failure (`node:failed`, `node:retrying`, `run:failed`) and the run's closing event (`run:completed`, `run:failed` or `run:cancelled`, whichever the log holds). The human header counts what it shows against the log (`run <id> — failed (3 of 8 events)`), and a `run:completed` row carries no outputs block here: it is a view of failures, one row per event. When the log holds a closing `run:completed` or `run:cancelled` and no failure event at all (no `node:failed`, `node:retrying` or `run:failed`), the human output prints one plain line between the header and the closing row, so that a closing row alone is not read as a view that hid a failure: `no failure events in this run.` A run that has not closed gets no such line (it may still fail), and under `--json` nothing is added to stdout: the closing event is the answer.
-- **`--follow`** prints the log exactly as a plain `logs` prints it, then reads the events recorded after it, one batch at a time, and prints each as it arrives. It waits a fixed 500 ms between polls that found nothing. It ends with exit **`0`** when the run is terminal (`run:completed`, `run:failed` or `run:cancelled`) **or** parked at a gate: a `run:paused` that names a gate, with no answer since (a `human_gate:resumed`, or a decided `budget:authorization`). A park on a media job alone names no gate to answer, so the follow goes on. A run parked at a gate whose media job is also still pending is a gate park: the engine keeps its lease and polls the media job, but the command ends at the gate notice and does not wait for the media job. It exits `0` whatever the run's own outcome, since a log reader reports no run's result, and a run already over, or already parked, ends it right after the log. A run that is still going keeps the loop open until a signal: the command's signal exit is the process's own, as for every command, and nothing is printed or recorded for it. **A run nobody owns ends it too.** A process killed mid-run (or a media park whose owner exited) never writes the terminal event the follow waits for, so a poll that found nothing also asks whether anything still owns the run. The check is made at most once a second: one second after the follow starts, and then one second after the last check. It reaches a verdict in two cases only. The first is that the run's row is gone. The second is that nothing is renewing a lease on the run ([ADR-0079](../../decisions/0079-cross-process-run-ownership-lease-and-fencing-token.md), its 2026-11-06 amendment, and [ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §2). A lease that exists counts as gone only **more than one full lease TTL (60 s) after its `expiresAt`**, that is when `now > expiresAt + 60 s` (a lease that expired exactly 60 s ago is still live, the strict rule the Active tab's `stalled` mark applies): the engine renews it every 20 s and tolerates missed beats, and a clock that jumps (a laptop that slept) can pass `expiresAt` before the next beat lands. **A process that slept does not judge the owner:** when more than one lease TTL (60 s) passes between two of the follow's own empty polls (the machine slept, or the clock jumped), the owner's beat was suspended with it, so a no-owner verdict is held back for one heartbeat (20 s) from that poll. The lease is read again at every check in that window, and the follow ends on the verdict only if the lease is still gone when the window is over (a run whose row is gone is not held back). A run with **no lease row** counts as unowned only when its start is not within one TTL of now on either side, the young rule the Active tab's `stalled` mark applies: its `run:started` time (its creation, for a run that has not started) is 60 s or more before now (a run exactly 60 s old is judged), or 60 s or more ahead of now (a clock that moved back; a start exactly 60 s ahead is judged), as the engine's reconcile measures a start. A younger run may not have taken its lease yet, or may have been started by a version that takes none, and is not judged. Either verdict is followed by one more read of the log before the command ends, and anything that read returns is printed through the same filter and writer: the owner commits its closing event and then releases its lease, and the check can land between the two, so the last line is not lost. **If that read returns any event, the verdict is not acted on:** the follow goes back to its loop, where a closing event or a gate park ends it as it always does (no note), and any other event leaves the run followed, with the verdict judged again at the next check. Only when that read returns nothing does the command print one note on **stderr** (never stdout, so `--json` stays a pure stream) and exit `0`. The note for a run whose row is gone is one row:
+- **`--follow`** prints the existing rows, then reads the events recorded after it, one batch at a time, and prints each as it arrives. It waits a fixed 500 ms between polls that found nothing. It ends with exit **`0`** when the run is terminal (`run:completed`, `run:failed` or `run:cancelled`) **or** parked at a gate: a `run:paused` that names a gate, with no answer since (a `human_gate:resumed`, or a decided `budget:authorization`). A park on a media job alone names no gate to answer, so the follow goes on. A run parked at a gate whose media job is also still pending is a gate park: the engine keeps its lease and polls the media job, but the command ends at the gate notice and does not wait for the media job. It exits `0` whatever the run's own outcome, since a log reader reports no run's result, and a run already over, or already parked, ends it right after the log. A run that is still going keeps the loop open until a signal: the command's signal exit is the process's own, as for every command, and nothing is printed or recorded for it. **A run nobody owns ends it too.** A process killed mid-run (or a media park whose owner exited) never writes the terminal event the follow waits for, so a poll that found nothing also asks whether anything still owns the run. The check is made at most once a second: one second after the follow starts, and then one second after the last check. It reaches a verdict in two cases only. The first is that the run's row is gone. The second is that nothing is renewing a lease on the run ([ADR-0079](../../decisions/0079-cross-process-run-ownership-lease-and-fencing-token.md), its 2026-11-06 amendment, and [ADR-0140](../../decisions/0140-management-browsers-the-run-drill-down-and-the-durable-run-detail.md) §2). A lease that exists counts as gone only **more than one full lease TTL (60 s) after its `expiresAt`**, that is when `now > expiresAt + 60 s` (a lease that expired exactly 60 s ago is still live, the strict rule the Active tab's `stalled` mark applies): the engine renews it every 20 s and tolerates missed beats, and a clock that jumps (a laptop that slept) can pass `expiresAt` before the next beat lands. **A process that slept does not judge the owner:** when more than one lease TTL (60 s) passes between two of the follow's own empty polls (the machine slept, or the clock jumped), the owner's beat was suspended with it, so a no-owner verdict is held back for one heartbeat (20 s) from that poll. The lease is read again at every check in that window, and the follow ends on the verdict only if the lease is still gone when the window is over (a run whose row is gone is not held back). A run with **no lease row** counts as unowned only when its start is not within one TTL of now on either side, the young rule the Active tab's `stalled` mark applies: its `run:started` time (its creation, for a run that has not started) is 60 s or more before now (a run exactly 60 s old is judged), or 60 s or more ahead of now (a clock that moved back; a start exactly 60 s ahead is judged), as the engine's reconcile measures a start. A younger run may not have taken its lease yet, or may have been started by a version that takes none, and is not judged. Either verdict is followed by one more read of the log before the command ends, and anything that read returns is printed through the same filter and writer: the owner commits its closing event and then releases its lease, and the check can land between the two, so the last line is not lost. **If that read returns any event, the verdict is not acted on:** the follow goes back to its loop, where a closing event or a gate park ends it as it always does (no note), and any other event leaves the run followed, with the verdict judged again at the next check. Only when that read returns nothing does the command print one note on **stderr** (never stdout, so `--json` stays a pure stream) and exit `0`. The note for a run whose row is gone is one row:
 
   ```text
   note: run <id> is no longer in the history, so there is nothing more to follow.
@@ -432,16 +453,22 @@ Two additive flags ([ADR-0140](../../decisions/0140-management-browsers-the-run-
 
 | | TTY | Not a TTY (pipe, file, CI) | `--json` |
 |---|---|---|---|
-| **`--failed`** | The header, the `no failure events in this run.` line when the run closed with no failure, and one terse row per selected event; no color, cursor control or redraw | The same bytes | One raw `RunEvent` per selected event, one NDJSON line each (the closing line is the terminal `RunEvent` itself, not a text line). Nothing else on stdout; the skipped-row note is on stderr |
-| **`--follow`** | The plain log, then one row per new event as it is recorded (a completed run's outputs under its `run:completed` row, as a plain `logs` prints them); the gate notice, when it ends there, on stdout | The same bytes. Rows are not rewritten, so a pipe or a file sees each as it is recorded | The plain NDJSON, then one raw `RunEvent` per new event, one write per line; stdout is a pure NDJSON stream. The gate notice goes to **stderr** |
-| **`--follow --failed`** | The failure rows as they arrive, and the gate notice when it ends there | The same bytes | The failure `RunEvent`s as they arrive, one NDJSON line each; the gate notice on stderr |
+| **`--failed`** | The filter notice, the header, the `no failure events in this run.` line when the run closed with no failure, and one terse row per selected event; no color, cursor control or redraw | Terse rows without the interactive filter notice | One raw `RunEvent` per selected event, one NDJSON line each (the closing line is the terminal `RunEvent` itself, not a text line). Nothing else on stdout; the skipped-row note is on stderr |
+| **`--follow`** | The existing log, then one row per new event as it is recorded (a completed run's outputs under its `run:completed` row, as a plain `logs` prints them); the gate notice, when it ends there, on stdout and the available usage summary | Terse rows in arrival order, without the interactive summary | The plain NDJSON, then one raw `RunEvent` per new event, one write per line; stdout is a pure NDJSON stream. The gate notice goes to **stderr** |
+| **`--follow --failed`** | The failure rows as they arrive, and the gate notice when it ends there | Terse failure rows and gate notice | The failure `RunEvent`s as they arrive, one NDJSON line each; the gate notice on stderr |
 
 Replay retains the stored content; current declared-secret context protection does not scrub or
 certify older outputs. Apply the [historical output/error guidance](../shared-core/database-schema.md#historical-output-and-error-data)
 before sharing replay output or recovering the run.
 
-Interactive log rows label pending usage, individual receipts and recorded components of
-incomplete calls. Redirected output and CI keep the previous terse rows.
+Interactive log rows label pending usage, individual receipts, budget
+changes and recorded parts of incomplete calls. The summary uses the
+ordered records including new events while following. A held estimate
+is separate from recorded spend. A skipped event can leave a partial
+log. An unfinished run can still accrue charges. `--failed` omits
+usage totals. The exit code reports whether the reader succeeded.
+Check the closing event for the workflow outcome. Redirected output
+and CI keep the previous terse rows.
 
 Raw historical events preserve absent fields: the reader does not synthesize `usageCoverage`,
 `cumulativeUnpricedCalls` or invocation correlation; absence cannot certify complete or free coverage.
@@ -453,8 +480,11 @@ Two rows the replay may not be able to read, and it says which is which ([ADR-00
 
 ### `relavium status`
 
-An interactive terminal reports the available token totals and qualified cost next
-to the run. Earlier records can lack usage evidence. Redirected output and CI keep
+On a terminal, look for the elapsed time or final duration beside
+the available usage and spend. Native credits keep their own unit.
+An active or paused run can have further usage. Earlier records can
+lack dates, prices or usage evidence. Read each pending gate's
+instructions before deciding. Inspecting a run answers no gate. Redirected output and CI keep
 the previous status lines. JSON keeps its existing fields and ordering.
 
 Shows the currently active/paused runs (from `runs` + `step_executions`) and each one's per-node status. Pending human and budget gates are reconstructed from the strict ordered event log even when only the authoritative budget pause survived a crash; discovery never claims ownership or supplies a decision. Useful while a long workflow runs in another terminal or was launched detached. For any run paused at a human gate it also prints the **pending `gateId`(s)** (with gate type and node id), so a CI author can pass the right one to `relavium gate <runId> --gate <gateId>` — required when a run has more than one gate pending at once. Plain output prints that command under each pending human gate, once for each decision its type accepts (`--approve` or `--reject`; `--input <json>` or `--reject` for an `input` gate), and a recorded identifier that is not shell-inert gets a sentence naming the flags instead. Without an argument it lists every active run; `relavium status <runId>` shows that one run, active or finished, in the same shape (an unknown id is exit `2`) — the re-check the exit-code-`5` guidance names (MVP-1). A finished run has nothing pending, even when it ended while a gate waited (`gate` and `budget resume` answer it with `nothing to resume` and exit `0`), and a step its node never finished prints as `stopped`. A human gate's step row stays open once its gate is decided, since no `node:completed` follows the decision, so `status` reads the decision from the log and prints that step as `completed`, as the engine marks the gate. Each `--json` step keeps the recorded status. A run's full event history stays `relavium logs <runId>`. A run whose event log is damaged is still listed, without its gate detail, rather than aborting the listing ([ADR-0074](../../decisions/0074-durable-conservative-budget-commitments.md) §5). A run whose TERMINAL is held in the terminal outbox is named as such — it reads `running` in the derived projection because its terminal never became durable, so without the marker it is indistinguishable from a run still working ([exit code `5`](#exit-codes)). The listing READS the outbox and never drains it: draining claims a run lease, and a status read must not take ownership of a run another process may be finishing. Under `--json` each active run is one NDJSON record — `{ runId, workflowId, status, totalCostMicrocents, usageCoverage, unpricedCalls, terminalHeld, startedAt, steps, pendingGates, pendingBudgetGates }`, where each `steps` entry is `{ nodeId, nodeType, status, attemptNumber, startedAt, completedAt, durationMs, costMicrocents, usageCoverage }` and each `pendingGates` entry is `{ gateId, nodeId, gateType, message, expiresAt? }` (the same pending-gate shape [`gate list`](#relavium-gate-list) emits). Each `pendingBudgetGates` entry is `{ gateId, nodeId, allowance, expiresAt? }`: `allowance` is `{ kind: "amount", microcents }`, `{ kind: "legacy" }`, `{ kind: "reject_only", reason: "unpriced" }` or `{ kind: "reject_only", reason: "unrepresentable" }`. Each allowance variant may also carry `excludedEntries?: string[]`: recorded excluded-candidate notices with redacted, quoted, truncated and escaped model identifiers and fixed exclusion reasons. These display strings grant no allowance. The JSON projection exposes no full quote, priced-model identity, endpoint or price provenance. Plain output adds the exact approval/abort commands for an amount-bearing gate. Terminal controls and secret-shaped identifiers are redacted and bounded in the budget display; a modified or shell-active identifier gets generic instructions rather than an executable hint. An active run's damaged log emits empty gate arrays plus `gatesUnavailable: true` and `gatesUnavailableReason: "corrupt_event_log"`, so absence of readable authority is distinguishable from no pending gate; a finished run has nothing pending, so its damaged log adds neither field. Run amounts and per-step amounts/lifecycle are qualified by usage coverage from one SQLite snapshot. A concurrent completion cannot attach an older complete-usage fold to a newer step amount. If strict usage replay fails, the record carries `usageUnavailable: true`, `usageUnavailableReason: "unreadable_event_log"` and explicitly unverified run/step coverage; independently readable step detail remains visible.
@@ -501,7 +531,8 @@ relavium models pricing my-custom-model --provider openai --input 3 --output 9
 relavium models pricing my-custom-model --provider openai --clear
 ```
 
-- Give `--input` and `--output` together. Those flags and optional `--cached`
+- Give `--input` and `--output` together. The [proposed pricing names](#proposed-wave-3-cli-compatibility)
+  `--input-price` and `--output-price` are not accepted in this build. Those flags and optional `--cached`
   (cache read) are USD per million tokens. Media rates are per billed unit,
   `--image` per image and `--audio` or `--video` per second. Supply at least one
   price or use `--clear` alone. A media-only or cache-only change can keep
@@ -543,7 +574,7 @@ Divide integer amounts by ten to the power of the scale. A null charge
 or realized amount gives no proof of zero cost. Check the provider account
 before repeating a pending or unknown request.
 
-The non-streaming read commands (`list` / `status` / `gate list` / `chat-list` / `models` / `provider list`, and `logs`) keep the CLI to **one machine-output idiom**: `--json` emits **one result record per line** (NDJSON, `jq`-friendly, stdout-pure with diagnostics on stderr) — the same line-oriented shape `relavium run --json` uses for its `RunEvent` stream ([ADR-0049](../../decisions/0049-cli-machine-output-contract.md)). For `logs --json` the records ARE raw `RunEvent`s — the same `RunEvent` data the run streamed (re-serialized from the persisted log, so the field order may differ from the live `run --json` bytes); for the others they are the per-command result records documented above. An unknown `runId` (`logs` / `gate list` / `status <runId>`) is the structured pre-run fault on stderr with exit `2`, stdout empty — exactly as for `run`. (`chat-export --json` is **not** a read command — it emits a single `session:exported` **event**, not a result record, since the export is a session-lifecycle action.)
+The non-streaming read commands (`list` / `status` / `gate list` / `chat list` / `models` / `provider list`, and `logs`) keep the CLI to **one machine-output idiom**: `--json` emits **one result record per line** (NDJSON, `jq`-friendly, stdout-pure with diagnostics on stderr) — the same line-oriented shape `relavium run --json` uses for its `RunEvent` stream ([ADR-0049](../../decisions/0049-cli-machine-output-contract.md)). For `logs --json` the records ARE raw `RunEvent`s — the same `RunEvent` data the run streamed (re-serialized from the persisted log, so the field order may differ from the live `run --json` bytes); for the others they are the per-command result records documented above. An unknown `runId` (`logs` / `gate list` / `status <runId>`) is the structured pre-run fault on stderr with exit `2`, stdout empty — exactly as for `run`. (`chat-export --json` is **not** a read command — it emits a single `session:exported` **event**, not a result record, since the export is a session-lifecycle action.)
 
 ### `relavium gate`
 
@@ -698,7 +729,7 @@ relavium gate list <runId>     # just one run's
 
 A protected run with an active dispatch hold is not offered for a gate decision, even if its history contains an undecided gate. Human output identifies the hold; JSON emits a record with `runId` and `unavailable: "dispatch_held"` instead of actionable gate rows. Review the hold in Active or inspect the run with `status`.
 
-### `relavium chat-list`
+### `relavium chat list`
 
 Both list spellings use the [saved chat name](chat-session.md#chat-names).
 An unavailable title appears as **Untitled** in human output and `null` in
@@ -723,7 +754,7 @@ The accounting view reads the list and usage together in one snapshot. It visits
 live sessions in indexed pages of 256 rows. This bounds working memory while another
 process writes. The listing needs neither transcripts nor per-model attribution.
 
-### `relavium chat-export`
+### `relavium chat export`
 
 Exports a persisted session to a `.relavium.yaml` **scaffold** for review before commit ([ADR-0026](../../decisions/0026-session-export-to-workflow.md)) — the same contract the in-REPL `/export` drives. Writes `<sessionId>.relavium.yaml` in cwd by default (the file name is keyed on the unique session id, so two sessions never collide); `--out <path>` overrides, `--force` overwrites an existing target the way [`import`/`export --force`](#relavium-import--relavium-export) does (a plain file is replaced atomically; a link, FIFO, socket or device at the target is refused, nothing written). (The in-REPL `/export` writes into the project's `.relavium/workflows/` under the session title's slug instead — [chat-session.md](chat-session.md).) The session row is marked `exported` with the written path. Under `--json` it emits a single `session:exported` event (`{ type, sessionId, timestamp, sequenceNumber, workflowPath }`). The human line `Exported session <sessionId> to <path>` prints the path as one row with no terminal controls (it comes from `--out` or the launch directory). An unknown sessionId or an existing target without `--force` exits `2`; success is exit `0`.
 
@@ -734,9 +765,9 @@ A file created there during staging is never replaced. For interactive
 target checks and their directory race limits, see
 [the chat contract](chat-session.md).
 
-Successful `chat-export` writes a fixed review/continuity notice on **stderr**, even in JSON mode. Where the live `/export` puts its path, run hint and refusal is stated with the `/export` command in [chat-session.md](chat-session.md#the-multi-turn-loop), and where it puts its review notice in the [canonical mapping](../contracts/agent-session-spec.md#export-to-workflow). The scaffold cannot reproduce the session's summarised, trimmed or omitted working context; retained user/assistant text, attachments, shell output and authored agent literals may be sensitive. Review before running or committing. Strict structural tool-content exclusion remains in force; there is no raw-tool-result opt-in. Deterministic ASCII title normalisation and bounded session-identity fallback follow the [canonical mapping](../contracts/agent-session-spec.md#export-to-workflow). The notice adds no machine stdout record and is not emitted for a refused export.
+Successful `chat export` writes a fixed review/continuity notice on **stderr**, even in JSON mode. Where the live `/export` puts its path, run hint and refusal is stated with the `/export` command in [chat-session.md](chat-session.md#the-multi-turn-loop), and where it puts its review notice in the [canonical mapping](../contracts/agent-session-spec.md#export-to-workflow). The scaffold cannot reproduce the session's summarised, trimmed or omitted working context; retained user/assistant text, attachments, shell output and authored agent literals may be sensitive. Review before running or committing. Strict structural tool-content exclusion remains in force; there is no raw-tool-result opt-in. Deterministic ASCII title normalisation and bounded session-identity fallback follow the [canonical mapping](../contracts/agent-session-spec.md#export-to-workflow). The notice adds no machine stdout record and is not emitted for a refused export.
 
-If `chat-resume` or `chat-export` encounters a session message that fails persistence-format validation, it refuses with exit `2` and a fixed, content-free diagnostic. Restore a safe history backup or start a new session. A refused export writes no scaffold; JSON mode keeps stdout empty and puts one structured error on stderr.
+If `chat resume` or `chat export` encounters a session message that fails persistence-format validation, it refuses with exit `2` and a fixed, content-free diagnostic. Restore a safe history backup or start a new session. A refused export writes no scaffold; JSON mode keeps stdout empty and puts one structured error on stderr.
 
 ### `relavium agent run`
 
@@ -924,7 +955,10 @@ relavium permissions revoke --all [--json]
 `list` shows each legacy grant for this project by number, program name (or `(unnamed program)`),
 argument count and date. It never prints the command. `revoke <number>` uses a position that can change if
 another process edits the file. `revoke --all` removes the grants and write marks for **every project** and
-deletes the digest key, even without a project root or a readable grant file. These subcommands open no
+tries to delete the verification key separately. This works without a project
+root or a readable grant file. Live command, Web and MCP access stays unchanged.
+On a terminal the scope appears before deletion. The result distinguishes an
+absent key, successful removal and an unconfirmed deletion. These subcommands open no
 database and make no network request. An empty list is a success. See [command permissions](command-permissions.md)
 for records, errors and exit codes.
 
@@ -1854,7 +1888,7 @@ relavium chat [--agent <ref> | --continue]
               [--allow-fs-root <dir>]... [--json]
 ```
 
-The descriptors include these options in command help and the versioned JSON help projection. They use `model: false` to preserve
+The descriptors include these options in command help and the internal discovery projection. They use `model: false` to preserve
 the legacy model manifest. [ADR-0110](../../decisions/0110-cli-diagnostics-and-discovery-have-explicit-compatibility.md)
 These options follow the usual placement and positional-argument rules for `chat`. They belong to the top-level `chat` action.
 The Home, the `resume`, `list` and `export` subcommands, and their flat aliases reject them regardless of option placement.
@@ -2068,7 +2102,7 @@ The reviewer is unavailable in print mode, including `-p --mode auto`; the plain
 
 - The descriptor registry gains the five `chat` options above and the two instruction flags on `chat resume`, each with `conflicts` as in the
   table; the bare invocation gains none. The manifest drift guard (every real option has the same description in
-  `commander`, the executor table and `--help --json`) applies unchanged.
+  `commander`, the executor table and the internal discovery projection) applies unchanged.
 - `session:context_loaded` (every session build and reload; content-free counts) and `session:undo_applied` (`{ turn, files, restored, deleted, skipped }`)
   are lenient session events: a consumer routes on `type` and ignores a type it does not know. They appear on `chat --json` and `chat -p --json`. `agent run --json`
   builds no region and emits neither. The persister keeps them out of
