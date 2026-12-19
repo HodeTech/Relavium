@@ -258,3 +258,43 @@ recordingCase(
     expect(rows.find((r) => r.site === 'provider_recovered')?.recovery).toBe('continued');
   },
 );
+
+recordingCase(
+  'counts a provisional loss and its retirement as one call within each stream',
+  async () => {
+    const rows = await verifyRecording(['usage_unknown', 'usage_unknown', 'usage_unknown'], () => {
+      const send = observeStream();
+      function partial(sequenceNumber: number, ordinal: number, open = false) {
+        return RunEventSchema.parse({
+          runId: 'PRIVATE_RUN',
+          nodeId: 'PRIVATE_NODE',
+          type: 'cost:usage_disposition',
+          timestamp,
+          model: 'PRIVATE_MODEL',
+          sequenceNumber,
+          invocation: {
+            producerId: 'PRIVATE_PRODUCER',
+            ordinal,
+            dispatchId: 'PRIVATE_DISPATCH',
+            round: 0,
+            chainAttempt: 1,
+          },
+          ...(open ? { receiptPending: true } : {}),
+          disposition: {
+            kind: 'incomplete',
+            evidence: { kind: 'partial', known: { inputTokens: 95 }, reason: 'interrupted' },
+          },
+        });
+      }
+      send?.(partial(1, 1, true));
+      send?.(partial(2, 2));
+      send?.(partial(3, 1));
+      observeStream()?.(partial(1, 1));
+    });
+    expect(rows.map((row) => [row.stream, row.sequence])).toEqual([
+      [1, 1],
+      [1, 2],
+      [2, 1],
+    ]);
+  },
+);

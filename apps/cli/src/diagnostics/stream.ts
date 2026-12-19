@@ -3,6 +3,7 @@ import type { DiagnosticFact, DiagnosticSite, RunEvent } from '@relavium/shared'
 import { streamSink } from './source.js';
 
 type Event = RunEvent | SessionStreamHandleEvent;
+const MAX_OPEN_RECEIPTS = 256;
 
 /** Bind once on the existing live reader. No replay or renderer subscription.
  * Projection uses only stamped, validated event fields. */
@@ -10,16 +11,35 @@ export function observeStream(source: object = {}) {
   const sink = streamSink(source);
   if (!sink) return;
   let timedOut = false;
+  // The ledger mints increasing ordinals for the whole stream. A late
+  // retirement of an open partial receipt is still the same unknown call.
+  // Keep only bounded numeric correlation, never a model or dispatch ID.
+  const provisional = new Set<number>();
   // A failure while preparing or settling a run can name a node without a
   // preceding node terminal. Remember only the observed product codes.
   const failedCodes = new Set<Extract<RunEvent, { type: 'node:failed' }>['error']['code']>();
   return (event: Event): void => {
     try {
       switch (event.type) {
-        case 'cost:usage_disposition':
-          if (event.disposition.kind === 'incomplete')
-            sink(event.sequenceNumber, event.type, 'usage_unknown', { stage: 'settlement' });
+        case 'cost:updated':
+        case 'cost:attempt_settled':
+          if (event.invocation) provisional.delete(event.invocation.ordinal);
           return;
+        case 'cost:usage_disposition': {
+          const { ordinal } = event.invocation;
+          if (provisional.has(ordinal)) {
+            if (!event.receiptPending) provisional.delete(ordinal);
+            return;
+          }
+          if (
+            event.disposition.kind === 'incomplete' &&
+            sink(event.sequenceNumber, event.type, 'usage_unknown', { stage: 'settlement' }) &&
+            event.receiptPending &&
+            provisional.size < MAX_OPEN_RECEIPTS
+          )
+            provisional.add(ordinal);
+          return;
+        }
         case 'budget:warning':
           sink(event.sequenceNumber, event.type, 'budget_warning');
           return;
