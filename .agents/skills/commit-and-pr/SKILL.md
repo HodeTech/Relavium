@@ -20,7 +20,7 @@ Turn finished work into a clean, auditable commit history and a reviewable PR. R
 | Input | Description |
 |-------|-------------|
 | Change set | The staged diff, ideally one package's worth. |
-| Scope | Short workspace name: `llm`, `core`, `shared`, `db`, `ui`, `cli`, `desktop`, `vscode`, `api`, `portal`, `docs`, `repo`. |
+| Scope | Use the [canonical scope table](../../../docs/standards/commit-style.md#scope-per-package). |
 | ADR / workstream | The ADR (`Refs: ADR-NNNN`) and/or phase workstream the change implements. |
 
 ## Workflow
@@ -31,7 +31,7 @@ Turn finished work into a clean, auditable commit history and a reviewable PR. R
    # if main: git switch development
    ```
 3. **One scope per commit.** Stage only one package's changes. A change spanning packages is usually two commits; if genuinely atomic, pick the primary scope and name the rest in the body. Do not bundle generated/formatting churn with logic.
-4. **Write the message** in Conventional Commits form. Summary is imperative, lower-case, no trailing period, ≤ ~72 chars. Body (expected for anything non-obvious) explains the *why*, not a restatement of the diff. Reference the ADR in a trailer; end with the required co-author trailer.
+4. **Write the message** in Conventional Commits form. Summary is imperative, lower-case, no trailing period, ≤ ~72 chars. Body (expected for anything non-obvious) explains the *why*, not a restatement of the diff. Reference the ADR for a decision or the task for other work, following [commit style](../../../docs/standards/commit-style.md#reference-adrs). End with the required co-author trailer.
    ```
    feat(llm): add anthropic streaming adapter behind the seam
 
@@ -60,7 +60,7 @@ Turn finished work into a clean, auditable commit history and a reviewable PR. R
    Package(s): @relavium/llm. Phase/workstream: Phase 1 · 1.C.
 
    ## Checklist
-   - [ ] Conventional Commits, one scope per commit, Refs: ADR-NNNN
+   - [ ] Conventional Commits, one scope per commit, ADR or task reference
    - [ ] standards-check passes (no-any, seam, engine zero-platform-imports)
    - [ ] pnpm turbo run lint typecheck test green
    - [ ] No vendor SDK type crosses the @relavium/llm seam
@@ -77,7 +77,7 @@ Turn finished work into a clean, auditable commit history and a reviewable PR. R
 7. **Request review** from the relavium-reviewer agent / a maintainer. Only commit or push when the user has asked for it.
 
 ## Outputs
-- One or more Conventional Commits (per-package scope, ADR trailer, Co-Authored-By).
+- One or more Conventional Commits (documented scope, ADR or task reference, Co-Authored-By).
 - A PR with a what/why summary, scope, and a conformance checklist.
 
 ## Done criteria
