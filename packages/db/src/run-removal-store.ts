@@ -15,13 +15,10 @@ import {
 } from './chat-history-store.js';
 import {
   ARCHIVABLE_RUNS,
-  blockedRunUsage,
-  hasPendingRunCharge,
   HistoryArchiveError,
   unsettledSessions,
 } from './history-archive-store.js';
-import { hasUnsettledHistoryEffect } from './effect-journal-store.js';
-import { spendOwnerSha256 } from './route-spend-store.js';
+import { blockedRunUsage, unsettledRuns } from './run-settlement.js';
 import {
   agentSessions as sessions,
   chatRemovals,
@@ -53,6 +50,7 @@ interface RecordKey {
 function windowFor(project: string, action: ChatHistoryAction, options: ChatHistoryOptions) {
   const { cursor, limit = 20 } = options;
   const restore = action === 'restore';
+  const removalCursor = cursor && 'removedAt' in cursor;
   const after = cursor && ('removedAt' in cursor ? cursor.removedAt : cursor.updatedAt);
   if (
     !project ||
@@ -65,7 +63,7 @@ function windowFor(project: string, action: ChatHistoryAction, options: ChatHist
       (!cursor.id ||
         cursor.id.length > 512 ||
         !Number.isSafeInteger(after) ||
-        restore !== 'removedAt' in cursor))
+        restore !== removalCursor))
   )
     refuse();
   return { limit, restore, cursor, after };
@@ -163,6 +161,10 @@ const workflowPage: HistoryPageReader = (on, project, action, options, held, dep
     .limit(limit + 1)
     .all();
   const members = take(source, limit, restore, selected);
+  const pending = unsettledRuns(
+    on,
+    members.map((row) => row.id),
+  );
   const rows = members.map((record): ChatHistoryRow => {
     if (restore && (record.removed !== record.sortTime || record.removedFrom !== project)) refuse();
     if (!RunStatusSchema.safeParse(record.status).success) refuse();
@@ -171,9 +173,7 @@ const workflowPage: HistoryPageReader = (on, project, action, options, held, dep
       held.has(record.id) || !ARCHIVABLE_RUNS.some((status) => status === record.status) || leased;
     const blocked = inUse
       ? 'inUse'
-      : !record.terminal ||
-          hasUnsettledHistoryEffect(on, 'run', record.id) ||
-          hasPendingRunCharge(on, spendOwnerSha256({ kind: 'run', id: record.id }))
+      : !record.terminal || pending.has(record.id)
         ? 'unsettled'
         : undefined;
     const title =

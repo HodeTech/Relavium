@@ -1,21 +1,20 @@
 import { sessionProject } from './session-visibility.js';
-import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 
-import { RelaviumError, UsageCoverageFold } from '@relavium/shared';
+import { RelaviumError } from '@relavium/shared';
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { verifyDatabaseLocation } from './database-file-identity.js';
-import { hasUnsettledHistoryEffect, scopeRange } from './effect-journal-store.js';
+import { scopeRange } from './effect-journal-store.js';
 import { isRetryableLockError } from './retry.js';
-import { spendOwnerSha256, spendUsageSha256 } from './route-spend-store.js';
-import { isCorruptRunEventError, readStoredEventRow } from './run-history-store.js';
+import { spendOwnerSha256 } from './route-spend-store.js';
+import { blockedRunUsage, unsettledRuns } from './run-settlement.js';
+import { SESSION_ACTIVITY_LIMIT } from './session-activity.js';
 import {
   agentSessions,
   chatRemovals,
   historyArchives,
-  runEvents,
   runLeases,
   runRemovals,
   runs,
@@ -113,7 +112,6 @@ export function exclusive<T>(
 export const ARCHIVABLE_RUNS = ['completed', 'failed', 'cancelled'] as const;
 const ARCHIVABLE_SESSIONS = ['ended', 'exported'] as const;
 const OWNER_BATCH_SIZE = 200;
-const EVENT_PAGE_SIZE = 64;
 
 export function databaseRevision(db: Db): readonly [number, number, number] {
   const external: unknown = db.$client.pragma('main.data_version', { simple: true });
@@ -131,132 +129,8 @@ export function databaseRevision(db: Db): readonly [number, number, number] {
   return [external, local, schema];
 }
 
-export function hasPendingRunCharge(db: Db | TxDb, owner: string): boolean {
-  return (
-    db.get(sql`SELECT 1 WHERE EXISTS (
-       SELECT 1 FROM route_unpriced_grants WHERE owner_scope_sha256=${owner}
-        AND status IN ('claimed','uncertain'))
-    OR EXISTS (SELECT 1 FROM route_spend_attempts WHERE owner_scope_sha256=${owner}
-        AND (status IN ('reserved','pending_dispatch','uncertain') OR
-          (status='settled' AND unit='USD' AND (usage_sha256 IS NULL OR usage_sha256='' OR scale<>8))))`) !==
-    undefined
-  );
-}
-
 function outsideDeletedRuns() {
   return sql`NOT EXISTS (SELECT 1 FROM ${runRemovals} WHERE ${runRemovals.runId}=${runs.id})`;
-}
-
-/** Seek by run and event sequence. Never walk old pages again while checking a long log. */
-export async function blockedRunUsage(
-  db: Db,
-  ids: readonly string[],
-  check: () => void,
-): Promise<ReadonlySet<string>> {
-  const blocked = new Set<string>();
-  const loadPage = db
-    .select({
-      seq: runEvents.seq,
-      eventType: runEvents.eventType,
-      payloadJson: runEvents.payloadJson,
-    })
-    .from(runEvents)
-    .where(
-      and(
-        eq(runEvents.runId, sql.placeholder('runId')),
-        gt(runEvents.seq, sql.placeholder('after')),
-      ),
-    )
-    .orderBy(asc(runEvents.seq))
-    .limit(EVENT_PAGE_SIZE)
-    .prepare();
-
-  for (const runId of ids) {
-    const status = db
-      .select({ status: runs.status })
-      .from(runs)
-      .where(eq(runs.id, runId))
-      .get()?.status;
-    const owner = spendOwnerSha256({ kind: 'run', id: runId });
-    if (!status || hasPendingRunCharge(db, owner)) {
-      blocked.add(runId);
-      continue;
-    }
-    // A zero-valued USD receipt still needs a matching realized ledger event.
-    // A session acknowledgement is not evidence for a workflow.
-    const outstanding = new Map<string, number>();
-    let afterUsage = '';
-    for (;;) {
-      const charges = db.all<{ usage: string | null; realized: number }>(sql`
-        SELECT usage_sha256 AS usage,realized FROM route_spend_attempts
-        WHERE owner_scope_sha256=${owner} AND unit='USD' AND status='settled'
-          AND usage_sha256 > ${afterUsage}
-        ORDER BY usage_sha256 LIMIT ${OWNER_BATCH_SIZE}`);
-      for (const { usage, realized } of charges) {
-        if (!usage || usage.length !== 64) {
-          blocked.add(runId);
-          break;
-        }
-        outstanding.set(usage, realized);
-        afterUsage = usage;
-      }
-      if (blocked.has(runId) || charges.length < OWNER_BATCH_SIZE) break;
-      await yieldToLoop();
-      check();
-    }
-    if (blocked.has(runId)) continue;
-    let terminal = false;
-    const fold = new UsageCoverageFold();
-    let after = Number.NEGATIVE_INFINITY;
-    try {
-      for (;;) {
-        await yieldToLoop();
-        check();
-        const page = loadPage.all({ runId, after });
-        for (const row of page) {
-          const event = readStoredEventRow(runId, row);
-          after = row.seq;
-          if (event === undefined || event.type === 'budget:estimate_committed') {
-            blocked.add(runId);
-            break;
-          }
-          if (
-            event.type === 'run:completed' ||
-            event.type === 'run:failed' ||
-            event.type === 'run:cancelled'
-          ) {
-            if (terminal || event.type !== 'run:' + status) {
-              blocked.add(runId);
-              break;
-            }
-            terminal = true;
-          }
-          if (
-            outstanding.size &&
-            event.type === 'cost:attempt_settled' &&
-            event.invocation &&
-            event.priced !== false
-          ) {
-            const key = spendUsageSha256(event.invocation);
-            if (outstanding.get(key) === event.costMicrocents) outstanding.delete(key);
-          }
-          fold.apply(event);
-        }
-        if (blocked.has(runId) || page.length < EVENT_PAGE_SIZE) break;
-      }
-      if (
-        !terminal ||
-        outstanding.size > 0 ||
-        fold.retainedInvocations > 0 ||
-        fold.snapshot().coverage.pendingInvocations > 0
-      )
-        blocked.add(runId);
-    } catch (cause) {
-      if (!isCorruptRunEventError(cause)) throw cause;
-      blocked.add(runId);
-    }
-  }
-  return blocked;
 }
 
 // Resolve effects and pending receipts for the whole page using the indexed
@@ -274,12 +148,32 @@ export function unsettledSessions(on: Db | TxDb, ids: readonly string[]): Set<st
    OR EXISTS (SELECT 1 FROM session_model_attempts m WHERE m.session_id=c.id AND m.state='pending')
    OR EXISTS (SELECT 1 FROM run_effects e WHERE e.scope>=c.first_scope AND e.scope<c.after_scope AND e.state<>'committed')
    OR EXISTS (SELECT 1 FROM route_unpriced_grants g
-      WHERE g.owner_scope_sha256=c.owner AND g.status IN ('claimed','uncertain'))
+      WHERE (g.owner_scope_sha256=c.owner OR g.parent_session_scope_sha256=c.owner) AND g.status IN ('claimed','uncertain'))
    OR EXISTS (SELECT 1 FROM route_spend_attempts a
      WHERE (a.owner_scope_sha256=c.owner OR a.parent_session_scope_sha256=c.owner)
      AND (a.status IN ('reserved','pending_dispatch','uncertain') OR
        (a.owner_scope_sha256=c.owner AND a.unit='USD' AND a.status='settled' AND a.session_cost_acknowledged_at IS NULL)))`);
-  return new Set(rows.map((row) => row.id));
+  const blocked = new Set(rows.map((row) => row.id));
+  // Prior unpriced grants and run-scoped effects may have only a run
+  // identity. A retained inline reference on either side can only block
+  // its parent, never prove eligibility or authorize access to a run.
+  const limit = SESSION_ACTIVITY_LIMIT * ids.length;
+  const childId = sql`CASE WHEN typeof(ref_id)='text' AND length(CAST(ref_id AS BLOB)) BETWEEN 1 AND 2048
+    AND length(ref_id)<=512 AND instr(ref_id,char(0))=0 THEN ref_id END`;
+  const children = on.all<{ parent: string; id: string | null }>(sql`
+    SELECT session_id AS parent, ${childId} AS id
+      FROM session_activity WHERE kind='inline_workflow' AND ${inArray(sql`session_id`, [...ids])}
+    UNION ALL
+    SELECT session_id AS parent, ${childId} AS id
+      FROM removed_session_activity WHERE kind='inline_workflow' AND ${inArray(sql`session_id`, [...ids])}
+    LIMIT ${limit + 1}`);
+  if (children.length > limit) throw new HistoryArchiveError('changed');
+  const unresolved = unsettledRuns(
+    on,
+    children.flatMap(({ id }) => (id ? [id] : [])),
+  );
+  for (const { parent, id } of children) if (!id || unresolved.has(id)) blocked.add(parent);
+  return blocked;
 }
 
 function outsideDeletedChats() {
@@ -369,17 +263,15 @@ export function createHistoryArchiveStore(
     }
     const runCandidates = savedRuns
       .filter(
-        (row) =>
-          ARCHIVABLE_RUNS.some((status) => status === row.status) &&
-          row.expiresAt === null &&
-          !hasUnsettledHistoryEffect(tx, 'run', row.id),
+        (row) => ARCHIVABLE_RUNS.some((status) => status === row.status) && row.expiresAt === null,
       )
       .map(({ id }) => id);
-    const workflowRuns = runCandidates.filter((id) => !held.has(id));
+    const pending = unsettledRuns(tx, runCandidates);
+    const workflowRuns = runCandidates.filter((id) => !pending.has(id) && !held.has(id));
     return {
       sessions,
       heldChats,
-      heldRuns: runCandidates.filter((id) => held.has(id)),
+      heldRuns: runCandidates.filter((id) => !pending.has(id) && held.has(id)),
       workflowRuns,
       // Expiry changes eligibility without writing to SQLite.
       leaseDeadline: savedRuns.reduce(

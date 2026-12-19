@@ -160,6 +160,7 @@ export function openExistingRegistryWriter(
     captureClose?.(close);
     withOwnedSqlite(() => {
       sqlite.pragma('foreign_keys = ON');
+      sqlite.pragma('secure_delete = ON');
       // The registry can authorize external keychain effects. Its intent and
       // publication records must survive a power loss ahead of those effects.
       sqlite.pragma('synchronous = FULL');

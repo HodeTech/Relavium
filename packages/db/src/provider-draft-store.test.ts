@@ -154,6 +154,10 @@ describe('provider draft registry', () => {
       const writer = createProviderDraftStore(left.db, now);
       expect(writer.stage(proposal).kind).toBe('created');
       left.sqlite.exec(`
+        DROP TRIGGER route_unpriced_grants_shape_insert;
+        DROP TRIGGER route_unpriced_grants_shape_update;
+        DROP INDEX idx_route_unpriced_parent;
+        ALTER TABLE route_unpriced_grants DROP COLUMN parent_session_scope_sha256;
         DROP TABLE signed_catalog_provider_ids;
         ALTER TABLE signed_catalog_receipts DROP COLUMN provider_scope_recorded;
         ALTER TABLE provider_discovery_refreshes DROP COLUMN last_complete_finished_at;

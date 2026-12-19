@@ -1,10 +1,20 @@
 import { randomUUID } from 'node:crypto';
 
+import { RelaviumError } from '@relavium/shared';
 import { and, isNull, desc, eq, notInArray, sql } from 'drizzle-orm';
 
+import { withBusyRetry } from './retry.js';
 import { requireVisibleSession } from './session-visibility.js';
 import type { Db } from './client.js';
 import { agentSessions, sessionActivity } from './schema.js';
+
+class ActivityWriteError extends RelaviumError {
+  readonly code = 'activity_write_failed';
+  constructor() {
+    super('Activity summary was not saved.');
+    this.name = 'ActivityWriteError';
+  }
+}
 
 /** The bounded operator-facing summary of one settled worker or inline run. */
 export interface SessionActivityRecord {
@@ -34,40 +44,50 @@ export function recordSessionActivity(
 ): void {
   if (Buffer.byteLength(record.payloadJson) > MAX_ACTIVITY_BYTES)
     throw new RangeError('Activity summary exceeds its storage limit.');
-  db.transaction((tx) => {
-    requireVisibleSession(tx, record.sessionId);
-    tx.insert(sessionActivity)
-      .values({
-        id: randomUUID(),
-        sessionId: record.sessionId,
-        kind: record.kind,
-        refId: record.refId,
-        status: record.status,
-        payloadJson: record.payloadJson,
-        createdAt: record.createdAt,
-        updatedAt: record.updatedAt,
-      })
-      .onConflictDoUpdate({
-        target: [sessionActivity.sessionId, sessionActivity.kind, sessionActivity.refId],
-        set: {
-          status: record.status,
-          payloadJson: record.payloadJson,
-          updatedAt: record.updatedAt,
-        },
-      })
-      .run();
-    const keep = tx
-      .select({ id: sessionActivity.id })
-      .from(sessionActivity)
-      .where(eq(sessionActivity.sessionId, record.sessionId))
-      .orderBy(desc(sessionActivity.createdAt), desc(sessionActivity.id))
-      .limit(Math.max(1, Math.min(SESSION_ACTIVITY_LIMIT, limit)));
-    tx.delete(sessionActivity)
-      .where(
-        and(eq(sessionActivity.sessionId, record.sessionId), notInArray(sessionActivity.id, keep)),
-      )
-      .run();
-  });
+  withBusyRetry(() =>
+    db.transaction(
+      (tx) => {
+        requireVisibleSession(tx, record.sessionId);
+        const written = tx
+          .insert(sessionActivity)
+          .values({
+            id: randomUUID(),
+            sessionId: record.sessionId,
+            kind: record.kind,
+            refId: record.refId,
+            status: record.status,
+            payloadJson: record.payloadJson,
+            createdAt: record.createdAt,
+            updatedAt: record.updatedAt,
+          })
+          .onConflictDoUpdate({
+            target: [sessionActivity.sessionId, sessionActivity.kind, sessionActivity.refId],
+            set: {
+              status: record.status,
+              payloadJson: record.payloadJson,
+              updatedAt: record.updatedAt,
+            },
+          })
+          .run();
+        if (written.changes !== 1) throw new ActivityWriteError();
+        const keep = tx
+          .select({ id: sessionActivity.id })
+          .from(sessionActivity)
+          .where(eq(sessionActivity.sessionId, record.sessionId))
+          .orderBy(desc(sessionActivity.createdAt), desc(sessionActivity.id))
+          .limit(Math.max(1, Math.min(SESSION_ACTIVITY_LIMIT, limit)));
+        tx.delete(sessionActivity)
+          .where(
+            and(
+              eq(sessionActivity.sessionId, record.sessionId),
+              notInArray(sessionActivity.id, keep),
+            ),
+          )
+          .run();
+      },
+      { behavior: 'immediate' },
+    ),
+  );
 }
 
 /** Newest-first activity summaries for one session. */

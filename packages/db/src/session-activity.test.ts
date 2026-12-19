@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createClient, runMigrations, type DbClient } from './client.js';
 import {
@@ -85,4 +88,56 @@ it('caps the read before decoding oversized legacy data or materializing excess 
   const rows = listSessionActivity(client.db, 'session-1');
   expect(rows).toHaveLength(SESSION_ACTIVITY_LIMIT);
   expect(rows[0]).toMatchObject({ refId: 'large', payloadJson: '' });
+});
+
+it('fails the write instead of reporting success or pruning another row when insertion is ignored', () => {
+  record('first', 1);
+  client.sqlite.exec(
+    'CREATE TEMP TRIGGER skip_activity BEFORE INSERT ON session_activity BEGIN SELECT RAISE(IGNORE); END',
+  );
+  expect(() => record('missing', 2)).toThrow('Activity summary was not saved.');
+  expect(listSessionActivity(client.db, 'session-1').map((row) => row.refId)).toEqual(['first']);
+});
+
+it('retries a contended Activity write with the write lock acquired before reading its owner', () => {
+  const root = mkdtempSync(join(tmpdir(), 'relavium-activity-'));
+  const path = join(root, 'history.db');
+  client.sqlite.close();
+  client = createClient(path);
+  try {
+    runMigrations(client.db);
+    client.db
+      .insert(agentSessions)
+      .values({
+        id: 'session-1',
+        agentSlug: 'chat',
+        contextJson: '{}',
+        createdAt: 0,
+        updatedAt: 0,
+      })
+      .run();
+    const other = createClient(path);
+    try {
+      client.sqlite.pragma('busy_timeout = 0');
+      other.sqlite.exec('BEGIN IMMEDIATE');
+      const attempts: (string | undefined)[] = [];
+      const transact = client.db.transaction.bind(client.db);
+      vi.spyOn(client.db, 'transaction').mockImplementation((fn, opts) => {
+        attempts.push(opts?.behavior);
+        try {
+          return transact(fn, opts);
+        } finally {
+          if (other.sqlite.inTransaction) other.sqlite.exec('COMMIT');
+        }
+      });
+      record('retried', 123);
+      expect(attempts).toEqual(['immediate', 'immediate']);
+      expect(listSessionActivity(other.db, 'session-1').map((r) => r.refId)).toEqual(['retried']);
+    } finally {
+      other.sqlite.close();
+    }
+  } finally {
+    client.sqlite.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

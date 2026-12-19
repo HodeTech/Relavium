@@ -14,7 +14,13 @@ export function createRouteUnpricedStore(db: Db) {
   return {
     claim(input: Claim): boolean {
       if (input.claimedAt >= input.expiresAt) return false;
-      const next = { ...input, status: 'claimed' as const };
+      // A released grant can be reclaimed by a different (or standalone)
+      // invocation. Never inherit its earlier inline parent.
+      const next = {
+        ...input,
+        parentSessionScopeSha256: input.parentSessionScopeSha256 ?? null,
+        status: 'claimed' as const,
+      };
       return withOwnedSqlite(() =>
         withBusyRetry(
           () =>

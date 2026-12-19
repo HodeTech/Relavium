@@ -1031,6 +1031,7 @@ export function createSessionStore(db: Db): SessionStore {
       // `output_tokens`. A conservative commitment is an ESTIMATE, not a call and not spend, so ADR-0070's
       // `SUM(cost_microcents) == total_cost_microcents` holds by construction rather than by care.
       withSessionMaintenance(db, [entry.sessionId], (tx) => {
+        requireVisibleSession(tx, entry.sessionId);
         tx.insert(sessionCosts)
           .values({
             id: entry.id, // discarded on conflict — the target is the unique index, never the PK
@@ -1084,6 +1085,7 @@ export function createSessionStore(db: Db): SessionStore {
       // Returns the amount released, read INSIDE the transaction, so the number reported to the user is the
       // number that was actually cleared rather than a re-read that a concurrent commitment could have moved.
       withSessionMaintenance(db, [sessionId], (tx) => {
+        requireVisibleSession(tx, sessionId);
         const released = loadSession(sessionId, tx)?.totalConservativeMicrocents ?? 0;
         if (released === 0) return 0; // nothing held — do not touch `updated_at` for a no-op, and record nothing
         // ADR-0148 §6: the release's content-free record row, in THIS transaction, naming the amount read above. A row that cannot be

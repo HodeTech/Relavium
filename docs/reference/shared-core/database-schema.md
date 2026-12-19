@@ -662,7 +662,11 @@ and publication protocol for two independent sets of members.
   runs before paging pins. New archives and individual moves require a
   settled terminal run. Check pending grants, charges and effects.
   Match every settled USD receipt to a priced ledger event for the same
-  invocation and realized amount in microcents, even at zero.
+  invocation and realized amount in microcents, even at zero. Resolve
+  effect ranges and charge owners in groups of up to 200. Read up to
+  200 charges or 64 events at a time, seeking by owner and usage digest
+  or by run and sequence number. Keep the ledger and coverage fold
+  separate for every run.
 - `removed_session_activity` preserves the [activity row](#session_activity),
   including its ID, parent foreign key, timestamps and payload. Require
   `working_dir`, `operation_id` and positive `removed_at`. Use the same
@@ -672,12 +676,22 @@ and publication protocol for two independent sets of members.
   Check retained worker lineage across both lists in windows of eight.
   Probe a parent chat's writer once per list read, review or publication.
   Start publication with new probes under the lock.
-  A missing parent is allowed. A contradictory retained link keeps that
-  chat's worker summaries in place. Move only checked
+  A missing parent worker is allowed. A contradictory retained link keeps
+  that chat's worker summaries in place. Move only checked
   summaries in one transaction. The two tables share the ID and
   `(session_id, kind, ref_id)` uniqueness rules through insert and update
   guards. Inserting new activity retains the newest 32 across both by
   descending creation time and ID. A removed summary may expire.
+
+[Migration 0065](../../../packages/db/drizzle/0065_history_and_inline_grant_guards.sql)
+requires positive safe integer removal times, integer Activity timestamps
+and bounded JSON for moved summaries. It also links new unpriced inline
+claims to the parent session so they block archival, chat removal and
+Activity changes even without a summary. Check retained inline run IDs
+on both sides of the recovery list for outstanding effects and older
+grants. These references can only exclude a chat from a change. They
+cannot establish ownership. A predecessor claim without a parent digest
+or a surviving inline reference has no recoverable link to a chat.
 
 #### `step_executions`
 
@@ -943,6 +957,14 @@ refer to `agent_sessions.id`. No transcript read is needed for the upgrade.
   starts `pending`. The first retained user turn or earlier authorized
   export changes that to `fixed`. A fixed null means the ID fallback.
   `session_seed_fixed` rejects a change to a legacy or fixed seed.
+  [Migration 0065](../../../packages/db/drizzle/0065_history_and_inline_grant_guards.sql)
+  fills missing metadata for predecessor inserts since 0062. A later
+  predecessor insert reads as an unnamed legacy owner until an edit,
+  eligible local name or approved export materializes the same choice.
+  A new authored turn can supply a local label when the legacy title
+  is null. Its export still uses the original ID fallback. Existing
+  legacy text stays hidden. Neither a discovery read nor a name change
+  acknowledges an older writer's accounting revision.
 - `chat_removals` is keyed by `session_id`. Each member records the
   operation ID, canonical working directory and removal time. Publication
   sets `deleted_at` to that time and requires a null `history_archive_id`.
@@ -954,7 +976,9 @@ refer to `agent_sessions.id`. No transcript read is needed for the upgrade.
 - A hidden owner refuses session updates, transcript appends, activity
   edits, active context changes and model selection changes. These checks
   run inside the write transaction. Settlement and reviewed restoration
-  keep their own admission rules. A manual name change tries to acquire
+  keep their own admission rules. A hidden owner also refuses new
+  conservative commitments and releases, including a zero release.
+  A manual name change tries to acquire
   the writer once and restores the connection timeout before reading the
   owner. If another writer holds the database the editor can offer retry.
 
@@ -982,8 +1006,11 @@ adds three pieces of state for [ADR-0244](../../decisions/0244-generate-chat-tit
 - `session_names.title_generation` is immutable. A null marks an older
   chat without coverage from creation, an empty string marks a new chat
   without automatic permission and a UUID binds the original grant.
-  Automatic publication compares the revision, grant, attempt and owner
-  and changes only the display fields. User ownership takes precedence.
+  Only `createFreshSession` can establish coverage from creation.
+  Generic `createSession` imports keep unverified accounting and treat
+  supplied titles as legacy export inputs. Automatic publication compares
+  the revision, grant, attempt and owner and changes only the display
+  fields. User ownership takes precedence.
 - `session_title_usage` holds at most two rows per session, one per
   purpose. It links the current attempt to its root usage invocation and
   keeps cumulative calls, input, output, cost and unresolved counts.
@@ -997,6 +1024,13 @@ adds three pieces of state for [ADR-0244](../../decisions/0244-generate-chat-tit
   still updates the totals and closes the attempt without publication.
   An earlier unresolved charge still blocks a binding limit. It does
   not invalidate a later, fully verified suggestion in an uncapped chat.
+
+Migration 0065 checks new names and title records on insert and update.
+It enforces integer counters, allowed seed and source combinations,
+bounded text, generation format and JSON object shape. The store checks
+the complete value and the current authorization. Activation changes
+and claim writes must each affect one row. Malformed activation JSON
+gives a content-free `receipt_invalid` refusal.
 
 For a downgrade, first retire the grant on the newer CLI, confirm the
 withdrawal, stop all writers and reconcile outstanding usage. Keep the
@@ -1188,6 +1222,12 @@ is a display journal, not a child transcript: it holds no messages, tool argumen
 enters a model request. The CLI upserts one row per `(session, kind, ref_id)`, keeps the newest 32 rows per
 session, and skips a row whose stored JSON no longer validates. A resumed `/activity` reads it under **Earlier in
 this session** as a read-only summary.
+
+Migration 0064 fills the new project paging key for every existing
+summary, including those of hidden parents. Removing a parent physically
+cascades through its Activity rows. The Activity writer acquires the
+immediate transaction before checking visibility and retries the whole
+operation on lock contention. An ignored upsert fails before pruning.
 
 The [journal reader and writer](../../../apps/cli/src/chat/session-activity.ts)
 accept earlier worker summaries and version 2. The latter can link a
@@ -1992,6 +2032,10 @@ operational SQLite provenance, even if the native error is storage-shaped.
 
 `history.db` is a **single shared file** two concurrent `relavium` processes may write at once — e.g. a `run` persisting events while a `chat` refreshes the live model catalog ([ADR-0064](../../decisions/0064-live-model-catalog.md) §5). The Node/CLI path (`better-sqlite3`, [ADR-0021](../../decisions/0021-node-sqlite-driver-better-sqlite3.md), re-affirmed by [ADR-0067](../../decisions/0067-node-supported-floor-22-reaffirm-better-sqlite3.md)) hardens this at the connection and the transaction level; this is the one canonical home for the policy that `packages/db/src/retry.ts` and the store doc-comments cite.
 
+- **Existing registry and title writers** use `secure_delete = ON`
+  like the ordinary client. They retain the zero lock wait and
+  `synchronous = FULL` policy. Deleted cells can remain in WAL frames
+  until checkpointing. History removal itself preserves the records.
 - **Connection PRAGMAs** ([`client.ts`](../../../packages/db/src/client.ts)): `journal_mode = WAL` (readers never block the single writer, and vice-versa), `busy_timeout = 5000` (SQLite's built-in busy handler waits up to 5 s for a contended lock before returning `SQLITE_BUSY`), `synchronous = NORMAL` (the recommended durability/throughput trade-off under WAL), and `foreign_keys = ON`.
 - **Write transactions use `BEGIN IMMEDIATE`**, never drizzle's `DEFERRED` default. A DEFERRED transaction that reads before it writes takes a read lock first and must *upgrade* to a write lock on the first write — if another connection committed in between, that upgrade fails immediately with `SQLITE_BUSY` (`SQLITE_BUSY_SNAPSHOT`), which `busy_timeout` does **not** cover. `BEGIN IMMEDIATE` takes the write lock up front, so the upgrade race cannot occur. Applied to every multi-statement writer: `persistEvent` (run history), the model-catalog `replaceProviderModels` (bulk live-upsert) and `upsert` (per-model pricing), the provider `upsert` read-then-write, the pin store's `pinItem` (the 50-row cap is checked inside it), and the media-reference GC writes (`addReference`, `removeRunReferences`, `reclaimExpired`). It applies only to the OUTERMOST `BEGIN` — a store method called inside another transaction is demoted to a `SAVEPOINT` and the IMMEDIATE behavior is ignored, so a future batch-in-one-transaction caller must itself open `BEGIN IMMEDIATE`.
 - **The bounded retry** (`packages/db/src/retry.ts`, `withBusyRetry` / `withBusyRetryAsync`) wraps those write transactions and retries only `SQLITE_BUSY` / `SQLITE_LOCKED` / `SQLITE_BUSY_SNAPSHOT` / `SQLITE_BUSY_RECOVERY` up to a bounded attempt budget (default 5) with a **deterministic** linear backoff — **no jitter**, never `Math.random`, per the no-jitter/deterministic-replay convention of [ADR-0040](../../decisions/0040-node-retry-budget-above-the-chain.md). `better-sqlite3` reports the **extended** result code, so the stale-DEFERRED upgrade failure arrives as the distinct string `SQLITE_BUSY_SNAPSHOT`, not as a `SQLITE_BUSY` prefix — matched exactly, so an unrelated future `SQLITE_BUSY_*` code is not swept into the set. It is **fail-loud**: on an exhausted budget (or any non-lock fault) it rethrows the original error and never silently drops a write, preserving [ADR-0050](../../decisions/0050-cli-history-db-at-rest-posture.md)'s durability-first `persistEvent` posture. A retried transaction rolls back with no partial write and re-runs the whole (idempotent) body. Because each attempt's `BEGIN IMMEDIATE` can itself wait up to `busy_timeout` (5 s) for the lock, the compounded worst case under sustained contention is ~25 s (5 attempts × 5 s + the sub-300 ms backoffs) of blocking before the fail-loud rethrow — a deliberate durability-over-latency trade on a path that only stalls under pathological multi-writer contention.
@@ -2226,7 +2270,7 @@ For aliases, favorites, visibility, project defaults and removal state see
 | `catalog_price_history` | Migration 0040. `(channel, deployment, route_key, price_sha256)` retains the effective rate vectors for the [rolling 30-day comparison](signed-model-catalog.md#effective-price-admission). Each vector records the last millisecond it applied. Separate meter or tier transitions can produce several vectors in one period. |
 | `route_price_overrides` | Migration 0038. `(provider_uuid, route_id, model, revision)` identifies immutable operator price intent. Match the exact route key, approval revision and credential-binding revision before applying a price. A clear appends a revision without rate data. |
 | `route_spend_attempts` | Migrations 0038, 0039 and 0042–0044. An invocation ID identifies an immutable price basis, billing unit and scale, exact scopes, reservation, dispatch intent and terminal receipt. A unique owner and usage digest correlates the attempt with the run or session accounting receipt. A session cost transaction acknowledges the matching realized route amount. A run node identifier prevents redispatch when the checkpoint cannot establish completion. Inline workflow USD receipts use the session money scope. Native receipts keep their account and child workflow caps plus a parent reporting link. The execution view uses a separate owner, route, model and optional session turn, so an approved price stays traceable across calls. Repeating the same terminal receipt is idempotent. |
-| `route_unpriced_grants` | Migrations 0041 and 0042. One-use claims are keyed by grant digest and record the exact provider, route, model, request limits, expiry, disposition and matching run owner and node when present. A proven unsent attempt can release its claim. A dispatched or interrupted claim preserves uncertainty and prevents reuse. |
+| `route_unpriced_grants` | Migrations 0041, 0042 and [0065](#run-and-activity-removals). The nullable `parent_session_scope_sha256` column and `idx_route_unpriced_parent` index identify the parent session of an inline run. A new claim replaces or clears that link. One-use claims are keyed by grant digest and record the exact provider, route, model, request limits, expiry, disposition and matching run owner and node when present. A proven unsent attempt can release its claim. A dispatched or interrupted claim preserves uncertainty and prevents reuse. |
 
 A complete refresh atomically moves restrictions for missing models out of
 `provider_model_observations` and restores them when the same ID returns on

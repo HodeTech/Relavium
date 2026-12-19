@@ -1,7 +1,15 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -36,6 +44,7 @@ import { spendOwnerSha256, spendUsageSha256 } from './route-spend-store.js';
 import { createRouteUnpricedStore } from './route-unpriced-store.js';
 import { recordSessionActivity, listSessionActivity } from './session-activity.js';
 import { createSessionStore } from './session-store.js';
+import { SessionUnavailableError } from './session-visibility.js';
 
 const project = '/fixture/project';
 const otherProject = '/fixture/other';
@@ -103,7 +112,7 @@ function session(
   });
 }
 
-function run(id: string, overrides: Partial<NewRunRow> = {}): void {
+function run(id: string, overrides: Partial<NewRunRow> = {}, terminalSeq = 2): void {
   client.db
     .insert(runs)
     .values({
@@ -122,7 +131,7 @@ function run(id: string, overrides: Partial<NewRunRow> = {}): void {
   if ((overrides.status ?? 'completed') === 'completed') {
     const end = RunEventSchema.parse({
       runId: id,
-      sequenceNumber: 2,
+      sequenceNumber: terminalSeq,
       timestamp: saved,
       type: 'run:completed',
       outputs: {},
@@ -135,7 +144,7 @@ function run(id: string, overrides: Partial<NewRunRow> = {}): void {
       .values({
         id: 'end-' + id,
         runId: id,
-        seq: 2,
+        seq: terminalSeq,
         eventType: end.type,
         payloadJson: JSON.stringify(end),
         ts: 2,
@@ -956,6 +965,8 @@ it.each([true, false])('refuses inconsistent fixed metadata (local label %s)', a
 });
 it('refuses a local name on an undecided seed even if its display spelling is valid', async () => {
   session('a');
+  // Simulate a damaged row written before the storage guard.
+  client.sqlite.exec('DROP TRIGGER session_names_shape_update');
   client.sqlite.exec(
     "UPDATE session_names SET revision=1,source='local',value='Match',comparison='Match'",
   );
@@ -1029,6 +1040,19 @@ it.each(['move', 'archive'] as const)(
       timestamp: saved,
       content: [{ type: 'text' as const, text: 'invisible' }],
     };
+    expect(() =>
+      sessions.recordSessionConservativeCommitment({
+        id: 'late-hold',
+        model: 'test',
+        sessionId,
+        estimateMicrocents: 400,
+        ts: now,
+      }),
+    ).toThrow(SessionUnavailableError);
+    expect(() => sessions.releaseSessionConservativeCommitments(sessionId, now)).toThrow(
+      SessionUnavailableError,
+    );
+    expect(sessions.loadSessionCosts(sessionId)).toEqual([]);
     expect(() => sessions.updateSession(stale)).toThrow();
     expect(() => sessions.writeTurn({ messages: [], session: stale })).toThrow();
     expect(() => sessions.appendMessage(message)).toThrow();
@@ -1332,6 +1356,7 @@ it('keeps invalid summary bytes and refuses to prune outside a reviewed selectio
 
 it('rolls back 0064 together and backfills project paging for existing activity on replay', async () => {
   session('owner');
+  client.sqlite.exec(readFileSync(new URL('./fixtures/rewind-0065.sql', import.meta.url), 'utf8'));
   client.sqlite.exec(`
    DROP TRIGGER session_activity_shared_retention;
    DROP TRIGGER session_activity_paging_key;
@@ -1345,6 +1370,16 @@ it('rolls back 0064 together and backfills project paging for existing activity 
    CREATE TRIGGER session_activity_shared_retention AFTER INSERT ON session_activity BEGIN SELECT 1; END;
   `);
   legacyWrite('owner', 'original', 1);
+  session('hidden');
+  legacyWrite('hidden', 'later', 2);
+  const sessions = createSessionStore(client.db);
+  const hidden = sessions.loadSession('hidden');
+  if (!hidden) throw new Error('Missing archive fixture');
+  sessions.updateSession({ ...hidden, deletedAt: saved });
+  // The FK physically cascades, unlike a soft removal.
+  session('purged');
+  legacyWrite('purged', 'gone', 3);
+  client.sqlite.exec("DELETE FROM agent_sessions WHERE id='purged'");
   expect(() => runMigrations(client.db)).toThrow();
   expect(client.sqlite.inTransaction).toBe(false);
   expect(
@@ -1362,6 +1397,14 @@ it('rolls back 0064 together and backfills project paging for existing activity 
   client.sqlite.exec('DROP TRIGGER session_activity_shared_retention');
   runMigrations(client.db);
   runMigrations(client.db);
+  expect(
+    client.sqlite
+      .prepare('SELECT session_id, working_dir FROM session_activity ORDER BY session_id')
+      .all(),
+  ).toEqual([
+    { session_id: 'hidden', working_dir: project },
+    { session_id: 'owner', working_dir: project },
+  ]);
   expect(activityHistory().list('move').rows[0]?.id).toBe('owner-original');
   expect((await activityHistory().prepare('move', 'all')).publish().count).toBe(1);
   expect(client.sqlite.pragma('foreign_key_check')).toEqual([]);
@@ -1602,4 +1645,191 @@ it('uses the same publication instant for every selected lease and the visibilit
       expect(saved.deletedAt).toBe(action === 'move' ? now : null);
     expect(clock).toHaveBeenCalledTimes(1);
   }
+});
+
+it('keeps both chat lists usable for an owner added by a predecessor after migration', async () => {
+  session('normal');
+  client.sqlite
+    .prepare(
+      "INSERT INTO agent_sessions(id,agent_slug,working_dir,context_json,created_at,updated_at,title,status) VALUES (?, 'chat', ?, ?, 0, 0, 'Legacy prefix', 'ended')",
+    )
+    .run('old', project, JSON.stringify({ workingDir: project, fsScopeTier: 'project' }));
+  const store = chats();
+  const visible = store.list('move').rows;
+  expect(visible).toHaveLength(2);
+  expect(visible.find((row) => row.id === 'old')).toMatchObject({ blocked: 'unsettled' });
+  expect(JSON.stringify(visible)).not.toContain('Legacy prefix');
+  const sessions = createSessionStore(client.db);
+  const before = sessions.loadSession('old');
+  if (!before) throw new Error('Missing owner');
+  sessions.updateSession(before);
+  expect((await store.prepare('move', 'all')).publish().count).toBe(2);
+  expect(store.list('restore').rows).toHaveLength(2);
+  expect((await store.prepare('restore', 'all')).publish().count).toBe(2);
+  expect(sessions.loadSession('old')).toEqual(before);
+});
+
+it.each(['linked', 'previous', 'effect'] as const)(
+  'keeps an inline owner visible while the %s run has unresolved work across both Activity lists',
+  async (kind) => {
+    session('owner');
+    session('other');
+    const runId = 'inline %:α';
+    const grants = createRouteUnpricedStore(client.db);
+    const grant = {
+      grantSha256: 'a'.repeat(64),
+      invocationId: 'request',
+      routeKey: 'b'.repeat(64),
+      provider: 'test',
+      route: 'test',
+      model: 'test',
+      maxInputTokens: 1,
+      maxOutputTokens: 1,
+      expiresAt: now + 1,
+      claimedAt: now,
+      ownerScopeSha256: spendOwnerSha256({ kind: 'run', id: runId }),
+      runNodeId: 'node',
+    };
+    // New writers retain a parent even if no summary was saved.
+    if (kind === 'linked') {
+      const parentSessionScopeSha256 = spendOwnerSha256({ kind: 'session', id: 'owner' });
+      expect(grants.claim({ ...grant, parentSessionScopeSha256 })).toBe(true);
+      expect(
+        chats()
+          .list('move')
+          .rows.find((r) => r.id === 'owner')?.blocked,
+      ).toBe('unsettled');
+      expect(grants.close(grant.grantSha256, grant.invocationId, 'released')).toBe(true);
+      expect(grants.claim({ ...grant, invocationId: 'fresh' })).toBe(true);
+      expect(
+        chats()
+          .list('move')
+          .rows.every((r) => !r.blocked),
+      ).toBe(true);
+      expect(grants.close(grant.grantSha256, 'fresh', 'released')).toBe(true);
+      expect(grants.claim({ ...grant, parentSessionScopeSha256 })).toBe(true);
+    }
+    legacyWrite('owner', 'worker', 1);
+    if (kind !== 'linked') {
+      legacyWrite('owner', runId, 2, 'inline_workflow');
+      const first = activityHistory().list('move').rows.slice(0, 1);
+      expect((await activityHistory().prepare('move', first)).publish().count).toBe(1);
+      if (kind === 'effect') effect('run:' + encodeURIComponent(runId) + ':node');
+      else expect(grants.claim(grant)).toBe(true);
+      expect(activityHistory().list('restore').rows[0]?.blocked).toBe('unsettled');
+    }
+    if (kind !== 'effect')
+      expect(grants.close(grant.grantSha256, grant.invocationId, 'uncertain')).toBe(true);
+    expect((await chats().prepare('move', 'all')).rows.map((r) => r.id)).toEqual(['other']);
+    expect(await maintenance().prepare()).toMatchObject({ sessionCount: 1, excluded: 1 });
+    expect(activityHistory().list('move').rows[0]?.blocked).toBe('unsettled');
+  },
+);
+
+it('checks 200 independent runs in bounded SQL pages using the event sequence index', async () => {
+  client.sqlite.transaction(() => {
+    for (let n = 0; n < 200; n++) run('item-' + n);
+  })();
+  const store = workflowHistory();
+  const spy = vi.spyOn(client.sqlite, 'prepare');
+  expect(store.list('move', { limit: 100 }).rows).toHaveLength(100);
+  expect(spy.mock.calls.length).toBeLessThan(10);
+  spy.mockClear();
+  const all = await store.prepare('move', 'all');
+  expect(all.rows).toHaveLength(200);
+  expect(spy.mock.calls.length).toBeLessThan(60);
+  const queries = spy.mock.calls
+    .map(([q]) => q)
+    .filter((q) => /from run_events\s/i.test(q) && /payload_json/i.test(q));
+  spy.mockClear();
+  expect(all.publish().count).toBe(200);
+  expect(spy.mock.calls.length).toBeLessThan(35);
+  spy.mockRestore();
+  expect(queries.length).toBeGreaterThan(1);
+  const details = queries.flatMap((q) =>
+    client.sqlite
+      .prepare<unknown[], { detail: string }>('EXPLAIN QUERY PLAN ' + q)
+      .all(...Array.from(q.matchAll(/\?/g), () => null))
+      .map((r) => r.detail),
+  );
+  expect(details.join(' ')).toMatch(/idx_run_events_run_seq \(run_id=\? AND seq>\?\)/);
+  expect(details.join(' ')).not.toMatch(/SCAN run_events|TEMP B-TREE/);
+});
+
+it('seeks the rest of one long owner and the next owner without sharing their charge evidence', async () => {
+  client.sqlite.transaction(() => {
+    for (const id of ['long', 'unmatched', 'other']) {
+      run(id, {}, 500);
+      for (let n = 1; n <= (id === 'other' ? 1 : 205); n++) {
+        const invocation = {
+          round: 1,
+          chainAttempt: 1,
+          ordinal: n,
+          producerId: 'fixture',
+          dispatchId: 'ledger',
+        };
+        const identity = id + n;
+        client.db
+          .insert(routeSpendAttempts)
+          .values({
+            invocationId: identity,
+            ownerScopeSha256: spendOwnerSha256({ kind: 'run', id }),
+            usageSha256: spendUsageSha256(invocation),
+            provider: 'test',
+            route: 'test',
+            model: 'test',
+            unit: 'USD',
+            scale: 8,
+            billingScopeSha256: 'a'.repeat(64),
+            basisSha256: 'b'.repeat(64),
+            basisJson: '{}',
+            reserved: 1,
+            createdAt: 1,
+            status: 'settled',
+            dispatchAt: 1,
+            finishedAt: 2,
+            realized: 0,
+            outcomeJson: '{}',
+          })
+          .run();
+        if (id === 'unmatched' && n === 202) continue;
+        const event = RunEventSchema.parse({
+          type: 'cost:attempt_settled',
+          runId: id,
+          timestamp: saved,
+          sequenceNumber: n,
+          nodeId: 'test',
+          model: 'test',
+          invocation,
+          attemptNumber: 1,
+          inputTokens: 1,
+          outputTokens: 1,
+          costMicrocents: 0,
+          cumulativeCostMicrocents: 0,
+          priced: true,
+        });
+        client.db
+          .insert(runEvents)
+          .values({
+            id: identity,
+            runId: id,
+            seq: n,
+            eventType: event.type,
+            payloadJson: JSON.stringify(event),
+            ts: 1,
+          })
+          .run();
+      }
+    }
+  })();
+  const review = await workflowHistory().prepare('move', 'all');
+  expect(review.rows.map((r) => r.id)).toEqual(['other', 'long']);
+  expect(review.excluded.unsettled).toBe(1);
+  expect((await maintenance().prepare()).runCount).toBe(2);
+  expect(review.publish().count).toBe(2);
+  expect(
+    workflowHistory()
+      .list('move')
+      .rows.map((r) => r.id),
+  ).toEqual(['unmatched']);
 });

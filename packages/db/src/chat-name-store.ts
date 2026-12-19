@@ -70,13 +70,23 @@ function read(on: Db | TxDb, id: string, workingDir: string): SavedChatName | un
     .get();
   if (!row) return undefined;
   if (row.canonical !== workingDir) throw new ChatNameError('invalid');
-  const data = row.metadata;
+  // A predecessor can still insert an owner after the 0062 backfill.
+  // Do not infer a label, title coverage or a pending export choice.
+  const data = row.metadata ?? {
+    seed: 'legacy' as const,
+    source: 'none' as const,
+    revision: 0,
+    value: null,
+    comparison: null,
+    clipped: false,
+  };
   if (
-    !data ||
     !Number.isSafeInteger(data.revision) ||
     data.revision < 0 ||
     !['pending', 'legacy', 'fixed'].includes(data.seed) ||
     !['none', 'local', 'model', 'user'].includes(data.source) ||
+    (data.seed === 'legacy' &&
+      (data.source === 'model' || (data.source === 'local' && row.seedValue !== null))) ||
     (data.seed === 'pending' &&
       (row.seedValue !== null || (data.source !== 'user' && data.source !== 'none'))) ||
     // A non-null fixed seed came from the first retained label. Only an
@@ -161,6 +171,10 @@ function guarded<T>(
 }
 
 function update(tx: TxDb, id: string, before: SavedChatName, fields: Partial<Row>) {
+  // A first edit materializes an implicit legacy name under this same
+  // writer lock. The guarded update below still requires the exact revision.
+  if (before.seed === 'legacy' && before.revision === 0)
+    tx.insert(sessionNames).values({ sessionId: id }).onConflictDoNothing().run();
   if (
     tx
       .update(sessionNames)
@@ -273,7 +287,7 @@ export function retainChatName(
   const before = read(tx, id, workingDir);
   if (!before) throw new ChatNameError('unavailable');
   const lock = before.seed === 'pending';
-  if (!lock && (!local || before.source !== 'none' || before.seed === 'legacy')) return;
+  if (!lock && (!local || before.source !== 'none' || before.hidden)) return;
   const checked = local && validate(local.value, local.comparison);
   const assign = checked && before.source === 'none';
   if (lock && checked) {
@@ -378,17 +392,29 @@ export function createSessionExportStore(db: Db) {
       if (db.$client.inTransaction) throw new ChatNameError('unavailable');
       const { source, verify = isolated } = publication;
       if (source.seed !== 'pending') {
-        db.transaction((tx) => check(tx, publication));
-        return source;
+        const fixed = db.transaction((tx) => {
+          check(tx, publication);
+          return (
+            source.seed !== 'legacy' ||
+            !!tx
+              .select({ id: sessionNames.sessionId })
+              .from(sessionNames)
+              .where(eq(sessionNames.sessionId, source.id))
+              .get()
+          );
+        });
+        if (fixed) return source;
       }
       const lock = () =>
         guarded(db, { id: source.id, workingDir: source.workingDir, verify }, (tx, before) => {
           check(tx, publication);
-          update(tx, source.id, before, { seed: 'fixed' });
+          // A predecessor-created session may have no physical name yet.
+          // Materialize the legacy choice so session_seed_fixed protects it.
+          update(tx, source.id, before, { seed: before.seed === 'legacy' ? 'legacy' : 'fixed' });
         });
       if (hasOwnedClient(db)) withOwnedSqlite(lock);
       else lock();
-      return { ...source, seed: 'fixed' };
+      return source.seed === 'legacy' ? source : { ...source, seed: 'fixed' };
     },
     /** Shell provenance only. A writer losing a race after file placement must never replay that placement. */
     markExported: (

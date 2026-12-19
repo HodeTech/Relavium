@@ -134,11 +134,11 @@ function page(
         operation: removals.operationId,
         removedAt: removals.removedAt,
         removedFrom: removals.workingDir,
-        nameRevision: names.revision,
+        nameRevision: sql<number>`case when ${names.sessionId} is null then 0 else ${names.revision} end`,
         ...displayNameColumns,
         // An absent name may pass review. A damaged label hidden by the
         // discovery projection must never become an unnamed selection.
-        unnamed: sql<number>`case when ${names.source}='none' and ${names.revision}=0
+        unnamed: sql<number>`case when ${names.sessionId} is null then 1 when ${names.source}='none' and ${names.revision}=0
         and ${names.value} is null and ${names.comparison} is null and ${names.clipped}=0
         and (${names.seed}='legacy' or
           (${names.seed} in ('pending','fixed') and ${sessions.title} is null)) then 1 else 0 end`,
@@ -197,10 +197,8 @@ function page(
       row.agentSlug.length > 512 ||
       !Number.isSafeInteger(row.updatedAt) ||
       row.canonical !== project ||
-      row.nameRevision === null ||
       !Number.isSafeInteger(row.nameRevision) ||
       row.nameRevision < 0 ||
-      row.nameClipped === null ||
       (name === null && row.unnamed !== 1) ||
       (action === 'move'
         ? row.operation !== null
@@ -229,7 +227,7 @@ function page(
       id: row.id,
       agentSlug: row.agentSlug,
       updatedAt: row.updatedAt,
-      clipped: !withheld && row.nameClipped,
+      clipped: !withheld && row.nameClipped === true,
       revision: createHash('sha256').update(JSON.stringify(row)).digest('hex'),
       ...(title === null ? {} : { title }),
       ...(blocked ? { blocked } : {}),

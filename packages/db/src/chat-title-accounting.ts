@@ -67,7 +67,14 @@ function readActivation(db: Db | TxDb, operator: string): ChatTitleActivation | 
     .where(eq(titleActivations.operator, operator))
     .get();
   if (!row) return null;
-  const parsed = ChatTitleActivationSchema.safeParse(JSON.parse(row.activation));
+  let stored: unknown;
+  try {
+    stored = JSON.parse(row.activation);
+  } catch {
+    // Parser diagnostics can include fragments of private operator state.
+    return refuse();
+  }
+  const parsed = ChatTitleActivationSchema.safeParse(stored);
   if (
     !parsed.success ||
     parsed.data.operator !== operator ||
@@ -94,10 +101,12 @@ export function createTitleAuthority(db: Db) {
           const operator = fresh.operator;
           if ((readActivation(tx, operator)?.generation ?? null) !== expected) return refuse();
           const activation = canonicalJson(fresh);
-          tx.insert(titleActivations)
+          const written = tx
+            .insert(titleActivations)
             .values({ operator, activation })
             .onConflictDoUpdate({ target: titleActivations.operator, set: { activation } })
             .run();
+          if (written.changes !== 1) return refuse();
           return fresh;
         },
         { behavior: 'immediate' },
@@ -135,7 +144,9 @@ export function titleSubtotals(tx: TxDb, sessionId: string) {
     .where(eq(sessionNames.sessionId, sessionId))
     .get();
   return {
-    fromCreation: typeof name?.generation === 'string',
+    fromCreation:
+      name?.generation === '' ||
+      ChatTitleActivationSchema.shape.generation.safeParse(name?.generation).success,
     automatic: counters(values.find((v) => v.purpose === 'automatic')),
     suggestion: counters(values.find((v) => v.purpose === 'suggestion')),
   };
@@ -325,13 +336,15 @@ export function claimTitle(tx: TxDb, receipt: SessionUsageReceipt, claim: TitleC
     revision: claim.expectedRevision,
     startedAt: claim.startedAt,
   };
-  tx.insert(sessionTitleUsage)
+  const written = tx
+    .insert(sessionTitleUsage)
     .values({ sessionId: receipt.sessionId, purpose, ...detail })
     .onConflictDoUpdate({
       target: [sessionTitleUsage.sessionId, sessionTitleUsage.purpose],
       set: detail,
     })
     .run();
+  if (written.changes !== 1) return refuse();
 }
 
 export function checkTitleHandoff(tx: TxDb, receipt: SessionUsageReceipt, claim: TitleClaim) {

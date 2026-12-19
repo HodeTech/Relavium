@@ -675,6 +675,7 @@ export const routeUnpricedGrants = sqliteTable(
     expiresAt: epochMs('expires_at').notNull(),
     claimedAt: epochMs('claimed_at').notNull(),
     ownerScopeSha256: text('owner_scope_sha256'),
+    parentSessionScopeSha256: text('parent_session_scope_sha256'),
     runNodeId: text('run_node_id'),
     status: text('status', { enum: ['claimed', 'released', 'uncertain'] }).notNull(),
   },
@@ -688,6 +689,7 @@ export const routeUnpricedGrants = sqliteTable(
       sql`${t.maxInputTokens} BETWEEN 1 AND 32768 AND ${t.maxOutputTokens} BETWEEN 1 AND 4096 AND ${t.expiresAt} > ${t.claimedAt}`,
     ),
     index('idx_route_unpriced_owner').on(t.ownerScopeSha256),
+    index('idx_route_unpriced_parent').on(t.parentSessionScopeSha256),
     check('route_unpriced_grant_status', sql`${t.status} IN ('claimed', 'released', 'uncertain')`),
   ],
 );

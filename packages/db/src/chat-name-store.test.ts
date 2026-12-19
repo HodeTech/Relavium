@@ -249,3 +249,81 @@ describe('ADR-0243 · independent names and first publication', () => {
     expect(store.listSessions()[0]?.title).toBe(title);
   });
 });
+
+it('treats post-upgrade predecessor inserts as legacy without reading or changing their labels', () => {
+  const client = createClient();
+  try {
+    const { store, names, usage, initial } = setup(client);
+    const insert = client.sqlite.prepare(
+      "INSERT INTO agent_sessions (id,agent_slug,working_dir,fs_scope_tier,context_json,created_at,updated_at,title) VALUES (?, 'chat', ?, 'project', ?, 0, 0, ?)",
+    );
+    for (const [owner, title] of [
+      ['old', 'Legacy fragment'],
+      ['blank', null],
+    ] as const) {
+      insert.run(owner, workingDir, JSON.stringify(seed.context), title);
+      const previous = names.read(owner, workingDir);
+      expect(previous).toMatchObject({ seed: 'legacy', source: 'none', hidden: !!title });
+      expect(previous?.title).toBeUndefined();
+      const source = store.readExport(owner);
+      if (!source) throw new Error('Missing export owner');
+      expect(store.authorizeExport({ source, verify: undefined }).seed).toBe('legacy');
+      expect(() =>
+        client.sqlite.prepare("UPDATE agent_sessions SET title='Changed' WHERE id=?").run(owner),
+      ).toThrow('already fixed');
+      store.writeTurn({
+        session: { ...initial, id: owner },
+        localName: { ...name('New task'), clipped: false },
+        messages: (['user', 'assistant'] as const).map((role, index) => ({
+          message: {
+            id: owner + index,
+            role,
+            sessionId: owner,
+            sequenceNumber: index,
+            timestamp: createdAt,
+            content: [{ type: 'text', text: index ? 'reply' : 'New task' }],
+          },
+        })),
+      });
+      expect(store.loadSession(owner)?.title).toBe(title ?? undefined);
+      expect(usage.loadCoverage(owner)?.coverage.unverified).toBe(true);
+      expect(names.read(owner, workingDir)?.title).toBe(title ? undefined : 'New task');
+      expect(
+        names.rename({
+          id: owner,
+          workingDir,
+          verify: () => true,
+          name: name('Reviewed'),
+          expectedRevision: title ? 0 : 1,
+        }),
+      ).toBe(true);
+      expect(names.read(owner, workingDir)).toMatchObject({
+        seed: 'legacy',
+        source: 'user',
+        title: 'Reviewed',
+      });
+      expect(store.readExport(owner)).toMatchObject({ seed: 'legacy', hidden: !!title });
+      expect(
+        store.loadSessionCostBreakdown(owner, { includeTitles: true }).titles?.fromCreation,
+      ).toBe(false);
+    }
+  } finally {
+    client.sqlite.close();
+  }
+});
+
+it('only awards creation coverage to explicit fresh owners, never to generic imports', () => {
+  const client = createClient();
+  try {
+    const { store, initial, usage } = setup(client);
+    store.createSession({ ...initial, id: 'copy', title: 'Unverified old prefix' });
+    const covered = (owner: string) =>
+      store.loadSessionCostBreakdown(owner, { includeTitles: true }).titles?.fromCreation;
+    expect(covered(id)).toBe(true);
+    expect(covered('copy')).toBe(false);
+    expect(usage.loadCoverage('copy')?.coverage.unverified).toBe(true);
+    expect(store.listSessionPage().sessions.find((s) => s.id === 'copy')?.title).toBeUndefined();
+  } finally {
+    client.sqlite.close();
+  }
+});

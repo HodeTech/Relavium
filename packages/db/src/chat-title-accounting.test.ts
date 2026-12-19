@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, renameSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -16,6 +16,7 @@ import {
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createClient, runMigrations, type DbClient } from './client.js';
 import { createSessionStore } from './session-store.js';
+import { SessionUsageError } from './session-usage-revision.js';
 import { createSessionUsageStore } from './session-usage-store.js';
 import {
   createTitleAuthority,
@@ -374,6 +375,7 @@ it('keeps the original file and zero lock wait through a second writer and resta
     const other = openTitleDatabase(pin);
     try {
       expect(other.sqlite.pragma('busy_timeout', { simple: true })).toBe(0);
+      expect(other.sqlite.pragma('secure_delete', { simple: true })).toBe(1);
       const authority = createTitleAuthority(other.db);
       client.sqlite.exec('BEGIN IMMEDIATE');
       try {
@@ -405,6 +407,7 @@ it('keeps the original file and zero lock wait through a second writer and resta
 it('rolls back all of 0063 and never infers historical title coverage on replay', () => {
   const usage = createSessionUsageStore(client.db);
   usage.createFreshSession(seed);
+  client.sqlite.exec(readFileSync(new URL('./fixtures/rewind-0065.sql', import.meta.url), 'utf8'));
   client.sqlite.exec(`
    DROP TRIGGER session_activity_shared_retention;
    DROP TRIGGER session_activity_paging_key;
@@ -451,3 +454,44 @@ it('rolls back all of 0063 and never infers historical title coverage on replay'
   usage.disposition(receipt, { kind: 'not_invoked', reason: 'preflight_refused' });
   expect(client.sqlite.pragma('foreign_key_check')).toEqual([]);
 });
+
+it('does not expose a corrupt activation through a parser error', () => {
+  const { authority } = fixture();
+  // Simulate a damaged pre-0065 row. Current writes reject malformed JSON.
+  client.sqlite.exec(
+    "DROP TRIGGER title_activations_shape_update; UPDATE title_activations SET activation='PRIVATE_OPERATOR_TEXT'",
+  );
+  try {
+    authority.read(operator);
+    expect.unreachable('Corrupt activation must be refused');
+  } catch (error) {
+    expect(error).toBeInstanceOf(SessionUsageError);
+    expect(error).toMatchObject({
+      code: 'receipt_invalid',
+      message: 'session usage coverage operation refused',
+    });
+  }
+});
+
+it.each(['activation', 'claim'] as const)(
+  'refuses an ignored %s write without a partial commit',
+  (target) => {
+    const h = fixture();
+    if (target === 'activation') {
+      client.sqlite.exec(
+        'CREATE TEMP TRIGGER skip_activation BEFORE UPDATE ON title_activations BEGIN SELECT RAISE(IGNORE); END',
+      );
+      expect(() => h.authority.replace(h.generation, { ...activation, grant: null })).toThrow(
+        SessionUsageError,
+      );
+      expect(h.authority.read(operator)?.grant).toEqual(grant);
+    } else {
+      client.sqlite.exec(
+        'CREATE TEMP TRIGGER skip_claim BEFORE INSERT ON session_title_usage BEGIN SELECT RAISE(IGNORE); END',
+      );
+      const before = h.read();
+      expect(() => h.begin()).toThrow(SessionUsageError);
+      expect(h.read()).toEqual(before);
+    }
+  },
+);
