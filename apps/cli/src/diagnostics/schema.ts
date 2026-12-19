@@ -80,11 +80,18 @@ export const consent = z
 export type Consent = z.infer<typeof consent>;
 
 export const losses = z
-  .object({ warn: count, error: count, fatal: count, rejected: count })
+  .object({
+    warn: count,
+    error: count,
+    fatal: count,
+    rejected: count,
+    interrupted: z.literal(true).optional(),
+  })
   .strict();
 export type Losses = z.infer<typeof losses>;
 export const noLoss = (): Losses => ({ warn: 0, error: 0, fatal: 0, rejected: 0 });
-export const hasLoss = (v: Losses) => v.warn + v.error + v.fatal + v.rejected > 0;
+export const hasLoss = (v: Losses) =>
+  v.interrupted === true || v.warn + v.error + v.fatal + v.rejected > 0;
 const logName = z.string().regex(/^log-[a-f0-9]{32}\.jsonl$/u);
 export const reportName = z.string().regex(/^support-[a-f0-9]{32}\.txt$/u);
 const size = count.positive().max(MAX_PART);

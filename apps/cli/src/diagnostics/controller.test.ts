@@ -139,6 +139,14 @@ describe('per-invocation admission and drain', () => {
     f.controller.observe({ site: 'worker_failed' });
     expect(await f.controller.save()).toBe(true);
     expect(f.rows().map((row) => row?.site)).toEqual(['turn_failed', 'worker_failed']);
+    expect(f.controller.status()).toBe('Diagnostics partial');
+    expect(f.batches()[0]?.lost).toEqual({
+      warn: 0,
+      error: 0,
+      fatal: 0,
+      rejected: 0,
+      interrupted: true,
+    });
   });
   it('waits for a contended reservation without repeating a published batch', async () => {
     await f.join();

@@ -221,7 +221,8 @@ export class DiagnosticService {
               record.lost.warn === input.lost.warn &&
               record.lost.error === input.lost.error &&
               record.lost.fatal === input.lost.fatal &&
-              record.lost.rejected === input.lost.rejected,
+              record.lost.rejected === input.lost.rejected &&
+              record.lost.interrupted === input.lost.interrupted,
             'uncertain',
           );
           lib.checkpoint(record, input);

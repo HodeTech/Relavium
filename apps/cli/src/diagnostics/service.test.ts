@@ -205,6 +205,45 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         1,
       );
     });
+    it.each([false, true])(
+      'keeps a coverage gap through reconnection, with later events %s',
+      async (later) => {
+        let disconnect = () => {};
+        const current = new DiagnosticController((lifetime) => {
+          disconnect = lifetime.lost;
+          replaceWriter();
+          return {
+            send: (request) => Promise.resolve(service.run(request)),
+            close: () => Promise.resolve(service.close()),
+          };
+        });
+        try {
+          const { revision } = await start(current);
+          current.observe({ site: 'turn_failed' });
+          expect(await current.save()).toBe(true);
+          disconnect();
+          current.observe({ site: 'runtime_warning' });
+          expect(await current.save()).toBe(true);
+          if (later) current.observe({ site: 'node_failed' });
+          await current.drain();
+          replaceWriter();
+          const target = { place: 0, revision };
+          const [log] = send({ kind: 'collection', ...target }, 'collection').logs;
+          if (!log) throw Error('missing recording');
+          expect(log.closed).toBe(true);
+          const recording = log.id;
+          const page = send({ kind: 'incidents', ...target, recording, offset: 0 }, 'incidents');
+          expect(page.count).toBe(later ? 2 : 1);
+          const selected = { order: 1, scope: 'window', recording, environment: false } as const;
+          const copy = send({ kind: 'preview', ...target, selected, stamp: page.stamp }, 'preview');
+          expect(reportText(copy.output)).toContain('Gaps detected');
+          expect(page.gaps).toBe(true);
+          expect(log.lost).toEqual({ ...noLoss(), interrupted: true });
+        } finally {
+          await current.drain();
+        }
+      },
+    );
     function controller() {
       return new DiagnosticController(() => ({
         send: (input) => Promise.resolve(service.run(input)),

@@ -1,9 +1,20 @@
 import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse, sep } from 'node:path';
 import type { CliInvocation } from '../process/invocation.js';
 import { titleEntry, qualifiedDiagnosticProfile } from '../process/title-entry.js';
 import { duringCommand } from './source.js';
+
+// Some hosts preserve trailing separators in HOME. A separator
+// cannot change the directory, but internal components and links
+// still require the writer's exact-path and native identity checks.
+function operatorHome() {
+  const home = homedir();
+  const root = parse(home).root;
+  let end = home.length;
+  while (end > root.length && home[end - 1] === sep) end--;
+  return home.slice(0, end);
+}
 
 export function diagnosticsAccess(invocation: CliInvocation | undefined) {
   const slot = invocation?.diagnostics;
@@ -18,7 +29,7 @@ export function diagnosticsAccess(invocation: CliInvocation | undefined) {
       return;
     const runtime = await import('./runtime.js');
     if (invocation.registry.termination) return;
-    const home = homedir();
+    const home = operatorHome();
     if (!slot.current) {
       slot.current = runtime.diagnosticController(invocation.registry, home);
       slot.changed?.forEach((listener) => listener());
@@ -72,7 +83,7 @@ export async function eligible<T>(
   )
     return execute();
   try {
-    const home = homedir();
+    const home = operatorHome();
     const match = await candidate(home);
     if (match && !invocation.registry.termination) {
       const runtime = await import('./runtime.js');

@@ -29,9 +29,9 @@ import {
   defaultOptions,
   destination,
   when,
+  partial,
   resultSummary,
   reviewLines,
-  countLost,
 } from './diagnostics-view.js';
 
 export type OpenDiagnostics = NonNullable<ReturnType<typeof diagnosticsAccess>>;
@@ -598,7 +598,7 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       for (const [i, item] of reply.logs.entries()) {
         const detail =
           (!item.closed ? 'In use' : item.unconfirmed ? 'End unknown' : 'Closed') +
-          (countLost(item.lost) ? ' · Partial' : '');
+          (partial(item.lost) ? ' · Partial' : '');
         rows.push({
           id: 'l' + String(i),
           label: 'Log ' + String(i + 1) + ' · ' + when(item.at),

@@ -109,6 +109,7 @@ export class DiagnosticController {
         error: s.priorLoss.error + s.queue.lost.error,
         fatal: s.priorLoss.fatal + s.queue.lost.fatal,
         rejected: s.priorLoss.rejected + s.queue.lost.rejected,
+        ...(s.priorLoss.interrupted || s.queue.lost.interrupted ? { interrupted: true } : {}),
       },
       ...(s.unverified ? { intakeSuspended: true } : {}),
       ...(s.end ? { endUnconfirmed: true } : {}),
@@ -125,7 +126,7 @@ export class DiagnosticController {
   status() {
     const h = this.health();
     if (!h.active)
-      return h.endUnconfirmed || h.uncertain || h.discarded || h.lost.fatal
+      return h.endUnconfirmed || h.uncertain || h.discarded || hasLoss(h.lost)
         ? 'Diagnostics incomplete'
         : h.paused && h.paused !== 'expired' && h.paused !== 'withdrawn'
           ? 'Diagnostics paused'
@@ -412,6 +413,7 @@ export class DiagnosticController {
     s.end = end;
     s.priorLoss = this.health().lost;
     s.queue = new IncidentQueue();
+    if (s.unverified) s.queue.lost.interrupted = true;
     s.recording = id();
     s.reserved = false;
     this.#failed(s, result.kind === 'failed' ? result.reason : 'uncertain');
@@ -459,6 +461,9 @@ export class DiagnosticController {
         if (this.#link !== link) return;
         if (this.#session) {
           this.#session.unverified = true;
+          // Record only the break in coverage. Never count observations
+          // during the suspension or mutate a batch already in flight.
+          this.#session.queue.lost.interrupted = true;
           this.#failed(this.#session, 'uncertain');
         }
         void this.#close();

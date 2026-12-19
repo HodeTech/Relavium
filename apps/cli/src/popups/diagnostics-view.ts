@@ -84,11 +84,13 @@ export function seconds(n: number) {
 export function days(n: number) {
   return String(n) + (n === 1 ? ' day' : ' days');
 }
-export const countLost = (h: Health['lost']) => h.warn + h.error + h.fatal + h.rejected;
+const countLost = (h: Health['lost']) => h.warn + h.error + h.fatal + h.rejected;
+export const partial = (loss: Health['lost']) => loss.interrupted || countLost(loss) > 0;
 export function resultSummary(h: Health) {
   const notes = [String(h.saved) + ' saved', String(h.pending) + ' pending'];
   if (h.lastSave) notes.push('Last save ' + when(h.lastSave));
   const lost = countLost(h.lost) + h.discarded;
+  if (h.lost.interrupted) notes.push('Recording interrupted');
   if (lost) notes.push(String(lost) + ' lost');
   if (h.uncertain) notes.push(String(h.uncertain) + ' unconfirmed');
   if (h.endUnconfirmed) notes.push('End unconfirmed');
@@ -102,7 +104,7 @@ export function overview(state: Snapshot, h: Health): PopupContent {
       ? 'On for new commands'
       : h.paused
         ? 'Paused'
-        : countLost(h.lost)
+        : partial(h.lost)
           ? 'Partial'
           : h.pending
             ? 'Pending'
@@ -176,11 +178,11 @@ export function overview(state: Snapshot, h: Health): PopupContent {
           ? end +
             ' · ' +
             (h.active
-              ? h.saved || h.pending || countLost(h.lost)
+              ? h.saved || h.pending || partial(h.lost)
                 ? resultSummary(h)
                 : 'Ready · No warnings or errors yet'
               : 'This CLI is not recording.')
-          : h.discarded || h.uncertain || h.saved
+          : h.discarded || h.uncertain || h.saved || partial(h.lost)
             ? resultSummary(h)
             : 'Local only · Nothing is sent to support.';
   return { kind: 'list', safetyNotice: warning, lead, rows, preserveChoice: true };
