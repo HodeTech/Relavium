@@ -14,6 +14,24 @@ export const DIAGNOSTIC_SITES = {
     'Configuration unavailable or invalid.',
   ],
   invocation_refused: ['error', 'CLI', 'Start command', 'The command could not start.'],
+  scan_incomplete: [
+    'warn',
+    'Authoring',
+    'Check snapshot',
+    'The authored content check was incomplete. Review it before running or sharing.',
+  ],
+  snapshot_review: [
+    'warn',
+    'Authoring',
+    'Check snapshot',
+    'Review literals in the authored content before running or sharing.',
+  ],
+  authoring_advisory: [
+    'warn',
+    'Authoring',
+    'Review definition',
+    'Review the advisory before using this definition.',
+  ],
   validation_failed: ['error', 'Authoring', 'Validate', 'Validation failed.'],
   command_failed: ['error', 'CLI', 'Run command', 'The command did not complete.'],
   renderer_failed: ['error', 'Terminal', 'Display', 'The terminal could not display the result.'],
@@ -178,6 +196,12 @@ export const DIAGNOSTIC_SITES = {
   ],
   cleanup_pending: ['warn', 'Runtime', 'Wait for cleanup', 'Cleanup is still pending.'],
   run_timeout: ['error', 'Workflow', 'Run', 'The workflow reached its deadline.'],
+  effort_withheld: [
+    'warn',
+    'Model',
+    'Apply effort',
+    'The requested reasoning effort could not be applied. Check the selected model and output limit.',
+  ],
   budget_unpriced: [
     'warn',
     'Budget',
