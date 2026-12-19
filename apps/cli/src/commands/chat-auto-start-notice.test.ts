@@ -1,3 +1,5 @@
+import { MAX_CATALOG_FILES } from '../workflows/catalog.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 /**
  * The stand-alone chat through its real start path (`chatCommand` → `createChatLineHandler`) over a real operator config file
  * ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) §3): a configured `auto` start
@@ -269,3 +271,82 @@ it.each([
     expect(modeRecords()).toEqual(accepted ? ['ask→auto'] : ['ask→auto', 'auto→ask']);
   },
 );
+
+recordingCase(
+  'reports the Auto reread and blocked admission, without counting the cost probe',
+  async () => {
+    writeGlobal({ mode: 'ask', accepted: true });
+    const { deps } = chatDeps(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      ctx.onModeChange?.('auto');
+      writeFileSync(configFile(), 'PRIVATE_FILE = [');
+      await ctx.processLine('/cost');
+      await ctx.processLine('hello');
+      expect(ctx.store.getSnapshot().mode).toBe('ask');
+      expect(noticesOf(ctx.store)).toContain(AUTO_UNREADABLE_NOTICE);
+      return { kind: 'exit' };
+    }, 1);
+    await verifyRecording(['budget_unverified', 'auto_consent_unreadable'], async () => {
+      await chatCommand({ agent: undefined }, deps);
+    });
+  },
+);
+
+recordingCase(
+  'records two distinct handled commands and a failed submission, excluding /cost',
+  async () => {
+    writeGlobal({ mode: 'ask', accepted: false });
+    const { deps } = chatDeps(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      writeFileSync(configFile(), 'PRIVATE_BROKEN = [');
+      for (const line of ['/workflows', '/export', '/cost', 'hello']) await ctx.processLine(line);
+      const notices = noticesOf(ctx.store).join(' ');
+      expect(notices).toContain('could not list workflows');
+      expect(notices).toContain('export failed');
+      expect(notices).toContain('Cannot verify the token budget');
+      return { kind: 'exit' };
+    }, 0);
+    await verifyRecording(
+      ['configuration_invalid', 'configuration_invalid', 'budget_unverified'],
+      async () => {
+        await chatCommand({ agent: undefined }, deps);
+      },
+    );
+  },
+);
+recordingCase('records a catalog above the cap once and keeps no project quiet', async () => {
+  const { deps } = chatDeps(async (ctx) => {
+    ctx.startSession();
+    await ctx.onActivated?.(() => !ctx.shouldStop());
+    await ctx.processLine('/workflows');
+    expect(noticesOf(ctx.store).join(' ')).toContain('No .relavium/ project');
+    const folder = join(cwd, '.relavium', 'workflows');
+    mkdirSync(folder, { recursive: true });
+    for (let i = 0; i <= MAX_CATALOG_FILES; i++)
+      writeFileSync(join(folder, 'w' + String(i) + '.relavium.yaml'), '');
+    await ctx.processLine('/workflows');
+    expect(noticesOf(ctx.store).join(' ')).toContain('too many workflow files');
+    return { kind: 'exit' };
+  }, 0);
+  await verifyRecording(['invocation_refused'], async () => {
+    await chatCommand({ agent: undefined }, deps);
+  });
+});
+recordingCase('a budget recheck and the cost panel do not repeat a composer pause', async () => {
+  writeGlobal({ mode: 'ask', accepted: false });
+  const { deps } = chatDeps(async (ctx) => {
+    ctx.startSession();
+    await ctx.onActivated?.(() => !ctx.shouldStop());
+    await ctx.processLine('first');
+    writeFileSync(configFile(), '[preferences]\nchat_max_total_tokens=15\n');
+    expect(ctx.reports?.cost?.checkBudget?.('submit').kind).toBe('reached');
+    expect(ctx.reports?.cost?.checkBudget?.().kind).toBe('reached');
+    await ctx.processLine('/cost');
+    return { kind: 'exit' };
+  }, 1);
+  await verifyRecording(['budget_exhausted'], async () => {
+    await chatCommand({ agent: undefined }, deps);
+  });
+});

@@ -83,7 +83,7 @@ export type OnBudgetPause = ((reason: BudgetPause) => void) & {
 export interface CostPort {
   /** Native draft preparation and review have their own accounting owners. */
   readonly authoringRequest?: (text: string) => boolean;
-  readonly checkBudget?: () => ChatBudget;
+  readonly checkBudget?: (intent?: 'submit') => ChatBudget;
   /** Read the session's cost now. May throw (its code is what the popup says, never its message). */
   readonly read: () => CostReading | Promise<CostReading>;
   /**

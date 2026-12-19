@@ -1,4 +1,4 @@
-import { incident } from '../diagnostics/source.js';
+import { incident, classified } from '../diagnostics/source.js';
 import { observeStream } from '../diagnostics/stream.js';
 import { inspectRoutes, type WorkerChoices, type WorkerRoute } from './worker-choices.js';
 import { observeDelivery, ReportHistory } from './report-history.js';
@@ -1074,7 +1074,10 @@ export class DelegationHost {
       });
     } catch {
       this.#options.onProgress('The agent catalog could not be read.');
-      throw new CliError('invalid_invocation', 'The agent catalog could not be read.');
+      throw classified(
+        'invocation_refused',
+        new CliError('invalid_invocation', 'The agent catalog could not be read.'),
+      );
     }
   }
 

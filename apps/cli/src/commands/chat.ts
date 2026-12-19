@@ -1,3 +1,4 @@
+import { classified, CLI_FAILURE_SITE, incident, propagateFailure } from '../diagnostics/source.js';
 import { diagnosticsAccess } from '../diagnostics/entry.js';
 import type { AbortSignalLike } from '@relavium/shared';
 import { savedChatActions } from '../home/saved-chat-actions.js';
@@ -3147,6 +3148,13 @@ export function createChatLineHandler(
       homeDir: wiring.startingModes?.homeDir ?? built.operatorHomeDir,
     });
   const workOwner = built.workOwner;
+  // Handled command failures stay in the session. They do not necessarily
+  // reach the top-level exit owner. Preserve any more specific observation.
+  const handledFailure = (error: unknown) => {
+    workOwner?.failure(error);
+    if (!workOwner?.isStoppedFailure(error) && !noticesStopped())
+      classified(CLI_FAILURE_SITE[toUserFacing(error).code], error);
+  };
   store.setMemoryPolicy(built.session.memoryPolicy);
   store.setChatTokenCap?.(wiring.driverLimits?.maxTotalTokens);
   if (Object.hasOwn(built, 'contextWindowTokens'))
@@ -3713,7 +3721,8 @@ export function createChatLineHandler(
       includeSaved: true,
       includeTitles: true,
     });
-  const checkBudget = (snapshot?: ReturnType<typeof readAccounting>) => {
+  const checkBudget = (snapshot?: ReturnType<typeof readAccounting>, admission = false) => {
+    let policyRead = false;
     let source: ReturnType<typeof describeBudget>['source'] | undefined;
     const check = readChatBudget(
       () => {
@@ -3732,10 +3741,18 @@ export function createChatLineHandler(
         );
         // Display provenance only for the resolved value used in this exact admission.
         if (policy.value === loaded.config.chat.maxTotalTokens) source = policy.source;
+        policyRead = true;
         return loaded.config.chat.maxTotalTokens;
       },
       () => snapshot ?? readAccounting(),
     );
+    if (admission) {
+      if (check.kind === 'reached') incident('budget_exhausted', { stage: 'admission' });
+      else if (check.kind === 'hold')
+        incident(policyRead ? 'budget_usage_unverified' : 'budget_unverified', {
+          stage: 'admission',
+        });
+    }
     const budget =
       (check.kind === 'hold' || check.kind === 'reached') && source && source !== 'Default'
         ? {
@@ -3900,7 +3917,7 @@ export function createChatLineHandler(
           );
         }
       } catch (err) {
-        workOwner?.failure(err);
+        handledFailure(err);
         if (noticesStopped()) return;
         const shown = faultToShow(err);
         emitOutput(`export failed: ${exportFailureText(shown, workOwner !== undefined)}`);
@@ -3924,7 +3941,7 @@ export function createChatLineHandler(
             : catalogNotice(scanned.workflows, scanned.agents),
         );
       } catch (err) {
-        workOwner?.failure(err);
+        handledFailure(err);
         // A catalog fault says why in its own words (the cap: "too many workflow files …"), as the Home's picker and `relavium list` do, so a
         // person can act on it; the text is sanitized, and a fault with no words of its own falls back to its code. A cause that carries an
         // absolute path stays on the error's `cause`, never in the message.
@@ -3985,7 +4002,7 @@ export function createChatLineHandler(
         try {
           released = releaseHeldCommitments().durable;
         } catch (err) {
-          workOwner?.failure(err);
+          handledFailure(err);
           // A failed RELEASE is not a failed read: its transaction rolled back (the holds, the governor and the record row are all as
           // they were), so it says that, by CODE and never a raw message (a DB error can carry a path), and shows no panel.
           emitOutput(
@@ -4021,7 +4038,7 @@ export function createChatLineHandler(
           }),
         );
       } catch (err) {
-        workOwner?.failure(err);
+        handledFailure(err);
         // Known info refusals remain notices. An owned infrastructure fault is reported above before this
         // presentation catch consumes it. Report by CODE, never a raw message (a DB error can carry a path).
         emitOutput(
@@ -4040,7 +4057,7 @@ export function createChatLineHandler(
           formatDoctorReport(await runDoctorChecks(deep, doctorProbes), !deps.global.color),
         );
       } catch (cause) {
-        workOwner?.failure(cause);
+        handledFailure(cause);
         // runDoctorChecks should not throw (every probe catches its own faults), so this is a defensive net.
         // Keep it generic + consistent with the Home (home-controller.ts) — never surface an internal code.
         emitOutput('doctor: check failed');
@@ -4196,7 +4213,7 @@ export function createChatLineHandler(
       try {
         emitOutput(compactionNotice(await built.session.compact('manual')));
       } catch (cause) {
-        workOwner?.failure(cause);
+        handledFailure(cause);
         // compact() rethrows an unclassified fault rather than returning a known failed outcome.
         // Preserve the owned fault above; its presentation remains fixed and content-free.
         emitOutput('compaction failed unexpectedly — the conversation is unchanged.');
@@ -4338,7 +4355,7 @@ export function createChatLineHandler(
   // produces no turn_completed event for drivePrint to inspect.
   const sendPrintTurn = (message: string) =>
     sendUserTurn(message, undefined, undefined, undefined, undefined, (pause) => {
-      throw budgetAdmissionError(pause.message);
+      throw propagateFailure(budgetAdmissionError(pause.message));
     });
 
   async function sendUserTurn(
@@ -4418,7 +4435,7 @@ export function createChatLineHandler(
     // is the authority, so a resumed chat carries what it already spent. It gates the PERSON's turns only; a
     // delegated result the host already produced must still reach the model, or the work would be stranded.
     if (kind === 'user') {
-      const checked = checkBudget();
+      const checked = checkBudget(undefined, true);
       if (checked.kind === 'hold' || checked.kind === 'reached') {
         // Even a paused submit must withdraw Auto if its acceptance is gone or unreadable.
         modeControl.beforeTurn();
@@ -5583,8 +5600,8 @@ export function createChatLineHandler(
                 ),
               }),
           cost: {
-            checkBudget: () => {
-              const budget = checkBudget();
+            checkBudget: (intent) => {
+              const budget = checkBudget(undefined, intent === 'submit');
               // The composer can pause before processLine. Reflect any
               // withdrawal here, including on a subsequent Check again.
               modeControl.beforeTurn();
@@ -5623,7 +5640,7 @@ export function createChatLineHandler(
               try {
                 return scanCatalogs();
               } catch (err) {
-                workOwner?.failure(err);
+                handledFailure(err);
                 return { kind: 'fault', reason: listFailureReason(err) };
               }
             },

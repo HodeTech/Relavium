@@ -10,8 +10,9 @@ export function pauseForBudget(
   retain?: () => void,
   refused?: BudgetPause,
 ): boolean {
-  if (!cost?.checkBudget) return false;
-  const current = refused ?? budgetReading(cost.checkBudget);
+  const check = cost?.checkBudget;
+  if (!check) return false;
+  const current = refused ?? budgetReading(() => check('submit'));
   if (current.kind === 'off' || current.kind === 'available') return false;
   retain?.();
   show({ kind: 'cost', budgetPause: { current, review } });
