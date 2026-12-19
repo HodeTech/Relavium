@@ -318,8 +318,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     this.#timer = setTimeout(() => this.stop('interrupted'), durationMs);
     this.#timer.unref();
   }
-  get requiresSynthesis() {
-    return this.#synthesisPreference === 'required';
+  get finalRole() {
+    return this.#synthesisPreference;
   }
   get started() {
     return this.#started;
@@ -956,9 +956,9 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       if (jobs) {
         if ('plan' in op) {
           issue = this.#routes.resolve(op.plan, this.options.brief);
-          if (this.#synthesisPreference === 'excluded' && op.plan.synthesis)
+          if (this.finalRole === 'excluded' && op.plan.synthesis)
             issue = 'The brief excludes a final model. Omit synthesis from the plan.';
-          if (this.requiresSynthesis && !op.plan.synthesis)
+          if (this.finalRole === 'required' && !op.plan.synthesis)
             issue = 'Select a permitted final model before starting.';
         }
         if (!issue) {

@@ -208,7 +208,7 @@ describe('activity and recipient ownership', () => {
         review,
       });
       try {
-        expect(project.requiresSynthesis).toBe(policy === 'required');
+        expect(project.finalRole).toBe(policy);
         const request = include
           ? { ...start, plan: { ...plan, synthesis: await key('synthesis', 'two') } }
           : start;
