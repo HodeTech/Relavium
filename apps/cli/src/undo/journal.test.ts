@@ -688,3 +688,30 @@ recordingCase(
     }
   },
 );
+
+recordingCase('records a failed directory checkpoint before an unsettled write', async () => {
+  const { folder, journal, input } = await fixture();
+  try {
+    const path = join(input.path, 'nested');
+    const capture = await journal.begin({ op: 'mkdir', path, plannedDirs: [input.path, path] });
+    if ('state' in capture) throw new Error(capture.reason);
+    const parent = { path: input.path, identity: publicationIdentity };
+    try {
+      await verifyRecording([], () => capture.createdDirectory(parent));
+      await appendFile(join(folder, 'index.ndjson'), 'x');
+      await verifyRecording(['persistence_failed'], async () => {
+        await expect(
+          capture.createdDirectory({ path, identity: { ...publicationIdentity, ino: '43' } }),
+        ).rejects.toThrow('could not be made durable');
+      });
+    } finally {
+      capture.leaveUnsettled();
+    }
+    expect(journal.unavailable).toBe(true);
+    const entry = journal.readOnlyIndex.entries.get(capture.entry.n);
+    expect(entry?.directories).toEqual([parent]);
+    expect(entry?.settled).toBeUndefined();
+  } finally {
+    await journal.close();
+  }
+});

@@ -34,6 +34,10 @@ const INDEX = 'index.ndjson';
 const MIB = 1024 * 1024;
 const covered: UndoCoverage = Object.freeze({ state: 'covered' });
 
+function rethrowJournalFailure(cause: unknown): never {
+  throw classified('persistence_failed', cause);
+}
+
 type Uncovered = Extract<UndoCoverage, { state: 'uncovered' }>;
 
 export type UndoEntryInput = Omit<UndoEntry, 't' | 'v' | 'u' | 'n' | 'at'>;
@@ -246,9 +250,7 @@ export class UndoJournal {
       if (record.t === 'told' && this.#index.reverts.get(record.id)?.told === true) return;
       if (record.t === 'notice' && this.#index.notice) return;
       await this.#appendBatch([record]);
-    }).catch((cause: unknown) => {
-      throw classified('persistence_failed', cause);
-    });
+    }).catch(rethrowJournalFailure);
   }
 
   async reclaim(entry: UndoEntry): Promise<void> {
@@ -430,7 +432,9 @@ export class UndoJournal {
         entry,
         createdDirectory: (directory) => {
           if (!retain) return Promise.reject(new Error('Undo capture was already settled.'));
-          return this.#append({ t: 'directory', v: 1, n: entry.n, directory });
+          return this.#append({ t: 'directory', v: 1, n: entry.n, directory }).catch(
+            rethrowJournalFailure,
+          );
         },
         settle: (outcome) => finish({ ...outcome, t: 'settlement', v: 1, n: entry.n }),
         voidBeforeEffect: () => finish({ t: 'void', v: 1, n: entry.n }),
