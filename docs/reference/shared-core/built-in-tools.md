@@ -338,7 +338,9 @@ tab), a line or paragraph separator, a format character (bidirectional controls,
 tag characters, the byte-order mark), a private-use, unassigned or unpaired-surrogate code point, or a run of more than
 three combining marks; contains a **default-ignorable or invisible** code point (a Hangul filler, a combining grapheme joiner,
 a variation selector, the braille blank — only the variation selector-16 that makes an emoji an emoji, or precedes a keycap, is
-admitted); uses any space but the ordinary one; builds one character (grapheme) from more than four code points; is not NFC;
+admitted); uses any space but the ordinary one; builds one grapheme from more than four code points outside
+the [conjunct exception](../../decisions/0253-admit-bounded-conjuncts-in-structured-questions.md) (letter, mark, letter, mark,
+letter and one optional final mark in a single segment, using Unicode categories L and M); is not NFC;
 has leading or trailing whitespace; or begins with a marker a list could draw (`1.`, `2)`, `[x]`, `[ ]`, `( )`, a bullet). The
 host's own drawing is refused **anywhere** in the string, not only at its start — the cursor `›`, the own-answer glyph `✎`, the
 field cursor `█`, the box-drawing range `─`–`╿` (including the gutter `│`), the tick shapes `(•)`, `( )`, `[x]`, `[ ]`, and the
@@ -351,9 +353,9 @@ accepts that residual.
 **Layout.** The host adds a final **type-your-own-answer** row (`✎`, unnumbered, not a model label). At the 80×24
 floor the docked card has twelve rows (`cardRowBudget(24)`): the rule, two key rows and nine body rows — progress and
 header (1), question (≤ 2), options (≤ 4), the type-your-own row (1), the highlighted option's description (1). The
-bounds above make each part fit: a code point is never wider in columns than it is in bytes, and every model-authored
-line is **hard-wrapped by display width** (not word-wrapped), so a line takes `⌈width / 78⌉` rows and an over-long word is
-broken, not cut. A terminal smaller than 80×24 gets the approval card's "too small" state; only the stop keys work.
+question uses 76 cells after the two-cell gutter inside the 78-cell body. The host wraps by measured
+display width at whole grapheme boundaries. A cluster that will not fit moves to the next row.
+The byte limits still apply independently to each field. A terminal smaller than 80×24 gets the approval card's "too small" state; only the stop keys work.
 The rule row is the sheet's heavy rule and reads **`Question from the agent · not an approval`** (fixed host text, cyan where colour is on — never the
 approval card's amber `Approval needed` — with the wait clock on its right, `waiting 0:41`; [chat-session.md](../cli/chat-session.md#the-sheet-frame-and-the-wait-clock-mvp-11-unit-8-2026-11-27) owns the frame). **A call with one question has no tabs.** A call with several shows them as **tabs** — one dot
 per question (`●` answered, `○` not yet, the tab on screen in brackets) and a final **Review** tab — in the progress row, and the person moves

@@ -419,3 +419,7 @@ After the first manual test the maintainer ruled the other way: store the questi
 > Amended 2026-11-21 (the PR #101 review): the header line "Superseded in part by" gained the date of the superseding ADR (ADR-0115 was accepted 2026-11-19; the supersession is one sentence of §3, as the line says), and the index row in [README.md](README.md) now says so. No other sentence of this ADR changed.
 
 > Amended 2026-12-02 for MVP-5 Unit 7. The question takes the last foreign input as typing evidence and waits out continued keys and pastes before accepting an answer. Paste is editable only in the explicitly opened own-answer field after the wait and the existing visible-frame floor. Esc still steps back out of that field and Ctrl+C retains its interrupt behavior during the wait. See [ADR-0157](0157-input-typed-ahead-is-queued-and-never-answers-a-card.md).
+
+> Amended 2026-12-19 by [ADR-0253](0253-admit-bounded-conjuncts-in-structured-questions.md).
+> Keep the four-code-point default and allow the specified five- or six-code-point
+> conjunct in a single grapheme. The other text and consent rules stand.
