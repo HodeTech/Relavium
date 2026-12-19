@@ -22,6 +22,6 @@ Between turns choose `/mode` or Shift+Tab. Use `s` when offered to save a starti
 
 ## Recover a change
 
-At an idle prompt open `/undo`. Choose the first turn to revert. Review all affected paths including later changes and confirm with Ctrl+Y. Inspect each result on disk, especially files kept because they changed after the snapshot.
+At an idle prompt open `/undo`. Select the first turn whose recorded file changes you want to undo and press Enter. Read every page of the plan, including later changes. Press Enter again, check the confirmation and press Ctrl+Y to revert or Ctrl+N to keep the files. Inspect each result on disk, especially files kept because they changed after the snapshot.
 
 Undo covers file-tool changes with a saved snapshot. Commands, remote actions and charges are outside its scope. Keep independent backups. See [command permissions](../../../reference/cli/command-permissions.md).

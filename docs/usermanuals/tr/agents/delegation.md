@@ -18,7 +18,7 @@ Alt ajanlar izin verilen dosyaları ve Git’i inceleyebilir, yerel arama yapabi
 
 ## Görevi kimin alabileceğini seçin
 
-Geçici ajan normalde ana bağlantıyı kullanır. Kayıtlı ajanın kendi modeli olabilir. Sohbet boştayken Activity’de **Model permissions** veya `/settings delegation` açın. Hesabı, görevi ve yetenekleri kontrol edin. `/` ile arayın, Boşluk ile seçin ve Tab ile kapsamı belirleyin. **Names and capabilities only** kimlikleri, sınırları ve fiyatları paylaşabilir. Yeni görev izni vermez. Sunulduğunda `e` ile akıl yürütme düzeyini seçin. Enter’a basıp yön tuşlarıyla tüm sayfaları okuyun. Ctrl+Y izin verir, Ctrl+N iptal eder. Önceki izinleri ayrıca inceleyin. İzni geri çekmek işi durdurabilir veya sonucu alıkoyabilir. Gönderilen verileri veya oluşan ücretleri geri alamaz.
+Geçici ajan normalde ana bağlantıyı kullanır. Kayıtlı ajanın kendi modeli olabilir. Sohbet boştayken Activity’de **Model permissions** veya `/settings delegation` açın. Kullanım amacınıza uygun **Review models** satırını seçin. Hesabı, görevi ve yetenekleri kontrol edin. `/` tuşuna basın, arama metnini yazın ve aramayı bitirmek için Enter’a basın. Boşluk ile seçim yapın ve Tab ile kapsamı belirleyin. **Names and capabilities only** kimlikleri, sınırları ve fiyatları paylaşabilir. Yeni görev izni vermez. Sunulduğunda `e` ile akıl yürütme düzeyini seçin. Enter’a basıp yön tuşlarıyla tüm sayfaları okuyun. Ctrl+Y izin verir, Ctrl+N iptal eder. Önceki izinleri ayrıca inceleyin. İzni geri çekmek işi durdurabilir veya sonucu alıkoyabilir. Gönderilen verileri veya oluşan ücretleri geri alamaz.
 
 ## Aynı ajanla devam edin veya bağımsız görüş alın
 

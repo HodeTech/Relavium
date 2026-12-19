@@ -18,7 +18,7 @@ Workers can inspect permitted files and Git, search locally and delegate within 
 
 ## Choose who can receive work
 
-A temporary worker normally inherits the main connection. A saved agent can specify its own model. While idle open **Model permissions** in Activity or `/settings delegation`. Check the account, task and capabilities. Search with `/`, select with Space and use Tab for scope. **Names and capabilities only** can share IDs, limits and rates. It grants no new assignments. Use `e` for effort when offered. Press Enter, read every page with the arrows and use Ctrl+Y to allow or Ctrl+N to cancel. Review existing permissions separately. Withdrawal can stop work or withhold results. It cannot recall sent data or charges.
+A temporary worker normally inherits the main connection. A saved agent can specify its own model. While idle open **Model permissions** in Activity or `/settings delegation`. Choose **Review models** for the intended purpose. Check the account, task and capabilities. Press `/`, type your search and press Enter to finish searching. Select with Space and use Tab for scope. **Names and capabilities only** can share IDs, limits and rates. It grants no new assignments. Use `e` for effort when offered. Press Enter, read every page with the arrows and use Ctrl+Y to allow or Ctrl+N to cancel. Review existing permissions separately. Withdrawal can stop work or withhold results. It cannot recall sent data or charges.
 
 ## Follow up or ask independently
 

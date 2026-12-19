@@ -22,6 +22,6 @@ Mesajlar arasında `/mode` veya Shift+Tab kullanın. Başlangıç modunu kaydetm
 
 ## Bir değişikliği geri alın
 
-Boştaki sohbette `/undo` açın. Geri alınacak ilk mesajı seçin. Sonraki değişiklikler dahil etkilenen tüm yolları inceleyip Ctrl+Y ile onaylayın. Özellikle anlık görüntüden sonra değiştiği için korunan dosyaları diskte kontrol edin.
+Boştaki sohbette `/undo` açın. Dosya değişiklikleri kaydedilen turlar arasından geri almaya başlamak istediğiniz turu seçip Enter’a basın. Sonraki değişiklikler dahil tüm yolları görmek için planın her sayfasını okuyun. Tekrar Enter’a basıp onayı inceleyin. Geri almak için Ctrl+Y, dosyaları olduğu gibi bırakmak için Ctrl+N kullanın. Özellikle anlık görüntüden sonra değiştiği için korunan dosyaları diskte kontrol edin.
 
 Geri alma, dosya araçlarıyla yapılan ve anlık görüntüsü saklanan değişiklikleri kapsar. Komutlar, uzak işlemler ve ücretler kapsam dışıdır. Ayrı yedekler tutun. [Komut izinlerine](../../../reference/cli/command-permissions.md) bakın.
