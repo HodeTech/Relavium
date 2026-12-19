@@ -338,9 +338,11 @@ it('isolates the eight catalog context references from runtime limits and custom
     ...input,
     endpointBaseIdentity: resolver.endpointBaseIdentity,
   });
-  expect(rows.filter((row) => row.unverifiedWindow).map((row) => row.modelId)).toEqual([
-    'gpt-6.3-astra',
-  ]);
+  expect(
+    rows.filter((row) => row.catalogRouteId !== 'default').map((row) => row.modelId),
+  ).toContain('gpt-6.3-astra');
+  for (const row of rows)
+    expect(row.unverifiedWindow === true, row.modelId).toBe(row.catalogRouteId !== 'default');
   expect(rows.find((row) => row.modelId === 'gpt-5.4-mini')?.contextWindowTokens).toBe(400_000);
   const listed = rows.filter((entry) => entry.catalogContextReference !== undefined);
   expect(listed).toHaveLength(8);

@@ -328,7 +328,7 @@ it('never withdraws replacement approvals under stale rows or hides them on a hi
     'chat',
   );
   const first = owner.load();
-  expect(first.decisions).toBeUndefined();
+  expect(first.decisions?.unavailable).toBe(true);
   const command = first.session?.[0],
     kind = first.kindGrant,
     tool = first.toolGrants?.[0];
@@ -362,7 +362,7 @@ recordingCase(
         );
         try {
           const result = readPermissions({ session: undefined, decisions, allowlist: fail });
-          expect(result.decisions).toBeUndefined();
+          expect(result.decisions?.unavailable).toBe(true);
           expect(result.allowlist?.ok).toBe(false);
           decisions.enqueue({
             turnIndex: 0,

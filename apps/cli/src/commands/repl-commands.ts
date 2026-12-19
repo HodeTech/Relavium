@@ -1294,7 +1294,11 @@ export function formatReplHelp(surface: CommandListSurface = 'standalone-chat'):
       : command.description;
     rows.push('  /' + command.name + '  ' + prefix + description);
     // A pipe or --json can inspect the mode. A positional request cannot select one.
-    if (plain && command.name === 'mode') continue;
+    if (
+      plain &&
+      (command.name === 'mode' || command.name === 'settings' || interactiveOnly.has(command.name))
+    )
+      continue;
     rows.push(...commandExamples(command).map((example) => '      ' + example));
   }
   return rows.join('\n') + '\n';

@@ -190,6 +190,17 @@ describe('node cost: the source rules', () => {
     const text = '165 tokens · ↑100 ↓40 · 20 cache read · 5 cache write';
     expect(model.header.tokensText).toBe(text);
     expect(rowOf(model.rows, 'a').tokens.text).toBe(text);
+    const oneSide = buildRunDetailModel({
+      run: runRecord({ totalCostMicrocents: 1 }),
+      steps: [stepRow('a')],
+      events: [
+        coverageStarted(0),
+        started(1, 'a'),
+        { ...call, cacheReadTokens: 20 },
+        completed(3, 'a'),
+      ],
+    });
+    expect(oneSide.header.tokensText).toBe('160 tokens · ↑100 ↓40 · 20 cache read');
     expect(model.header.costText).toBe('Est. $0.00000001');
   });
 

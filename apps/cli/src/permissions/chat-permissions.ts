@@ -126,6 +126,7 @@ export interface PermissionsSnapshot {
   /** The reviewer's state, while it is `shadow` or `on`: absent while it is `off`, so the popup says nothing of it. */
   readonly reviewer?: ReviewerFacts;
   readonly decisions?: {
+    readonly unavailable?: true;
     readonly rows: readonly ApprovalDecisionRecord[];
     readonly total: number;
     readonly dropped: number;
@@ -173,16 +174,18 @@ export function readPermissions(deps: PermissionsDeps): PermissionsSnapshot {
   const tools = deps.session?.alwaysTools?.();
   const reviewer = deps.reviewer?.();
   const decisions = (() => {
+    const unavailable = { unavailable: true as const, rows: [], total: 0, dropped: 0 };
     try {
       const recent = deps.decisions?.recent();
-      if (recent?.unavailable) incident('approvals_unreadable');
-      return recent && !recent.unavailable
-        ? { ...recent, dropped: deps.decisions?.dropped ?? 0 }
-        : undefined;
+      if (recent?.unavailable) {
+        incident('approvals_unreadable');
+        return unavailable;
+      }
+      return recent ? { ...recent, dropped: deps.decisions?.dropped ?? 0 } : undefined;
     } catch (cause) {
       classified('approvals_unreadable', cause);
       // Decision history and in-memory authority have independent lifetimes.
-      return undefined;
+      return unavailable;
     }
   })();
   return {

@@ -9,6 +9,7 @@ import { approvalDecision, inputDecision, rejectionDecision, DECIDED_BY_CLI } fr
 import type { GatePrompter } from './prompter.js';
 import { budgetIdentifier, budgetPromptDetails, type BudgetPromptContext } from './budget.js';
 import { formatUsdExact } from '../render/notation.js';
+import { authorLineFromMaskedOutput } from '../render/tui/run-card-model.js';
 import { glyphOf } from '../render/tui/glyphs.js';
 import { sanitizeInline, sanitizeUntrusted } from '../render/sanitize.js';
 
@@ -118,7 +119,10 @@ const GATE_TITLE: Record<HumanGatePausedEvent['gateType'], string> = {
 /** The boxed card body shown above the prompt — the gate message, plus the deadline when the gate has one. */
 function cardBody(event: HumanGatePausedEvent, plain: boolean): string {
   // The message is upstream node output: the untrusted-text floor (secrets masked, then controls stripped), with its line breaks kept for the card.
-  const message = sanitizeUntrusted(event.message);
+  const message = sanitizeUntrusted(event.message)
+    .split('\n')
+    .map(authorLineFromMaskedOutput)
+    .join('\n');
   const lines = [message.trim() === '' ? '(no message)' : message];
   if (event.expiresAt !== undefined) {
     lines.push(

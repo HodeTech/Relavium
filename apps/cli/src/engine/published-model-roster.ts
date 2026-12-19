@@ -200,7 +200,12 @@ export function readPublishedModelRoster(
               ? `${input.amount} / ${output.amount} ${rate.unit} per 1M · signed catalog`
               : `${rate.unit} schedule · signed catalog`,
           unit: rate.unit,
-          schedule: { unit: rate.unit, rates: rate.rates, contextTiers: rate.contextTiers },
+          schedule: {
+            unit: rate.unit,
+            rates: rate.rates,
+            contextTiers: rate.contextTiers,
+            ...(rate.timeRules?.length ? { timeRules: rate.timeRules } : {}),
+          },
           effectiveFrom: rate.effectiveFrom,
         };
       },
@@ -450,13 +455,8 @@ export function projectPublishedBuiltInModels(
         model.limits?.context_tokens === undefined ? undefined : decision.limits.context;
       const output =
         model.limits?.max_output_tokens === undefined ? undefined : decision.limits.output;
-      // A named publication may also have an independent native ceiling.
-      // Never show that provider's window on a different destination.
-      const verifiedWindow =
-        exactNativeRoute ||
-        (matchesEndpoint &&
-          nativeModel !== undefined &&
-          nativeModel.contextWindowTokens === context);
+      // A coincidentally equal native ceiling does not verify a named deployment.
+      const verifiedWindow = exactNativeRoute;
       entries.push({
         modelId: id,
         provider,

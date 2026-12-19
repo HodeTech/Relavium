@@ -99,9 +99,12 @@ export function reconcileResumedSessionEffects(
   let notice: string | undefined;
   let published = false;
   let delivered: Promise<boolean> | undefined;
-  const warning = (text: string): void | Promise<void> => {
+  const warning = (
+    text: string,
+    site: 'checkpoint_deferred' | 'cleanup_failed' = 'cleanup_failed',
+  ): void | Promise<void> => {
     if (!active()) return;
-    incident(text === CHECKPOINT_DEFERRED ? 'checkpoint_deferred' : 'cleanup_failed', {
+    incident(site, {
       stage: 'cleanup',
     });
     try {
@@ -124,7 +127,8 @@ export function reconcileResumedSessionEffects(
     if (!active()) return;
     try {
       const swept = store.sweepCommittedForSession(options.sessionId, snapshot.committed);
-      if (swept.checkpoint === 'deferred') return warning(CHECKPOINT_DEFERRED);
+      if (swept.checkpoint === 'deferred')
+        return warning(CHECKPOINT_DEFERRED, 'checkpoint_deferred');
     } catch (error) {
       if (error instanceof SessionEffectTurnError && error.code === 'history_invalid')
         return warning(IDENTITY_HISTORY_INVALID);

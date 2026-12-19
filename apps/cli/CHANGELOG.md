@@ -159,7 +159,7 @@ D59 still blocks publication.
   Failed and refused inline runs now show as errors. Activity marks
   unverified costs, and the authoring guide lists the accepted input types.
 - Chat recognizes a separate request to run a new workflow even when a
-  reviewer is named Will. A run instruction inside a quoted example
+  reviewer’s name, such as “Will”, also appears in the request. A run instruction inside a quoted example
   stays in the draft.
 - Inline workflows count media charges once and flag uncertain totals.
   Budget approvals resume the node that requested the allowance.

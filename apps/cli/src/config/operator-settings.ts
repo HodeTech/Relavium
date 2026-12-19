@@ -50,7 +50,7 @@ export const SETTINGS_SECTIONS = [
   {
     id: 'context',
     label: 'Context & memory',
-    effect: 'Manage context compaction, instructions, skills, Notes and recovery for file edits.',
+    effect: 'Manage context compaction, instructions, skills, Notes and Undo for file edits.',
   },
   {
     id: 'terminal',

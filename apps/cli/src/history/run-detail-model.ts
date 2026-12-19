@@ -519,15 +519,14 @@ function attemptTokens(
     return partial?.pending ? 'Usage pending' : 'Usage unavailable';
   if (!rows.length) return lead;
   const detail = partial ? lead + ' · settled · ' + io : io;
-  return read + written === 0
-    ? detail
-    : (partial ? '' : count(total) + ' tokens · ') +
-        detail +
-        ' · ' +
-        count(read) +
-        ' cache read · ' +
-        count(written) +
-        ' cache write';
+  if (read + written === 0) return detail;
+  const cache = [
+    ...(rows.some((row) => row.cacheReadTokens !== undefined) ? [count(read) + ' cache read'] : []),
+    ...(rows.some((row) => row.cacheWriteTokens !== undefined)
+      ? [count(written) + ' cache write']
+      : []),
+  ];
+  return (partial ? '' : count(total) + ' tokens · ') + [detail, ...cache].join(' · ');
 }
 
 /** The `inputTokens` and `outputTokens` of `rows`, summed. */

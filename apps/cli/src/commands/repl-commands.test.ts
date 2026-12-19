@@ -288,7 +288,6 @@ Choose how to work
   /thinking  Toggle the reasoning panel setting. The panel appears only in interactive chat.
   /permissions  Review live approvals in an interactive chat. List inactive records with relavium permissions list.
   /settings  Open settings in an interactive chat.
-      /settings [section] · models, web, safeguards, limits, delegation, context, terminal, requests, catalog, diagnostics
   /mcp  Interactive only · View local MCP servers and discovery status.
 Manage conversation context
   /context  See loaded instructions and their sources.
@@ -296,7 +295,6 @@ Manage conversation context
       /remember [--global] <text>
   /notes  Interactive only · Review pending, project and global notes.
   /rename  Interactive only · Edit this chat’s local name. The workflow name stays the same.
-      /rename [name]
   /trim  Drop older messages without a model call. Default [chat].max_messages.
       /trim [n]
   /compact  Summarise the conversation so far to reclaim context (spends tokens).

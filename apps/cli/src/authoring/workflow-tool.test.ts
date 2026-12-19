@@ -121,7 +121,8 @@ describe('the model-facing workflow author', () => {
     let live = true;
     const writing = chosen.publish(undefined, () => live);
     live = false;
-    expect((await writing).status).toBe('refused');
+    const result = await writing;
+    expect(result.status === 'refused' && result.reason).toContain('approval expired');
     expect(existsSync(join(cwd, '.relavium', 'workflows', 'review-pr.relavium.yaml'))).toBe(false);
   });
   it.each(['directory', 'marker', 'plan', 'abort'])(

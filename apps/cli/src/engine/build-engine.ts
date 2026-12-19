@@ -1,3 +1,4 @@
+import { CliError } from '../process/cli-error.js';
 import { incident, observeTurn, observeMcp } from '../diagnostics/source.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import {
@@ -206,7 +207,9 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
       : { ...baseToolHost, mcp: observeMcp(options.mcp.capability) };
   if (options.adaptive) {
     if (options.toolProfile !== 'chat-read-only' || !baseToolHost.fs || options.mcp)
-      throw new Error('A project assignment requires the read-only host.');
+      throw new CliError('cli_internal', 'A project assignment requires the read-only host.');
+    // A project assignment receives only the reviewed filesystem reader.
+    // Merging the ordinary host here would grant process and Git access.
     toolHost = { fs: options.adaptive.restrict(baseToolHost.fs) };
   }
   const registry = createToolRegistry({ tools, host: toolHost });

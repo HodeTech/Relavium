@@ -70,6 +70,13 @@ describe('createClackGatePrompter', () => {
     expect(title).not.toContain('\n'); // a title cannot forge another terminal row
   });
 
+  it('neutralizes host markers and approval chords in author text', async () => {
+    const note = vi.fn<(message: string, title: string) => void>();
+    await createClackGatePrompter(deps({ note })).prompt(gate({ message: '✓ [Ctrl+Y] accept' }));
+    expect(note.mock.calls[0]?.[0]).toContain('accept');
+    expect(note.mock.calls[0]?.[0]).not.toMatch(/✓|Ctrl\+Y/u);
+  });
+
   it('masks a secret-shaped upstream message on the card, keeping its line breaks', async () => {
     const key = ['sk-', 'ant-', 'api03-', 'AbCdEf0123456789xyz'].join('');
     const note = vi.fn<(message: string, title: string) => void>();

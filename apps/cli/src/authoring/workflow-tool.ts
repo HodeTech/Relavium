@@ -41,6 +41,7 @@ function reasonOf(cause: unknown): string {
   return 'The workflow could not be saved.';
 }
 
+class WorkflowReviewExpired extends Error {}
 function refused(reason: string): Extract<AuthorWorkflowResult, { status: 'refused' }> {
   return { status: 'refused', reason };
 }
@@ -139,7 +140,7 @@ export function createWorkflowAuthorDelegate(
                 ...options,
                 assertAdmitting: () => {
                   options.assertAdmitting?.();
-                  if (!current()) throw new Error('Workflow authorization expired.');
+                  if (!current()) throw new WorkflowReviewExpired();
                 },
               }
             : options;
@@ -182,6 +183,8 @@ async function publishWorkflow(
     // registry's `effect_needs_attention` classification so the turn stops and the operator is told to
     // inspect the destination before repeating the write.
     if (isEffectAttention(cause)) throw cause;
+    if (cause instanceof WorkflowReviewExpired)
+      return refused('Workflow approval expired. Review the workflow again before saving.');
     if (cause instanceof ProjectInitError && cause.reason === 'cleanup_incomplete')
       throw nativeWriteAttentionFailure(cause);
     // A catalog collision (including a different artifact kind) is
@@ -231,7 +234,8 @@ export function createWorkflowRunQueue(
       const ticket = generation;
       const active = () => generation === ticket && !signal?.aborted;
       const review = active() ? await select(request.workflow) : undefined;
-      if (!active() || !review)
+      if (!active()) return { status: 'refused', reason: 'The workflow request was cancelled.' };
+      if (!review)
         return {
           status: 'refused',
           reason: 'This workflow cannot be queued. Ask the operator to review /workflows.',

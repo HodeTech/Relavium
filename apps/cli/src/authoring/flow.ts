@@ -1295,14 +1295,19 @@ async function confirmSave(
   });
   if (answer !== 'allow' || signal.aborted) return undefined;
   flow.at(2).busy('Saving reviewed YAML…');
+  let saved: SavedDraft;
   try {
-    const saved = await saveDraft(draft, destination, port.options, signal);
-    port.setCurrent(undefined);
-    port.options.onSaved?.(saved);
-    return saved;
+    saved = await saveDraft(draft, destination, port.options, signal);
   } catch (cause) {
     return (await reportSaveFailure(port, flow, signal, cause)) ? 'retry' : undefined;
   }
+  port.setCurrent(undefined);
+  try {
+    port.options.onSaved?.(saved);
+  } catch {
+    flow.note('Draft saved. Reopen the library to refresh the list.');
+  }
+  return saved;
 }
 
 function canKeepLibraryDefinition(
