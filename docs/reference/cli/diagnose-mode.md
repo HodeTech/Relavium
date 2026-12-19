@@ -77,6 +77,11 @@ before the first batch can be saved. A retry of that batch after removal
 or eviction cannot create a replacement. An acknowledged reservation
 can survive a writer restart before the first save. A reservation
 without rows can still expire or be evicted at the storage limit.
+If a folder or deadline change could not confirm the prior recording
+end and you cancel the change, **Retry write** checks the old recording
+first. Further events go into a separate log when that check succeeds.
+An open Settings view does not keep an earlier writer's claim after
+the command observes withdrawal.
 
 A failure to verify consent stops intake in this CLI. A failed write to
 a verified destination can leave events pending for Retry write. Follow

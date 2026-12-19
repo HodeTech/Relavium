@@ -5914,3 +5914,61 @@ including 37,498 CLI and 6,871 core tests with 84 and one skipped
 respectively. All seven builds, 177 bootstrap controls and the compiled
 writer check passed. Bundle closure stayed at 256 outputs, 1,217 inputs
 and 18 external dependencies. All 573 pinned CLI tests remained present.
+
+### Step 8b · First cumulative D64 review
+
+Two fresh readers inspected `18885df0e..9ed07ecba` independently.
+The general review returned one high and six medium findings. The
+separate security sitting confirmed two of the same medium findings.
+The reviews included 134 focused checks and an actual child process.
+The changes below require a fresh cumulative review.
+
+- A duration or folder edit can lose acknowledgement of the old end
+  marker after earlier rows were saved. Cancelling the edit used to
+  leave a closed recording that reported a successful empty retry.
+  Keep the end request and the uncertainty visible. Reconcile its
+  generation, recording, owner, batch and losses against durable
+  state. After confirmation, save subsequent incidents separately.
+  Exercise both sides of commit, including a new event before retry.
+- Release a withdrawn writer even when a read-only Settings page
+  stays open. Resolve staging for recordings and report copies only
+  with evidence from the matching inventory. Test both a known
+  failure and an ambiguous publication.
+- For an intact log, retain the requested page on the first
+  validation pass. Repeat the walk if gaps change the count.
+  Exercise 47 events with and without a gap at offset 32. This
+  removes a redundant scan. It does not bound disk latency.
+- Keep the result and exit of an authenticated provider check with
+  an error stop, but record the failed response. Observe returned
+  registry errors in `models explain` and `provider probe`. Compare
+  exits 1 and 2 and the same JSON with recording Off and On.
+- Observe shared close failures once, including MCP teardown. Cover
+  all four retention warnings with failing delivery and clean
+  controls. A promised ready child report that expires before
+  delivery is a failed return. Distinguish an in-flight return,
+  a collected result and a superseded result.
+- A controlled Q33 request revealed provisional and final warnings
+  for one unknown title call. Keep the first observation and retire
+  it by the numeric ordinal within its stream. Keep distinct calls
+  and other streams independent. The compiled rerun produced one
+  warning for the one unknown call. One foreground and one title
+  request reached the local fixture. No model name, message, draft
+  or title appeared in the recording.
+
+All 28 workspace tasks and seven builds passed, with 37,508 CLI
+tests and 6,871 core tests passing and 84 and one skipped respectively.
+All 573 pinned CLI tests, 177 bootstrap controls and the writer check
+passed. Referencing the queue schema from the live stream had added
+a 257th module. A separate bound for concurrent partial receipts
+keeps the bundle at 256 outputs, 1,217 inputs and 18 externals. The
+acceptance tools detected a source edit during one run. The stable
+rerun passed all 1,233 tests. CLI, media, overflow and budget smoke
+checks and 21 reviewer evaluations passed.
+
+On `9ed07ecba` the full CI command stopped at CLI packaging after
+passing the workspace, migration, tools, formatting, catalog, fence,
+engine and bundle checks. The standalone map control also requires
+a complete package. The local native inventory covers the current
+development target. It cannot prove the eight release assets.
+Keep the [native assembly](../../../../tools/native-fs/README.md)
+and installed tests open. No package was published.
