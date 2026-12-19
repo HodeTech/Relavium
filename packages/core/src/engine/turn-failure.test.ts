@@ -169,6 +169,8 @@ describe('private turn observations', () => {
     });
     observeDispatchResult(observe, outcome);
     expect(facts).toEqual([{ kind: 'tool', reason: 'returned_failure', delivery: 'unknown' }]);
+    observeDispatchResult(observe, outcome, true);
+    expect(facts.at(-1)).toEqual({ kind: 'tool', reason: 'network_response', delivery: 'unknown' });
     observeDispatchResult(() => {
       throw new Error(secret);
     }, outcome);

@@ -30,6 +30,7 @@
 import {
   type TurnFailureObserver,
   observeDispatchResult,
+  observeLateReceipt,
   observeDispatchError,
   providerFailures,
 } from './turn-failure.js';
@@ -2161,14 +2162,15 @@ async function dispatchToolCalls(
       } else otherFailures += 1;
       continue;
     }
-    if (params.onTurnFailure) observeDispatchResult(params.onTurnFailure, outcome);
     succeeded += 1;
-    if (
+    const completedNetwork = Boolean(
       !outcome.replayed &&
       params.networkRecipientsCurrent &&
-      isChatWebTool(params, outcome.events.call.toolId)
-    )
-      usage.completedNetworkRequest = true;
+      isChatWebTool(params, outcome.events.call.toolId),
+    );
+    if (completedNetwork) usage.completedNetworkRequest = true;
+    if (params.onTurnFailure)
+      observeDispatchResult(params.onTurnFailure, outcome, completedNetwork);
     const durationMs = measuredDurationMs(dispatchStartedAtMs, readElapsedMs(params));
     // ADR-0119: the call has run, so it is recorded BEFORE any event is emitted. A sink that throws on the events
     // below must not leave an executed call out of a retained turn's history, which would tell the next request that
@@ -3143,6 +3145,8 @@ async function driveAgentTurn(
     if (lateReceipt && record.preAttemptInfo !== undefined)
       pendingReceipts.delete(record.preAttemptInfo);
     if (lateReceipt && record.providerInvoked && evidence.kind !== 'complete') return;
+    if (lateReceipt && record.providerInvoked && receipt !== undefined && params.onTurnFailure)
+      observeLateReceipt(params.onTurnFailure);
 
     if (!lateReceipt) delete usage.overflowAttempt;
     if (

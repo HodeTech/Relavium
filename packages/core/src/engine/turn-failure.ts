@@ -5,6 +5,7 @@ import type { ToolDispatchOutcome } from '../tools/types.js';
 /** ADR-0234. A symbol lives only for this request, even with parallel nodes.
  * Hosts may number it locally. It contains no run, tool or provider data. */
 export type TurnFailureObservation =
+  | { readonly kind: 'receipt'; readonly reason: 'late'; readonly delivery: 'unknown' }
   | {
       readonly kind: 'provider';
       readonly operation: symbol;
@@ -42,6 +43,7 @@ export type TurnFailureObservation =
         | 'timed_out'
         | 'start_failed'
         | 'attention'
+        | 'network_response'
         | 'returned_failure';
       readonly delivery: 'not_sent' | 'unknown';
     };
@@ -174,10 +176,21 @@ export function observeDispatchError(observer: TurnFailureObserver, error: unkno
     };
   });
 }
-export function observeDispatchResult(observer: TurnFailureObserver, outcome: ToolDispatchOutcome) {
+export function observeLateReceipt(observer: TurnFailureObserver) {
+  observe(observer, () => ({ kind: 'receipt', reason: 'late', delivery: 'unknown' }));
+}
+export function observeDispatchResult(
+  observer: TurnFailureObserver,
+  outcome: ToolDispatchOutcome,
+  network = false,
+) {
   observe(observer, () =>
     !outcome.replayed && outcome.events.result.success === false
-      ? { kind: 'tool', reason: 'returned_failure', delivery: 'unknown' }
+      ? {
+          kind: 'tool',
+          reason: network ? 'network_response' : 'returned_failure',
+          delivery: 'unknown',
+        }
       : undefined,
   );
 }
