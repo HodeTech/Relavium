@@ -1423,6 +1423,32 @@ describe('ADR-0244 · independent title purpose', () => {
     expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('failed');
     expect(h.money.beginUsageInvocation).toHaveBeenCalledOnce();
   });
+  it('does not overwrite a title started by the eligibility callback', async () => {
+    const h = setup(task);
+    const other = { ...h.request, title: { ...h.request.title, attemptId: 'attempt-2' } };
+    let nested: ReturnType<typeof h.session.runAuxiliaryRequest> | undefined;
+    h.current.mockImplementationOnce(() => {
+      nested = h.session.runAuxiliaryRequest(other);
+      return true;
+    });
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('busy');
+    expect((await nested)?.kind).toBe('completed');
+    expect(h.wire).toHaveLength(1);
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('completed');
+  });
+  it('does not consume a title cancelled inside the eligibility callback', async () => {
+    const h = setup(task);
+    const controller = new AbortController();
+    h.current.mockImplementationOnce(() => {
+      controller.abort();
+      return true;
+    });
+    expect(
+      (await h.session.runAuxiliaryRequest({ ...h.request, signal: controller.signal })).kind,
+    ).toBe('cancelled');
+    expect(h.wire).toHaveLength(0);
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('completed');
+  });
   it('sends one tool-free user excerpt and the engine prompt, binding the matching usage owner', async () => {
     const h = setup(task);
     const before = h.events.length;

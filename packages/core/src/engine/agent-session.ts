@@ -2273,14 +2273,18 @@ export class AgentSession {
     const { attemptId, purpose, money, current, project } = title;
     const root = this.#deps.scopedRootChatDeployment;
     const refused = { kind: 'failed', message: 'Chat title unavailable.' } as const;
-    if (this.#consumedTitles.has(title)) return refused;
-    if (!this.#statusIs('idle') || this.#titleAbort || this.#auxiliaryInFlight)
-      return { kind: 'busy' };
-    if (signal.aborted || !current.call(title)) return { kind: 'cancelled' };
-    // A busy or pre-cancelled request never claimed the slot. Recheck
-    // after calling the host, which may have re-entered this method.
-    if (this.#consumedTitles.has(title)) return refused;
-    this.#consumedTitles.add(title);
+    const blocked = (): AuxiliaryRequestResult | undefined => {
+      if (this.#consumedTitles.has(title)) return refused;
+      if (signal.aborted || this.#statusIs('cancelled')) return { kind: 'cancelled' };
+      if (!this.#statusIs('idle') || this.#titleAbort || this.#auxiliaryInFlight)
+        return { kind: 'busy' };
+      return undefined;
+    };
+    const initial = blocked();
+    if (initial) return initial;
+    if (!current.call(title)) return { kind: 'cancelled' };
+    const afterEligibility = blocked();
+    if (afterEligibility) return afterEligibility;
     if (
       !root ||
       this.#deps.scopedParentSessionId !== undefined ||
@@ -2303,6 +2307,11 @@ export class AgentSession {
     if (!outputLimit) return refused;
     const controller = this.#deps.newAbortController();
     const abort = () => controller.abort();
+    // Eligibility, provider resolution and controller construction can all
+    // synchronously call back into this session. Claim only an available slot.
+    const beforeClaim = blocked();
+    if (beforeClaim) return beforeClaim;
+    this.#consumedTitles.add(title);
     this.#titleAbort = controller;
     try {
       signal.addEventListener('abort', abort);
@@ -2310,7 +2319,10 @@ export class AgentSession {
         !signal.aborted &&
         !controller.signal.aborted &&
         this.#statusIs('idle') &&
-        current.call(title);
+        current.call(title) &&
+        !signal.aborted &&
+        !controller.signal.aborted &&
+        this.#statusIs('idle');
       if (!active()) return { kind: 'cancelled' };
       const params = this.#auxiliaryParams(
         {
