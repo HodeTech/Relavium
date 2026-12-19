@@ -77,6 +77,12 @@ export function chatReference(id: string) {
   return createHash('sha256').update('chat-reference-v1\0').update(id).digest('hex').slice(0, 12);
 }
 
+/** A saved worker or inline reference is scoped to the parent chat.
+ * The operator can match it without exposing arbitrary stored IDs. */
+export function activityReference(kind: 'worker' | 'inline_workflow', id: string) {
+  return chatReference(JSON.stringify([kind, id]));
+}
+
 // A legacy transcript preview has no saved name. Its caller supplies a
 // scrubbed first line, and this display-only fallback cuts by code point.
 // Durable labels and the first-use seed come from authoredChatName.

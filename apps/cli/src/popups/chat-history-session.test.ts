@@ -25,8 +25,9 @@ import {
   recordInlineActivity,
   recordWorkerActivity,
   activityHistoryLabel,
+  consistentHistoryWorkers,
 } from '../chat/session-activity.js';
-import { chatHistoryTitlePolicy, chatReference } from '../chat/session-title.js';
+import { activityReference, chatHistoryTitlePolicy, chatReference } from '../chat/session-title.js';
 import { createSessionPickerSource, sameSelectedChat } from '../home/session-picker.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { loadResolvedConfig } from '../config/load.js';
@@ -97,6 +98,7 @@ function rig(renderer: 'alt' | 'inline' = 'alt', surface: SettingsPort['surface'
       ...deps,
       writerHeld: () => false,
       inspect: activityHistoryLabel,
+      consistentWorkers: consistentHistoryWorkers,
     }),
     workflowsChanged: vi.fn(),
     ...createHistoryArchiveStore(client.db, cwd, { ...deps, heldRuns: () => new Set() }),
@@ -388,6 +390,8 @@ it.each(['home-chat', 'standalone-chat'] as const)(
     ui.enter();
     const help = ui.draw();
     expect(help).toContain('/settings maintenance');
+    expect(help).toContain('Workflow runs');
+    expect(help).toContain('Agent & inline runs');
     expect(help).toContain('/resume');
     expect(help).toContain(surface === 'home-chat' ? '/exit' : 'without arguments');
     ui.esc();
@@ -921,6 +925,10 @@ describe.each(['alt', 'inline'] as const)('Settings maintenance at 80×24 · %s'
     await ui.settings();
     ui.choose('workflow-history');
     await ui.ready();
+    expect(ui.draw()).toContain('#run-8');
+    expect(ui.draw()).toContain('#run-7');
+    expect(ui.draw()).toContain('UTC');
+
     expect(ui.draw()).toContain('In use');
     expect(ui.draw()).toContain('n older');
     ui.key(' ');
@@ -931,6 +939,8 @@ describe.each(['alt', 'inline'] as const)('Settings maintenance at 80×24 · %s'
     ui.actions('review');
     await ui.ready();
     expect(ui.draw()).toContain('2 workflow runs');
+    expect(ui.draw()).toContain('#run-8');
+    expect(ui.draw()).toContain('#run-2');
     expect(ui.draw()).not.toContain('PRIVATE_OUTPUT');
     ui.enter();
     expect(ui.step().state.chordArmed).not.toBe(true);
@@ -990,6 +1000,8 @@ describe.each(['alt', 'inline'] as const)('Settings maintenance at 80×24 · %s'
     await ui.ready();
     expect(ui.draw()).toContain('reviewer');
     expect(ui.draw()).toContain('inline-review');
+    expect(ui.draw()).toContain('#' + activityReference('worker', 'agent-one'));
+    expect(ui.draw()).toContain('#' + activityReference('inline_workflow', 'wf-one'));
     expect(ui.draw()).not.toContain('PRIVATE_');
     ui.actions('all');
     await ui.ready();
@@ -1010,5 +1022,49 @@ describe.each(['alt', 'inline'] as const)('Settings maintenance at 80×24 · %s'
     expect(ui.store.list('move').rows[0]?.title).toBe('Chat name');
     expect(ui.history.chatsChanged).not.toHaveBeenCalled();
     expect(ui.history.workflowsChanged).not.toHaveBeenCalled();
+  });
+});
+
+describe.each(['alt', 'inline'] as const)('history tasks · %s', (renderer) => {
+  it.each([
+    ['delete chats', 'chat-history'],
+    ['remove chat', 'chat-history'],
+    ['agent runs', 'activity-history'],
+    ['agent history', 'activity-history'],
+    ['workflow history', 'workflow-history'],
+  ] as const)('finds %s and focuses its owner', async (query, target) => {
+    const ui = rig(renderer);
+    await ui.settings('/settings');
+    ui.key('/');
+    ui.key(query);
+    expect(ui.rows().highlighted).toBe(target);
+    ui.enter();
+    expect(ui.rows().highlighted).toBe(target);
+    ui.esc();
+  });
+  it('identifies members with incomplete accounting and keeps the rest selected for a fresh review', async () => {
+    seedFinishedRuns();
+    const ui = rig(renderer);
+    vi.spyOn(ui.history.workflows, 'prepare').mockRejectedValueOnce(
+      new HistoryArchiveError('unsettled', undefined, [1]),
+    );
+    await ui.settings();
+    ui.choose('workflow-history');
+    await ui.ready();
+    ui.key(' ');
+    ui.key('', DOWN);
+    ui.key(' ');
+    ui.enter();
+    await ui.ready();
+    expect(ui.draw()).toContain('#run-7');
+    expect(ui.draw()).toContain('1 still selected');
+    expect(ui.history.changed).not.toHaveBeenCalled();
+    ui.key('r');
+    await ui.ready();
+    expect(ui.draw()).toContain('1 selected');
+    ui.enter();
+    await ui.arm();
+    await ui.yes();
+    expect(ui.history.workflowsChanged).toHaveBeenCalledWith('move', ['run-8']);
   });
 });

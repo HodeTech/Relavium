@@ -206,6 +206,28 @@ function report(lines: readonly string[]): Extract<PopupContent, { kind: 'report
   return { kind: 'report', lines: lines.flatMap((line) => wrapRows(line, SETTINGS_REPORT_WIDTH)) };
 }
 
+// Settings search is a literal substring match. Keep complete task phrases
+// for both the Home actions and the read-only instructions shown in chat.
+function historyAliases(...subjects: string[]) {
+  return subjects
+    .flatMap((subject) => [
+      subject,
+      subject + ' history',
+      ...['delete', 'remove', 'restore', 'recover', 'deleted'].map((verb) => verb + ' ' + subject),
+    ])
+    .join(' ');
+}
+const CHAT_HISTORY_ALIASES = historyAliases('chats', 'conversations', 'chat');
+const WORKFLOW_HISTORY_ALIASES = historyAliases('workflows', 'workflow runs', 'workflow');
+const ACTIVITY_HISTORY_ALIASES = historyAliases(
+  'agent runs',
+  'worker runs',
+  'activity',
+  'inline runs',
+  'agent',
+  'summaries',
+);
+
 const UNAVAILABLE_SETTING_PREFIX = 'unavailable:';
 
 function explainUnavailableSetting(row: PopupListRow): PopupListRow {
@@ -978,7 +1000,7 @@ export function openOperatorSettings(
                 {
                   id: 'chat-history',
                   label: 'Chat history',
-                  match: 'delete remove restore deleted chats recover conversations',
+                  match: CHAT_HISTORY_ALIASES,
                   detail: 'This folder',
                   effect:
                     'Move selected chats to Deleted chats or restore them. Chats stay on disk. Runs stay where they are.',
@@ -992,7 +1014,7 @@ export function openOperatorSettings(
                   id: 'workflow-history',
                   label: 'Workflow runs',
                   detail: 'This folder',
-                  match: 'delete remove restore deleted recover workflows',
+                  match: WORKFLOW_HISTORY_ALIASES,
                   effect:
                     'Move or restore selected finished runs and their pins. Run data stays on disk.',
                   enterVerb: 'open',
@@ -1005,8 +1027,7 @@ export function openOperatorSettings(
                   id: 'activity-history',
                   label: 'Agent & inline runs',
                   detail: 'This folder',
-                  match:
-                    'delete remove restore deleted recover agent worker activity workflow summaries',
+                  match: ACTIVITY_HISTORY_ALIASES,
                   effect:
                     'Move or restore Activity summaries for saved chats. Conversation text stays unchanged.',
                   enterVerb: 'open',
@@ -1117,10 +1138,15 @@ export function openOperatorSettings(
   const historyHelp = explainUnavailableSetting({
     id: 'chat-history-help',
     label: 'Chat history',
-    match:
-      'maintenance delete remove restore deleted recover conversations workflow agent runs activity',
+    match: [
+      'maintenance',
+      CHAT_HISTORY_ALIASES,
+      WORKFLOW_HISTORY_ALIASES,
+      ACTIVITY_HISTORY_ALIASES,
+    ].join(' '),
     enabled: false,
-    reason: 'Open Chat history in /settings maintenance on Home.',
+    reason:
+      'On Home open /settings maintenance and choose Chat history, Workflow runs or Agent & inline runs.',
     effect:
       request.port.surface === 'home-chat'
         ? 'Use /exit to return to Home when ready. Use /resume in this folder to return to a saved chat.'

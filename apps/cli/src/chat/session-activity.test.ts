@@ -1,6 +1,8 @@
 import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import {
   createClient,
+  createSessionStore,
+  createActivityHistoryStore,
   listSessionActivity,
   runMigrations,
   SESSION_ACTIVITY_LIMIT,
@@ -15,6 +17,7 @@ import { activityWithHistory } from '../home/activity-history.js';
 import type { InlineWorkflowSnapshot } from './inline-activity.js';
 import {
   activityHistoryLabel,
+  consistentHistoryWorkers,
   createActivityJournal,
   loadSessionActivity,
   loadSessionActivitySafe,
@@ -395,6 +398,50 @@ it('rejects a retained parent of the wrong depth while accepting a missing one',
   expect(load().workers).toEqual([second]);
   expect(load().damaged).toBe(1);
 });
+
+it.each(['move', 'restore'] as const)(
+  'keeps retained conflicts isolated while accepting valid missing ancestors in history · %s',
+  async (action) => {
+    const owner = 'lineage';
+    createSessionStore(client.db).createSession({
+      id: owner,
+      agentSlug: 'fixture',
+      status: 'ended',
+      context: { workingDir: '/project', fsScopeTier: 'sandboxed' },
+      createdAt: new Date(1).toISOString(),
+      updatedAt: new Date(2).toISOString(),
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      totalCostMicrocents: 0,
+      totalConservativeMicrocents: 0,
+    });
+    recordWorkerActivity(client.db, owner, settlement(1, 'lead'));
+    const store = createActivityHistoryStore(client.db, '/project', {
+      now: () => 123,
+      uuid: () => 'operation',
+      heldSessions: () => new Set(),
+      writerHeld: () => false,
+      inspect: activityHistoryLabel,
+      consistentWorkers: consistentHistoryWorkers,
+    });
+    expect((await store.prepare('move', 'all')).publish().count).toBe(1);
+    expect((await store.prepare('restore', 'all')).publish().count).toBe(1);
+    if (action === 'restore') expect((await store.prepare('move', 'all')).publish().count).toBe(1);
+    const recheck = await store.prepare(action, 'all');
+    const lead = { ...worker, id: 'lead' };
+    recordWorkerActivity(client.db, owner, {
+      worker: lead,
+      activity: { ...settlement(1, 'root').activity, ...lead },
+      result: 'answer',
+    });
+    expect(() => recheck.publish()).toThrow();
+    expect(
+      [...store.list('move').rows, ...store.list('restore').rows].map((row) => row.blocked),
+    ).toEqual(['unsettled', 'unsettled']);
+    await expect(store.prepare(action, 'all')).rejects.toMatchObject({ code: 'unsettled' });
+    expect(loadSessionActivity(client.db, owner).workers).toEqual([lead]);
+  },
+);
 
 it('does not acknowledge a write in a borrowed transaction', () => {
   const notify = vi.fn();

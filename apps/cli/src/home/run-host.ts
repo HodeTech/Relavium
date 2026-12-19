@@ -618,7 +618,13 @@ export class RunHost {
 
   /** Drop only the display receipt. Exit safety stays with its own owner. */
   forgetHistoryResult(id: string): void {
-    if (this.#last?.runId !== id || this.#last.retirement === 'retained' || this.#last.handedOff)
+    if (this.#last?.runId !== id || this.#last.retirement === 'retained') return;
+    // A handoff is a historical observation. Another host may have
+    // finished this run before the original Home removed it.
+    if (
+      this.#last.handedOff &&
+      createRunHistoryReader(this.#db).loadRunSummariesByIds([id]).has(id)
+    )
       return;
     this.#last = undefined;
     this.#changed();

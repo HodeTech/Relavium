@@ -10,13 +10,14 @@ import {
 } from '@relavium/db';
 import { chatNameQuery } from '@relavium/shared';
 
-import { chatReference } from '../chat/session-title.js';
 import { tryCall } from '../process/attempt.js';
 import { flowLine } from '../render/tui/flow-text.js';
 import {
   chatReceipt,
   confirmChats,
   historyList,
+  identity,
+  unsettledSelection,
   HISTORY,
   type HistoryKind,
   PAGE_SIZE,
@@ -87,7 +88,7 @@ function problem(cause: unknown): PopupContent {
 function requireDistinct(rows: readonly ChatHistoryRow[]): void {
   const refs = new Map<string, string>();
   for (const row of rows) {
-    const ref = chatReference(row.id);
+    const ref = JSON.stringify([row.parentId, identity(row)]);
     const seen = refs.get(ref);
     if (seen !== undefined && seen !== row.id) throw new HistoryArchiveError('changed');
     refs.set(ref, row.id);
@@ -274,7 +275,22 @@ export function openChatHistory(
             scope.action === 'move' ? 'confirm move' : 'confirm restore',
           );
         } catch (cause) {
-          if (!signal.aborted) fail(ctx, cause);
+          if (signal.aborted) return;
+          if (
+            selection !== 'all' &&
+            cause instanceof HistoryArchiveError &&
+            cause.code === 'unsettled' &&
+            cause.unsettledPositions.length
+          ) {
+            const kept = cause.unsettledPositions.flatMap((index) => selection[index] ?? []);
+            if (kept.length) {
+              for (const row of kept) selected.delete(row.id);
+              ctx.goToStep(LIST);
+              ctx.setContent(LIST, unsettledSelection(kept, selected.size), [reread], false);
+              return;
+            }
+          }
+          fail(ctx, cause);
         }
       },
       (cause) => {

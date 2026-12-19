@@ -440,6 +440,24 @@ function consistentLineage(
   );
 }
 
+/** Missing ancestors are legitimate. Retained contradictions must not
+ * change an unrelated summary's visibility when a parent moves. */
+export function consistentHistoryWorkers(records: Iterable<SessionActivityRecord>): boolean {
+  const lineage = new Map<string, WorkerEvidence>();
+  for (const row of records) {
+    try {
+      const parsed = workerPayload(row);
+      const evidence = restoredEvidence(parsed, row.sessionId);
+      if (evidence.activity) lineage.set(parsed.worker.id, evidence);
+    } catch {
+      // Like /activity, omit malformed evidence. The row's own check blocks selection.
+    }
+  }
+  for (const { activity } of lineage.values())
+    if (activity && !consistentLineage(activity, lineage)) return false;
+  return true;
+}
+
 export function loadSessionActivity(db: Db, sessionId: string): RestoredSessionActivity {
   const workers: DelegationSnapshot[] = [];
   const workerResults = new Map<string, string | undefined>();

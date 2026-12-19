@@ -1,3 +1,4 @@
+import { activityReference } from '../chat/session-title.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createInlineWorkflowActivity } from '../chat/inline-activity.js';
 import { activityWithHistory } from '../home/activity-history.js';
@@ -52,6 +53,9 @@ describe('workflow Activity', () => {
       tabs: { selected: 1, labels: ['Agents 0', 'Workflows 0'] },
     });
     expect(rig.words()).toContain('Earlier in this session');
+    expect(JSON.stringify(rig.content())).toContain(
+      'History #' + activityReference('inline_workflow', 'old'),
+    );
     start(2);
     expect(rig.words()).toContain('current-2');
     expect(workflowCount(port)).toBe(1);

@@ -6,7 +6,8 @@ import type {
 } from '@relavium/db';
 
 import { keyToken } from '../render/tui/legend.js';
-import { chatReference, safeChatTitle } from '../chat/session-title.js';
+import { shortId, formatDateTime } from '../render/notation.js';
+import { activityReference, chatReference, safeChatTitle } from '../chat/session-title.js';
 import { flowLine } from '../render/tui/flow-text.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
 import { wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
@@ -79,12 +80,54 @@ function agent(row: ChatHistoryRow): string {
 }
 
 function date(row: ChatHistoryRow): string {
-  const stamp = new Date(row.updatedAt);
-  return Number.isFinite(stamp.getTime()) ? stamp.toISOString().slice(0, 10) : 'Date unknown';
+  const stamp = new Date(row.startedAt ?? row.updatedAt);
+  if (!Number.isFinite(stamp.getTime())) return 'Date unknown';
+  return row.startedAt === undefined
+    ? stamp.toISOString().slice(0, 10)
+    : formatDateTime(stamp.toISOString());
 }
 
-function identity(row: ChatHistoryRow): string {
+function runIdentity(row: ChatHistoryRow): string | undefined {
+  if (row.kind !== 'workflow') return;
+  // Normal run IDs match the History tab. Keep the reference fallback
+  // for private or arbitrary legacy values instead of showing a prefix.
+  return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id)
+    ? row.id
+    : /^[a-zA-Z0-9_-]{1,8}$/.test(row.id)
+      ? safeChatTitle(row.id)
+      : undefined;
+}
+
+export function identity(row: ChatHistoryRow): string {
+  const run = runIdentity(row);
+  if (run) return '#' + shortId(run);
+  if ((row.kind === 'worker' || row.kind === 'inline_workflow') && row.activityId)
+    return '#' + activityReference(row.kind, row.activityId);
   return '#' + chatReference(row.id);
+}
+
+function receiptIdentity(row: ChatHistoryRow) {
+  const parent = row.parentId ? ' · Chat #' + chatReference(row.parentId) : '';
+  return identity(row) + parent + '  ' + clipLine(name(row), parent ? 24 : 45);
+}
+
+export function unsettledSelection(
+  rows: readonly ChatHistoryRow[],
+  remaining: number,
+): PopupContent {
+  return {
+    kind: 'report',
+    page: true,
+    lines: [
+      'No changes. Completion or costs could not be verified.',
+      'Kept ' + String(rows.length) + ' · ' + String(remaining) + ' still selected.',
+      'Reread history and review the remaining selection.',
+      ...rows.flatMap((row) => [
+        identity(row) + '  ' + clipLine(name(row), 42),
+        ...(runIdentity(row) && row.id.length > 8 ? [row.id] : []),
+      ]),
+    ],
+  };
 }
 
 export function historyList({
@@ -256,6 +299,7 @@ export function reviewChats(
       ...pathLines(project),
       ...review.rows.flatMap((row) => [
         ...wrapRows(identity(row) + '  ' + agent(row) + ' · ' + date(row), 62),
+        ...(runIdentity(row) && row.id.length > 8 ? [row.id] : []),
         ...wrapRows(name(row), 60).map((line) => '  ' + line),
       ]),
       'Database',
@@ -279,8 +323,8 @@ export function confirmChats(
         ? 'Move ' + countOf(kind, review.rows.length) + ' to ' + copy.deleted + '?'
         : 'Restore ' + countOf(kind, review.rows.length) + '?',
       'This folder · ' + concisePath(project, 48),
-      ...(first ? [identity(first) + '  ' + clipLine(name(first), 45)] : []),
-      ...(second ? [identity(second) + '  ' + clipLine(name(second), 45)] : []),
+      ...(first ? [receiptIdentity(first)] : []),
+      ...(second ? [receiptIdentity(second)] : []),
       ...(review.rows.length > 2
         ? ['Plus ' + countOf(kind, review.rows.length - 2) + ' from the reviewed list.']
         : []),

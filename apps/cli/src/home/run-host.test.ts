@@ -18,6 +18,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 
@@ -27,7 +28,14 @@ import {
   type RunDeparture,
   type RunHandle,
 } from '@relavium/core';
-import { createClient, loadRunSnapshot, runMigrations, type DbClient } from '@relavium/db';
+import {
+  createHistoryArchiveStore,
+  createWorkflowHistoryStore,
+  createClient,
+  loadRunSnapshot,
+  runMigrations,
+  type DbClient,
+} from '@relavium/db';
 import { startMcpClient as realStartMcpClient } from '@relavium/mcp';
 import type { RunDurability, RunEvent } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -785,6 +793,51 @@ describe('the injected operator home', () => {
 });
 
 describe('a pause hands off', () => {
+  it.each(['archive', 'move'] as const)(
+    'drops stale Activity after another host finishes and Home applies %s',
+    async (action) => {
+      client.sqlite.close();
+      const path = join(root, 'history.db');
+      client = createClient(path);
+      runMigrations(client.db);
+      const first = rig();
+      const parked = await started(
+        first.host.start({
+          workflow: writeWorkflow('handoff.relavium.yaml', GATED),
+          rawInputs: { n: '3' },
+        }),
+      );
+      expect(parked.handedOff).toBe(true);
+      const other = createClient(path);
+      try {
+        const second = rig({ db: other.db, homeDir: first.home });
+        const done = await started(
+          second.host.resume({ runId: parked.runId, kind: 'human', decision: approvalDecision() }),
+        );
+        expect(done.terminal.disposition).toBe('completed');
+        await second.host.close();
+      } finally {
+        other.sqlite.close();
+      }
+      const deps = { now: Date.now, uuid: randomUUID, heldRuns: () => new Set<string>() };
+      const project = realpathSync(root);
+      const facts = first.host.exitFacts();
+      if (action === 'move') {
+        const review = await createWorkflowHistoryStore(client.db, project, deps).prepare(
+          'move',
+          'all',
+        );
+        expect(review.publish().count).toBe(1);
+      } else {
+        const review = await createHistoryArchiveStore(client.db, project, deps).prepare();
+        expect(review.publish().archive.runCount).toBe(1);
+      }
+      expect(first.host.snapshot().last?.handedOff).toBe(true);
+      first.host.forgetHistoryResult(parked.runId);
+      expect(first.host.snapshot().last).toBeUndefined();
+      expect(first.host.exitFacts()).toEqual(facts);
+    },
+  );
   it('ends the leg at the pause, records the handoff, and keeps the run answerable', async () => {
     const r = rig();
     const path = writeWorkflow('gated.relavium.yaml', GATED);

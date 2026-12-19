@@ -1,3 +1,4 @@
+import { activityReference } from '../chat/session-title.js';
 import { attachmentReview } from './attachment-review.js';
 import type { WorkerAttachmentPreview } from '../delegation/worker-activity.js';
 import { workerPermissions } from './worker-permissions.js';
@@ -728,11 +729,16 @@ function agentRow(worker: DelegationSnapshot): PopupListRow {
   };
 }
 
+function earlierAgentRow(worker: DelegationSnapshot): PopupListRow {
+  return { ...agentRow(worker), effect: 'History #' + activityReference('worker', worker.id) };
+}
+
 function inlineRow(run: InlineWorkflowSnapshot, historical = false): PopupListRow {
   const done = run.summary.filter((node) => node.status === 'completed').length;
   const { full, subtotal, tag } = formatWorkerCost(run);
   return {
     id: `inline:${run.id}`,
+    ...(historical ? { effect: 'History #' + activityReference('inline_workflow', run.id) } : {}),
     label: flowLine(run.workflowId),
     estimate: run.costMicrocents > 0 && run.status !== 'running' ? (subtotal ?? full) : undefined,
     tag: run.status === 'running' ? undefined : tag,
@@ -829,7 +835,7 @@ export function openHostedActivityPopup(
           'agents-history',
           'Earlier in this session · ' + String(tree.earlier.length) + ' recorded',
         ),
-        ...tree.earlier.map(agentRow),
+        ...tree.earlier.map(earlierAgentRow),
       );
     if (rows.length === 0)
       rows.push(

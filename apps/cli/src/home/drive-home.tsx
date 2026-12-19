@@ -197,7 +197,7 @@ import {
   type OpenedSessionStore,
   type SessionWriterResume,
 } from '../history/session-open.js';
-import { activityHistoryLabel } from '../chat/session-activity.js';
+import { activityHistoryLabel, consistentHistoryWorkers } from '../chat/session-activity.js';
 import { retainSessionWriter, sessionWriterHeld } from '../history/session-writer.js';
 import { CliError, toCliError } from '../process/errors.js';
 import { acknowledgeWrite, type CliIo } from '../process/io.js';
@@ -3138,6 +3138,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             activity: createActivityHistoryStore(opened.db, here, {
               ...historyControls,
               inspect: activityHistoryLabel,
+              consistentWorkers: consistentHistoryWorkers,
             }),
             workflowsChanged(action, ids) {
               const last = hostedRuns.snapshot().last;
