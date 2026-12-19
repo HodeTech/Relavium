@@ -280,8 +280,8 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
       'language switch',
     );
   }
-  async function open(slug) {
-    const link = topic().querySelector('a[href="#' + slug + '"]');
+  async function open(slug, parent = topic()) {
+    const link = parent.querySelector('a[href="#' + slug + '"]');
     check(link, 'missing link to ' + slug);
     const changed = new Promise((resolve) =>
       globalThis.addEventListener('hashchange', resolve, { once: true }),
@@ -306,6 +306,39 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
   check(document.activeElement === find('#matches a'), 'result navigation');
   find('#lookup button').click();
+
+  const edition = guide.closest('.edition');
+  const topics = edition.querySelector('.topics');
+  const pages = [...edition.querySelectorAll('article')];
+  check(
+    pages.length > 0 && pages.length === topics.querySelectorAll('a').length,
+    'topic inventory',
+  );
+  for (const article of pages) {
+    const slug = article.dataset.page;
+    if (topic() !== article) {
+      find('#topics-toggle').click();
+      await open(slug, topics);
+    }
+    check(document.documentElement.scrollWidth <= innerWidth, 'horizontal overflow in ' + slug);
+    check(find('#source-link').href.endsWith('/' + slug + '.md'), 'source at ' + slug);
+    for (const lang of [locale === 'tr' ? 'en' : 'tr', locale]) {
+      select.value = lang;
+      select.dispatchEvent(new Event('change'));
+      check(
+        topic().dataset.page === slug && topic().closest('.edition').lang === lang,
+        'lost topic ' + slug,
+      );
+    }
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { ctrlKey: true, key: 'k', bubbles: true }),
+    );
+    check(document.activeElement === input, 'search focus in ' + slug);
+    input.value = article.querySelector('h1').textContent;
+    input.dispatchEvent(new Event('input'));
+    check(find('#matches a[href="#' + slug + '"]'), 'missing title match for ' + slug);
+    find('#lookup button').click();
+  }
 }
 
 async function run({ send, wait, errors }, directory, url) {
@@ -397,6 +430,15 @@ async function run({ send, wait, errors }, directory, url) {
   assert.ok(nodeId > 0);
   const { model } = await page('DOM.getBoxModel', { nodeId });
   assert.ok(model.width > 0 && model.height > 0);
+  const pages = await page('DOM.querySelectorAll', {
+    nodeId: root.nodeId,
+    selector: '.edition[lang="en"] article',
+  });
+  assert.ok(pages.nodeIds.length > 0);
+  for (const pageId of pages.nodeIds) {
+    const box = await page('DOM.getBoxModel', { nodeId: pageId });
+    assert.ok(box.model.width > 0 && box.model.height > 0);
+  }
   await page('Emulation.setScriptExecutionDisabled', { value: false });
   assert.deepEqual(errors, []);
 }
