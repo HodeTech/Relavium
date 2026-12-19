@@ -335,9 +335,9 @@ describe('operator and project model scopes', () => {
     rig.press('', ESC);
     const list = rig.step()?.content;
     if (list?.kind !== 'list') throw new Error('Expected the model list.');
-    expect(
-      list.rows.find((row) => row.id === modelRowId(model(OPENAI, 'openai')))?.detail,
-    ).toContain('current');
+    expect(list.rows.find((row) => row.id === modelRowId(model(OPENAI, 'openai')))?.tag).toBe(
+      'current',
+    );
     expect(rig.step()?.highlighted).toBe(modelRowId(model(GRADED, 'anthropic')));
   });
 

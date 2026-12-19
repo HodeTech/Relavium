@@ -324,3 +324,35 @@ it('preserves the packaged native inventory on official and custom connections',
     '9d2e90a587ee9912657fd40bdc0f8eb2184d5376941ba401e054fe9e9d5638c2',
   );
 });
+
+it('isolates the eight catalog context references from runtime limits and custom endpoints', () => {
+  const resolver = createProviderResolver({});
+  const input = {
+    roster: { definitions: bundledProviderDefinitions(), catalogProviderIds: new Set<string>() },
+    observations: [],
+    providerSlug: (id: string) => id,
+    presentation: 'picker' as const,
+    now: Date.parse('2026-12-19T09:00:00Z'),
+  };
+  const rows = projectPublishedBuiltInModels({
+    ...input,
+    endpointBaseIdentity: resolver.endpointBaseIdentity,
+  });
+  const listed = rows.filter((entry) => entry.catalogContextReference !== undefined);
+  expect(listed).toHaveLength(8);
+  for (const entry of listed) {
+    expect(entry).toMatchObject({
+      provider: 'anthropic',
+      catalogRouteId: 'default',
+      catalogContextReference: 1_000_000,
+    });
+    expect(entry.contextWindowTokens).toBeUndefined();
+  }
+  for (const endpointBaseIdentity of [undefined, () => undefined, () => 'https://other.example']) {
+    expect(
+      projectPublishedBuiltInModels({ ...input, endpointBaseIdentity }).every(
+        (entry) => entry.catalogContextReference === undefined,
+      ),
+    ).toBe(true);
+  }
+});

@@ -120,26 +120,23 @@ describe('the formatters the picker had (moved, their cases kept)', () => {
 });
 
 describe('the rows of the first step', () => {
-  it('a model is its id, then the model in force (first, never cut), its window, its price, its provider and a deprecated flag', () => {
+  it('lists model, provider and context before current and lifecycle flags', () => {
     const rows = modelRows(
-      [
-        model(GRADED, 'anthropic'),
-        // A window that is not known reads as nothing (`formatContextWindow`): the row leaves it out.
-        model('old-x', 'anthropic', { deprecated: true, window: 0 }),
-      ],
+      [model(GRADED, 'anthropic'), model('old-x', 'anthropic', { deprecated: true, window: 0 })],
       GRADED,
       NAME,
     );
     expect(rows.map((row) => [row.id, row.label, row.detail])).toEqual([
+      [modelRowId(model(GRADED, 'anthropic')), GRADED, 'Anthropic · 200K ctx'],
       [
-        modelRowId(model(GRADED, 'anthropic')),
-        GRADED,
-        'current · 200K ctx · $3 / $15 per M · Anthropic',
+        modelRowId(model('old-x', 'anthropic')),
+        'old-x',
+        'Anthropic · Context unknown · deprecated',
       ],
-      [modelRowId(model('old-x', 'anthropic')), 'old-x', '$3 / $15 per M · Anthropic · deprecated'],
       // After the models this person can use, the row that refreshes the list (the host answers `Enter` on it; a letter is the filter's).
       [MODELS_REFRESH_ROW, 'Refresh the list', 'list account models · no model test'],
     ]);
+    expect(rows[0]?.tag).toBe('current');
     expect(rows.every((row) => row.enabled !== false)).toBe(true);
   });
 
@@ -200,11 +197,11 @@ describe('the rows of the first step', () => {
     const entries = [east, west];
     const rows = modelRows(entries, base.modelId, NAME, base.provider, west.deployment);
     expect(rows[0]?.id).not.toBe(rows[1]?.id);
-    expect(rows[0]?.detail).not.toContain('current');
-    expect(rows[1]?.detail).toContain('current');
+    expect(rows[0]?.tag).not.toBe('current');
+    expect(rows[1]?.tag).toBe('current');
     const changed = { ...west.deployment, routeKey: 'c'.repeat(64) };
     const stale = modelRows(entries, base.modelId, NAME, base.provider, changed);
-    expect(stale.some(({ detail }) => detail?.includes('current'))).toBe(false);
+    expect(stale.some(({ tag }) => tag === 'current')).toBe(false);
     expect(choiceOf(west, {})).toMatchObject({ deployment: west.deployment });
   });
 
@@ -214,9 +211,7 @@ describe('the rows of the first step', () => {
     expect(markedCurrent(entries, 'claude-sonnet-4-5')).toBe('claude-sonnet-4-5');
     expect(markedCurrent(entries, 'gpt-5')).toBeUndefined();
     expect(markedCurrent(entries, undefined)).toBeUndefined();
-    expect(modelRows(entries, 'claude-sonnet-4-5-20250929', NAME)[0]?.detail).toMatch(
-      /^current · /u,
-    );
+    expect(modelRows(entries, 'claude-sonnet-4-5-20250929', NAME)[0]?.tag).toBe('current');
   });
 
   it('the provider of the model in force is the host’s when it knows it, else its row’s, else unknown', () => {
@@ -783,4 +778,29 @@ it('keeps a native favorite, alias and visibility on its real default beside a n
       (row) => row.label === 'openai / mine · same',
     ),
   ).toHaveLength(1);
+});
+
+it('keeps provider, context and route readable with a long unknown tariff', () => {
+  const tariff = 'No verified catalog tariff for this connection';
+  const rows = modelRows(
+    [
+      {
+        ...model('subq-savant-1.4', 'subq', { window: 4_000_000 }),
+        routeId: 'default',
+        effectiveRateLabel: tariff,
+      },
+      {
+        ...model('claude-haiku-5-5', 'anthropic', { window: 0 }),
+        catalogContextReference: 1_000_000,
+        effectiveRateLabel: tariff,
+      },
+      { ...model('other', 'anthropic', { window: 200_000 }), catalogContextReference: 1_000_000 },
+    ],
+    undefined,
+    (id) => id,
+  );
+  expect(rows[0]).toMatchObject({ label: 'subq-savant-1.4', detail: 'subq · 4M ctx' });
+  expect(rows[1]?.detail).toBe('anthropic · 1M ctx (catalog)');
+  expect(rows[2]?.detail).toBe('anthropic · 200K ctx');
+  expect(rows.some((row) => row.detail?.includes(tariff))).toBe(false);
 });

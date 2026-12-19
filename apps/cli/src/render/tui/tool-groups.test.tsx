@@ -249,6 +249,88 @@ describe('interactive tool groups in both chat hosts', () => {
     },
   );
   it.each(['hosted', 'standalone'] as const)(
+    '%s: restored notes and mixed workflow receipts share mouse and keyboard controls at the floor',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      const summary = 'Restored 4 entries · 14 tool calls';
+      const statuses = [
+        'success',
+        'success',
+        'success',
+        'success',
+        'denied',
+        'denied',
+        'unknown',
+      ] as const;
+      const m = await mount(
+        { ...variant, size: { cols: 80, rows: 24 } },
+        {
+          seed: {
+            transcript: [
+              {
+                role: 'notice',
+                text: 'Restored 4 history entries. Previews unavailable.',
+                disclosure: { id: 'resume:history', summary },
+              },
+              {
+                role: 'notice',
+                text: 'Retained conversation text begins here.',
+                retainedBoundary: true,
+              },
+              { role: 'user', text: 'Review changes' },
+              {
+                role: 'tools',
+                text: '',
+                calls: statuses.map((outcome, i) => ({
+                  id: 'session-tool:1:' + i,
+                  toolId: 'run_workflow',
+                  outcome,
+                  resolved: true,
+                })),
+              },
+              {
+                role: 'notice',
+                text: 'Check any effects before continuing.',
+                disclosure: {
+                  id: 'resume:stop:1',
+                  summary: 'Interrupted by you · stop saved · Check effects first',
+                },
+              },
+            ],
+          },
+        },
+      );
+      chat = m;
+      const click = async (label: string) => {
+        await vi.waitFor(() => expect(m.text()).toContain(label));
+        const row = m.frame().findIndex((line) => line.includes(label)) + 1;
+        m.key(`\x1b[<0;10;${row}M`);
+        await m.settle();
+        m.key(`\x1b[<0;10;${row}m`);
+        await m.settle();
+      };
+      await vi.waitFor(() => expect(m.text()).toMatch(/4 accepted.*2 denied.*1 unknown/u));
+      expect(m.text()).not.toMatch(
+        /Previews unavailable|Retained conversation|run_workflow|completed/u,
+      );
+      await click('Restored 4 entries');
+      await vi.waitFor(() => expect(m.text()).toContain('Retained conversation text begins here.'));
+      await click('Restored 4 entries');
+      await vi.waitFor(() => expect(m.text()).not.toContain('Previews unavailable'));
+      await click('4 accepted');
+      await vi.waitFor(() => expect(m.text()).toContain('run_workflow'));
+      await click('4 accepted');
+      await vi.waitFor(() => expect(m.text()).not.toContain('run_workflow'));
+      m.store.openDetails();
+      await vi.waitFor(() => expect(m.text()).toContain('[t] Expand'));
+      m.key('t');
+      await vi.waitFor(() => expect(m.text()).toContain('[t] Collapse'));
+      m.key('\x1b');
+      await vi.waitFor(() => expect(m.text()).toContain('Check any effects before continuing.'));
+    },
+  );
+
+  it.each(['hosted', 'standalone'] as const)(
     '%s: expand, inspect a specific call, then collapse',
     async (host) => {
       const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;

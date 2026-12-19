@@ -330,6 +330,20 @@ function nativePriceMatches(
   );
 }
 
+// Display only. relavium-catalog at 3d7f957a95da8d5403afcacb0d353d2a87e530c4,
+// curation/models/anthropic/{id}.toml and each limits.context_evidence_ref,
+// dated 2026-12-17. Remove as signed setup supplies the missing facts.
+const anthropicMillionTokenReferences = new Set([
+  'claude-fable-5',
+  'claude-fable-5-1',
+  'claude-fable-5-2',
+  'claude-haiku-5-5',
+  'claude-opus-5',
+  'claude-opus-5-5',
+  'claude-sonnet-5',
+  'claude-sonnet-5-5',
+]);
+
 /** Project published model facts. The native cache can confirm an ID was seen, but has no complete account marker. */
 export function projectPublishedBuiltInModels(
   input: PublishedBuiltInInput,
@@ -441,6 +455,13 @@ export function projectPublishedBuiltInModels(
         provider,
         ...native,
         catalogRouteId: model.route ?? 'default',
+        ...(input.presentation === 'picker' &&
+        provider === 'anthropic' &&
+        exactNativeRoute &&
+        model.limits?.context_tokens === undefined &&
+        anthropicMillionTokenReferences.has(id)
+          ? { catalogContextReference: 1_000_000 }
+          : {}),
         displayName: sanitizeUntrustedInline(model.name ?? id),
         ...(context === undefined ? {} : { contextWindowTokens: context }),
         ...(output === undefined ? {} : { maxOutputTokens: output }),

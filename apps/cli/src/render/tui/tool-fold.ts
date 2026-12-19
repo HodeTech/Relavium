@@ -23,23 +23,65 @@ export function toolOutcome(call: ToolCallView, display?: ToolDisplay): ToolDisp
   return 'unknown';
 }
 
-function foldable(call: ToolCallView, display?: ToolDisplay): boolean {
-  return (
-    call.resolved &&
-    toolOutcome(call, display) === 'success' &&
-    !display?.reviewed &&
-    !display?.undoUncovered &&
-    call.toolId !== 'delegate_task' &&
-    call.toolId !== 'invoke_agent' &&
-    !call.reviewed &&
-    !call.undoUncovered &&
-    !call.networkNotSent &&
-    !call.webLimit &&
-    !call.pageExcerpt &&
-    !call.guidedSearch &&
-    !call.keyedSearch &&
-    (call.toolId !== 'run_workflow' || call.workflowStatus === 'completed')
-  );
+function foldKind(call: ToolCallView, display?: ToolDisplay) {
+  if (
+    !(
+      call.resolved &&
+      !display?.reviewed &&
+      !display?.undoUncovered &&
+      call.toolId !== 'delegate_task' &&
+      call.toolId !== 'invoke_agent' &&
+      !call.reviewed &&
+      !call.undoUncovered &&
+      !call.networkNotSent &&
+      !call.webLimit &&
+      !call.pageExcerpt &&
+      !call.guidedSearch &&
+      !call.keyedSearch
+    )
+  )
+    return;
+  const outcome = toolOutcome(call, display);
+  if (call.toolId !== 'run_workflow') return outcome === 'success' ? 'routine' : undefined;
+  if (
+    outcome === 'running' ||
+    call.workflowStatus === 'queued' ||
+    call.workflowCause === 'response_call_limit' ||
+    call.writeOutcome
+  )
+    return;
+  return 'workflow';
+}
+
+function workflowOverview(
+  calls: readonly ToolCallView[],
+  displays?: ReadonlyMap<string, ToolDisplay>,
+): NonNullable<NonNullable<ToolEntry['group']>['workflows']> {
+  const counts = { completed: 0, accepted: 0, failed: 0, refused: 0, denied: 0, unknown: 0 };
+  for (const call of calls) {
+    const outcome = toolOutcome(call, displays?.get(call.id));
+    if (outcome === 'success')
+      counts[call.workflowStatus === 'completed' ? 'completed' : 'accepted']++;
+    else if (outcome === 'failure')
+      counts[call.workflowStatus === 'refused' ? 'refused' : 'failed']++;
+    else if (outcome === 'denied') counts.denied++;
+    else counts.unknown++;
+  }
+  const summary = Object.entries(counts)
+    .filter(([, n]) => n)
+    .map(([label, n]) => n + ' ' + label)
+    .join(' · ');
+  return {
+    summary: 'Workflows · ' + summary,
+    outcome: counts.unknown
+      ? 'unknown'
+      : counts.failed
+        ? 'failure'
+        : counts.denied || counts.refused
+          ? 'denied'
+          : 'success',
+    accepted: counts.accepted > 0,
+  };
 }
 
 /** Partition live and restored calls by the turn key embedded in the
@@ -57,6 +99,7 @@ export function groupToolCalls(
   let pending: ToolCallView[] = [];
   let first: ToolEntry | undefined;
   let lastTurn: number | undefined;
+  let kind: ReturnType<typeof foldKind>;
   const repeats = new Map<string, number>();
   const flush = () => {
     const head = pending[0];
@@ -75,7 +118,13 @@ export function groupToolCalls(
         role: 'tools',
         text: '',
         calls: pending,
-        group: { id, expanded: expanded.has(id), routine: true },
+        group: {
+          id,
+          expanded: expanded.has(id),
+          ...(kind === 'workflow'
+            ? { workflows: workflowOverview(pending, displays) }
+            : { routine: true as const }),
+        },
       });
     }
     pending = [];
@@ -84,15 +133,33 @@ export function groupToolCalls(
   for (const entry of transcript) {
     if (entry.role !== 'tools') {
       flush();
-      output.push(entry);
+      if (entry.role === 'notice' && entry.disclosure) {
+        const disclosure = entry.disclosure;
+        output.push({
+          ...entry,
+          disclosure: { ...disclosure, expanded: expanded.has(disclosure.id) },
+        });
+      } else if (entry.role === 'notice' && entry.retainedBoundary && output.length === 1) {
+        const firstRow = output[0];
+        if (firstRow?.role === 'notice' && firstRow.disclosure?.id === 'resume:history')
+          output[0] = { ...firstRow, text: firstRow.text + '\n' + entry.text };
+        else output.push(entry);
+      } else output.push(entry);
       continue;
     }
     for (const call of entry.calls) {
       const display = displays?.get(call.id);
       const turn = parseSessionToolCallId(call.id)?.turnKey;
-      if (turn !== lastTurn) flush();
+      const nextKind = foldKind(call, display);
+      if (
+        turn !== lastTurn ||
+        kind !== nextKind ||
+        (nextKind === 'workflow' && turn === undefined && first !== entry)
+      )
+        flush();
       lastTurn = turn;
-      if (foldable(call, display)) {
+      kind = nextKind;
+      if (kind) {
         first ??= entry;
         pending.push(call);
       } else {
@@ -123,6 +190,7 @@ export function groupToolCalls(
 export interface DetailRow extends Pick<ToolDisplay, 'toolId' | 'outcome' | 'target' | 'stats'> {
   readonly callId?: string | undefined;
   readonly stop?: TurnSummary;
+  readonly disclosure?: { summary: string; note?: boolean; accepted?: boolean };
   readonly group?: { id: string; size: number; expanded: boolean } | undefined;
 }
 
@@ -138,6 +206,16 @@ export function detailRows(
       result.push({ toolId: 'Stopped turn', outcome: 'unknown', stop: item.summary });
       continue;
     }
+    if (item.role === 'notice' && item.disclosure) {
+      const { id, expanded, summary } = item.disclosure;
+      result.push({
+        toolId: 'Note',
+        outcome: 'unknown',
+        group: { id, expanded: !!expanded, size: 1 },
+        disclosure: { summary, note: true },
+      });
+      continue;
+    }
     if (item.role !== 'tools') continue;
     const group = item.group && { ...item.group, size: item.calls.length };
     const calls = item.calls;
@@ -151,7 +229,8 @@ export function detailRows(
         group,
         callId: first?.callId,
         toolId: group.size + ' tool calls',
-        outcome: 'success',
+        outcome: group.workflows?.outcome ?? 'success',
+        ...(group.workflows ? { disclosure: group.workflows } : {}),
       });
     } else {
       for (const call of calls) {
@@ -161,6 +240,7 @@ export function detailRows(
           callId: display?.callId,
           toolId: call.toolId,
           outcome: toolOutcome(call, display),
+          ...(group?.workflows ? { disclosure: workflowOverview([call], displays) } : {}),
           ...(display?.target === undefined ? {} : { target: display.target }),
           ...(display?.stats === undefined ? {} : { stats: display.stats }),
           group,

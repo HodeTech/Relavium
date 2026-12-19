@@ -591,6 +591,10 @@ describe('ADR-0119 restored interrupted turns', () => {
     const last = entries.at(-1);
     expect(last).toEqual({
       role: 'notice',
+      disclosure: {
+        id: 'resume:stop:2',
+        summary: 'Interrupted by you · stop saved · Check effects first',
+      },
       text: 'Interrupted — the user stopped it. Stop marker saved. Unfinished answer omitted. Live previews expired. Check any effects before continuing.',
     });
     const group = entries.find((entry) => entry.role === 'tools');
@@ -609,8 +613,15 @@ describe('ADR-0119 restored interrupted turns', () => {
     ];
     for (const [interruption, expected] of cases) {
       const entries = restore(interrupted(0, interruption), new Map([[0, 'shown']]));
-      expect(entries.at(-1)).toEqual({
+      const final = entries.at(-1);
+      if (final?.role !== 'notice') throw new Error('Missing stop notice');
+      expect(final.disclosure?.summary).toMatch(/^Interrupted.*stop saved.*Check effects first$/u);
+      expect(final).toEqual({
         role: 'notice',
+        disclosure: {
+          id: 'resume:stop:0',
+          summary: final.disclosure?.summary,
+        },
         text:
           expected +
           '. Stop marker saved. Unfinished answer omitted. Live previews expired. Check any effects before continuing.',
@@ -701,6 +712,17 @@ describe('ADR-0133 restored question records', () => {
   }
   const texts = (entries: ReturnType<typeof restore>): string[] =>
     entries.map((entry) => (entry.role === 'tools' ? '[tools]' : entry.text));
+
+  it('starts with one foldable history summary and keeps the safe original for inspection', () => {
+    const entries = restore(
+      turnWith([{ name: 'read_file', outcome: 'ok' }]),
+      new Map([[0, 'inspect']]),
+    );
+    const intro = entries[0];
+    if (intro?.role !== 'notice') throw new Error('Expected a history header');
+    expect(intro.disclosure?.summary).toContain('Restored 2 entries');
+    expect(intro.text).toContain('Targets, previews, results');
+  });
 
   it('restores workflow failures without treating an accepted launch as completed', () => {
     const entries = restore(

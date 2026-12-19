@@ -1,3 +1,4 @@
+import { wrapTranscript } from './chat-projection.js';
 import { expect, it } from 'vitest';
 import { detailRows, groupToolCalls as fold } from './tool-fold.js';
 import type { ToolCallView, TranscriptEntry } from './session-view-model.js';
@@ -98,4 +99,61 @@ it('uses separate group identities for repeated head IDs and keeps them through 
   const before = ids(seed);
   expect(new Set(before).size).toBe(2);
   expect(ids([...seed, entry(call(2, 3))])).toEqual(before);
+});
+
+it('keeps mixed workflow outcomes visible on a single actionable line and toggles the exact group', () => {
+  const workflows = [
+    'success',
+    'success',
+    'success',
+    'success',
+    'denied',
+    'denied',
+    'unknown',
+  ] as const;
+  const calls = workflows.map((outcome, i) => ({ ...call(1, i, outcome), toolId: 'run_workflow' }));
+  const source = [entry(...calls)];
+  const collapsed = fold(source, new Set());
+  expect(collapsed).toHaveLength(1);
+  const rows = wrapTranscript(collapsed, 66);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.text).toMatch(/4 accepted.*2 denied.*1 unknown/u);
+  expect(rows[0]?.text).not.toContain('completed');
+  const action = rows[0]?.action;
+  if (action?.kind !== 'tool-group') throw new Error('Expected a disclosure');
+  const details = detailRows(source, new Set(), new Map());
+  expect(details[0]?.outcome).toBe('unknown');
+  expect(details[0]?.group?.id).toBe(action.id);
+  const expanded = new Set([action.id]);
+  const visible = wrapTranscript(fold(source, expanded), 66);
+  expect(visible.filter((line) => line.text.includes('run_workflow'))).toHaveLength(7);
+  expect(detailRows(source, expanded, new Map()).map((r) => r.outcome)).toEqual(workflows);
+  expect(wrapTranscript(fold(source, new Set()), 66)).toEqual(rows);
+  const second = { ...call(2, 0), toolId: 'run_workflow', id: 'session-tool:2:0' };
+  for (const other of [
+    second,
+    { ...second, id: 'session-tool:1:7', reviewed: true as const },
+    { ...second, id: 'session-tool:1:8', resolved: false },
+    { ...second, id: 'session-tool:1:9', workflowStatus: 'queued' as const },
+  ]) {
+    expect(fold([...source, entry(other)], new Set())).toHaveLength(2);
+  }
+});
+
+it('expands only host-designated notes without interpreting text in ordinary notices', () => {
+  const text = 'Restored 4 entries. Full safe history details.';
+  const disclosure = { id: 'restore:0', summary: 'Restored 4 entries' };
+  const source: TranscriptEntry[] = [
+    { role: 'notice', text, disclosure },
+    { role: 'notice', text },
+  ];
+  const rows = wrapTranscript(fold(source, new Set()), 72);
+  expect(rows[0]?.text).not.toContain('Full safe history details');
+  expect(rows[0]?.action).toEqual({ kind: 'tool-group', id: disclosure.id });
+  expect(rows[1]?.text).toContain('Full safe history details');
+  expect(rows[1]?.action).toBeUndefined();
+  const entry = detailRows(source, new Set(), new Map())[0];
+  expect(entry?.group?.id).toBe(disclosure.id);
+  const open = wrapTranscript(fold(source, new Set([disclosure.id])), 72);
+  expect(open.filter((r) => r.text.includes('Full safe history details'))).toHaveLength(2);
 });

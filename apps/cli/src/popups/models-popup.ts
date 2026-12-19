@@ -4,8 +4,7 @@
  * MVP-11 §4.4, `popup-models-step1-80x24.png` and `popup-models-step2-80x24.png`): two steps, `Model` and `Effort & scope`.
  *
  * - **Model**: the merged catalog as a list, typed into to filter it, opened on the model in force so a bare `Enter` changes nothing. A row is
- *   the model's id, then the model in force marked `current`, its context window, its price per million tokens in and out
- *   (or a token-limit hint), its provider and a deprecated flag. After the models it can use, one row refreshes the list. A model this person cannot
+ *   the model's id, provider and context window, with the active choice marked `current`. Review shows pricing. After the models it can use, one row refreshes the list. A model this person cannot
  *   use is drawn dim under its own heading with why (ADR-0064 §6: dimmed, never hidden), and cannot be chosen. A line above the rows says how
  *   many there are and how fresh the list is, or that it is being refreshed, or which provider could not be refreshed (the refresh never
  *   blocks: ADR-0064 §5c).
@@ -217,26 +216,16 @@ export function currentProviderOf(
   return currentModelEntry(entries, current)?.provider;
 }
 
-/** The words of a row after its id: the model in force first (never cut), then its size, its price, its provider and a deprecated flag. */
-function rowFacts(
-  entry: ModelPickerEntry,
-  isCurrent: boolean,
-  providerName: (id: string) => string,
-  scrub: typeof scrubPopupText,
-): string[] {
+function rowFacts(entry: ModelPickerEntry, provider: string | undefined): string[] {
   const ctx = formatContextWindow(entry.contextWindowTokens);
+  const listed = formatContextWindow(entry.catalogContextReference);
   return [
-    ...(isCurrent ? ['current'] : []),
+    ...(provider ? [provider] : []),
+    ctx || (listed ? listed + ' (catalog)' : 'Context unknown'),
     ...(entry.favorite === true ? ['favorite'] : []),
     ...(entry.toolRestriction === undefined
       ? []
       : [entry.toolRestriction === MODEL_WITHOUT_TOOLS ? 'No tool calls' : 'Tools need Responses']),
-    ...(ctx.length > 0 ? [ctx] : []),
-    ...(entry.routeId === undefined
-      ? []
-      : [scrub(providerName(entry.provider)), scrub(entry.routeId)]),
-    formatModelPrice(entry, scrub),
-    ...(entry.routeId === undefined ? [scrub(providerName(entry.provider))] : []),
     ...(entry.deprecated ? ['deprecated'] : []),
   ];
 }
@@ -419,7 +408,10 @@ export function modelRows(
     const isCurrent = entry === marked;
     const label = scrub(entry.alias ?? entry.modelId);
     const model = scrub(entry.modelId);
-    const qualify = repeated.has(label) || repeated.has(model) || entry.routeId !== undefined;
+    const qualify =
+      repeated.has(label) ||
+      repeated.has(model) ||
+      (entry.routeId !== undefined && entry.routeId !== 'default');
     const variant =
       String(qualify) +
       '/' +
@@ -446,11 +438,12 @@ export function modelRows(
           ].join(' / ')
         : label,
       enterVerb: entry.available && entry.hidden !== true ? 'review' : 'details',
+      ...(isCurrent && entry.available ? { tag: 'current' } : {}),
       ...selectionEffect(entry, isCurrent, status),
       detail:
         inspection && reason !== undefined
           ? reason
-          : rowFacts(entry, isCurrent, nameOf, scrub).join(' · '),
+          : rowFacts(entry, qualify ? undefined : scrub(name)).join(' · '),
       match: [
         scrub(entry.displayName),
         reference,

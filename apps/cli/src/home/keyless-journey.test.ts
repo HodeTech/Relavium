@@ -479,10 +479,12 @@ it.skipIf(process.platform === 'win32').each([
       if (frame === undefined) throw new Error('Missing model list');
       const rows = visibleRows(currentStep(frame).state);
       for (const model of definition.models ?? [])
-        expect(rows.some((row) => row.label === 'evren / default / ' + model.id)).toBe(true);
+        expect(
+          rows.some((row) => row.label === model.id && row.exactMatch === 'evren/' + model.id),
+        ).toBe(true);
       expect(rows.some((row) => row.reason?.includes('credit tariff'))).toBe(false);
       const publishedRows = rows.filter((row) =>
-        definition.models?.some(({ id }) => 'evren / default / ' + id === row.label),
+        definition.models?.some(({ id }) => row.label === id && row.exactMatch === 'evren/' + id),
       );
       expect(publishedRows.some((row) => row.reason === undefined)).toBe(modelLess !== true);
       expect(

@@ -775,7 +775,9 @@ export function callListView(input: {
               : []),
             ...(current?.callId
               ? [{ keys: 'Enter', verb: 'open' }]
-              : [{ text: 'Details expired' }]),
+              : current?.disclosure
+                ? [{ text: 'View in chat' }]
+                : [{ text: 'Details expired' }]),
           ],
           exitKey.close(),
           plainFormInForce(),
@@ -812,6 +814,23 @@ export function callListView(input: {
     ),
   );
   const rows = visible.map((call, index): CallListRow => {
+    if (call.disclosure && call.group) {
+      const selectedRow = start + index === selected;
+      return {
+        text: escapedFit(
+          (selectedRow ? glyph('selection') : ' ') +
+            (call.group.expanded ? ' [-] ' : ' [+] ') +
+            sanitizeUntrustedInline(call.disclosure.summary),
+          width,
+        ),
+        selected: selectedRow,
+        tone: call.disclosure.note
+          ? 'dim'
+          : call.disclosure.accepted && call.outcome === 'success'
+            ? 'warn'
+            : outcomeMark(call.outcome).tone,
+      };
+    }
     if (call.stop) {
       const selectedRow = start + index === selected;
       return {
@@ -860,7 +879,11 @@ export function callListView(input: {
     .filter((part) => part.length > 0)
     .join(separator());
   return {
-    title: stops ? 'Tool calls and stopped turns' : 'Tool calls',
+    title: input.calls.some((call) => call.disclosure?.note)
+      ? 'Chat notes and tool calls'
+      : stops
+        ? 'Tool calls and stopped turns'
+        : 'Tool calls',
     rows,
     empty: undefined,
     status,

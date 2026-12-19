@@ -709,7 +709,10 @@ export function createChatStore(
       return;
     const groups = groupToolCalls(state.transcript, expandedGroups, toolDisplays);
     const active = new Set<string>();
-    for (const row of groups) if (row.role === 'tools' && row.group) active.add(row.group.id);
+    for (const row of groups) {
+      if (row.role === 'tools' && row.group) active.add(row.group.id);
+      if (row.role === 'notice' && row.disclosure) active.add(row.disclosure.id);
+    }
     if (!active.has(id)) return;
     const next = new Set([...expandedGroups].filter((k) => active.has(k)));
     if (next.has(id)) next.delete(id);

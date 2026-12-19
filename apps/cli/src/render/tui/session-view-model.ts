@@ -206,6 +206,13 @@ export type TranscriptEntry =
       readonly role: 'notice';
       readonly text: string;
       readonly launches?: LaunchCounts;
+      /** Only host-authored informational records. The original stays available to inline and copy. */
+      readonly disclosure?: {
+        readonly id: string;
+        readonly summary: string;
+        readonly expanded?: boolean;
+      };
+      readonly retainedBoundary?: true;
       /**
        * Set only by a host that builds the notice's own sentence and knows which glyph of the speaker marker's set it leads its LOGICAL lines with: the
        * question record's `›` (the core refuses it in model text) and the model-switch notice's `⇄`. A row that begins a logical line of such a notice
@@ -219,7 +226,16 @@ export type TranscriptEntry =
       readonly calls: readonly ToolCallView[];
       readonly omitted?: number;
       /** View-only disclosure, never persisted or added to the session store. */
-      readonly group?: { readonly id: string; readonly expanded: boolean; readonly routine?: true };
+      readonly group?: {
+        readonly id: string;
+        readonly expanded: boolean;
+        readonly routine?: true;
+        readonly workflows?: {
+          readonly summary: string;
+          readonly outcome: 'failure' | 'denied' | 'unknown' | 'success';
+          readonly accepted: boolean;
+        };
+      };
       readonly summary?: never;
     };
 

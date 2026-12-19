@@ -22,6 +22,8 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly protocol?: string;
   readonly rateRevision?: string;
   readonly catalogRouteId?: string;
+  /** ADR-0255. Display reference only. Never a runtime or token budget input. */
+  readonly catalogContextReference?: number;
   /** Current built-in transport, independent of the published deployment. */
   readonly nativeApi?: string;
   readonly nativeEndpoint?: 'official' | 'custom';

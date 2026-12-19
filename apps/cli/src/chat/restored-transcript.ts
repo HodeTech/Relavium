@@ -226,15 +226,28 @@ export function restoreSessionTranscript(options: {
   const visibleCalls = selected.reduce((count, unit) => count + (unit.tools?.length ?? 0), 0);
   const omitted = total - visible;
   const retained = selected.some((unit) => regionOf(unit) === 'retained');
-  const notice = (text: string): TranscriptEntry => ({ role: 'notice', text });
+  const notice = (text: string, disclosure?: { id: string; summary: string }): TranscriptEntry => ({
+    role: 'notice',
+    text,
+    ...(disclosure && options.transcriptBound !== INLINE_TRANSCRIPT_BOUND ? { disclosure } : {}),
+  });
   const omittedNotice = omitted === 0 ? '.' : `; ${omitted} earlier entries remain in history.`;
   const toolNotice =
     totalCalls === 0
       ? ''
       : `${visibleCalls} structural tool calls restored; ${totalCalls - visibleCalls} omitted tool calls. Targets, previews, results and diff statistics are unavailable. `;
+  const overview = [
+    `Restored ${visible} entries`,
+    ...(visibleCalls ? [`${visibleCalls} tool calls`] : []),
+    ...(omitted ? [`${omitted} earlier`] : []),
+    ...(totalCalls > visibleCalls ? [`${totalCalls - visibleCalls} calls omitted`] : []),
+    ...(withheld ? ['Worker evidence withheld'] : []),
+    ...(retained ? [] : ['No retained text visible']),
+  ].join(' · ');
   const entries: TranscriptEntry[] = [
     notice(
       `Restored ${visible} history entries${omittedNotice} ${toolNotice}Display limits do not change model context.${withheld ? ' Earlier worker evidence and related text are withheld from model context.' : ''}${retained ? '' : ' No retained conversation text is visible.'}`,
+      { id: 'resume:history', summary: overview },
     ),
   ];
   if (policy !== undefined) entries.push(notice(policy));
@@ -243,19 +256,28 @@ export function restoreSessionTranscript(options: {
   for (const unit of selected) {
     const region = regionOf(unit);
     if (region !== previous) {
-      entries.push(
-        notice(
-          region === 'summary'
-            ? 'Archived history — compaction produced a saved summary. Summaries are lossy and may omit details or previously trimmed messages.'
-            : region === 'trim'
-              ? summaryBoundary === undefined
-                ? 'Archived history removed by /trim.'
-                : 'Later history removed by /trim — outside retained conversation text. A saved summary may still survive.'
-              : withheld
-                ? 'Saved conversation history begins here.'
-                : 'Retained conversation text begins here.',
-        ),
-      );
+      if (region === 'retained' && entries.length === 1)
+        entries.push({
+          role: 'notice',
+          text: withheld
+            ? 'Saved conversation history begins here.'
+            : 'Retained conversation text begins here.',
+          retainedBoundary: true,
+        });
+      else
+        entries.push(
+          notice(
+            region === 'summary'
+              ? 'Archived history — compaction produced a saved summary. Summaries are lossy and may omit details or previously trimmed messages.'
+              : region === 'trim'
+                ? summaryBoundary === undefined
+                  ? 'Archived history removed by /trim.'
+                  : 'Later history removed by /trim — outside retained conversation text. A saved summary may still survive.'
+                : withheld
+                  ? 'Saved conversation history begins here.'
+                  : 'Retained conversation text begins here.',
+          ),
+        );
       previous = region;
     }
     const recorded = display.get(unit.user.sequenceNumber);
@@ -311,6 +333,20 @@ export function restoreSessionTranscript(options: {
             (unit.tools?.length || unit.omittedCalls
               ? ' Live previews expired. Check any effects before continuing.'
               : ''),
+          {
+            id: 'resume:stop:' + unit.user.sequenceNumber,
+            summary: [
+              unit.interruption.reason === 'aborted'
+                ? 'Interrupted by you'
+                : unit.interruption.reason === 'failed'
+                  ? 'Interrupted · failed (' + (unit.interruption.code ?? 'internal') + ')'
+                  : unit.interruption.reason === 'denied'
+                    ? 'Interrupted · tool refused'
+                    : 'Interrupted · tool limit',
+              'stop saved',
+              ...(unit.tools?.length || unit.omittedCalls ? ['Check effects first'] : []),
+            ].join(' · '),
+          },
         ),
       );
     else if (unit.terminal !== undefined)

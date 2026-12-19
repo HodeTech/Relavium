@@ -19,6 +19,14 @@ import {
 } from './session-title.js';
 
 describe('ADR-0243 · local names from editor evidence', () => {
+  it('keeps the extracted subject through terminal filtering and saved-name projection', () => {
+    const text =
+      "Dinamik iş akışı çalıştır. Projeyi incele, inceleme görevlerini konularına göre farklı agent'lara dağıt ve sonuçları birleştir.";
+    const name = authoredChatName([{ text }]);
+    expect(name?.value).toBe('Dinamik iş akışı - Projeyi incele');
+    expect(safeChatTitle(name?.value)).toBe(name?.value);
+  });
+
   it('withdraws a suggestion review on resize or when another decision needs the keyboard', async () => {
     for (const reason of ['resize', 'decision']) {
       const channel = createNativePromptChannel();

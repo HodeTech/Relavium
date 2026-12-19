@@ -30,6 +30,7 @@ export function modelChange(
     return 'Model availability changed';
   if (
     before.contextWindowTokens !== after.contextWindowTokens ||
+    before.catalogContextReference !== after.catalogContextReference ||
     before.maxOutputTokens !== after.maxOutputTokens
   )
     return 'Token limits changed';

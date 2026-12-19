@@ -712,6 +712,27 @@ function webLimitLabel(kind: NonNullable<ToolCallView['webLimit']>): string {
   return (kind === 'search' ? 'Search' : 'Page') + ' limit reached for this turn';
 }
 
+/** The disclosure is a read-only action on this measured row. Prefer one line.
+ * Never clip an outcome or a warning to make the keyboard hint fit. */
+function disclosureRows(
+  id: string,
+  expanded: boolean,
+  summary: string,
+  cols: number,
+  toolOrigin?: readonly ToolCallView[],
+): DisplayLine[] {
+  const label =
+    (expanded ? '[-] ' : '[+] ') +
+    (plainFormInForce() ? summary.replaceAll(' · ', ' | ') : summary);
+  const hint = legendSeparator(plainFormInForce()) + '/details';
+  const text = displayWidth(label + hint) <= cols ? label + hint : label;
+  return hangingRows(text, 'notice', cols, toolOrigin ? 'toolCall' : 'notice').map((line) => ({
+    ...line,
+    ...(toolOrigin ? { toolOrigin } : {}),
+    action: { kind: 'tool-group', id },
+  }));
+}
+
 /** The rows of one call per row, `▸` in the margin and the call's words in the content; the omitted tail is a row of its own, unmarked. */
 function toolCallRows(
   entry: Extract<TranscriptEntry, { role: 'tools' }>,
@@ -720,7 +741,12 @@ function toolCallRows(
 ): DisplayLine[] {
   const group = entry.group;
   const rows: DisplayLine[] = [];
-  if (group !== undefined) {
+  if (group?.workflows) {
+    rows.push(
+      ...disclosureRows(group.id, group.expanded, group.workflows.summary, cols, entry.calls),
+    );
+    if (!group.expanded) return rows;
+  } else if (group !== undefined) {
     const failed = entry.calls.filter(
       (call) =>
         call.outcome === 'failure' || (call.outcome === undefined && call.success === false),
@@ -836,15 +862,28 @@ function entryRows(
       Math.min(cols, CHAT_PROSE_COLUMNS),
       'yourTurn',
     );
-  if (entry.role === 'notice')
-    return noticeLines(
-      entry.launches
-        ? launchText(entry.launches, cols, legendSeparator(plainFormInForce()))
-        : first,
-      entry.hostLead,
-    ).flatMap((line, index) =>
-      hangingRows(line.text, 'notice', cols, line.margin ?? (index === 0 ? 'notice' : undefined)),
+  if (entry.role === 'notice') {
+    const header =
+      entry.disclosure?.expanded === undefined
+        ? []
+        : disclosureRows(
+            entry.disclosure.id,
+            entry.disclosure.expanded,
+            entry.disclosure.summary,
+            cols,
+          );
+    if (entry.disclosure?.expanded === false) return header;
+    return header.concat(
+      noticeLines(
+        entry.launches
+          ? launchText(entry.launches, cols, legendSeparator(plainFormInForce()))
+          : first,
+        entry.hostLead,
+      ).flatMap((line, index) =>
+        hangingRows(line.text, 'notice', cols, line.margin ?? (index === 0 ? 'notice' : undefined)),
+      ),
     );
+  }
   // A reply with no words of its own (a turn stopped or failed before its first token, a restored empty final) draws no body row: its summary is
   // its first row, and an entry with neither draws nothing (review round 1, C-2). Judged on the text as drawn: a reply of only the host's marker
   // glyphs, which the row blanks, is empty too (review round 2, M2-2).
