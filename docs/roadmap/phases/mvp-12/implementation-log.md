@@ -5490,3 +5490,11 @@ CLI passed 37,357 with 84 skips in 1,443 files. Core passed 6,862
 with one skip. Startup passed 177 controls. Closure passed with 256
 outputs, 1,195 inputs and 18 externals. The 573 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+### Step 8a · Second cumulative D64 review
+
+Two fresh inspections covered `e512a0c81..62a559e14`. The full
+cumulative review and separate defensive sitting both passed,
+including 2.6.O. No blocker, high or medium finding remained.
+After the correction 168 history and 36 gate processes again changed
+only the 56 and 12 terminal displays. Preserve the separate Wave 3,
+installed-package, physical terminal and Q18–Q19 qualifications.
