@@ -159,12 +159,10 @@ export function listSessionPage(db: Db, options: SessionPageOptions = {}): Sessi
             },
           ),
         );
-  const selected = rows
-    .slice(0, limit)
-    .map((row) => ({
-      ...row,
-      title: pattern === undefined ? displayName(row, options.acceptTitle) : row.title,
-    }));
+  const selected = rows.slice(0, limit).map((row) => ({
+    ...row,
+    title: pattern === undefined ? displayName(row, options.acceptTitle) : row.title,
+  }));
   const sessions = (backward ? selected.toReversed() : selected).map((row): SessionPageRow => {
     const parsed = IdentitySchema.safeParse({
       id: row.id,
