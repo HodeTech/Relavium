@@ -1112,8 +1112,8 @@ describe('pending human gates are the ones this stream announced (MVP-A2)', () =
       humanPause('a', 'g3', 3),
     ]);
     expect(state.pendingHumanGates).toEqual([
-      { runId: RUN, nodeId: 'b', gateId: 'g2' },
-      { runId: RUN, nodeId: 'a', gateId: 'g3' },
+      { runId: RUN, nodeId: 'b', gateId: 'g2', gateType: 'approval' },
+      { runId: RUN, nodeId: 'a', gateId: 'g3', gateType: 'approval' },
     ]);
   });
 
@@ -1132,7 +1132,9 @@ describe('pending human gates are the ones this stream announced (MVP-A2)', () =
       humanPause('a', 'budget-1', 2),
     ]);
     expect(state.pendingHumanGates).toEqual([]);
-    expect(state.pendingBudgetNotices).toEqual([{ runId: RUN, nodeId: 'a', gateId: 'budget-1' }]);
+    expect(state.pendingBudgetNotices).toEqual([
+      { runId: RUN, nodeId: 'a', gateId: 'budget-1', allowance: { kind: 'legacy' } },
+    ]);
   });
 
   it.each([

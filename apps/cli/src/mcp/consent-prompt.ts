@@ -23,6 +23,8 @@ import type { ConsentPrompter, ConsentSubject } from '../engine/mcp-consent-gate
 export interface ClackConsentDeps {
   readonly confirm: (opts: {
     message: string;
+    active: string;
+    inactive: string;
     initialValue?: boolean;
     signal?: AbortSignal;
   }) => Promise<boolean | symbol>;
@@ -57,6 +59,8 @@ export function createConsentPrompter(deps: ClackConsentDeps = DEFAULT_DEPS): Co
     deps.log.message(render(subject));
     const answer = await deps.confirm({
       message: `Allow MCP server '${subject.serverId}' to run this program?`,
+      active: 'Allow and remember on this machine',
+      inactive: 'Deny',
       initialValue: false,
       ...(options?.signal === undefined ? {} : { signal: options.signal }),
     });

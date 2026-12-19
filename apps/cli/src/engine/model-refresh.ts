@@ -127,6 +127,8 @@ export interface RefreshCatalogStore extends Partial<
 }
 
 export interface ModelRefreshDeps {
+  /** Invoked only for an admitted blocking account listing. */
+  readonly beforeListing?: () => void;
   readonly accountOwner?: object;
   /** Original invocation's transitive SDK/transport work; never part of catalog data. */
   readonly invocationOptions?: LlmInvocationOptions;
@@ -530,6 +532,7 @@ export function createModelRefreshService(deps: ModelRefreshDeps): ModelRefreshS
               },
             };
       let listings: ModelListing[];
+      deps.beforeListing?.();
       try {
         listings = await adapter.listModels(key, signal, ownedOptions);
       } catch (cause) {

@@ -72,16 +72,19 @@ export function readRunUsageCoverage(
   readonly usageCoverage: UsageCoverage;
   readonly unpricedCalls: number;
   readonly nodes: ReadonlyMap<string, UsageCoverage>;
+  readonly completedDurationMs?: number;
   readonly summary?: string;
   readonly tokenSummary?: string;
 } {
   const facts = createUsageAccumulator();
   const receipts = new RunReceiptText();
+  let completedDurationMs: number | undefined;
   const run = reader.visitRunEventsForReplay(
     runId,
     (event) => {
       facts.apply(event);
       receipts.apply(event);
+      if (event.type === 'run:completed') completedDurationMs = event.durationMs;
     },
     {
       streamingIncluded: false,
@@ -95,12 +98,18 @@ export function readRunUsageCoverage(
     usageCoverage,
     run?.totalCostMicrocents,
     unpricedCalls,
+    {
+      live: !run || run.status === 'running' || run.status === 'paused' || run.status === 'pending',
+    },
   );
   return {
     totalCostMicrocents: run?.totalCostMicrocents ?? 0,
     usageCoverage,
     unpricedCalls,
     nodes: facts.nodes(),
+    ...(run?.status === 'completed' && completedDurationMs !== undefined
+      ? { completedDurationMs }
+      : {}),
     summary: parts.join(' · '),
     ...(parts[0] === undefined ? {} : { tokenSummary: parts[0] }),
   };

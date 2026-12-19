@@ -1,3 +1,4 @@
+import { shellProgress } from '../process/shell-progress.js';
 export { runTitleAccountant } from '../chat/title-accountant.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { randomUUID } from 'node:crypto';
@@ -884,7 +885,10 @@ async function withModelsDepsOwned(
     }
     const resolver = ports.makeResolver(ctx.io, providerStore); // store-aware ⇒ a custom base_url is used (S9)
     const catalogStore = createModelCatalogStore(db, storeDeps);
+    const progress = shellProgress(ctx.io, ctx.global);
+    const checking = () => progress('accounts');
     const service = createModelRefreshService({
+      beforeListing: checking,
       accountOwner: db,
       ...(owner === undefined
         ? {}
@@ -920,7 +924,14 @@ async function withModelsDepsOwned(
         const check = async () => {
           const native = await service.refresh({ ...options, signal });
           signal.throwIfAborted();
-          const routes = await reviewed.refreshReviewedModels(db, Date.now, signal, owner?.work);
+          const routes = await reviewed.refreshReviewedModels(
+            db,
+            Date.now,
+            signal,
+            owner?.work,
+            false,
+            checking,
+          );
           return { providers: [...native.providers, ...routes] };
         };
         owner?.assertAdmitting();
@@ -962,14 +973,16 @@ async function withModelsDepsOwned(
       // `persistCatalog` (ADR-0072) mirrors the fetch into `model_metadata` over this command's open db.
       refreshCatalog: () => {
         owner?.assertAdmitting();
-        const fetch = () =>
-          ports.refreshCatalog(
+        const fetch = () => {
+          progress('catalog');
+          return ports.refreshCatalog(
             homeDir,
             persistCatalog,
             owner === undefined
               ? undefined
               : { signal: owner.signal, assertAdmitting: owner.assertAdmitting },
           );
+        };
         return owner === undefined ? fetch() : owner.work.retainWork(fetch);
       },
       // Default OFF (ADR-0071 §4): absent config ⇒ no standing egress, and the shipped snapshot answers everything.

@@ -4270,7 +4270,7 @@ export function createChatLineHandler(
     if (name === 'activity' && (deps.surface === 'home-chat' || !interactive)) {
       emitOutput(
         tokens.length === 0
-          ? 'Open /activity in an interactive chat. /workflows lists the project catalog.'
+          ? 'Open /activity in an interactive chat to see live workers and workflows.'
           : 'Activity accepts no arguments.',
       );
       return;
@@ -7910,7 +7910,9 @@ export async function drivePlain(ctx: ChatDriveContext): Promise<ChatDriveOutcom
             : ctx.subscribeInterrupt(onSigint);
         ctx.workOwner?.signal.addEventListener('abort', stopInput, { once: true });
         if (ctx.workOwner?.signal.aborted === true) stopInput();
-        io.writeOut(`${ctx.intro ?? 'relavium chat — type a message, or /exit to end.'}\n`);
+        io.writeOut(
+          `${ctx.intro ?? 'relavium chat - type a message, or /exit to end.'} Type /help for commands.\n`,
+        );
         ctx.workOwner?.assertAdmitting();
         ctx.startSession(); // subscription wired above ⇒ session:started is observed (fresh), or a no-op (resume)
         // A full output pipe must not hold cancellation/teardown hostage. The race observes late

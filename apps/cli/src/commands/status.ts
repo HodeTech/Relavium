@@ -42,7 +42,9 @@ import { readRunUsageCoverage, UNVERIFIED_USAGE } from '../history/usage-coverag
 import { createFileTerminalOutbox } from '../engine/terminal-outbox.js';
 import { terminalOutboxPath } from '../history/open.js';
 import { readNativeCreditSpending } from '../providers/route-spend-replay.js';
-import { formatNativeCreditSpending } from '../render/notation.js';
+import { shellTable } from '../render/shell-table.js';
+import { relaviumRunCommand } from '../render/run-command-text.js';
+import { formatDuration, formatNativeCreditSpending } from '../render/notation.js';
 
 /** `relavium status [runId]` — one run, active or finished, instead of every active run (MVP-1). */
 export interface StatusCommandArgs {
@@ -327,19 +329,40 @@ function shownStepStatus(
 
 /** Render one run's status block: a header line, its per-node steps, then any pending gates. */
 function renderRun(io: CliIo, status: ActiveRunStatus): void {
+  const separator = interactiveReport(io) ? '-' : '—';
   // Every identifier here is read back from history.db, so each is printed one-line with controls stripped, as
   // the gate message below is (the run path writes only validated ids, but the file is the trust boundary).
   const finished = TERMINAL_STATUSES.has(status.run.status);
   io.writeOut(
-    `run ${sanitizeInline(status.run.id)} — ${sanitizeInline(runWord(status.run.status))} (workflow ${sanitizeInline(status.run.workflowId)})\n`,
+    `run ${sanitizeInline(status.run.id)} ${separator} ${sanitizeInline(runWord(status.run.status))} (workflow ${sanitizeInline(status.run.workflowId)})\n`,
   );
   if (status.usageUnavailable) {
     io.writeOut(
-      `  ${glyph('warning')} usage coverage unavailable — this run's event log could not be read\n`,
+      `  ${glyph('warning')} usage coverage unavailable ${separator} this run's event log could not be read\n`,
     );
   }
-  if (interactiveReport(io) && status.usage.summary !== undefined)
-    io.writeOut('  ' + status.usage.summary + '\n');
+  if (interactiveReport(io)) {
+    const start = Date.parse(status.run.startedAt ?? '');
+    const end = finished ? Date.parse(status.run.completedAt ?? '') : Date.now();
+    // Wall timestamps may be coarser than the recorded run duration.
+    // Prefer the measured interval used in logs and the terminal receipt.
+    const elapsed =
+      status.usage.completedDurationMs !== undefined && finished && !status.terminalHeld
+        ? 'Duration ' + formatDuration(status.usage.completedDurationMs)
+        : Number.isSafeInteger(end - start) && end >= start && !status.terminalHeld
+          ? (finished ? 'Duration ' : 'Elapsed ') + formatDuration(end - start)
+          : 'Duration not recorded';
+    io.writeOut(
+      '  ' +
+        [
+          elapsed,
+          ...(finished ? [] : ['Not final']),
+          ...(status.usage.summary ? [status.usage.summary.replaceAll(' · ', ' - ')] : []),
+        ].join(' - ') +
+        '\n',
+    );
+    if (finished) io.writeOut('  Inspect with ' + relaviumRunCommand('logs', status.run.id) + '\n');
+  }
   for (const credit of status.nativeCredits)
     io.writeOut('  ' + formatNativeCreditSpending(credit) + '\n');
   renderSteps(io, status, finished);
@@ -347,7 +370,7 @@ function renderRun(io: CliIo, status: ActiveRunStatus): void {
     // The run reads `running` because its terminal never became durable; without this line the exit-5
     // instruction ("re-check `relavium status`") has nothing to show the user on the re-check.
     io.writeOut(
-      `  ${glyph('warning')} this run has FINISHED — its terminal is held in the outbox and is not durable yet.\n` +
+      `  ${glyph('warning')} this run has FINISHED ${separator} its terminal is held in the outbox and is not durable yet.\n` +
         '    Recovery is attempted by `relavium run`, `relavium gate`, `relavium budget resume` and opening the\n' +
         '    `relavium` Home; the next one retries it.\n',
     );
@@ -357,13 +380,13 @@ function renderRun(io: CliIo, status: ActiveRunStatus): void {
     // rendered identically to a paused run with nothing pending — the reader's own listing being the place
     // they would come to find out which run is broken.
     io.writeOut(
-      `  ${glyph('warning')} pending gates unavailable — this run's event log could not be read\n`,
+      `  ${glyph('warning')} pending gates unavailable ${separator} this run's event log could not be read\n`,
     );
   }
   if (status.dispatchHold !== undefined) {
     const hold = status.dispatchHold;
     io.writeOut(
-      `  ${glyph('paused')} model admission needs review — ${sanitizeInline(hold.reason)}\n` +
+      `  ${glyph('paused')} model admission needs review ${separator} ${sanitizeInline(hold.reason)}\n` +
         `    affected nodes: ${hold.nodes.map((node) => sanitizeInline(node.nodeId)).join(', ')}\n` +
         '    Work retained; continuation is unavailable in this build. Review closure in Home, Runs > Active (a: all).\n',
     );
@@ -377,6 +400,16 @@ function renderSteps(io: CliIo, status: ActiveRunStatus, finished: boolean): voi
   if (status.steps.length === 0) {
     io.writeOut(finished ? '  (no node ran)\n' : '  (no node activity recorded yet)\n');
   }
+  const row = interactiveReport(io)
+    ? shellTable(io, [
+        ['Node', 28],
+        ['Type', 22],
+        ['Status', 18],
+      ])
+    : undefined;
+  const waiting = new Set(
+    [...status.pendingGates, ...status.pendingBudgetGates].map((gate) => gate.nodeId),
+  );
   for (const step of status.steps) {
     // A history.db value: text SQLite keeps as text but JavaScript reads as a number past 1 ('\u30002\f') must not
     // reach the terminal raw.
@@ -385,6 +418,22 @@ function renderSteps(io: CliIo, status: ActiveRunStatus, finished: boolean): voi
         ? ` (attempt ${step.attemptNumber})`
         : '';
     const shown = shownStepStatus(step, finished, status.decidedGateNodes);
+    if (row) {
+      // A waiting branch can still have live siblings. Its stored
+      // running step survives the aggregate pause and the answer.
+      const state =
+        shown === 'running' && waiting.has(step.nodeId)
+          ? status.run.status === 'paused'
+            ? 'paused'
+            : 'waiting'
+          : shown;
+      row([
+        step.nodeId,
+        step.nodeType === 'human_in_the_loop' ? 'Human gate' : step.nodeType,
+        state + attempt,
+      ]);
+      continue;
+    }
     io.writeOut(
       `  ${sanitizeInline(shown).padEnd(9)} ${sanitizeInline(step.nodeId)} [${sanitizeInline(step.nodeType)}]${attempt}\n`,
     );
@@ -393,13 +442,15 @@ function renderSteps(io: CliIo, status: ActiveRunStatus, finished: boolean): voi
 
 /** Each pending budget gate, then each pending human gate, with the commands that continue it. */
 function renderPendingGates(io: CliIo, status: ActiveRunStatus): void {
+  const style = interactiveReport(io) ? 'describe' : 'commands';
+  const separator = style === 'describe' ? '-' : '—';
   for (const gate of status.pendingBudgetGates) {
     const gateId = budgetIdentifier(gate.gateId);
     io.writeOut(
-      `  ${glyph('paused')} pending budget gate ${gateId} at ${budgetIdentifier(gate.nodeId)} — ${budgetPromptLabel(gate.allowance)}\n`,
+      `  ${glyph('paused')} pending budget gate ${gateId} at ${budgetIdentifier(gate.nodeId)} ${separator} ${budgetPromptLabel(gate.allowance)}\n`,
     );
     for (const detail of budgetPromptDetails(gate.allowance)) io.writeOut(`    ${detail}\n`);
-    for (const hint of budgetResumeHints(status.run.id, gate.gateId, gate.allowance))
+    for (const hint of budgetResumeHints(status.run.id, gate.gateId, gate.allowance, style))
       io.writeOut(`    ${hint}\n`);
   }
   for (const gate of status.pendingGates) {
@@ -410,12 +461,13 @@ function renderPendingGates(io: CliIo, status: ActiveRunStatus): void {
     // what an upstream node printed, so it goes through the same untrusted-text floor the TUI card uses
     // (`sanitizeUntrustedInline`: secrets masked, then controls stripped), not the controls-only `sanitizeInline`.
     // The `--json` record keeps the message as stored: that is the machine contract (ADR-0049).
-    const message = gate.message === '' ? '' : ` — "${sanitizeUntrustedInline(gate.message)}"`;
+    const message =
+      gate.message === '' ? '' : ` ${separator} "${sanitizeUntrustedInline(gate.message)}"`;
     io.writeOut(
       `  ${glyph('paused')} pending gate ${sanitizeInline(gate.gateId)} (${gate.gateType}) at ${sanitizeInline(gate.nodeId)}${message}\n`,
     );
     // The command that continues it: a resumed run's final summary sends a gate it cannot classify here.
-    for (const hint of humanGateResumeHints(status.run.id, gate.gateId, gate.gateType))
+    for (const hint of humanGateResumeHints(status.run.id, gate.gateId, gate.gateType, style))
       io.writeOut(`    ${hint}\n`);
   }
 }

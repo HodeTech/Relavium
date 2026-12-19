@@ -220,6 +220,29 @@ describe.skipIf(process.platform === 'win32')(
             `[[mcp_servers]]\nname = "server-${index}"\ntransport = "http"\nurl = "https://fixture.invalid/mcp"\n`,
         );
         writeFileSync(globalConfigPath(home), rows.join('\n'), { mode: 0o600 });
+        for (const width of [80, 100]) {
+          const screen = captureIo({ TERM: 'xterm', COLUMNS: String(width), NO_COLOR: '1' });
+          const code = await executeLazyCommand(
+            'mcp.list',
+            { positionals: [], options: {} },
+            {
+              io: { ...screen.io, stdinIsTty: true, stdoutIsTty: true },
+              global: {
+                cwd: home,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          );
+          expect(code).toBe(0);
+          expect(screen.err()).toBe('');
+          expect(screen.out()).toContain('Server');
+          expect(screen.out()).toContain('server-0');
+          expect(screen.out()).toContain('--offset 512');
+          expect(screen.out()).not.toContain('https://fixture.invalid');
+        }
         const list = async (options: CommandInput['options'] = {}) => {
           const io = captureIo({});
           const code = await executeLazyCommand(

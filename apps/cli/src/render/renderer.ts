@@ -1,3 +1,4 @@
+import { runHeadline } from './run-result.js';
 import { RUN_WORD } from './run-words.js';
 import {
   collectDurableMediaHandles,
@@ -179,13 +180,13 @@ function describe(event: RunEvent): string | undefined {
     case 'run:completed':
       // The outputs follow as indented rows this file lays out (MVP-A1); every value is sanitized there.
       return [
-        'done: run ' + RUN_WORD.completed,
+        'done: ' + runHeadline({ outcome: 'completed' }),
         ...formatRunOutputs(event.outputs, '  ', event.runId),
       ].join('\n');
     case 'run:failed':
-      return `done: run ${RUN_WORD.failed} (${sanitizeInline(event.error.code)})`;
+      return 'done: ' + runHeadline({ outcome: 'failed', errorCode: event.error.code });
     case 'run:cancelled':
-      return `done: run ${RUN_WORD.cancelled}`;
+      return 'done: ' + runHeadline({ outcome: 'cancelled' });
     case 'run:dispatch_blocked':
       return RUN_WORD.paused + ': model admission needs review; work retained';
     default:

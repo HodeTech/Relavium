@@ -1,3 +1,5 @@
+import { shellTable } from '../render/shell-table.js';
+import { interactiveReport } from '../process/terminal-display.js';
 import {
   bundledFeatures,
   isBundledSetup,
@@ -116,8 +118,17 @@ function showLimits(ctx: DispatchContext, explanation: ModelExplanation): void {
     (snapshot.contextWindowTokens !== contextTokens ||
       snapshot.maxOutputTokens !== maxOutputTokens);
   const label = different ? 'Published catalog · ' : '';
-  ctx.io.writeOut(label + 'Context window  ' + (contextTokens ?? 'Unknown') + '\n');
-  ctx.io.writeOut(label + 'Maximum output  ' + (maxOutputTokens ?? 'Unknown') + '\n');
+  if (interactiveReport(ctx.io)) {
+    const row = shellTable(ctx.io, [
+      [different ? 'Published catalog' : 'Limit', 24],
+      ['Tokens', 18],
+    ]);
+    row(['Context window', contextTokens?.toLocaleString('en-US') ?? 'Unknown']);
+    row(['Maximum output', maxOutputTokens?.toLocaleString('en-US') ?? 'Unknown']);
+  } else {
+    ctx.io.writeOut(label + 'Context window  ' + (contextTokens ?? 'Unknown') + '\n');
+    ctx.io.writeOut(label + 'Maximum output  ' + (maxOutputTokens ?? 'Unknown') + '\n');
+  }
   if (snapshot === undefined) return;
   const differences = [];
   if (snapshot.contextWindowTokens !== explanation.contextTokens)

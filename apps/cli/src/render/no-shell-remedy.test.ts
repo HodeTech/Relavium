@@ -134,6 +134,10 @@ const SHELL_ONLY_FILES: readonly ShellOnly[] = [
       'the one helper that names a run in a shell command line (see BUILDER_CALLS for who may call it)',
   },
   {
+    file: 'render/run-result.ts',
+    reason: 'Shared run ending and continuation after leaving the run view.',
+  },
+  {
     file: 'render/run-outputs.ts',
     reason: "the outputs block of the shell's renderer, `logs` and the final summary",
   },
@@ -382,8 +386,18 @@ const ALLOWANCES: readonly Allowance[] = [
       "the /export notice of a plain or `--json`-less piped chat: scripted output on stderr, where the shell command is the way to run the file; the interactive chat's notice (`interactive`) names none (OD-20)",
   },
   {
+    file: 'commands/repl-commands.ts',
+    includes: 'relavium permissions list',
+    reason: 'Plain help for inactive legacy records.',
+  },
+  {
+    file: 'commands/repl-commands.ts',
+    includes: 'relavium chat export <sessionId>',
+    reason: 'Plain help distinguishes saved chats from exporting this session.',
+  },
+  {
     file: 'commands/chat.ts',
-    includes: 'relavium chat — type a message',
+    includes: 'relavium chat - type a message',
     reason: 'the intro line of the plain stdin driver, not a remedy',
   },
   {
@@ -413,6 +427,8 @@ const BUILDER_CALLS: Readonly<
     { file: 'home/drive-home.tsx', reason: 'the exit line printed after the Home has closed' },
   ],
   relaviumRunCommand: [
+    { file: 'commands/logs.ts', reason: 'Inspect a followed run in the shell.' },
+    { file: 'commands/status.ts', reason: 'Replay a settled run in the shell.' },
     {
       file: 'home/hosted-run-terminal.ts',
       reason:
@@ -420,16 +436,18 @@ const BUILDER_CALLS: Readonly<
     },
     { file: 'home/run-host.ts', reason: 'the exit facts printed after the Home has closed' },
     {
-      file: 'render/tui/final-summary.ts',
+      file: 'render/run-result.ts',
       reason: 'the summary printed by the shell after a run view has closed',
     },
     { file: 'run-core/finish-leg.ts', reason: "the shell's own leg epilogue" },
   ],
   humanGateResumeHints: [
+    { file: 'render/run-result.ts', reason: 'Describe decisions after leaving the run view.' },
     { file: 'commands/logs.ts', reason: "the shell's `logs`" },
     { file: 'commands/status.ts', reason: "the shell's `status`" },
   ],
   budgetResumeHints: [
+    { file: 'render/run-result.ts', reason: 'Describe choices after leaving the run view.' },
     { file: 'commands/logs.ts', reason: "the shell's `logs`" },
     { file: 'commands/status.ts', reason: "the shell's `status`" },
     { file: 'render/renderer.ts', reason: "the shell's plain renderer" },
@@ -438,10 +456,6 @@ const BUILDER_CALLS: Readonly<
     { file: 'gate/budget.ts', reason: 'its own definition and the budget hints' },
     { file: 'gate/pending.ts', reason: 'the human-gate hints' },
     { file: 'run-core/resume-run.ts', reason: "the shell's resume leg" },
-    {
-      file: 'render/tui/final-summary.ts',
-      reason: 'the summary printed by the shell after a run view has closed',
-    },
     {
       file: 'render/tui/run-card-model.ts',
       reason: "the shell-inert test for the card's `gate list` pointer",

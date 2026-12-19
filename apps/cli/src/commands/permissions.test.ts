@@ -163,7 +163,7 @@ describe('relavium permissions list', () => {
         '  2. git  (2 arguments)  remembered 2026-11-19T12:00:00.000Z\n' +
         '  3. git  (0 arguments)  remembered 2026-11-19T12:00:00.000Z\n' +
         'They have no effect any more: no command runs unasked because of them. They are listed only so you can delete them.\n' +
-        'Revoke one with `relavium permissions revoke <number>`, or delete all of them with `relavium permissions revoke --all`.\n',
+        'Use `relavium permissions revoke <number>` for this project. `relavium permissions revoke --all` removes legacy records for every project and tries to delete their verification key.\n',
     );
   });
 
@@ -393,6 +393,38 @@ describe('relavium permissions revoke', () => {
     expect(failure.exitCode).toBe(EXIT_CODES.invalidInvocation);
     expect(listing(other)).toContain('1. git');
   });
+
+  it.each(['removed', 'absent', 'kept'] as const)(
+    'explains all-project cleanup before deletion and reports a %s key',
+    (state) => {
+      remembered(project, ['git', 'status']);
+      remembered(other, ['git', 'diff']);
+      if (state === 'absent') keychain.entries.clear();
+      if (state === 'kept') keychain.locked = true;
+      const captured = captureIo({ TERM: 'xterm' });
+      const run = deps(project, false, {
+        ...captured.io,
+        stdinIsTty: true,
+        stdoutIsTty: true,
+        writeErr: (line) => {
+          expect(existsSync(file())).toBe(true);
+          captured.io.writeErr(line);
+        },
+      });
+      expect(permissionsRevokeCommand({ all: true }, run.deps)).toBe(EXIT_CODES.success);
+      expect(captured.err()).toContain('for every project');
+      expect(captured.out()).toContain('for every project');
+      expect(captured.out()).toContain('Live tool, Web and MCP access stays unchanged.');
+      expect(captured.out()).toContain(
+        {
+          removed: 'Removed the verification key',
+          absent: 'No verification key',
+          kept: 'Could not confirm deletion',
+        }[state],
+      );
+      expect(existsSync(file())).toBe(false);
+    },
+  );
 
   it('--all removes the file for every project, says they have no effect, and says so honestly the second time', () => {
     remembered(project, ['npm', 'test']);

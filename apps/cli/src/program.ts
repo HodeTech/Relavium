@@ -1,3 +1,5 @@
+import { parserGuidance } from './commands/shell-guidance.js';
+import { interactiveReport } from './process/terminal-display.js';
 import { Command } from 'commander';
 
 import { registerCommands, type CommandContext } from './commands/specs.js';
@@ -45,6 +47,16 @@ export function buildProgram(io: CliIo, options?: BuildProgramOptions): Command 
     .name('relavium')
     .description('Relavium — run agent workflows from the terminal.')
     .version(CLI_VERSION, '-V, --version', 'output the version number')
+    .configureHelp({
+      subcommandDescription: (command) => {
+        const name = command.name();
+        if (name === 'chat')
+          return command.description() + ' See chat list, chat resume and chat export.';
+        if (name === 'chat-list' || name === 'chat-resume' || name === 'chat-export')
+          return 'Compatibility alias for ' + name.replace('-', ' ') + '.';
+        return command.description();
+      },
+    })
     .configureOutput({
       writeOut: (str) => {
         io.writeOut(str);
@@ -53,7 +65,8 @@ export function buildProgram(io: CliIo, options?: BuildProgramOptions): Command 
         // Under --json the caller re-renders commander's parse errors as a JSON envelope on
         // stderr (ADR-0049), so commander's own human stderr message is suppressed to avoid a double.
         if (options?.suppressErrorOutput !== true) {
-          io.writeErr(str);
+          const hint = interactiveReport(io) ? parserGuidance(str) : undefined;
+          io.writeErr(hint ? 'relavium: ' + hint + '\n' : str);
         }
       },
     })

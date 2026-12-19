@@ -1,3 +1,5 @@
+import { shellTable } from '../render/shell-table.js';
+import { formatDateTime } from '../render/notation.js';
 import { safeChatTitle } from '../chat/session-title.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { acquireCommandResource, type CommandLifetime } from '../process/command-lifetime.js';
@@ -59,11 +61,32 @@ export function chatListCommand(deps: ChatListCommandDeps): ExitCode {
       return EXIT_CODES.success;
     }
     if (interactiveReport(deps.io)) {
+      const row = shellTable(deps.io, [
+        ['Session', 36],
+        ['Agent', 8],
+        ['Status', 8],
+        ['Last activity', 20],
+      ]);
       opened.store.visitSessionSummaries({
         start: (count) => deps.io.writeOut(heading(count)),
         row: (session, usage) => {
           const headline = usageHeadline(usage, session.totalCostMicrocents, session.usageCoverage);
-          deps.io.writeOut(renderLine(session, headline));
+          row([
+            session.id,
+            session.agentSlug,
+            session.status,
+            formatDateTime(session.updatedAt) || 'Not recorded',
+          ]);
+          const title = safeChatTitle(session.title);
+          deps.io.writeOut(
+            '    "' +
+              (title === undefined
+                ? 'Untitled'
+                : sanitizeInline(title) + (session.titleClipped ? '…' : '')) +
+              '"  ' +
+              sanitizeInline(headline) +
+              '\n',
+          );
         },
       });
       return EXIT_CODES.success;

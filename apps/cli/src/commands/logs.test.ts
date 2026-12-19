@@ -353,12 +353,19 @@ describe('logsCommand', () => {
         deps({ ...human.io, stdinIsTty: true, stdoutIsTty: true }),
       ),
     ).toBe(EXIT_CODES.success);
-    expect(human.out()).toContain('cost:usage_pending n1 — Usage pending');
-    expect(human.out()).toContain('cost:usage_disposition n1 — 2 out · incomplete');
+    expect(human.out()).toContain('cost:usage_pending n1 - Usage pending');
+    expect(human.out()).toContain('cost:usage_disposition n1 - 2 out - incomplete');
     expect(human.out()).toContain('~$0.00009876 estimated, possibly billed (~$0.00009876 total)');
-    expect(human.out()).not.toMatch(/123456|free|realized|Session cost|µ¢/);
-    // The only money on the human line is the estimate: no realized figure leaks in.
-    expect(human.out().match(/\$/g)).toHaveLength(2);
+    expect(human.out()).not.toMatch(
+      /free|realized|Session cost|µ¢|run:completed (?:—|-) completed/u,
+    );
+    // The estimate remains separate. The closing amount uses the original
+    // terminal snapshot once, with an explicit gap and unverified usage.
+    expect(human.out()).toContain(
+      'Partial log - 2 known tokens - incomplete - Est. $0.00123456 recorded - usage unverified',
+    );
+    expect(human.out().match(/\$/gu)).toHaveLength(3);
+    expect(plain.out()).not.toContain('$0.00123456');
     expect(human.err()).toContain('seq 99');
   });
 });
@@ -623,6 +630,58 @@ describe('logs --failed and --follow (ADR-0140 §7)', () => {
   });
 
   describe('--follow', () => {
+    it.each([false, true])(
+      'settles followed calls once, across the initial prefix and two tails (filtered %s)',
+      async (failed) => {
+        await seedRun(db, { slug: 'demo', runId: 'f1', state: 'running' });
+        const append = appender('f1', 3);
+        const usage = {
+          type: 'cost:updated',
+          nodeId: 'n1',
+          model: 'offline',
+          inputTokens: 4,
+          outputTokens: 2,
+          costMicrocents: 123456,
+          cumulativeCostMicrocents: 123456,
+        };
+        await append(usage);
+        const target = () => {
+          const result = captureIo({ TERM: 'xterm' });
+          return { ...result, io: { ...result.io, stdinIsTty: true, stdoutIsTty: true } };
+        };
+        const live = target();
+        const { sleep, waits } = scriptedSleep([
+          () => append({ ...usage, nodeId: 'n2', cumulativeCostMicrocents: 246912 }),
+          () =>
+            append({
+              ...COMPLETED,
+              totalTokensUsed: { input: 8, output: 4 },
+              totalCostMicrocents: 246912,
+            }),
+        ]);
+        const args = { runId: 'f1', failed };
+        await expect(logsFollowCommand(args, deps(live.io, false, { sleep }))).resolves.toBe(
+          EXIT_CODES.success,
+        );
+        expect(waits).toHaveLength(2);
+        const later = target();
+        expect(logsCommand(args, deps(later.io))).toBe(EXIT_CODES.success);
+        for (const { out, err } of [live, later]) {
+          expect(err()).toBe('');
+          expect(out()).not.toContain('Not final');
+          if (failed) {
+            expect(out()).toContain('Usage totals omitted');
+            expect(out()).not.toMatch(/cost:updated|tokens|[$]/u);
+          } else {
+            const last = out().trimEnd().split('\n').at(-1);
+            expect(last).toContain('12 ');
+            expect(last).toContain('$0.00246912');
+            expect(last).toEqual(later.out().trimEnd().split('\n').at(-1));
+          }
+        }
+      },
+    );
+
     it('prints the existing log, then each appended event before the next wait, and ends 0 at the terminal', async () => {
       await seedRun(db, { slug: 'demo', runId: 'f1', state: 'running' });
       const plain = captureIo();

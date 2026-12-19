@@ -1,3 +1,4 @@
+import type { GateNotice as GateIdentity } from '../run-result.js';
 import {
   collectDurableMediaHandles,
   type BudgetAllowanceState,
@@ -81,13 +82,6 @@ export interface RunSummary {
   readonly dispatchBlocked?: true;
   /** Present on a completed run — the workflow's outputs, for the final summary (MVP-A1). Raw; render sanitizes. */
   readonly outputs?: Readonly<Record<string, unknown>>;
-}
-
-/** A gate's raw identity — the triple `budgetGateIdentity` keys on. */
-export interface GateIdentity {
-  readonly runId: string;
-  readonly nodeId: string;
-  readonly gateId: string;
 }
 
 export interface RunViewState {
@@ -504,7 +498,12 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
           ...base.pendingHumanGates.filter(
             (gate) => gate.runId !== event.runId || gate.nodeId !== event.nodeId,
           ),
-          { runId: event.runId, nodeId: event.nodeId, gateId: event.gateId },
+          {
+            runId: event.runId,
+            nodeId: event.nodeId,
+            gateId: event.gateId,
+            gateType: event.gateType,
+          },
         ],
         warnings: pushBounded(
           base.warnings,
@@ -634,7 +633,8 @@ function reduceBudgetNotice(
     base.pendingBudgetNotices.some((gate) => budgetGateIdentity(gate) === budgetGateIdentity(event))
   )
     return base;
-  const details = budgetPromptDetails(budgetPromptContext(allowance));
+  const context = budgetPromptContext(allowance);
+  const details = budgetPromptDetails(context);
   const notice = [
     `budget gate ${budgetIdentifier(event.gateId)} at ${budgetIdentifier(event.nodeId)} ${plainFormInForce() ? '-' : '—'} ${budgetAllowanceLabel(allowance)}`,
     ...details,
@@ -645,7 +645,7 @@ function reduceBudgetNotice(
       ...base.pendingBudgetNotices.filter(
         (gate) => gate.runId !== event.runId || gate.nodeId !== event.nodeId,
       ),
-      { runId: event.runId, nodeId: event.nodeId, gateId: event.gateId },
+      { runId: event.runId, nodeId: event.nodeId, gateId: event.gateId, allowance: context },
     ],
     warnings: pushBounded(base.warnings, notice, MAX_WARNINGS),
   };

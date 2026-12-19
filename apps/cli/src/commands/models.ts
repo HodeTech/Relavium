@@ -1,3 +1,7 @@
+import { shellGuidance } from './shell-guidance.js';
+import { showShellProgress } from '../process/shell-progress.js';
+import { shellTable } from '../render/shell-table.js';
+import { interactiveReport } from '../process/terminal-display.js';
 import type { ModelCatalogListing } from '@relavium/db';
 
 import type {
@@ -189,7 +193,13 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
   // A failure is silent here: the shipped snapshot answers, the list renders, and the user did not ask about the
   // network. `models refresh --catalog` is the form that reports.
   if (deps.autoRefreshCatalog === true) {
-    await deps.refreshCatalog();
+    const refreshed = await deps.refreshCatalog();
+    if (showShellProgress(deps.io, deps.global))
+      deps.io.writeErr(
+        refreshed.status === 'failed'
+          ? 'Catalog refresh failed. Using local model data.\n'
+          : 'Public catalog refreshed.\n',
+      );
   }
   // NB: `relavium models` / `--json` lists the FULL catalog and is DELIBERATELY NOT filtered by `visible` (ADR-0072
   // point 4). Visibility is a PICKER-display preference — it scopes what the interactive `/models` chooser shows
@@ -262,12 +272,23 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
       return EXIT_CODES.success;
     }
   }
+  const row = interactiveReport(deps.io)
+    ? shellTable(deps.io, [
+        ['Model', 32],
+        ['Source or route', 20],
+        ['Details', 20],
+      ])
+    : undefined;
   for (const model of published ?? []) {
     const facts = [`${oneLine(model.provider)}/${oneLine(model.modelId)}`, 'Published catalog'];
     if (model.catalogRouteId !== undefined)
       facts.push('Catalog route ' + oneLine(model.catalogRouteId));
     if (model.nativeApi !== undefined) facts.push('Native API ' + oneLine(model.nativeApi));
     if (model.toolRestriction !== undefined) facts.push(oneLine(model.toolRestriction));
+    if (row) {
+      row([facts[0] ?? '', 'Published catalog', facts.slice(2).join(' · ') || 'Account unchecked']);
+      continue;
+    }
     deps.io.writeOut(facts.join(' · ') + '\n');
   }
   if (listings.length > 0 || (published === undefined && reviewed.length === 0))
@@ -285,6 +306,10 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
               : '') +
             (model.toolAttempt ? ' · Tool attempt in interactive chat and workflow agents' : '')
           : status.replaceAll('_', ' ');
+    if (row) {
+      row([oneLine(model.provider) + '/' + oneLine(model.modelId), route, details]);
+      continue;
+    }
     deps.io.writeOut(
       `${oneLine(model.provider)}/${oneLine(model.modelId)} · ${route} · ${details}\n`,
     );
@@ -382,6 +407,12 @@ function renderRefreshReport(io: CliIo, report: RefreshReport): void {
     const connection = p.route === undefined ? p.provider : `${p.provider} / ${p.route}`;
     io.writeOut(`  ${connection}\t${refreshDetail(p)}\n`);
   }
+  if (interactiveReport(io)) {
+    const states = new Set(report.providers.map((p) => p.status));
+    if (states.has('skipped-no-key')) io.writeOut('  ' + shellGuidance.key + '\n');
+    if (states.has('skipped-unsupported')) io.writeOut('  ' + shellGuidance.unsupported + '\n');
+    if (states.has('failed')) io.writeOut('  ' + shellGuidance.connection + '\n');
+  }
 }
 
 /** The per-provider detail column of the refresh report. */
@@ -415,7 +446,26 @@ function renderModelList(
     return;
   }
   io.writeOut(`Models (${listings.length}):\n`);
+  const row = interactiveReport(io)
+    ? shellTable(io, [
+        ['Model', 29],
+        ['Provider', 14],
+        ['Context', 12],
+        ['Source', 16],
+      ])
+    : undefined;
   for (const m of listings) {
+    if (row) {
+      row([
+        oneLine(m.modelId),
+        oneLine(providerSlug(m.providerId)),
+        m.contextWindowTokens === undefined
+          ? 'Unknown'
+          : m.contextWindowTokens.toLocaleString('en-US'),
+        m.source,
+      ]);
+      continue;
+    }
     const ctx = m.contextWindowTokens === undefined ? '' : `\tctx=${m.contextWindowTokens}`;
     // `m.modelId` (and `m.displayName`, were it shown) is provider-supplied → terminal-sanitized (FIX 2). The
     // provider column is the SLUG, never the internal UUID (FIX 1); it too passes through `oneLine` in case a

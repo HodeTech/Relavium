@@ -228,13 +228,18 @@ export function budgetResumeHints(
   runId: string,
   gateId: string,
   context: BudgetPromptContext,
+  style: 'describe' | 'commands' = 'commands',
 ): readonly string[] {
   // Copyable shell commands use only unchanged, shell-inert identifiers. A historical or
   // redacted display id must not become an executable shell fragment or an invented gate id.
-  const command = resumeCommandBase('budget', runId, gateId);
+  const command = style === 'describe' ? undefined : resumeCommandBase('budget', runId, gateId);
   if (command === undefined) {
     const choice =
       context.kind === 'amount' ? `--approve-amount ${context.microcents} or --abort` : '--abort';
+    if (style === 'describe')
+      return [
+        'Choose ' + choice + ' with the recorded run and gate IDs in relavium budget resume.',
+      ];
     return [`Use relavium budget resume with the recorded run and gate IDs and ${choice}.`];
   }
   const reject = `reject: ${command} --abort`;

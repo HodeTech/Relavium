@@ -1,3 +1,5 @@
+import { shellGuidance } from '../commands/shell-guidance.js';
+import { interactiveReport } from './terminal-display.js';
 import type { UserFacingError } from './cli-error.js';
 import type { CliIo } from './io.js';
 import {
@@ -22,7 +24,9 @@ export function renderUserFacing(
   if (opts.json) {
     io.writeErr(stringifyJsonLine({ type: 'error', code, message }) + '\n');
   } else {
-    io.writeErr(`relavium: ${message}\n`);
+    const missing =
+      userFacing.code === 'invalid_invocation' && message.startsWith('no run found with id ');
+    io.writeErr(`relavium: ${missing && interactiveReport(io) ? shellGuidance.run : message}\n`);
   }
   // The raw stack is a human-mode debugging affordance only — never under `--json`, where it would
   // mix non-JSON text into the structured stderr diagnostic (error-handling.md: a stack is not machine

@@ -1,3 +1,4 @@
+import { shellProgress } from '../process/shell-progress.js';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 
 import { createConsentGate } from '../engine/mcp-consent-gate.js';
@@ -153,6 +154,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
               }),
         }),
       );
+      const progress = shellProgress(io, global);
       const result = await testMcpConnection(
         entry,
         {
@@ -187,6 +189,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
               (spawn === undefined || fingerprint(spawn) !== fingerprint(program.spawn))
             )
               throw new McpTestConsentRefused();
+            progress(entry.registration.transport === 'stdio' ? 'local' : 'network');
             return approvals;
           },
           ...(program === undefined

@@ -1,3 +1,5 @@
+import { LogReceipt } from '../history/log-receipt.js';
+import { displayRunId, relaviumRunCommand } from '../render/run-command-text.js';
 import { interactiveReport } from '../process/terminal-display.js';
 import { runWord } from '../render/run-words.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
@@ -95,7 +97,10 @@ export function logsCommand(args: LogsCommandArgs, deps: LogsCommandDeps): ExitC
     // `sse-event-schema.md` §Transport tells consumers to diagnose exactly that as data loss. It goes to
     // STDERR in both modes, so `--json`'s stdout stays a pure NDJSON `RunEvent` stream (the flag's contract).
     writeSkippedNote(deps.io, skipped);
+    const receipt = logSummary(deps, args.failed === true);
+    receipt?.apply(events, skipped.length);
     writeLog(deps, run, events, args.failed === true);
+    if (receipt) deps.io.writeOut('  ' + receipt.summary() + '\n');
     return EXIT_CODES.success;
   } finally {
     if (deps.commandLifetime === undefined) close();
@@ -182,6 +187,12 @@ async function followRun(
   const failedOnly = args.failed === true;
   const history = readHistory(reader, args.runId);
   writeSkippedNote(deps.io, history.skipped);
+  const receipt = logSummary(deps, failedOnly);
+  receipt?.apply(history.events, history.skipped.length);
+  const finish = () => {
+    if (receipt) deps.io.writeOut('  ' + receipt.summary() + '\n');
+    return EXIT_CODES.success;
+  };
   writeLog(deps, run, history.events, failedOnly);
 
   const now = deps.now ?? Date.now;
@@ -201,6 +212,7 @@ async function followRun(
     // its skip note repeated, on every poll.
     cursor = tail.scannedThroughSeq;
     writeSkippedNote(deps.io, tail.skipped);
+    receipt?.apply(tail.events, tail.skipped.length);
     for (const event of tail.events) {
       // A run that closes in the failure view with no failure before it says so, as the log it replays does.
       if (failedOnly && !state.sawFailure && closesWithoutFailure(event)) writeNoFailureLine(deps);
@@ -213,7 +225,7 @@ async function followRun(
     const end = followEnd(state);
     if (end === 'gate') writeGateNotice(deps, reader, run.id);
     if (end === 'admission') writeAdmissionNotice(deps, run.id);
-    if (end !== undefined) return EXIT_CODES.success;
+    if (end !== undefined) return finish();
     // A stopped owner refuses here, before another read, whatever the wait below did.
     deps.commandLifetime?.work.assertAdmitting();
     if (readAndPrintTail().length > 0) continue;
@@ -229,7 +241,7 @@ async function followRun(
       // judged again at the next check. Only a read that returns nothing ends the follow on the note.
       if (readAndPrintTail().length > 0) continue;
       writeOwnerNote(deps, run.id, verdict);
-      return EXIT_CODES.success;
+      return finish();
     }
     await (deps.sleep ?? hostSleep)(FOLLOW_POLL_INTERVAL_MS, deps.commandLifetime?.work.signal);
   }
@@ -282,7 +294,7 @@ function startedWithinLeaseTtl(run: RunRecord, nowMs: number): boolean {
  * dead one, and it says nothing about the log's future.
  */
 function writeOwnerNote(deps: LogsCommandDeps, runId: string, verdict: OwnerVerdict): void {
-  const id = sanitizeInline(runId);
+  const id = displayRunId(runId);
   if (verdict === 'run-gone') {
     deps.io.writeErr(
       `note: run ${id} is no longer in the history, so there is nothing more to follow.\n`,
@@ -291,7 +303,7 @@ function writeOwnerNote(deps: LogsCommandDeps, runId: string, verdict: OwnerVerd
   }
   deps.io.writeErr(
     `note: no running process found for run ${id}; following stops.\n` +
-      `\`relavium status ${id}\` shows where it stands.\n`,
+      `${relaviumRunCommand('status', runId)} shows where it stands.\n`,
   );
 }
 
@@ -464,7 +476,7 @@ function writeAdmissionNotice(deps: LogsCommandDeps, runId: string): void {
  * stderr, so stdout stays a pure `RunEvent` stream.
  */
 function writeGateNotice(deps: LogsCommandDeps, reader: RunHistoryReader, runId: string): void {
-  const id = sanitizeInline(runId);
+  const id = displayRunId(runId);
   const parked = readPerRunOrDegrade<ReturnType<typeof pendingParkDisplays> | undefined>(
     undefined,
     () => pendingParkDisplays(reader.loadRunEventLog(runId).events),
@@ -474,11 +486,20 @@ function writeGateNotice(deps: LogsCommandDeps, reader: RunHistoryReader, runId:
     writeAdmissionNotice(deps, runId);
     return;
   }
-  const gates = parked === undefined ? [] : gateAnswers(runId, parked);
+  const gates =
+    parked === undefined
+      ? []
+      : gateAnswers(
+          runId,
+          parked,
+          !deps.global.json && interactiveReport(deps.io) ? 'describe' : 'commands',
+        );
   const [first, ...rest] = gates;
   const lines =
     first === undefined
-      ? [`run ${id} is paused at a gate; \`relavium status ${id}\` shows how to answer it.`]
+      ? [
+          `run ${id} is paused at a gate; ${relaviumRunCommand('status', runId)} shows how to answer it.`,
+        ]
       : [
           `run ${id} is paused at a gate:`,
           `  ${first.title}`,
@@ -487,7 +508,7 @@ function writeGateNotice(deps: LogsCommandDeps, reader: RunHistoryReader, runId:
           ...(rest.length === 0
             ? []
             : [
-                `  ${rest.length} more pending gate${rest.length === 1 ? '' : 's'}: \`relavium status ${id}\` lists ${rest.length === 1 ? 'it' : 'them'}`,
+                `  ${rest.length} more pending gate${rest.length === 1 ? '' : 's'}: ${relaviumRunCommand('status', runId)} lists ${rest.length === 1 ? 'it' : 'them'}`,
               ]),
         ];
   // Every line carries recorded text (an id, a node id, a note), so each gets the one-line floor before the write.
@@ -496,20 +517,24 @@ function writeGateNotice(deps: LogsCommandDeps, reader: RunHistoryReader, runId:
   else deps.io.writeOut(text);
 }
 
-function gateAnswers(runId: string, pending: ReturnType<typeof pendingParkDisplays>): GateAnswer[] {
+function gateAnswers(
+  runId: string,
+  pending: ReturnType<typeof pendingParkDisplays>,
+  style: 'describe' | 'commands',
+): GateAnswer[] {
   return [
     ...pending.pendingBudgetGates.map(
       (gate): GateAnswer => ({
-        title: `pending budget gate ${budgetIdentifier(gate.gateId)} at ${budgetIdentifier(gate.nodeId)} — ${budgetPromptLabel(gate.allowance)}`,
+        title: `pending budget gate ${budgetIdentifier(gate.gateId)} at ${budgetIdentifier(gate.nodeId)} ${style === 'describe' ? '-' : '—'} ${budgetPromptLabel(gate.allowance)}`,
         notes: budgetPromptDetails(gate.allowance),
-        commands: budgetResumeHints(runId, gate.gateId, gate.allowance),
+        commands: budgetResumeHints(runId, gate.gateId, gate.allowance, style),
       }),
     ),
     ...pending.pendingGates.map(
       (gate): GateAnswer => ({
         title: `pending gate ${gate.gateId} (${gate.gateType}) at ${gate.nodeId}`,
         notes: [],
-        commands: humanGateResumeHints(runId, gate.gateId, gate.gateType),
+        commands: humanGateResumeHints(runId, gate.gateId, gate.gateType, style),
       }),
     ),
   ];
@@ -534,6 +559,11 @@ function writeSkippedNote(io: CliIo, skipped: readonly SkippedRunEvent[]): void 
 }
 
 /** The log as the mode asks for it: NDJSON `RunEvent`s under `--json`, else the header and one row per event. */
+function logSummary(deps: LogsCommandDeps, failedOnly: boolean) {
+  return !deps.global.json && interactiveReport(deps.io) && !failedOnly
+    ? new LogReceipt()
+    : undefined;
+}
 function writeLog(
   deps: LogsCommandDeps,
   run: RunRecord,
@@ -558,9 +588,11 @@ function writeHumanLog(
 ): void {
   const total = `${events.length} event${events.length === 1 ? '' : 's'}`;
   // Both are read back from history.db, the trust boundary, so each gets the one-line floor the rows below get.
+  if (failedOnly && interactiveReport(io))
+    io.writeOut('Failures and closing events only. Usage totals omitted.\n');
   const count = failedOnly ? `${shown.length} of ${total}` : total;
   io.writeOut(
-    `run ${sanitizeInline(run.id)} — ${sanitizeInline(runWord(run.status))} (${count})\n`,
+    `run ${sanitizeInline(run.id)} ${interactiveReport(io) ? '-' : '—'} ${sanitizeInline(runWord(run.status))} (${count})\n`,
   );
   if (failedOnly && closedWithoutFailure(events)) io.writeOut(NO_FAILURE_LINE);
   for (const event of shown) writeHumanEvent(io, run.id, event, !failedOnly);
@@ -585,7 +617,9 @@ function writeHumanEvent(io: CliIo, runId: string, event: RunEvent, withOutputs:
 function formatLogLine(event: RunEvent, showUsage: boolean): string {
   const head = `[${event.sequenceNumber}] ${event.type}`;
   const node = 'nodeId' in event && typeof event.nodeId === 'string' ? ` ${event.nodeId}` : '';
-  return `${head}${node}${detailOf(event, showUsage)}`;
+  const detail = detailOf(event, showUsage);
+  // Replace only the host prefix. A recorded field can contain its own dash.
+  return head + node + (showUsage ? detail.replace(/^ — /u, ' - ') : detail);
 }
 
 /** The event-type-specific tail of a log line — secret-free (the engine masks before persistence). */
@@ -605,23 +639,49 @@ function detailOf(event: RunEvent, showUsage: boolean): string {
     case 'node:skipped':
       return ` — ${event.reason}`;
     case 'cost:attempt_settled':
-      return showUsage ? ' — ' + settledText(event) : '';
+      return showUsage ? ' — ' + settledText(event).replaceAll(' · ', ' - ') : '';
     case 'cost:usage_pending':
       return showUsage ? ' — Usage pending' : '';
     case 'cost:usage_disposition': {
       if (!showUsage || event.disposition.kind !== 'incomplete') return '';
       const evidence = event.disposition.evidence;
       const components = evidence.kind === 'partial' ? tokenComponents(evidence.known) : '';
-      return components ? ' — ' + components + ' · incomplete' : ' — Usage unavailable';
+      return components
+        ? ' — ' + components.replaceAll(' · ', ' - ') + ' - incomplete'
+        : ' — Usage unavailable';
     }
+    case 'budget:warning':
+      return showUsage
+        ? ' — ' +
+            formatUsdExact(event.spentMicrocents) +
+            ' recorded of ' +
+            formatUsdExact(event.limitMicrocents) +
+            ' limit'
+        : '';
+    case 'budget:paused':
+      return showUsage
+        ? ' — ' +
+            formatUsdExact(event.spentMicrocents) +
+            ' recorded of ' +
+            formatUsdExact(event.limitMicrocents) +
+            ' limit. Check allowance in status.'
+        : '';
+    case 'budget:authorization':
+      return showUsage ? ' — ' + event.authorization.state : '';
+    case 'cost:coverage_started':
+      return showUsage
+        ? event.basis === 'complete'
+          ? ' — Coverage started'
+          : ' — Earlier usage unverified'
+        : '';
     case 'budget:estimate_committed':
       // ADR-0074 §1 — an ESTIMATE, said in those words. `logs` was the only human surface that showed the event
       // existed at all, and it showed no amount.
       return ` — ~${formatUsdExact(event.estimateMicrocents)} estimated, possibly billed (~${formatUsdExact(event.cumulativeConservativeMicrocents)} total)`;
     case 'run:completed':
-      return ' — completed';
+      return showUsage ? '' : ' — completed';
     case 'run:cancelled':
-      return ' — cancelled';
+      return showUsage ? '' : ' — cancelled';
     case 'run:dispatch_blocked':
       return ' — model admission needs review';
     case 'run:dispatch_released':

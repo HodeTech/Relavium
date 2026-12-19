@@ -5,6 +5,7 @@ import {
   outputMember,
   scrubLeaves,
 } from './output-masking.js';
+import { logRecordCommand } from './run-command-text.js';
 import { sanitizeInline, sanitizeOutput } from './sanitize.js';
 
 /**
@@ -95,9 +96,8 @@ export function formatRunOutputs(
     truncated ||= output.truncated;
   }
   if (truncated || masked) {
-    const id = runId === undefined ? '<runId>' : sanitizeInline(runId);
     lines.push(
-      `${indent}  (outputs ${noteCause(truncated, masked)} ${plainGlyphs ? '-' : '—'} the full record: \`relavium logs ${id} --json\`)`,
+      `${indent}  (outputs ${noteCause(truncated, masked)} ${plainGlyphs ? '-' : '—'} the full record: ${logRecordCommand(runId)})`,
     );
   }
   return lines;

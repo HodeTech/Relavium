@@ -1,3 +1,5 @@
+import { shellTableLine } from '../render/shell-table.js';
+import { interactiveReport } from '../process/terminal-display.js';
 import { select } from '@clack/prompts';
 import { McpServerRegistrationSchema, type McpServerRegistration } from '@relavium/shared';
 
@@ -221,6 +223,15 @@ export function mcpRegistrationCommand(
         const { registrations, conflicted, ...page } = await readMcpManagementView(options, {
           offset,
         });
+        const line =
+          !global.json && interactiveReport(io)
+            ? shellTableLine(io, [
+                ['Server', 26],
+                ['Source', 14],
+                ['Transport', 12],
+                ['State', 18],
+              ])
+            : undefined;
         let revision: string | undefined;
         if (global.configPath === undefined) {
           try {
@@ -242,7 +253,9 @@ export function mcpRegistrationCommand(
             : registrations
                 .map(
                   (row) =>
-                    `${row.serverId} · ${row.source} · ${row.transport} · ${row.state}` +
+                    (line
+                      ? line([row.serverId, row.source, row.transport, row.state]).trimEnd()
+                      : `${row.serverId} · ${row.source} · ${row.transport} · ${row.state}`) +
                     (row.transport === 'stdio'
                       ? ''
                       : ' · ' +

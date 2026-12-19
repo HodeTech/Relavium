@@ -147,13 +147,12 @@ describe('chatListCommand (2.O)', () => {
     expect(chatListCommand(deps(io))).toBe(EXIT_CODES.success);
     const text = out();
     expect(text).toContain('Agent sessions (2):');
-    // An absent title uses the same placeholder in both renderers. The
-    // status is bracketed (`[active]`) like `relavium list`'s `[last: …]` column.
-    expect(text).toContain(
-      '  sess-new  coder  [active]  2026-06-17T10:00:00.000Z  "Untitled"  Usage unavailable · usage unverified\n',
+    expect(text).toMatch(/Session +Agent +Status +Last activity/u);
+    expect(text).toMatch(
+      /sess-new +coder +active +2026-06-17 10:00 UTC\n {4}"Untitled" {2}Usage unavailable · usage unverified/u,
     );
-    expect(text).toContain(
-      '  sess-old  chatter  [active]  2026-06-17T08:00:00.000Z  "First"  Usage unavailable · usage unverified\n',
+    expect(text).toMatch(
+      /sess-old +chatter +active +2026-06-17 08:00 UTC\n {4}"First" {2}Usage unavailable · usage unverified/u,
     );
     // A null/undefined title must never leak as a literal into the human line (the absent branch).
     expect(text).not.toMatch(/"(null|undefined)"/);
@@ -267,14 +266,15 @@ describe('chatListCommand (2.O)', () => {
     closed = false;
     const tty = terminal();
     expect(chatListCommand(deps(tty.io))).toBe(EXIT_CODES.success);
-    expect(tty.out().split('\n')).toEqual([
-      'Agent sessions (600):',
-      ...records.map(
-        ({ sessionId }) =>
-          `  ${sessionId}  paged  [active]  2026-10-11T00:00:00.000Z  "Untitled"  No recorded usage`,
-      ),
-      '',
-    ]);
+    const rows = tty.out().trimEnd().split('\n');
+    expect(rows[0]).toBe('Agent sessions (600):');
+    expect(rows[1]).toMatch(/Session +Agent +Status +Last activity/u);
+    expect(rows.slice(2).map((line) => line.trim().replace(/\s+/gu, ' '))).toEqual(
+      records.flatMap(({ sessionId }) => [
+        sessionId + ' paged active 2026-10-11 00:00 UTC',
+        '"Untitled" No recorded usage',
+      ]),
+    );
     expect(closed).toBe(true);
   });
 

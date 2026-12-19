@@ -1,3 +1,4 @@
+import { interactiveReport } from '../process/terminal-display.js';
 import {
   commandGrantsPath,
   createCommandGrantStore,
@@ -44,6 +45,13 @@ export interface PermissionsDeps {
   readonly keychain?: KeychainStore;
 }
 
+const legacyScope = 'Legacy commands are inactive. Live tool, Web and MCP access stays unchanged.';
+const removeAllScope =
+  'This removes legacy commands for every project and tries to delete their verification key.';
+function describeScope(deps: PermissionsDeps) {
+  return !deps.global.json && interactiveReport(deps.io);
+}
+
 function homeOf(deps: PermissionsDeps): string {
   return deps.homeDir ?? resolveHomeDir({});
 }
@@ -65,17 +73,17 @@ function unavailable(reason: CommandGrantUnavailable | 'full', homeDir: string):
     case 'full':
       return new CliError(
         'config_error',
-        'The remembered-command file is at its line or size bound, so another line cannot be added to it. Its entries have no effect any more; `relavium permissions revoke --all` removes it.',
+        'The remembered-command file is at its line or size bound, so another line cannot be added to it. Its entries have no effect any more; `relavium permissions revoke --all` removes it for every project and tries to delete the verification key.',
       );
     case 'no-key':
       return new CliError(
         'invalid_invocation',
-        'The OS keychain is not available (or holds an unusable entry), so the remembered commands cannot be read. They have no effect any more: unlock it and retry, or run `relavium permissions revoke --all` to start over, which removes the file and clears the entry.',
+        'The OS keychain is not available (or holds an unusable entry), so the remembered commands cannot be read. They have no effect any more: unlock it and retry, or run `relavium permissions revoke --all` to remove inactive records for every project and try to delete their verification key.',
       );
     case 'unreadable':
       return new CliError(
         'config_error',
-        `The remembered-command file ${stripTerminalControls(commandGrantsPath(homeDir))} could not be read, so nothing in it is listed. Its entries have no effect any more; \`relavium permissions revoke --all\` removes it.`,
+        `The remembered-command file ${stripTerminalControls(commandGrantsPath(homeDir))} could not be read, so nothing in it is listed. Its entries have no effect any more; \`relavium permissions revoke --all\` removes it for every project and tries to delete the verification key.`,
       );
     case 'unwritable':
       // The code keeps its fixed text (the policy replaces any message), so the way out is said on stderr by `explainUnwritable`.
@@ -113,7 +121,7 @@ export function permissionsListCommand(deps: PermissionsDeps): ExitCode {
   // (a reset keychain, a file from another machine): say so on stderr, so a `--json` listing stays one stream.
   if ((listed.ignored ?? 0) > 0) {
     deps.io.writeErr(
-      `${String(listed.ignored)} record(s) in ${stripTerminalControls(commandGrantsPath(homeDir))} were not made with this installation's key and are ignored. The entries have no effect any more; \`relavium permissions revoke --all\` removes the file and the key.\n`,
+      `${String(listed.ignored)} record(s) in ${stripTerminalControls(commandGrantsPath(homeDir))} were not made with this installation's key and are ignored. The entries have no effect any more; \`relavium permissions revoke --all\` removes the file for every project and tries to delete its verification key.\n`,
     );
   }
   if (deps.global.json) {
@@ -129,6 +137,7 @@ export function permissionsListCommand(deps: PermissionsDeps): ExitCode {
     );
     return EXIT_CODES.success;
   }
+  if (describeScope(deps)) write(deps, legacyScope + '\n');
   if (listed.grants.length === 0) {
     write(deps, 'No remembered commands for this project.\n');
     return EXIT_CODES.success;
@@ -141,7 +150,7 @@ export function permissionsListCommand(deps: PermissionsDeps): ExitCode {
     deps,
     `Remembered commands for this project (${listed.grants.length}):\n${lines.join('')}` +
       'They have no effect any more: no command runs unasked because of them. They are listed only so you can delete them.\n' +
-      'Revoke one with `relavium permissions revoke <number>`, or delete all of them with `relavium permissions revoke --all`.\n',
+      'Use `relavium permissions revoke <number>` for this project. `relavium permissions revoke --all` removes legacy records for every project and tries to delete their verification key.\n',
   );
   return EXIT_CODES.success;
 }
@@ -174,6 +183,7 @@ function revokeAll(deps: PermissionsDeps): ExitCode {
   // The recovery needs no project root and no readable file. It also forgets the digest key (best effort: a locked keychain is
   // ignored), so an older copy of the file restored later stops validating.
   const homeDir = homeOf(deps);
+  if (describeScope(deps)) deps.io.writeErr(removeAllScope + ' ' + legacyScope + '\n');
   const removed = removeCommandGrantsFile(homeDir, deps.keychain ?? createOsKeychainStore());
   if (!removed.ok) {
     explainUnwritable(deps);
@@ -182,7 +192,17 @@ function revokeAll(deps: PermissionsDeps): ExitCode {
   if (deps.global.json) {
     writeRecords(deps, [{ action: 'revoke-all', removed: removed.removed }]);
   } else {
-    write(deps, revokeAllText(removed.removed, removed.key));
+    if (describeScope(deps)) {
+      const file = removed.removed
+        ? 'Removed legacy commands for every project.'
+        : 'No legacy command file to remove for any project.';
+      const result = {
+        removed: 'Removed the verification key.',
+        absent: 'No verification key was present.',
+        kept: 'Could not confirm deletion of the verification key. Check the OS keychain.',
+      };
+      write(deps, file + ' ' + result[removed.key] + ' ' + legacyScope + '\n');
+    } else write(deps, revokeAllText(removed.removed, removed.key));
   }
   return EXIT_CODES.success;
 }

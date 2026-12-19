@@ -1,4 +1,4 @@
-import { RUN_WORD } from '../run-words.js';
+import { runHeadline, runContinuation } from '../run-result.js';
 import { formatProducedMedia, NODE_STATUS_ROLE } from './format.js';
 import { plainFormInForce, statusCell, STATUS_WORD_WIDTH, wordOf } from './glyphs.js';
 import { formatDuration, shortId } from '../notation.js';
@@ -7,9 +7,7 @@ import { displayWidth } from './viewport.js';
 import { homeRailWidth } from './home-layout.js';
 import { nodeSuffix } from './projection.js';
 import { runFailureRows } from './run-failure.js';
-import type { RunViewState } from './run-view-model.js';
-import { resumeCommandBase } from '../../gate/budget.js';
-import { displayRunId, relaviumRunCommand } from '../../home/hosted-run-terminal.js';
+import type { NodeView, RunViewState } from './run-view-model.js';
 import { formatRunOutputs } from '../run-outputs.js';
 import { sanitizeInline, sanitizeUntrustedInline } from '../sanitize.js';
 
@@ -30,7 +28,7 @@ function runUsage(state: RunViewState, plain: boolean): string[] {
     state.unpricedCalls ?? 0,
     {
       gap: state.gapDetected,
-      live: state.summary === undefined,
+      live: state.summary === undefined || state.summary.outcome === 'paused',
     },
   );
   const steps = state.summary?.totalTokens;
@@ -109,31 +107,7 @@ export function renderFinalSummary(state: RunViewState): string {
   const separator = plainFormInForce() ? ' | ' : ' · ';
   const lines: string[] = [];
 
-  const headline = ((): string => {
-    switch (summary?.outcome) {
-      case 'completed':
-        return 'run ' + RUN_WORD.completed;
-      case 'failed': {
-        const code =
-          summary.errorCode === undefined ? '' : ` (${sanitizeInline(summary.errorCode)})`;
-        return `run ${RUN_WORD.failed}${code}`;
-      }
-      case 'cancelled':
-        return 'run ' + RUN_WORD.cancelled;
-      case 'paused': {
-        if (summary.dispatchBlocked === true)
-          return 'run ' + RUN_WORD.paused + separator + 'model admission needs review';
-        const gates =
-          summary.pausedGateIds === undefined || summary.pausedGateIds.length === 0
-            ? ''
-            : ` at gate ${summary.pausedGateIds.map(sanitizeInline).join(', ')}`;
-        return `run ${RUN_WORD.paused}${gates}`;
-      }
-      default:
-        return 'run ' + RUN_WORD.ended;
-    }
-  })();
-
+  const headline = runHeadline(summary, separator);
   const meta = [headline];
   if (summary?.durationMs !== undefined) {
     meta.push(formatDuration(summary.durationMs));
@@ -143,7 +117,14 @@ export function renderFinalSummary(state: RunViewState): string {
 
   // The run id `logs`, `status` and `gate` accept (MVP-A2), with the command that continues from here.
   if (state.runId !== undefined) {
-    lines.push(...continuationLines(state, state.runId));
+    lines.push(
+      ...runContinuation(
+        state.runId,
+        summary,
+        [...state.pendingHumanGates, ...state.pendingBudgetNotices],
+        plain,
+      ),
+    );
   }
 
   if (summary?.errorMessage !== undefined) {
@@ -158,11 +139,7 @@ export function renderFinalSummary(state: RunViewState): string {
     if (node === undefined) {
       continue;
     }
-    // Reuse the live view's suffix logic (one source of truth) — completed→duration, failed→error code, etc.
-    const role = NODE_STATUS_ROLE[node.status];
-    lines.push(
-      `  ${statusCell(role)} ${wordOf(role).padEnd(STATUS_WORD_WIDTH)} ${sanitizeInline(id)}${sanitizeInline(nodeSuffix(node, plain))}`,
-    );
+    lines.push(finalNodeRow(id, node, summary, plain));
   }
 
   // The run's media deliverables — the durable handle per produced artifact (never bytes), attributed to its
@@ -187,53 +164,23 @@ export function renderFinalSummary(state: RunViewState): string {
   return `${lines.join('\n')}\n`;
 }
 
-/**
- * The run id line, with the command that continues from the outcome: `relavium logs` for a run that ended, and for a
- * paused run the command for what it is parked on — `relavium gate` for a human gate, `relavium budget resume` for a
- * budget gate (which `gate` declines), and `relavium status` for a run parked on a media job only.
- *
- * A gate is classified only from what THIS stream announced. A resumed run (`relavium gate`, `budget resume`) re-parks
- * on the gates its engine restored from the checkpoint without announcing them again, so such a gate could be either
- * kind; `relavium status` reads the whole log and prints the command for each one.
- */
-function continuationLines(state: RunViewState, runId: string): string[] {
-  // The id in prose has no backtick, and a command that carries it is written only for an id the shell takes as one plain word
-  // (`relaviumRunCommand`, the Home's own check): a run id comes from a stream or a database row, and a copied `relavium logs x; rm -rf ~`
-  // would run its tail. A real id is a UUID, which passes both unchanged.
-  const id = displayRunId(runId);
-  const prefix = `  run id ${id} ${plainFormInForce() ? '-' : '—'}`;
-  const status = relaviumRunCommand('status', runId);
-  if (state.summary?.outcome !== 'paused') {
-    return [`${prefix} replay with ${relaviumRunCommand('logs', runId)}`];
+/** An interrupted node may have no outcome. Report the run boundary,
+ * leaving the node's effects and any gate answer unspecified. */
+function finalNodeRow(
+  id: string,
+  node: NodeView,
+  summary: RunViewState['summary'],
+  plain: boolean,
+) {
+  let role = NODE_STATUS_ROLE[node.status];
+  let suffix = nodeSuffix(node, plain);
+  if (
+    summary &&
+    (node.status === 'running' || node.status === 'retrying' || node.status === 'pending')
+  ) {
+    const parked = summary.outcome === 'paused';
+    role = parked ? 'paused' : 'ended';
+    suffix = parked ? '' : ' - no final result recorded';
   }
-  if (state.summary.dispatchBlocked === true)
-    return [`${prefix} work retained; check it with ${status} before continuing`];
-  const parked = state.summary.pausedGateIds ?? [];
-  const budgetGates = new Set(
-    state.pendingBudgetNotices.filter((gate) => gate.runId === runId).map((gate) => gate.gateId),
-  );
-  const humanGates = new Set(
-    state.pendingHumanGates.filter((gate) => gate.runId === runId).map((gate) => gate.gateId),
-  );
-  const lines: string[] = [];
-  if (parked.some((gateId) => humanGates.has(gateId))) {
-    lines.push(`${prefix} resume with ${relaviumRunCommand('gate', runId)}`);
-  }
-  for (const gateId of parked.filter((parkedId) => budgetGates.has(parkedId))) {
-    // The same shell-inert check the plain renderer and `status` apply before printing a copyable command.
-    const command = resumeCommandBase('budget', runId, gateId);
-    lines.push(
-      command === undefined
-        ? `${prefix} a budget gate is waiting: ${status} shows how to approve or abort it`
-        : `${prefix} approve or abort the budget gate with \`${command}\` (${status} shows the amount)`,
-    );
-  }
-  if (parked.some((gateId) => !humanGates.has(gateId) && !budgetGates.has(gateId))) {
-    lines.push(
-      `${prefix} ${status} shows each gate it is parked on and the command that continues it`,
-    );
-  } else if (lines.length === 0) {
-    lines.push(`${prefix} check it with ${status}`);
-  }
-  return lines;
+  return `  ${statusCell(role)} ${wordOf(role).padEnd(STATUS_WORD_WIDTH)} ${sanitizeInline(id)}${sanitizeInline(suffix)}`;
 }

@@ -31,6 +31,8 @@ export interface OptionDescriptor {
   readonly conflicts: readonly string[];
 }
 interface AuthoredOption extends OptionDescriptor {
+  /** Only the frozen legacy model manifest retains this wording. */
+  readonly legacyDescription?: string;
   /** Internal projections only; neither field is serialized in CLI discovery. */
   readonly compatibility?: boolean;
   readonly model?: boolean;
@@ -48,6 +50,7 @@ export interface CommandDescriptor {
   readonly executorId?: string;
   /** Existing model order is compatible even where current CLI help orders groups differently. */
   readonly legacyModelOrder?: number;
+  readonly legacyDescription?: string;
   readonly modeScope?: readonly ('ask' | 'plan' | 'accept-edits' | 'auto')[];
   /** Absent means false in both the runtime parser and public grammar projection. */
   readonly allowExcessArguments?: boolean;
@@ -2265,6 +2268,8 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
     path: ['permissions', 'revoke'],
     label: 'Revoke remembered commands',
     description:
+      'Remove an inactive legacy record by number in this project. --all removes records for every project and tries to remove their verification key. Live tool, Web and MCP access stays unchanged.',
+    legacyDescription:
       'Delete one remembered command by its number in the list, or every remembered command with --all. They have no effect any more.',
     effect: 'destructive',
     availability: 'implemented',
@@ -2289,7 +2294,9 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = freezeData([
         repetition: 'single',
         negated: false,
         required: false,
-        description: 'delete every remembered command, for every project, and its key',
+        description:
+          'remove inactive records for every project and try to delete their verification key',
+        legacyDescription: 'delete every remembered command, for every project, and its key',
         conflicts: [],
       },
     ],
@@ -2497,10 +2504,10 @@ export const GLOBAL_OPTION_DESCRIPTORS: readonly GlobalOptionDescriptor[] = free
     ['--no-mouse'],
     'disable mouse reporting (restores native click-drag selection)',
   ),
-  globalOption('verbose', ['-v', '--verbose'], 'print verbose diagnostics to stderr', {
+  globalOption('verbose', ['-v', '--verbose'], 'include details on supported human diagnostics', {
     conflicts: ['quiet'],
   }),
-  globalOption('quiet', ['-q', '--quiet'], 'suppress non-essential output', {
+  globalOption('quiet', ['-q', '--quiet'], 'hide progress on supported commands', {
     conflicts: ['verbose'],
   }),
   globalOption('help', ['-h', '--help'], 'display help for command', { owner: 'commander' }),
@@ -2553,13 +2560,13 @@ export function legacyManifestEntries(): CommandManifestEntry[] {
             name: arg.binding,
             type: arg.type,
             ...((arg.modelRequired ?? arg.required) ? { required: true } : {}),
-            description: arg.description,
+            description: arg.legacyDescription ?? arg.description,
           })),
       ];
       return {
         id: entry.executorId,
         label: entry.label,
-        description: entry.description,
+        description: entry.legacyDescription ?? entry.description,
         ...(args.length > 0 ? { args } : {}),
         effect: entry.effect,
         ...(entry.modeScope === undefined ? {} : { modeScope: [...entry.modeScope] }),

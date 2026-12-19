@@ -27,6 +27,24 @@ describe('statusCommand', () => {
     return { io, global: globalOptions(json), openDb: () => ({ db, close: () => {} }) };
   }
 
+  it('prefers the measured duration over rounded history timestamps without enriching JSON', async () => {
+    await seedRun(db, { slug: 'wf', runId: 'elapsed', state: 'completed' });
+    for (const json of [false, true]) {
+      const terminal = captureIo({ TERM: 'xterm' });
+      const io = { ...terminal.io, stdinIsTty: true, stdoutIsTty: true };
+      await statusCommand(
+        { ...deps(io, json), readTerminalOutbox: () => Promise.resolve([]) },
+        { runId: 'elapsed' },
+      );
+      if (json) {
+        expect(terminal.out()).not.toContain('completedDurationMs');
+        expect(terminal.out().match(/"durationMs":\d+/gu)).toEqual(['"durationMs":5']);
+      } else {
+        expect(terminal.out()).toContain('Duration 9ms');
+        expect(terminal.out()).not.toContain('Duration 0ms');
+      }
+    }
+  });
   it('prints a forged run or step status on one line', async () => {
     await seedRun(db, { slug: 'wf', runId: 'forged-1', state: 'completed' });
     forgeRunStatus(client, 'forged-1', 'completed\u001b[2J\nforged row');
@@ -456,6 +474,21 @@ describe('statusCommand', () => {
 
     expect(await statusCommand(deps(io))).toBe(EXIT_CODES.success);
     expect(out()).toContain('No active runs.');
+  });
+
+  it('shows a parked gate as paused and preserves punctuation inside its question', async () => {
+    await seedRun(db, {
+      slug: 'demo',
+      runId: 'park',
+      state: 'paused',
+      gate: { gateId: 'gate-1', gateType: 'input', message: 'A — B · 予算' },
+    });
+    const terminal = captureIo({ TERM: 'xterm', COLUMNS: '80', NO_COLOR: '1' });
+    await statusCommand(deps({ ...terminal.io, stdinIsTty: true, stdoutIsTty: true }));
+    expect(terminal.out()).toContain('run park - paused');
+    expect(terminal.out()).toMatch(/Human gate +paused/u);
+    expect(terminal.out()).toContain('at g - "A — B · 予算"');
+    expect(terminal.out()).not.toContain('running');
   });
 
   it('lists active/paused runs with per-node steps and surfaces the pending gate', async () => {

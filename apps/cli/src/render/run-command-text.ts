@@ -22,6 +22,13 @@ export function displayRunId(runId: string): string {
   return sanitizeInline(runId).replaceAll('`', "'");
 }
 
+export function logRecordCommand(id: string | undefined) {
+  if (id === undefined) return '`relavium logs <runId> --json`';
+  return SHELL_INERT_ID.test(id)
+    ? '`relavium logs ' + id + ' --json`'
+    : 'Use relavium logs with the recorded run ID and --json';
+}
+
 /**
  * The command that reads or continues a run, written as text the person may copy: `relavium logs <id>`, `relavium status <id>` or
  * `relavium gate <id>` for an id that is shell-inert, and for any other id the bare command with the id in prose, so a card never offers

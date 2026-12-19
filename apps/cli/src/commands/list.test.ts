@@ -96,6 +96,53 @@ describe('listCommand', () => {
     }
   });
 
+  it('keeps full catalog and run order in human and machine history', async () => {
+    const catalog: CatalogEntry[] = [];
+    const ids: string[] = [];
+    for (const total of [0, 1, 25, 26, 243]) {
+      for (let i = ids.length; i < total; i++) {
+        const id = 'run-' + String(i).padStart(4, '0');
+        const slug = 'flow-' + String(i).padStart(4, '0');
+        ids.unshift(id);
+        await seedRun(db, { slug, runId: id, state: 'completed', atMs: (i + 1) * 1_000 });
+        catalog.push({
+          slug,
+          name: '資料\u001b[2J',
+          tags: [],
+          valid: true,
+          path: slug + '.relavium.yaml',
+        });
+      }
+      for (const runs of [true, false]) {
+        for (const mode of ['80', '100', 'pipe', 'CI', 'json']) {
+          const terminal = captureIo({
+            TERM: 'xterm',
+            NO_COLOR: '1',
+            COLUMNS: mode,
+            ...(mode === 'CI' ? { CI: 'true' } : {}),
+          });
+          const io = { ...terminal.io, stdinIsTty: mode !== 'pipe', stdoutIsTty: mode !== 'pipe' };
+          const exit = listCommand(
+            { agents: false, runs },
+            deps(io, { catalog, json: mode === 'json' }),
+          );
+          expect(exit).toBe(EXIT_CODES.success);
+          expect(terminal.err()).toBe('');
+          expect(terminal.out()).not.toContain('\u001b');
+          if (mode === 'json') {
+            const rows = parseNdjson(terminal.out());
+            expect(rows).toHaveLength(total);
+            if (runs) expect(rows.map((row) => row['runId'])).toEqual(ids);
+          } else if (runs) expect(terminal.out().match(/run-\d{4}/gu) ?? []).toEqual(ids);
+          else
+            expect(terminal.out().match(/flow-\d{4}/gu) ?? []).toEqual(
+              catalog.map((row) => row.slug),
+            );
+        }
+      }
+    }
+  });
+
   it('--runs reports an empty history plainly', () => {
     const { io, out } = captureIo();
     expect(listCommand({ agents: false, runs: true }, deps(io, { catalog: [] }))).toBe(

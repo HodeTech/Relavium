@@ -658,6 +658,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
     signal: AbortSignal,
     work?: EgressWorkOptions,
     staleOnly = false,
+    beforeListing?: () => void,
   ): Promise<readonly RefreshProviderResult[]> => {
     const preparation = prepareReviewedProviderRegistry(db);
     if (preparation !== undefined) await preparation;
@@ -694,6 +695,7 @@ export function createReviewedModelResolver(options: ReviewedModelResolverOption
         const connection = openReviewedRoute(options, directory, provider, route, 'discover', now);
         if (connection.credentialSource === 'environment')
           return { ...target, status: 'skipped-no-key' };
+        beforeListing?.();
         const { result, superseded } = await refreshReviewedProviderModels(
           db,
           connection,

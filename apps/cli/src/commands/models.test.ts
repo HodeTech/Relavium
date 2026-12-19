@@ -157,6 +157,24 @@ describe('modelsCommand — list', () => {
     );
   });
 
+  it('lists the complete local catalog in both column layouts without refreshing', async () => {
+    const rowsRef = {
+      value: Array.from({ length: 243 }, (_, i) =>
+        modelRow('anthropic', 'model-資料-' + String(i).padStart(4, '0')),
+      ),
+    };
+    const refresh = stubRefresh(REFRESHED);
+    for (const width of [80, 100]) {
+      const screen = captureIo({ TERM: 'xterm', NO_COLOR: '1', COLUMNS: String(width) });
+      const io = { ...screen.io, stdinIsTty: true, stdoutIsTty: true };
+      const code = await modelsCommand({ refresh: false }, deps(io, stubCatalog(rowsRef), refresh));
+      expect(code).toBe(EXIT_CODES.success);
+      expect(screen.err()).toBe('');
+      expect(screen.out()).toContain('Model');
+      expect(screen.out().match(/model-資料-\d{4}/gu)).toHaveLength(243);
+      expect(refresh.calls).toBe(0);
+    }
+  });
   it('lists the cached catalog without refreshing when it is non-empty', async () => {
     const { io, out } = captureIo();
     const rowsRef = { value: [modelRow('anthropic', 'claude-x')] };

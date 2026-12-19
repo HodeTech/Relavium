@@ -1,3 +1,6 @@
+import { shellTable } from '../render/shell-table.js';
+import { interactiveReport } from '../process/terminal-display.js';
+import { formatDateTime } from '../render/notation.js';
 import { runWord } from '../render/run-words.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
 import { globalArtifactsNotice } from '../authoring/global-artifacts.js';
@@ -155,9 +158,28 @@ function listRuns(deps: ListCommandDeps, homeDir: string): void {
       deps.io.writeOut('No runs recorded.\n');
       return;
     }
+    const row = interactiveReport(deps.io)
+      ? shellTable(deps.io, [
+          ['Run', 36],
+          ['Status', 9],
+          ['Workflow', 19],
+          ['Started', 20],
+        ])
+      : undefined;
     for (const run of runs) {
       const workflow = sanitizeUntrustedInline(slugById.get(run.workflowId) ?? run.workflowId);
       const started = run.startedAt ?? run.createdAt;
+      if (row) {
+        row([
+          run.id,
+          runWord(run.status),
+          workflow,
+          run.startedAt === undefined
+            ? 'Not started'
+            : formatDateTime(run.startedAt) || 'Not recorded',
+        ]);
+        continue;
+      }
       // The run id is read back from history.db: one line, controls stripped, never masked (it is copied).
       deps.io.writeOut(
         `${sanitizeInline(run.id)}  ${sanitizeInline(runWord(run.status)).padEnd(9)}  ${workflow}  ${started}\n`,
@@ -207,8 +229,36 @@ function renderHuman(
   }
   io.writeOut(`${heading} (${entries.length}):\n`);
 
+  const table = () =>
+    interactiveReport(io)
+      ? shellTable(
+          io,
+          [
+            ['ID', 23],
+            ['Name', 27],
+            [kind === 'agents' ? 'Definition' : 'Last run', 19],
+          ],
+          '    ',
+        )
+      : undefined;
+  const cells = (entry: CatalogEntry, last?: RunRecord) => [
+    sanitizeUntrustedInline(entry.slug),
+    entry.name === undefined ? '-' : sanitizeUntrustedInline(entry.name),
+    entry.valid
+      ? kind === 'agents'
+        ? 'Available'
+        : last
+          ? runWord(last.status)
+          : 'No run recorded'
+      : 'Invalid' + (entry.error === undefined ? '' : ' - ' + sanitizeUntrustedInline(entry.error)),
+  ];
   if (kind === 'agents') {
+    const row = table();
     for (const entry of entries) {
+      if (row) {
+        row(cells(entry));
+        continue;
+      }
       io.writeOut(`  ${entryLine(entry, undefined)}\n`);
     }
     return;
@@ -234,7 +284,12 @@ function renderHuman(
     // An authored tag is artifact text, sanitized at the sink like every catalog field this listing prints.
     const header = tag === UNTAGGED ? UNTAGGED : `#${sanitizeUntrustedInline(tag)}`;
     io.writeOut(`  ${header}\n`);
+    const row = table();
     for (const entry of byTag.get(tag) ?? []) {
+      if (row) {
+        row(cells(entry, lookupHistory(entry)));
+        continue;
+      }
       // `?? null` so a valid never-run workflow (and any invalid entry, which never gets an overlay) shows
       // `[last: —]`; `undefined` would omit the label entirely (that is the agents-only case).
       io.writeOut(`    ${entryLine(entry, lookupHistory(entry) ?? null)}\n`);

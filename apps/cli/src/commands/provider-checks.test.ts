@@ -28,13 +28,15 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-async function read(page?: string, json = true) {
-  const output = captureIo();
+async function read(page?: string, json = true, width?: number) {
+  const output = width
+    ? captureIo({ TERM: 'xterm', NO_COLOR: '1', COLUMNS: String(width) })
+    : captureIo();
   const code = await executeLazyCommand(
     'provider.checks',
     { positionals: [], options: { page } },
     {
-      io: output.io,
+      io: width ? { ...output.io, stdinIsTty: true, stdoutIsTty: true } : output.io,
       global: { cwd: home, json, color: false, configPath: undefined, verbosity: 'normal' },
     },
   );
@@ -74,6 +76,14 @@ it('keeps uncertain deliveries visible after removal and separates checks from a
     }
   } finally {
     local.close();
+  }
+  for (const width of [80, 100]) {
+    const screen = await read('1', false, width);
+    expect(screen).toContain('Model');
+    expect(screen).toContain('example-ai/Lab/Model');
+    expect(screen).toContain('May have run');
+    expect(screen).toContain('Route fingerprint');
+    expect(screen).toContain('relavium provider checks --page 2');
   }
   const text = await read('1', false);
   expect(text).toContain('May have run');

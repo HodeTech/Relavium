@@ -274,7 +274,7 @@ Choose how to work
   /effort  Choose reasoning effort. Off disables it.
       /effort [effort] · off, low, medium, high, max
   /thinking  Toggle the reasoning panel setting. The panel appears only in interactive chat.
-  /permissions  Review session approvals in an interactive chat.
+  /permissions  Review live approvals in an interactive chat. List inactive records with relavium permissions list.
   /settings  Open settings in an interactive chat.
       /settings [section] · models, web, safeguards, limits, delegation, context, terminal, requests, catalog
   /mcp  Interactive only · View local MCP servers and discovery status.
@@ -298,14 +298,14 @@ Inspect this chat
   /skills  Browse skills and rules, or use a skill by name.
       /skills [name] [instructions]
   /workflows  List workflows and agents. Run or export on Home.
-  /activity  Interactive only · Inspect workers in a chat. Home also shows workflow activity.
+  /activity  Interactive only · Inspect live workers in an interactive chat. Home also shows workflow activity.
   /doctor  Check setup. --deep also checks keys and MCP.
       /doctor --deep · Also validate provider keys and MCP connectivity (network).
   /help  List commands and examples.
 Copy or save
   /copy  Request a clipboard copy of this view’s transcript via OSC 52.
   /copy-last  Copy the latest answer in this view.
-  /export  Save this chat as a workflow scaffold for review.
+  /export  Save this chat as a workflow scaffold for review. For a saved chat, use relavium chat export <sessionId>.
   /create  Interactive only · Create and review an agent or workflow.
   /author  Interactive only · Draft a workflow with the current model; review before saving.
   /library  Interactive only · Browse and review bundled or personal templates.

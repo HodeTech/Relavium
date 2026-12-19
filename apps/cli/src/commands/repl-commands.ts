@@ -1269,12 +1269,14 @@ const interactiveOnly = new Set([
 const plainDescriptions: Readonly<Record<string, string>> = {
   mode: 'Show the current mode. Changing modes requires an interactive chat.',
   thinking: 'Toggle the reasoning panel setting. The panel appears only in interactive chat.',
-  permissions: 'Review session approvals in an interactive chat.',
+  permissions:
+    'Review live approvals in an interactive chat. List inactive records with relavium permissions list.',
   models: 'Choose a model in an interactive chat.',
   settings: 'Open settings in an interactive chat.',
   help: 'List commands and examples.',
-  export: 'Save this chat as a workflow scaffold for review.',
-  activity: 'Inspect workers in a chat. Home also shows workflow activity.',
+  export:
+    'Save this chat as a workflow scaffold for review. For a saved chat, use relavium chat export <sessionId>.',
+  activity: 'Inspect live workers in an interactive chat. Home also shows workflow activity.',
 };
 
 /** Keep plain help in placement order without advertising interactive shortcuts. */
