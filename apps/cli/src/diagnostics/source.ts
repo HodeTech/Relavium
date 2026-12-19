@@ -34,14 +34,18 @@ export function propagateFailure<E extends object>(error: E): E {
   observation.getStore()?.seen.add(error);
   return error;
 }
-export function classified<E>(site: DiagnosticSite, error: E): E {
+export function classified<E>(
+  site: DiagnosticSite,
+  error: E,
+  evidence?: Omit<DiagnosticFact, 'site'>,
+): E {
   const target = observation.getStore();
   if (target) {
     if (typeof error === 'object' && error !== null) {
       if (target.seen.has(error)) return error;
       target.seen.add(error);
     }
-    incident(site);
+    incident(site, evidence);
   }
   return error;
 }

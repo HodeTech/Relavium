@@ -1,4 +1,4 @@
-import { incident } from '../diagnostics/source.js';
+import { classified, incident } from '../diagnostics/source.js';
 import {
   assertAuthoredLaunchIdentity,
   observePathIdentity,
@@ -107,7 +107,10 @@ function parseOrRefuse(yaml: string, source: string): WorkflowDefinition {
     return parseWorkflow(yaml, { source });
   } catch (err) {
     if (err instanceof WorkflowParseError) {
-      throw new CliError('invalid_invocation', err.message, { cause: err });
+      throw classified(
+        'validation_failed',
+        new CliError('invalid_invocation', err.message, { cause: err }),
+      );
     }
     throw err;
   }

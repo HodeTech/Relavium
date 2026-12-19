@@ -1,4 +1,4 @@
-import { classified } from '../diagnostics/source.js';
+import { classified, incident } from '../diagnostics/source.js';
 import { shellProgress } from '../process/terminal-display.js';
 import { isOwnedStorageFailure, McpAuthorityDatabaseError } from '@relavium/db';
 
@@ -58,12 +58,14 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
     const name = input.positionals[0];
     const allowed = input.options['allowMcpStdio'];
     const allowedDigests: readonly string[] = Array.isArray(allowed) ? allowed : [];
-    if (allowedDigests.some((value) => !isMcpConsentDigest(value)))
+    if (allowedDigests.some((value) => !isMcpConsentDigest(value))) {
+      incident('invocation_refused');
       return report(
         { status: 'refused', reason: 'invalid_stdio_digest' },
         'Use an exact stdio consent digest from a connection review.',
         EXIT_CODES.invalidInvocation,
       );
+    }
     const context = {
       home,
       cwd: global.cwd,
@@ -276,7 +278,8 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
           'Review the stdio program or supply its exact consent digest before testing.',
           EXIT_CODES.invalidInvocation,
         );
-      if (error instanceof StdioResolutionError)
+      if (error instanceof StdioResolutionError) {
+        classified('mcp_failed', error);
         return report(
           {
             status: 'refused',
@@ -286,6 +289,7 @@ export function mcpTestCommand(input: CommandInput, ctx: DispatchContext): Promi
           'Review the local MCP executable and working directory.',
           EXIT_CODES.invalidInvocation,
         );
+      }
       if (!(error instanceof CliError)) throw error;
       classified('mcp_failed', error);
       return report(

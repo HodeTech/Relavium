@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { startMcpClient, type McpDiscovery } from '@relavium/mcp';
 import type { EgressWorkOptions } from '@relavium/db';
 import { canonicalJson, mcpServerNamespace } from '@relavium/shared';
@@ -63,9 +64,12 @@ export async function prepareMcpConnectionReview(
     registration.transport === 'stdio'
       ? await prepareMcpStdioTestTarget(context, entry).catch((error: unknown) => {
           if (error instanceof StdioResolutionError)
-            throw new CliError(
-              'invalid_invocation',
-              'Review the local MCP executable and working directory.',
+            throw classified(
+              'mcp_failed',
+              new CliError(
+                'invalid_invocation',
+                'Review the local MCP executable and working directory.',
+              ),
             );
           throw error;
         })

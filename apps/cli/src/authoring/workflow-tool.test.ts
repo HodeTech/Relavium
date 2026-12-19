@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -167,6 +168,28 @@ describe('the model-facing workflow author', () => {
     expect(isEffectAttention(new UncertainWrite())).toBe(true);
     expect(isEffectAttention(new Error('ordinary refusal'))).toBe(false);
   });
+
+  recordingCase(
+    'keeps draft reviews quiet and records each notice once on publication',
+    async () => {
+      const author = createWorkflowAuthorDelegate(project());
+      const request = {
+        slug: 'review-pr',
+        yaml: VALID.replace(
+          'Review the supplied description.',
+          'PRIVATE_PROMPT' + 'x'.repeat(16385),
+        ).replace('      tools:', '      max_tokens: 1000000\n      tools:'),
+      };
+      await verifyRecording([], () => {
+        expect(author.prepare(request).status).toBe('ready');
+      });
+      const prepared = author.prepare(request);
+      if (prepared.status !== 'ready') throw new Error(prepared.reason);
+      await verifyRecording(['scan_incomplete', 'authoring_advisory'], async () => {
+        expect((await prepared.publish()).status).toBe('saved');
+      });
+    },
+  );
 
   it('validates the YAML as a generated workflow and publishes it once', async () => {
     const { cwd, home } = project();

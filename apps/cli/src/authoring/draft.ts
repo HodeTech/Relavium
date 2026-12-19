@@ -1,4 +1,4 @@
-import { incident, propagateFailure } from '../diagnostics/source.js';
+import { classified, incident, propagateFailure } from '../diagnostics/source.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import { isWithinFsRoot } from '../engine/tool-host/fs-policy.js';
 import {
@@ -8,7 +8,7 @@ import {
   type AuthoredLaunchIdentity,
 } from '../run-core/artifact-identity.js';
 import { prepareProjectInit, type PreparedProjectInit } from './project-init.js';
-import { warnSnapshotLiterals } from './snapshot-notice.js';
+import { warnSnapshotLiterals, type SnapshotNotice } from './snapshot-notice.js';
 import { scrubSecrets } from '@relavium/llm';
 import { byCodeUnit } from '@relavium/shared';
 import type { ReviewedModelDeployment } from '@relavium/shared/provider-definition';
@@ -85,6 +85,8 @@ export interface ArtifactDraft {
   readonly tools: readonly string[];
   readonly routes: readonly string[];
   readonly notices: readonly string[];
+  /** Closed classifications carried to publication, never derived from display text. */
+  readonly noticeSites?: readonly (SnapshotNotice | 'authoring_advisory')[];
   /** In-memory evidence. This field is never written into the artifact. */
   readonly catalogBindings?: readonly CatalogDraftBinding[];
 }
@@ -195,12 +197,14 @@ export function draftFromParsed(
       'The draft is too large to review. Make a smaller workflow.',
     );
   const warnings = advisoryLines(prepared.advisories);
+  const sites: (SnapshotNotice | 'authoring_advisory')[] = [];
   // Draft construction is repeatable and may never reach a review.
   warnSnapshotLiterals(
     prepared.parsed.definition,
     { writeErr: (line) => warnings.unshift(line) },
-    () => undefined,
+    (site) => sites.push(site),
   );
+  if (prepared.advisories.length) sites.push('authoring_advisory');
   return Object.freeze({
     kind: prepared.parsed.kind,
     slug: prepared.parsed.slug,
@@ -210,6 +214,7 @@ export function draftFromParsed(
     tools: Object.freeze(artifactTools(prepared.parsed)),
     routes: Object.freeze(artifactRoutes(prepared.parsed)),
     notices: Object.freeze(warnings),
+    ...(sites.length ? { noticeSites: Object.freeze(sites) } : {}),
   });
 }
 
@@ -420,6 +425,7 @@ export async function saveDraft(
   }
   if (published?.dev !== artifact.dev || published?.ino !== artifact.ino)
     throw nativeWriteAttentionFailure();
+  for (const site of draft.noticeSites ?? []) incident(site);
   const identity: AuthoredLaunchIdentity = {
     artifact,
     project: destination.rootIdentity,
@@ -550,7 +556,7 @@ export async function generateDraft(
     } catch (error) {
       if (!isCorrectableDraftError(error)) throw error;
       // Only fixed, value-free correction guidance goes back to the provider.
-      incident('validation_failed', { stage: 'validation' });
+      classified('validation_failed', error, { stage: 'validation' });
       correction = correctionFor(error);
     }
   }

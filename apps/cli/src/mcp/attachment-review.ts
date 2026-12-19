@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { McpAuthorityDatabaseError } from '@relavium/db';
 
 import { StdioResolutionError } from '../engine/mcp-consent.js';
@@ -82,7 +83,7 @@ export async function prepareMcpAttachmentReview(
       ? profiles && prepareNetworkAttachmentTarget(context, row, scope, profiles, purpose)
       : await prepareMcpAttachmentTarget(context, row, scope).catch((error: unknown) => {
           if (error instanceof StdioResolutionError)
-            throw new McpAuthorityDatabaseError('conflict');
+            throw classified('mcp_failed', new McpAuthorityDatabaseError('conflict'));
           throw error;
         });
   if (target === undefined) throw new McpAuthorityDatabaseError('conflict');
