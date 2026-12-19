@@ -98,9 +98,14 @@ function runIdentity(row: ChatHistoryRow): string | undefined {
       : undefined;
 }
 
-export function identity(row: ChatHistoryRow): string {
+export function exactIdentity(row: ChatHistoryRow): string {
   const run = runIdentity(row);
-  if (run) return '#' + shortId(run);
+  return run ? '#' + run : identity(row);
+}
+
+function identity(row: ChatHistoryRow): string {
+  const run = runIdentity(row);
+  if (run) return '#' + shortId(run) + (run.length > 8 ? '…' + run.slice(-6) : '');
   if ((row.kind === 'worker' || row.kind === 'inline_workflow') && row.activityId)
     return '#' + activityReference(row.kind, row.activityId);
   return '#' + chatReference(row.id);
@@ -108,7 +113,8 @@ export function identity(row: ChatHistoryRow): string {
 
 function receiptIdentity(row: ChatHistoryRow) {
   const parent = row.parentId ? ' · Chat #' + chatReference(row.parentId) : '';
-  return identity(row) + parent + '  ' + clipLine(name(row), parent ? 24 : 45);
+  const ref = exactIdentity(row) + parent;
+  return ref + '  ' + clipLine(name(row), 60 - ref.length);
 }
 
 export function unsettledSelection(
@@ -128,6 +134,24 @@ export function unsettledSelection(
       ]),
     ],
   };
+}
+
+function holdReason(row: ChatHistoryRow, kind: HistoryKind) {
+  if (row.blocked === 'inUse')
+    return kind === 'workflows'
+      ? 'Finish or release the run.'
+      : 'Close the chat or finish its draft.';
+  if (row.blocked !== 'unsettled') return;
+  switch (row.unverified) {
+    case 'summary':
+      return 'Saved summary could not be verified.';
+    case 'lineage':
+      return 'Worker history has conflicting links.';
+    case 'terminal':
+      return 'Run completion could not be verified.';
+    default:
+      return 'Check pending costs or effects.';
+  }
 }
 
 export function historyList({
@@ -177,17 +201,20 @@ export function historyList({
         row.blocked === 'inUse'
           ? 'In use · kept'
           : row.blocked === 'unsettled'
-            ? 'Unsettled · kept'
+            ? row.unverified
+              ? 'Unverified · kept'
+              : 'Unsettled · kept'
             : undefined;
       const verb = action === 'move' ? 'move' : 'restore';
-      const help =
-        row.blocked === 'inUse'
-          ? kind === 'workflows'
-            ? 'Finish or release the run.' + refresh
-            : 'Close the chat or finish its draft.' + refresh
-          : row.blocked === 'unsettled'
-            ? 'Check pending costs or effects.' + refresh
-            : undefined;
+      const reason = holdReason(row, kind);
+      const help = reason ? reason + refresh : undefined;
+      const effectDetails: string[] = [];
+      const run = runIdentity(row);
+      if (run && run.length > 8) effectDetails.push('Run ' + run);
+      if (blocked && row.startedAt !== undefined) {
+        const parent = row.parentId ? 'Chat #' + chatReference(row.parentId) + ' · ' : '';
+        effectDetails.push(parent + date(row));
+      }
       return {
         id: String(index),
         label:
@@ -196,6 +223,7 @@ export function historyList({
           '  ' +
           name(row),
         tag: blocked ?? date(row),
+        effectDetails,
         effect:
           help ??
           agent(row) +

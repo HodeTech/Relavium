@@ -16,7 +16,7 @@ import {
   chatReceipt,
   confirmChats,
   historyList,
-  identity,
+  exactIdentity,
   unsettledSelection,
   HISTORY,
   type HistoryKind,
@@ -88,7 +88,7 @@ function problem(cause: unknown): PopupContent {
 function requireDistinct(rows: readonly ChatHistoryRow[]): void {
   const refs = new Map<string, string>();
   for (const row of rows) {
-    const ref = JSON.stringify([row.parentId, identity(row)]);
+    const ref = JSON.stringify([row.parentId, exactIdentity(row)]);
     const seen = refs.get(ref);
     if (seen !== undefined && seen !== row.id) throw new HistoryArchiveError('changed');
     refs.set(ref, row.id);

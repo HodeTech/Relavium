@@ -435,9 +435,9 @@ it.each(['move', 'restore'] as const)(
       result: 'answer',
     });
     expect(() => recheck.publish()).toThrow();
-    expect(
-      [...store.list('move').rows, ...store.list('restore').rows].map((row) => row.blocked),
-    ).toEqual(['unsettled', 'unsettled']);
+    const retained = [...store.list('move').rows, ...store.list('restore').rows];
+    expect(retained.map((row) => row.unverified)).toEqual(['lineage', 'lineage']);
+    expect(retained.map((row) => row.blocked)).toEqual(['unsettled', 'unsettled']);
     await expect(store.prepare(action, 'all')).rejects.toMatchObject({ code: 'unsettled' });
     expect(loadSessionActivity(client.db, owner).workers).toEqual([lead]);
   },

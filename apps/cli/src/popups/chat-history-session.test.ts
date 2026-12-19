@@ -27,6 +27,11 @@ import {
   activityHistoryLabel,
   consistentHistoryWorkers,
 } from '../chat/session-activity.js';
+import {
+  claimSessionWriter,
+  claimTitleWriter,
+  sessionWriterHeld,
+} from '../history/session-writer.js';
 import { activityReference, chatHistoryTitlePolicy, chatReference } from '../chat/session-title.js';
 import { createSessionPickerSource, sameSelectedChat } from '../home/session-picker.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
@@ -834,7 +839,7 @@ recordingCase(
   },
 );
 
-function seedFinishedRuns() {
+function seedFinishedRuns(replace: ReadonlyMap<number, string> = new Map()) {
   client.db
     .insert(workflows)
     .values({
@@ -847,7 +852,7 @@ function seedFinishedRuns() {
     })
     .run();
   for (let i = 1; i <= 8; i++) {
-    const id = 'run-' + i;
+    const id = replace.get(i) ?? 'run-' + i;
     client.db
       .insert(runs)
       .values({
@@ -1068,3 +1073,125 @@ describe.each(['alt', 'inline'] as const)('history tasks · %s', (renderer) => {
     expect(ui.history.workflowsChanged).toHaveBeenCalledWith('move', ['run-8']);
   });
 });
+
+describe.each(['alt', 'inline'] as const)(
+  'maintenance identity and availability · %s',
+  (renderer) => {
+    it('distinguishes shared UUID prefixes on one page and across pages in both directions', async () => {
+      const ids = [
+        '10234567-abcd-4321-9456-012345678910',
+        '10234567-ff00-4111-8222-bbbbbbbbbbbb',
+        '10234567-ffee-4111-8222-abcdef678910',
+      ] as const;
+      seedFinishedRuns(
+        new Map([
+          [8, ids[0]],
+          [7, ids[1]],
+          [2, ids[2]],
+        ]),
+      );
+      const ui = rig(renderer);
+      await ui.settings();
+      ui.choose('workflow-history');
+      await ui.ready();
+      expect(ui.draw()).toContain(ids[0]);
+      ui.key(' ');
+      ui.key('', DOWN);
+      expect(ui.draw()).toContain(ids[1]);
+      ui.key(' ');
+      ui.key('n');
+      await ui.ready();
+      expect(ui.draw()).toContain(ids[2]);
+      ui.key(' ');
+      ui.enter();
+      await ui.ready();
+      const review = JSON.stringify(ui.step().state.content);
+      for (const id of ids) expect(review).toContain(id);
+      await ui.arm();
+      await ui.yes();
+      expect(
+        ui.history.workflows
+          .list('restore')
+          .rows.map((row) => row.id)
+          .sort(),
+      ).toEqual([...ids].sort());
+      ui.key('d');
+      await ui.ready();
+      ui.actions('all');
+      await ui.arm();
+      await ui.yes();
+      expect(ui.history.workflows.list('restore').rows).toHaveLength(0);
+    });
+    it('explains an unverified Activity record with its parent, start time and refresh key', async () => {
+      seed('parent');
+      client.sqlite
+        .prepare(
+          "INSERT INTO session_activity(id,session_id,kind,ref_id,status,payload_json,created_at,updated_at) VALUES(?,?,'worker','job','completed','{}',1,2)",
+        )
+        .run('bad', 'parent');
+      const ui = rig(renderer);
+      await ui.settings();
+      ui.choose('activity-history');
+      await ui.ready();
+      for (const expected of [
+        'Unverified',
+        'Saved summary could not be verified',
+        'Chat #' + chatReference('parent'),
+        'UTC',
+        'refresh',
+      ])
+        expect(ui.draw()).toContain(expected);
+      ui.key(' ');
+      expect(ui.draw()).toContain('0 selected');
+      ui.key('r');
+      await ui.ready();
+      expect(ui.draw()).toContain('Unverified');
+    });
+  },
+);
+
+it.each(['primary', 'title'])(
+  'prevents archive and restore across changes to a %s writer',
+  async (kind) => {
+    const root = join(home, '.relavium');
+    mkdirSync(root, { mode: 0o700 });
+    seed('claimed');
+    seed('free');
+    const archive = createHistoryArchiveStore(client.db, cwd, {
+      uuid: randomUUID,
+      now: () => Date.parse(time),
+      heldRuns: () => new Set(),
+      writerHeld: (id) => sessionWriterHeld(root, id),
+    });
+    const claim = () => {
+      const release = claimSessionWriter(root, 'claimed');
+      if (kind === 'primary') return release;
+      try {
+        return claimTitleWriter(root, 'claimed');
+      } finally {
+        release();
+      }
+    };
+    const all = await archive.prepare();
+    const release = claim();
+    const partial = await (async () => {
+      try {
+        expect(() => all.publish()).toThrow('maintenance was refused');
+        const fewer = await archive.prepare();
+        expect(fewer).toMatchObject({ sessionCount: 1, excluded: 1 });
+        return fewer;
+      } finally {
+        release();
+      }
+    })();
+    expect(() => partial.publish()).toThrow('maintenance was refused');
+    const saved = (await archive.prepare()).publish().archive;
+    const finish = claim();
+    try {
+      expect(() => archive.restore(saved)).toThrow('maintenance was refused');
+    } finally {
+      finish();
+    }
+    expect(archive.restore(saved).archive).toEqual(saved);
+  },
+);

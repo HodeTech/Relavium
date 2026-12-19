@@ -54,7 +54,7 @@ describe('workflow Activity', () => {
     });
     expect(rig.words()).toContain('Earlier in this session');
     expect(JSON.stringify(rig.content())).toContain(
-      'History #' + activityReference('inline_workflow', 'old'),
+      'History #' + activityReference('inline_workflow', 'old') + ' · 1970-01-01 00:00 UTC',
     );
     start(2);
     expect(rig.words()).toContain('current-2');

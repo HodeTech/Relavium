@@ -46,7 +46,7 @@ import {
 import type { FramedFlow } from './framed-flow.js';
 import { isDefaultModelCancelled, withDefaultModelCard } from '../chat/default-model-save.js';
 import { prepareRestoredHistory, retryRestoredHistory } from '../chat/restore-history.js';
-import { resumeHint } from '../chat/resume-hint.js';
+import { visibleResumeTarget, resumeHint } from '../chat/resume-hint.js';
 import { createNodeFsCapability } from '../engine/tool-host/fs.js';
 import {
   checkedPolicyDirectory,
@@ -3158,6 +3158,16 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             projectRoot: here,
             database: opened.db.$client.name,
             changed: () => {
+              const visible = (id: string) => opened.store.loadSession(id) !== undefined;
+              lastSavedSessionId = visibleResumeTarget(lastSavedSessionId, visible);
+              if (
+                resumeMemory.current &&
+                !visibleResumeTarget(resumeMemory.current.row.id, visible)
+              ) {
+                delete resumeMemory.current;
+                delete resumeMemory.confirmed;
+                delete resumeMemory.notice;
+              }
               const last = hostedRuns.snapshot().last;
               if (last && !runReader.loadRunSummariesByIds([last.runId]).has(last.runId))
                 hostedRuns.forgetHistoryResult(last.runId);

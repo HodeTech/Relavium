@@ -11,7 +11,7 @@ import type { HostedActivityPort, HostedActivitySelection } from '../home/hosted
 import type { InlineWorkflowSnapshot } from '../chat/inline-activity.js';
 import { clipLine } from '../render/tui/sheet-frame.js';
 import { flowText, flowLine } from '../render/tui/flow-text.js';
-import { formatElapsed, formatWorkerCost } from '../render/notation.js';
+import { formatDateTime, formatElapsed, formatWorkerCost } from '../render/notation.js';
 import type { PopupContent, PopupListRow } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { copyControlsFor, copyReport } from './popup-copy.js';
@@ -729,8 +729,17 @@ function agentRow(worker: DelegationSnapshot): PopupListRow {
   };
 }
 
+function earlierReference(kind: 'worker' | 'inline_workflow', id: string, startedAt: number) {
+  const time = new Date(startedAt);
+  return (
+    'History #' +
+    activityReference(kind, id) +
+    (Number.isFinite(time.getTime()) ? ' · ' + formatDateTime(time.toISOString()) : '')
+  );
+}
+
 function earlierAgentRow(worker: DelegationSnapshot): PopupListRow {
-  return { ...agentRow(worker), effect: 'History #' + activityReference('worker', worker.id) };
+  return { ...agentRow(worker), effect: earlierReference('worker', worker.id, worker.startedAt) };
 }
 
 function inlineRow(run: InlineWorkflowSnapshot, historical = false): PopupListRow {
@@ -738,7 +747,7 @@ function inlineRow(run: InlineWorkflowSnapshot, historical = false): PopupListRo
   const { full, subtotal, tag } = formatWorkerCost(run);
   return {
     id: `inline:${run.id}`,
-    ...(historical ? { effect: 'History #' + activityReference('inline_workflow', run.id) } : {}),
+    ...(historical ? { effect: earlierReference('inline_workflow', run.id, run.startedAt) } : {}),
     label: flowLine(run.workflowId),
     estimate: run.costMicrocents > 0 && run.status !== 'running' ? (subtotal ?? full) : undefined,
     tag: run.status === 'running' ? undefined : tag,

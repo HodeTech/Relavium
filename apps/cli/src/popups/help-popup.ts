@@ -113,7 +113,7 @@ export function helpLines(
           ),
           ...paragraph('This install and Maintenance are in Home Settings only.'),
           ...paragraph(
-            'Manage Chat history in /settings maintenance on Home. Choose Resume on Home in this folder to return to a saved chat.',
+            'Use /settings maintenance on Home for Chat history, Workflow runs and Agent & inline runs. Choose Resume on Home in this folder to return to a saved chat.',
           ),
           ...(surface === 'standalone-chat'
             ? ['Start Relavium without arguments for Home.']

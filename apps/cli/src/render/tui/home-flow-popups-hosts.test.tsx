@@ -19,6 +19,7 @@ import { WorkerProjection } from '../../delegation/worker-activity.js';
 import { createDelegationsActivityPort } from '../../home/hosted-activity.js';
 import { buildDefinedModel } from '../../history/defined-model.js';
 import { runHomeProjectInit } from '../../home/project-init.js';
+import { highlightedRow } from '../../popups/popup-reducer.js';
 import { POPUP_SELECT_SETTLE_MS } from '../../popups/opening-guard.js';
 import type { ReportsPort } from '../../popups/report-port.js';
 import { runExportCard, type ExportPort } from './export-card.js';
@@ -712,7 +713,17 @@ describe.each(VARIANTS)('/activity operator tree, $renderer at 80×24', (variant
         m.key(KEYS.down);
         await m.settle();
         m.key(KEYS.enter);
-        await vi.waitFor(() => expect(m.text()).toContain('Assignment'), { timeout: 5000 });
+        // A painted row can precede the child popup's frame acknowledgement.
+        // Wait for the actual assignment and flush before advancing its clock.
+        await vi.waitFor(
+          () => {
+            const child = m.popupFrame();
+            expect(child && highlightedRow(child)?.id).toBe('assignment');
+            expect(m.text()).toContain('Submitted · not sent');
+          },
+          { timeout: 5000 },
+        );
+        await m.settle();
         m.skip(PAST_THE_SETTLE_MS);
         m.key(KEYS.enter);
         await vi.waitFor(() => expect(m.text()).toContain('Check the terms'), { timeout: 5000 });

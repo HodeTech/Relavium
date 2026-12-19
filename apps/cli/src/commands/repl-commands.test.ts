@@ -101,6 +101,18 @@ describe('curated REPL command registry (ADR-0056 amendment)', () => {
     ]);
   });
 
+  it('points to all three Home maintenance lists when a chat rejects the section', () => {
+    const hint = REPL_COMMANDS_BY_NAME.get('settings')?.rejectHint;
+    for (const label of [
+      'Home',
+      'Maintenance',
+      'Chat history',
+      'Workflow runs',
+      'Agent & inline runs',
+    ])
+      expect(hint).toContain(label);
+  });
+
   it('/permissions takes no argument: it calls the capability once, with nothing typed after it', async () => {
     const spy = spyContext();
     await REPL_COMMANDS_BY_NAME.get('permissions')?.run(spy.ctx, []);

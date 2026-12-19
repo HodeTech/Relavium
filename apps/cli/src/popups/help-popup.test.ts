@@ -94,6 +94,9 @@ describe.each(['standalone-chat', 'home-chat'] as const)(
       const text = helpLines(surface, KEYS).join(' ').replaceAll(/\s+/gu, ' ');
       for (const entry of entries)
         expect(text).toContain(entry.description.replaceAll(/\s+/gu, ' '));
+      expect(text).toContain(
+        '/settings maintenance on Home for Chat history, Workflow runs and Agent & inline runs',
+      );
       expect(text.includes('Leave this chat and go back to the Home.')).toBe(
         surface === 'home-chat',
       );
