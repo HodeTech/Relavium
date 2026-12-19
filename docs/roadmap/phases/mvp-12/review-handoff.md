@@ -2,10 +2,11 @@
 
 [Integrated results](results.md) · [Implementation and corrections](implementation-log.md) · [Open qualification](verification.md#unit-11--review-rollout-and-closing-record)
 
-The final development checks cover `7b851a611`. Read the
-[local results](implementation-log.md#integrated-local-checks-on-7b851a611)
-before comparing the branch. The remaining changes for this handoff
-document the tested behaviour and the open qualification work.
+The [original local checks](implementation-log.md#integrated-local-checks-on-7b851a611)
+cover `7b851a611`. The first PR head was `a367c3070`. Read the
+[PR corrections](pr-110-corrections.md) and compare the current commit
+with both checkpoints. Later changes include code, tests, CI, user
+guidance and independent Managed planning.
 
 ## Copy into a new review
 
@@ -13,10 +14,12 @@ document the tested behaviour and the open qualification work.
 Use the relavium-reviewer agent for an independent, read-only MVP-12 review.
 Stay on development. Record git rev-parse HEAD. Review a2dbd73e6..HEAD
 against docs/roadmap/phases/mvp-12.md and its linked unit plans. Use the
-PR #109 comparison for the baseline. Exclude b20440331, an independent
-Phase 6 documentation change, including ADR-0251 and its index entry.
-Exclude independent Managed planning such as ADR-0252. Use the committed
-comparison, preserving all concurrent local changes.
+PR #109 comparison for the baseline. Review b20440331 and a367c3070 and
+their corrections separately from the MVP-12 product verdict. They
+cover Managed and Portal planning, ADR-0251, ADR-0252, amendments to
+ADR-0008, ADR-0012 and ADR-0015, compliance, product constraints and
+roadmap ownership. Use the committed comparison, preserving concurrent
+local changes.
 Do not switch branches, change the tree, publish or open a PR.
 
 Read AGENTS.md, CLAUDE.md, the review standards and the implementation

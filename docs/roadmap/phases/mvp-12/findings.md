@@ -1,6 +1,6 @@
 # MVP-12 · Finding register
 
-> [Implementation outcomes](results.md#source-dispositions) · Planning inventory · Updated 2026-12-17 · [Phase](../mvp-12.md) · [Unit index](README.md) · [Evidence protocol](verification.md)
+> [Implementation outcomes](results.md#source-dispositions) · Planning inventory · Updated 2026-12-20 · [Phase](../mvp-12.md) · [Unit index](README.md) · [Evidence protocol](verification.md)
 
 This register connects a reported observation to a work item and an observable outcome. **Assigned** means covered by a plan. Only a reviewed implementation with an evidence row can mark a finding resolved. Preserve the original source key when attaching a regression, correction of premise or explicit deferral. A single regression can cover multiple sources.
 
@@ -13,10 +13,10 @@ This register connects a reported observation to a work item and an observable o
 | F | Assigned for measured typography and layout tests | CLI renderer and chat, units 1–2 |
 | E and W | Assigned for reproduction, grant checks and delivery evidence | CLI delegation and session host, units 3–4 |
 | December 16 review | [Seven acceptance cases](verification.md#repeatable-integration-journeys) assigned below. Record held decisions separately. | Units 3, 5 and 10 |
-| December 16 maintainer request · MVP-A40 | [Diagnose mode](diagnose-mode.md) assigned. Q18–Q19 and [two documentation checkpoints](manuals.md) remain open. | Units 10.6 and 11 |
-| December 17 maintainer request · MVP-A41 | [Investigation](../../../analysis/dynamic-workflows-2026-12-17.md) assigned to [3H](worker-choice.md) and [3I](dynamic-workflows.md). ADR-0240 and ADR-0241 accepted, implementation and Q20–Q25 open. | Units 3 and 11 |
-| December 17 follow-up · MVP-A42 | [Direct children already reopen](../../../analysis/dynamic-workflows-2026-12-17.md#what-survives-a-completed-task). Repeated workflow nodes do not. [3J](agent-continuity.md) covers selection, continuity, delivery and retention under ADR-0242. Q26–29 open. | Units 3, 4, 10.4 and 11 |
-| December 17 maintainer request · MVP-A43 | [Naming probes](chat-titles.md#baseline-and-failure-controls) cover repeated prefixes, attachment framing, lost edits, coverage and workflow identity. Both stages are in scope. ADR-0243 and ADR-0244 accepted. Q30–Q33 open. | CLI, database, core and provider owners in 5.4, 10.4, 10.7 and 11 |
+| December 16 maintainer request · MVP-A40 | [Diagnose mode](diagnose-mode.md) assigned. See [Q18–Q19 results](results.md#local-support-evidence) and [both documentation checkpoints](manuals.md#unit-11-results) for the tested scope and remaining platform checks. | Units 10.6 and 11 |
+| December 17 maintainer request · MVP-A41 | [Investigation](../../../analysis/dynamic-workflows-2026-12-17.md) assigned to [3H](worker-choice.md) and [3I](dynamic-workflows.md). ADR-0240 and ADR-0241 accepted. [Q20–Q25](results.md#live-choices-adaptive-work-and-continuity) record local results and limits. | Units 3 and 11 |
+| December 17 follow-up · MVP-A42 | [Direct children already reopen](../../../analysis/dynamic-workflows-2026-12-17.md#what-survives-a-completed-task). Repeated workflow nodes do not. [3J](agent-continuity.md) covers selection, continuity, delivery and retention under ADR-0242. See [Q26–Q29](results.md#live-choices-adaptive-work-and-continuity) for retention and continuity results. | Units 3, 4, 10.4 and 11 |
+| December 17 maintainer request · MVP-A43 | [Naming probes](chat-titles.md#baseline-and-failure-controls) cover repeated prefixes, attachment framing, lost edits, coverage and workflow identity. Both stages are in scope. ADR-0243 and ADR-0244 accepted. See [Q30–Q33](results.md#identity-naming-and-spend) for verified and outstanding checks. | CLI, database, core and provider owners in 5.4, 10.4, 10.7 and 11 |
 | Operator notes | Assigned by journey below. Automatic switching is blocked pending a decision and qualification. | Units 1, 3, 4, 7 and 8 |
 
 ## Decisions during implementation
@@ -160,8 +160,8 @@ The maintainer added the [CLI support analysis](../../../analysis/diagnose-mode-
 
 | Finding | Owner, decision and evidence |
 |---|---|
-| A recovered attempt, failed cleanup or child can disappear from the final command outcome. Raw output can contain user data. | CLI runtime and producer owners · 10.6a–b · [ADR-0234](../../../decisions/0234-record-classified-cli-failures-without-user-content.md) proposed. Q18 requires a source register, an allowed-field test and producer-to-file evidence. |
-| A second command can outlive a recording. A folder can change between review and writing. Saved reports can expose unrelated activity. | CLI storage and Settings · 10.6b–c · [ADR-0235](../../../decisions/0235-keep-diagnostic-recordings-under-local-operator-control.md) proposed. Q19 requires revocation, private custody, gap handling and reviewed bytes. |
+| A recovered attempt, failed cleanup or child can disappear from the final command outcome. Raw output can contain user data. | CLI runtime and producer owners · 10.6a–b · [ADR-0234](../../../decisions/0234-record-classified-cli-failures-without-user-content.md) accepted. Q18 requires a source register, an allowed-field test and producer-to-file evidence. |
+| A second command can outlive a recording. A folder can change between review and writing. Saved reports can expose unrelated activity. | CLI storage and Settings · 10.6b–c · [ADR-0235](../../../decisions/0235-keep-diagnostic-recordings-under-local-operator-control.md) accepted. Q19 requires revocation, private custody, gap handling and reviewed bytes. |
 | Readers need safe instructions for support and an accurate account of every changed CLI journey at handover. | 10.6d updates both language editions and website Docs after the feature. Unit 11 repeats the [documentation review](manuals.md) for the entire milestone after the last correction. |
 
 ## Input inventory

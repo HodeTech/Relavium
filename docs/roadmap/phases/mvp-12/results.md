@@ -8,7 +8,7 @@ This is a development checkpoint on 2026-12-19. The
 [baseline](implementation-log.md#development-baseline-on-2026-12-17)
 starts at `a2dbd73e6` on `development`. Each result belongs to the
 revision and fixture in its linked record. Codex implemented the changes
-and ran the local checks. Each increment requires two independent review rounds. The log tracks
+and ran the local checks. The implementation increments had two independent review rounds. The log tracks
 findings, corrections, the cumulative
 reviews and separate defensive reviews. The maintainer owns acceptance.
 
@@ -331,7 +331,7 @@ and participant evidence remains subject to the holds below.
 | E 0–3.3, 3.5–7 · delegation | Verified restricted, rechecked and changed synthetic claims in three trials each. The reported 30/15 and 40/20 token pairs measure those fixtures. | [Delivery](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts). No general accuracy conclusion. |
 | E 3.4/8, W 0–4, 6, 8.1–2, 8.4–7 · grants | Corrected the root glob versus recursive scope and compared six manifest packages and the UI placeholder. | [Step 4](implementation-log.md#step-4--delegated-work-recovery-and-workflow-outcomes), [delegation](delegation.md). |
 | W 5, 9–11 · worker results | Verified scoped startup and delivery outcomes. | Q04 and Q06. |
-| W 7, 8.3 · workflow discovery | Verified interactive root scope and explicitly shared names in captured requests. The normalized [offline comparison](#outgoing-tool-offers) covered eight contexts. | [Session](../../../../apps/cli/src/chat/session-host.test.ts) and [workflow launch](../../../../apps/cli/src/commands/chat-workflow-launch.test.ts). |
+| W 7, 8.3 · workflow discovery | Verified the interactive root gate, explicit selection, withdrawal and a resumed built-in agent. The broader historical counts are unverified. | [Session](../../../../apps/cli/src/chat/session-host.test.ts) and [workflow launch](../../../../apps/cli/src/commands/chat-workflow-launch.test.ts). |
 
 The [operator observations](findings.md#operator-decisions-and-residual-work)
 map to Q04 and Q12 for repeated starts and nesting, Q05–06 for
@@ -341,30 +341,40 @@ link to their corresponding groups.
 
 ### Outgoing tool offers
 
-A separate reviewer captured normalized provider requests at `0a773191e`
-in existing fixture runs and in-memory variations. Compare the tool
-descriptors sorted by name and the runtime system text. Use mocked
-providers and isolated operator directories. No real service was used.
+Run these offline checks from a built workspace.
 
-| Context | Fixture result |
-|---|---|
-| [Home](../../../../apps/cli/src/home/home-mode-record.test.ts) and [standalone](../../../../apps/cli/src/commands/chat-mode-record.test.ts) | 23 Ask, 16 Plan, 23 Accept Edits and 23 Auto with matching private Notes storage. Without a ready Notes store the Home fixture lost the two Notes tools. Plan refused a scripted `author_workflow`. |
-| [One-shot](../../../../apps/cli/src/commands/chat-one-shot-auto.test.ts) | Seven, five with instructions disabled and eight in Auto with instructions disabled. |
-| [Plain and JSON](../../../../apps/cli/src/commands/chat.test.ts) | Seven each with identical descriptors. Calling the absent delegation or workflow arm by name failed. |
-| [Nested and leaf](../../../../apps/cli/src/commands/chat-delegation-delivery.test.ts) | At maximum depth two, omitted grants gave ten and five respectively. Question relay added one to each. An explicit narrow grant gave only two delegation tools with restricted schemas. An explicit empty grant gave none. |
-| [Workflow](../../../../apps/cli/src/chat/inline-workflow.test.ts) | No tools or `read_file` only. An upstream grant could still stop launch. [Core cases](../../../../packages/core/src/engine/agent-runner.test.ts) also kept unwired delegation and question tools absent. |
+```sh
+pnpm --dir apps/cli exec vitest run src/chat/session-host.test.ts src/commands/chat-workflow-launch.test.ts src/chat/workflow-sharing.test.ts
+```
 
-The reviewer compared all 14 recognized historical snapshots in a
-[resume fixture](../../../../apps/cli/src/chat/session-host.test.ts).
-The stored prompts remained frozen. All used current runtime guidance
-without `save_agent`. Twelve offered 16 tools and two also retained
-`git_status`. Six scripted requests for disabled tools yielded a denial
-or an unsuccessful tool result. These counts depend on the fixture.
-The review also caught unconditional authoring advice in Plan despite
-the withheld schema. The integrated Plan → Ask test checks the
-conditional wording and the actual per-turn offers separately.
+- [Session host](../../../../apps/cli/src/chat/session-host.test.ts)
+  verifies the interactive root and delegation conditions. The V10
+  resume case keeps the saved grant unchanged and checks the two
+  outgoing requests before and after selecting a workflow.
+- [Workflow launch](../../../../apps/cli/src/commands/chat-workflow-launch.test.ts)
+  checks that a request includes `list_workflows` only while names
+  are shared. In that case the first request offers the tool without
+  the selected name. After the tool returns, the next request includes
+  the shared name and excludes the private title and file path.
+- [Sharing](../../../../apps/cli/src/chat/workflow-sharing.test.ts)
+  checks selection, revalidation and unknown names.
+
+A reviewer explored a broader set of contexts at `0a773191e`. The
+variations and exact counts were not retained as executable fixtures.
+Those totals cannot be independently reproduced and carry no acceptance
+weight. The cases above support only the stated conclusions.
 
 ## Qualification and rollback
+
+- **CI and static analysis.** The [run for `a367c3070`](https://github.com/HodeTech/Relavium/actions/runs/50530074265)
+  had 37 passing checks, four failures and three skipped checks.
+  [Workspace tests](https://github.com/HodeTech/Relavium/actions/runs/50530074265/job/155915827230),
+  [W8](https://github.com/HodeTech/Relavium/actions/runs/50530074265/job/155915827322),
+  the [required aggregate](https://github.com/HodeTech/Relavium/actions/runs/50530074265/job/155928006108)
+  and [SonarCloud](https://sonarcloud.io/dashboard?id=HodeTech_Relavium&pullRequest=110)
+  failed. The [PR correction record](pr-110-corrections.md) separates
+  local retests from remote checks. A passing run on the revision to
+  merge and a disposition of the migration warning remain necessary.
 
 - **Terminal and usability.** The development inventory covers
   98 Home states, 60 hosted chat states, 59 standalone chat states

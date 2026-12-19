@@ -27,7 +27,9 @@ records what changed and which revision each check covered.
 [MVP-12](phases/mvp-12.md) is in qualification on `development`. The
 [implementation record](phases/mvp-12/implementation-log.md) covers the
 baseline, changes and review rounds. See the [integrated results](phases/mvp-12/results.md)
-for measured outcomes and remaining acceptance conditions.
+for measured outcomes and remaining acceptance conditions. The
+[PR #110 correction record](phases/mvp-12/pr-110-corrections.md) tracks
+both review reports and the CI failures on `a367c3070`.
 
 **MVP-9 is complete for the packaged scope** as of [PR #108](https://github.com/HodeTech/Relavium/pull/108)
 under [ADR-0227](../decisions/0227-use-provider-evidence-for-interactive-catalog-models.md).

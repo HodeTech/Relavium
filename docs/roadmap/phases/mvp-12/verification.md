@@ -1,8 +1,8 @@
 # MVP-12 units 0 and 11 — Evidence and acceptance
 
-> [Development results](results.md#qualification-and-rollback) · Plan · Reviewed 2026-12-16 · Scope extended 2026-12-17 · [Phase plan](../mvp-12.md) · [Source register](findings.md) · [D64](../../current.md#next-work--the-cli-mvp)
+> [Development results](results.md#qualification-and-rollback) · Plan · Reviewed 2026-12-16 · Scope extended 2026-12-17 · Evidence reviewed 2026-12-20 · [Phase plan](../mvp-12.md) · [Source register](findings.md) · [D64](../../current.md#next-work--the-cli-mvp)
 
-The planning checks below establish a starting point. No proposed feature has passed acceptance. Keep four kinds of evidence separate throughout the phase. Source and tests describe code. Controlled interaction shows how it behaves. Platform trials show what reached the terminal. Participant sessions show what people understood.
+The planning checks below describe the baseline. [Development results](results.md) and the [implementation log](implementation-log.md) record the later checks. Maintainer acceptance remains separate. Keep four kinds of evidence separate throughout the phase. Source and tests describe code. Controlled interaction shows how it behaves. Platform trials show what reached the terminal. Participant sessions show what people understood.
 
 ## Unit 0 · Capture before changing behaviour
 

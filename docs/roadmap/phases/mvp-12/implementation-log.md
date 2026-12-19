@@ -7255,3 +7255,29 @@ phone width, keyboard search, source links, keeping the topic across
 language changes, Diagnose navigation and English without scripts.
 The installed-candidate and physical-user conditions remain open.
 See [the review handoff](review-handoff.md).
+
+## PR #110 review corrections
+
+2026-12-20 · The [correction record](pr-110-corrections.md) maps the two
+reviews of `a367c3070` to the changes, independent review rounds and
+qualification limits. The [CI record](results.md#qualification-and-rollback)
+identifies the failed checks on the original PR head.
+
+The product changes through `e2f8d83ef` were checked on macOS arm64
+with Node 22.23.1 and pnpm 9.12.3. Commit `cea2091e8` subsequently
+formatted three CLI tests. The native suite passed 86 tests with five
+ignored. The development build passed all 177 bootstrap controls on the
+stable 247-module graph. Two probes that overlapped replacement of the
+compiled entry produced no usable witness. The bundle limit stays at 256.
+
+The six library workspaces passed 14,138 tests with 13 skipped. Under
+concurrent load the CLI passed 37,839 tests with 85 skipped and one
+failure. The Home refresh ratio was 2.104 against a strict limit of 2.
+All 13 query and timing tests then passed three consecutive times in
+isolation. The threshold and workloads are unchanged.
+
+Workspace lint, types, build, database sync, tool types and lint,
+test isolation, catalog contract, dependency and bundle checks passed.
+The CLI, media packaging, overflow capture and budget replay smokes
+passed, as did all 21 reviewer evaluations. The manual and site checks
+are in the [manual record](manuals.md).

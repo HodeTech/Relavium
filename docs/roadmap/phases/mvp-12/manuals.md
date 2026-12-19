@@ -6,11 +6,14 @@
 
 The [English](../../../usermanuals/en/README.md) and [Turkish](../../../usermanuals/tr/README.md) Markdown sources in `docs/usermanuals` drive [website Docs](../../../../site/docs/index.html). Follow the [manual conventions](../../../usermanuals/README.md) and [site instructions](../../../../site/README.md#manual-and-installer). Document verified behaviour in the development build. Distinguish it from the published package. Keep proposed controls out of current user instructions until implemented.
 
+Checked boxes below cover the development build. The installed candidate
+walkthrough and release qualification have separate evidence requirements.
+
 ## After Diagnose mode
 
 **Owner** · Unit 10.6 implementer, with a reviewer who follows the draft guide on the installed candidate. Complete this work after [10.6c](diagnose-mode.md#106c--complete-settings-and-support), before signing off [Q18–Q19](verification.md#repeatable-integration-journeys).
 
-- [x] Add matching `reference/diagnose-mode.md` pages in both editions, with the same unique slug. Proposed titles are **Diagnose a problem and prepare a support report** and **Sorunu tanılama ve destek raporu hazırlama**. Register the actual titles in the [English](../../../usermanuals/en/reference/README.md) and [Turkish](../../../usermanuals/tr/reference/README.md) category indexes. Link the page from Settings and troubleshooting. Check the reverse links.
+- [x] Add matching `reference/diagnose-mode.md` pages in both editions, with the same unique slug. The titles are **Diagnose a problem and prepare a support report** and **Sorunu tanılama ve destek raporu hazırlama**. Register the actual titles in the [English](../../../usermanuals/en/reference/README.md) and [Turkish](../../../usermanuals/tr/reference/README.md) category indexes. Link the page from Settings and troubleshooting. Check the reverse links.
 - [x] Walk through one safe synthetic failure from Home and chat. Show how to find Diagnostics, inspect an existing recording while Off, choose a folder and interval, confirm scope and duration, return to the draft, recognize an unsaved event, save, stop and verify the outcome. Explain that earlier failures cannot be recovered. Check existing work before retrying any paid, destructive or uncertain operation.
 - [x] Explain which projects and commands participate, when changes take effect, expiry across restarts, default and custom locations, interval versus rotation, age and space limits, old folders and removal. State actual platform restrictions and explain local plaintext and possible external sync. Distinguish logs from user-saved reports, run history, installation checks and provider tests.
 - [x] Include examples of what is collected and excluded. Cover incomplete recordings, failed folder verification, disk full, revoked access, stop failures, unsupported files and crash limits. Explain how to inspect the relevant local file safely if the CLI cannot reopen. Never ask for credentials, an entire folder, history database or crash dump.

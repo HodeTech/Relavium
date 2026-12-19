@@ -1,6 +1,6 @@
 # Deferred tasks — parked work
 
-> Last updated: 2026-12-16
+> Last updated: 2026-12-20
 
 These 638 entries are outside the current delivery plan. Some have a
 later owner or a trigger. Others still need a decision. Preserve the original
