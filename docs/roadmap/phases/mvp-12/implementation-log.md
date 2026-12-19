@@ -6841,3 +6841,49 @@ After the title correction, all 28 workspace lint, type and test tasks
 and all seven builds passed. The six libraries passed 14,059 tests
 with 13 skipped. CLI passed 37,659 with 84 skipped. The control anchors
 and relative links resolved.
+
+### Step 9 · First independent review
+
+The initial 177 bootstrap controls and bundle closure passed (256
+outputs, 1,220 inputs, 18 external packages). Three fresh reviewers
+examined the committed changes through `3f378d3ba`. The model and
+naming reviewer ran 609 checks and verified the sibling catalog and
+saved-name restart. The interaction reviewer exercised mounted hosts
+and measured a 10,000-call projection with 30 cache hits. The separate
+D64 sitting passed 1,486 checks on the first pass. An ancillary
+budget screen test was sensitive to a cold import. Keep that case
+with the Settings work below. The interaction suite picked up two
+new failing regression tests during the review. Do not attribute that
+mixed-tree run to the committed revision.
+
+The reviewers requested corrections. Reproductions and changes follow.
+
+- A successful worker launch removed from a restored tool list left a
+  gap invisible to grouping. Both launch types reproduced a group of
+  three where one standalone call and a pair were expected. Require
+  the same turn and adjacent dispatch slots. Check both projections.
+- At 80×24 in both hosts, a pointer expansion could leave the entire
+  note below the viewport. An older note reached by keyboard could
+  remain several pages away. Keep the header, reveal the opening rows
+  and show the selected note in Details. Retain effect guidance in the
+  shorter failure summary. Keep expired previews and accepted, queued
+  or completed outcomes distinct. Use plain separators and the correct
+  singular. Both new pointer and keyboard cases failed before correction.
+- A long alias clipped the catalog qualifier. Place it before the
+  number. Keep an unavailable connection's provider and context in
+  the row, its reason on selection and the active tag searchable.
+  Show no official size for unchecked or custom native connections.
+  An official native model with an independent matching ceiling can
+  retain that size when a named route publishes it. The offline picker
+  kept the 30 native choices, withheld the unconfirmed named-only
+  `gpt-6.3-astra` window and retained `1.1M ctx` for `gpt-5.6-terra`.
+  No change to the inventory or worker capacity inputs.
+- Two different requests beginning with a team greeting could both
+  produce that greeting as the name. The CLI now derives distinct
+  Turkish payment and sign-in subjects. Keep the checked opening when
+  the addressee cannot be separated with confidence.
+
+All 28 workspace tasks passed without cache, including 37,669 CLI
+tests with 84 skipped. All seven builds passed. The English and
+Turkish references and manuals now describe the qualifier and keyboard
+changes. Docs freshness, browser smoke and site type checking passed.

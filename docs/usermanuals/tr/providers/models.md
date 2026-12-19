@@ -12,7 +12,7 @@ Geçiş için sohbetin boşta ve giriş alanının boş olması gerekir. Hesap d
 
 Özel bir ajanın kendi modeli olabilir. Yeni varsayılanın mevcut oturumu etkilediğini düşünmeden önce `/agent` ile kontrol edin. Favoriler, takma adlar ve gizleme işlemi listeyi düzenler. Erişim sağlamaz.
 
-Listede modeli, sağlayıcıyı ve bağlam penceresini (`ctx`) karşılaştırın. Fiyat durumunu görmek için satırı seçin. Bağlantının sınırı bilinmediğinde `(catalog)` etiketi katalogdaki referans değeri gösterir. Büyük bir istekten önce **Model details** bölümünü inceleyin. `Context unknown` gösterilecek bir sayı bulunmadığı anlamına gelir.
+Listede modeli, sağlayıcıyı ve bağlam penceresini (`ctx`) karşılaştırın. Fiyat durumunu görmek için satırı seçin. Bağlantının sınırı bilinmediğinde sayının önündeki `(catalog)` etiketi katalogdaki referans değeri gösterir. Büyük bir istekten önce **Model details** bölümünü inceleyin. `Context unknown` gösterilecek bir sayı bulunmadığı anlamına gelir.
 
 ## Modeli bulamıyorsanız
 

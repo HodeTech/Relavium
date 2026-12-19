@@ -28,8 +28,11 @@ shows the model or alias, provider and compact context window. Repeated
 identities and named routes keep a qualified label. The selected row
 shows price status below the list. `current` marks the active choice.
 `Context unknown` means no numeric window is available. `(catalog)`
-marks a reviewed reference for that provider, route and model when
-the effective window is unknown. It does not set runtime capacity,
+precedes a reviewed reference for that provider, route and model when
+the effective window is unknown. Suppress official window and output
+figures on custom and unchecked native destinations. On the official
+destination, a named deployment is insufficient on its own to supply
+a native limit. Require an independent matching native ceiling. It does not set runtime capacity,
 output limits, pricing or eligibility. The [publisher comparison](../../roadmap/phases/mvp-12/implementation-log.md#maintainer-walkthrough-on-2026-12-19)
 records the source versions and missing fields.
 

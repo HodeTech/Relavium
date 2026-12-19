@@ -25,7 +25,7 @@ Use Shift+Enter or Ctrl+J for a line break. If the composer is available, you ca
 
 Ctrl+C during a reply stops it and pauses waiting messages. Press it twice within two seconds to request exit. At an idle prompt with unsent work, read the discard review. Only Ctrl+Y discards. Esc keeps the draft. With an empty composer, Up takes back the newest waiting message. Ctrl+X then `q` opens the queue. Read the selected message before using `d` to remove it. Enter on an empty idle prompt can send the paused group. Drafts and queues are temporary.
 
-In full screen, click a `[+]` heading to read a restored note or a group of workflow requests. Click `[-]` to close it. With the keyboard, open `/details`, select the row with Up or Down, press `t` and return with Esc. Inline mode keeps the full notes in scrollback. An accepted request can still be waiting to run. Read failures and uncertain outcomes before continuing. `/copy-last` requests a copy of the last reply. Check the actual clipboard and any shortening notice. Use `/cost` for usage, Ctrl+X then `r` to [rename without losing your draft](sessions.md) and `/exit` to leave chat.
+In full screen, click a `[+]` heading to read a restored note or a group of workflow requests. Click `[-]` to close it. With the keyboard, open `/details`, select the row with Up or Down, press `t` and read the note there. Esc returns to chat. Inline mode keeps the full notes in scrollback. An accepted request can still be waiting to run. Read failures and uncertain outcomes before continuing. `/copy-last` requests a copy of the last reply. Check the actual clipboard and any shortening notice. Use `/cost` for usage, Ctrl+X then `r` to [rename without losing your draft](sessions.md) and `/exit` to leave chat.
 
 ## From the shell
 
