@@ -1,5 +1,5 @@
 import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
-import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -40,6 +40,7 @@ function setup(initial?: 'unavailable' | 'recovering' | 'ready') {
   return {
     notes,
     ui,
+    cwd,
     quote,
     at: (time: number) => {
       now = time;
@@ -432,12 +433,31 @@ recordingCase(
 );
 
 recordingCase('separates failed export reads from a stale review or decline', async () => {
-  for (const mode of ['prepare', 'confirm', 'stale', 'decline'] as const) {
-    const { notes, open, ui } = setup();
+  for (const mode of [
+    'prepare',
+    'confirm',
+    'stale',
+    'decline',
+    'late-read',
+    'late-change',
+  ] as const) {
+    const { notes, open, ui, cwd } = setup();
     const native = createNativePromptChannel();
     const read = vi.spyOn(notes.store, 'read');
     const select = vi.fn(() => Promise.resolve('close'));
     const chord = vi.fn(() => {
+      if (mode === 'late-read' || mode === 'late-change') {
+        // The first three rechecks pass. Change only the last one,
+        // after staging, immediately before native publication.
+        const view = notes.store.read(false);
+        if (!view.project) throw new Error('Expected project Notes.');
+        for (let i = 0; i < 3; i++) read.mockReturnValueOnce(view);
+        read.mockReturnValueOnce(
+          mode === 'late-read'
+            ? { kind: 'unavailable' }
+            : { ...view, project: { ...view.project, notes: [] } },
+        );
+      }
       if (mode === 'confirm') read.mockReturnValueOnce({ kind: 'unavailable' });
       if (mode === 'stale')
         expect(notes.remember('project', 'PRIVATE_CHANGED')).toContain('Note saved');
@@ -445,7 +465,7 @@ recordingCase('separates failed export reads from a stale review or decline', as
     });
     try {
       await verifyRecording(
-        mode === 'prepare' || mode === 'confirm' ? ['storage_failed'] : [],
+        mode === 'prepare' || mode === 'confirm' || mode === 'late-read' ? ['storage_failed'] : [],
         async () => {
           expect(notes.remember('project', 'PRIVATE_NOTE')).toContain('Note saved');
           open({
@@ -463,9 +483,12 @@ recordingCase('separates failed export reads from a stale review or decline', as
           ui.show();
           ui.clock.advance(1);
           ui.press('x');
-          await vi.waitFor(() => expect(mode === 'decline' ? chord : select).toHaveBeenCalled());
+          await vi.waitFor(() => expect(mode === 'decline' ? chord : select).toHaveBeenCalled(), {
+            timeout: 5000,
+          });
           await pause();
           expect(chord).toHaveBeenCalledTimes(mode === 'prepare' ? 0 : 1);
+          expect(existsSync(join(cwd, 'PRIVATE_export.md'))).toBe(false);
         },
       );
     } finally {

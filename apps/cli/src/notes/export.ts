@@ -203,10 +203,11 @@ export async function commitNotesExport(
       home: intent.home,
       nonce: randomUUID().replaceAll('-', ''),
       stageMask,
-      creationMask: async () => {
-        const current = await captureMask();
+      creationMask: captureMask,
+      // A declined preflight retains its identity if stage cleanup succeeds.
+      beforePublish: () => {
         recheck();
-        return current;
+        return Promise.resolve();
       },
       ...(signal === undefined ? {} : { signal }),
     });

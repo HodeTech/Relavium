@@ -6,6 +6,7 @@ import {
   UndoApplyRefusal,
   identitiesMatch,
   knownUndoLineage,
+  observeUndoRefusal,
   planUndo,
   undoLineage,
   type UndoEffect,
@@ -212,7 +213,7 @@ export async function applyUndo(
           classified('write_uncertain', error, { delivery: 'unknown' });
           markMutation();
         } else classified('access_failed', error);
-      }
+      } else observeUndoRefusal(error.reason);
       return {
         result: 'kept',
         why: error instanceof UndoApplyRefusal ? error.reason : 'needs inspection',
@@ -252,6 +253,7 @@ export async function applyUndo(
       }
     } else if (entry.op === 'write' && entry.pre !== undefined) {
       const already = await workspace.observe(entry.path);
+      if (already.kind === 'blocked') observeUndoRefusal(already.why);
       if (
         already.kind === 'file' &&
         already.sha256 === entry.pre.sha256 &&
