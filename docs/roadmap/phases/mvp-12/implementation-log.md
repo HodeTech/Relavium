@@ -5058,3 +5058,29 @@ CLI passed 37,269 with 84 skips in 1,442 files. Core passed 6,859
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Twenty-third cumulative D64 review
+
+The separate defensive review including 2.6.O cleared
+`a6a79a5dc..292bcd337`. General review identified one medium routing
+defect across Turkish and English. The recipient parser recognized a
+curly apostrophe in `Grok’la`, but the earlier origin check treated
+it as a quote. A request to run without editing files also stopped at
+preview.
+
+Normalize the apostrophe for quote detection only at the Turkish
+instrumental suffix before a role verb. Keep the original brief.
+Allow a complete file restriction at the end of a sentence to reach
+scope review. Leave coordinated negations and execution restrictions
+under the existing preview guard. Neither form receives automatic
+permission.
+
+Seven cases failed on the old guard. All 106 intent tests passed with
+the fix, including the full Turkish request, both apostrophes, a
+qualified scout, enclosed quotations, examples and negative cases.
+
+All 28 integrated checks (24 cached) and seven builds passed.
+CLI passed 37,282 with 84 skips in 1,442 files. Core passed 6,859
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
