@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -142,6 +143,13 @@ export async function verifyDiagnostics(entry) {
       assert.ok(!existsSync(join(home, '.relavium', 'diagnose-control')));
       return;
     }
+    const refusal = JSON.parse(before.stderr);
+    assert.ok(
+      refusal.code === 'invalid_invocation' &&
+        refusal.message.includes(canary) &&
+        refusal.message.includes('not found'),
+      'the command must reach workflow lookup',
+    );
     await support.request({ kind: 'open', home }, 'ready');
     const { state } = await support.request({ kind: 'state' }, 'view');
     assert.equal(state.active, null);
@@ -150,14 +158,28 @@ export async function verifyDiagnostics(entry) {
       'review',
     );
     const { state: on } = await support.request({ kind: 'confirm', ticket: review.ticket }, 'view');
+    assert.ok(on.active, 'recording must be active after confirmation');
     const scope = { revision: on.revision, place: 0 };
     assert.equal((await cli(['--version'])).code, 0);
     assert.equal(
       (await support.request({ kind: 'collection', ...scope }, 'collection')).logs.length,
       0,
     );
+    // Check the operator's exact activation against the native writer before
+    // testing enrolment through the CLI. Never print the identity or its path.
+    const info = lstatSync(join(home, '.relavium', 'diagnose-control', 'consent.json'), {
+      bigint: true,
+    });
+    assert.ok(info.isFile() && info.nlink === 1n && (info.mode & 0o777n) === 0o600n);
+    assert.ok(info.size > 256n && info.size <= 16384n);
+    const candidate = [info.dev, info.ino, info.birthtimeNs].map((n) => n.toString(16)).join('.');
+    const joined = await support.request({ kind: 'join', candidate }, 'active');
+    assert.ok(joined.active.generation === on.active.generation);
+    assert.deepEqual(await cli(args), before);
+    const serial = await support.request({ kind: 'collection', ...scope }, 'collection');
+    assert.equal(serial.logs.length, 1, 'one command must record before concurrent admission');
     const homes = [home, home + '/', home + '//', home];
-    const concurrent = homes.length;
+    const expected = homes.length + 1;
     const results = await Promise.all(
       homes.map((HOME) =>
         spawnBounded(
@@ -169,7 +191,9 @@ export async function verifyDiagnostics(entry) {
     );
     for (const result of results) assert.deepEqual(result, before);
     const { logs } = await support.request({ kind: 'collection', ...scope }, 'collection');
-    assert.equal(logs.length, concurrent);
+    assert.equal(logs.length, expected);
+    assert.equal(new Set(logs.map((log) => log.id)).size, expected);
+    assert.ok(logs.some((log) => log.id === serial.logs[0].id));
     for (const log of logs) {
       assert.ok(log.closed && !log.unconfirmed);
       const items = await support.request(
@@ -184,7 +208,7 @@ export async function verifyDiagnostics(entry) {
     }
     const folder = state.settings.folder;
     const files = readdirSync(folder);
-    assert.equal(files.filter((name) => name.endsWith('.jsonl')).length, concurrent);
+    assert.equal(files.filter((name) => name.endsWith('.jsonl')).length, expected);
     for (const name of files) {
       assert.equal(name.includes(canary) || name.endsWith('.tmp'), false);
       assert.equal(readFileSync(join(folder, name)).includes(canary), false);
