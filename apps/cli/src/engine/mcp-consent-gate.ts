@@ -1,4 +1,4 @@
-import { classified } from '../diagnostics/source.js';
+import { classified, incident } from '../diagnostics/source.js';
 import { join, relative, sep } from 'node:path';
 
 import { CliError } from '../process/errors.js';
@@ -163,6 +163,7 @@ export async function assertStdioConsent(
   const path = mcpConsentPath(deps.homeDir);
   const grants = readGrants(path);
   if (grants === undefined) {
+    incident('mcp_consent_unreadable');
     // §5: an unparseable line folds the WHOLE store closed, because a truncated one may be a tombstone — and so does a store that is a
     // link, not a regular file, or over the size bound. Reported here rather than swallowed — the user's own grants have just become
     // invisible, and silence would leave them re-approving everything with no idea why. The file is named from `~`, not by its
@@ -314,10 +315,13 @@ function recordGrant(
       grantedAt,
     });
   } catch (error) {
-    throw new CliError(
-      'invalid_invocation',
-      `your consent could not be recorded in ${consentStoreLabel(homeDir, path)}: ${recordFailureReason(error)}`,
-      { cause: error },
+    throw classified(
+      'mcp_consent_unconfirmed',
+      new CliError(
+        'invalid_invocation',
+        `your consent could not be recorded in ${consentStoreLabel(homeDir, path)}: ${recordFailureReason(error)}`,
+        { cause: error },
+      ),
     );
   }
 }
@@ -335,11 +339,14 @@ function digestOrRefuse(spawn: ResolvedStdioSpawn): string {
   try {
     return fingerprint(spawn);
   } catch (error) {
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${safe(spawn.serverId)}' cannot be fingerprinted, so it cannot be approved: ${
-        error instanceof Error ? safe(error.message) : 'the declaration has no canonical form'
-      }.`,
+    throw classified(
+      'validation_failed',
+      new CliError(
+        'invalid_invocation',
+        `MCP server '${safe(spawn.serverId)}' cannot be fingerprinted, so it cannot be approved: ${
+          error instanceof Error ? safe(error.message) : 'the declaration has no canonical form'
+        }.`,
+      ),
     );
   }
 }

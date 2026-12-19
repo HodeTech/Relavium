@@ -1,4 +1,4 @@
-import { classified } from '../diagnostics/source.js';
+import { classified, incident } from '../diagnostics/source.js';
 import { startMcpClient, type McpDiscovery } from '@relavium/mcp';
 import type { EgressWorkOptions } from '@relavium/db';
 import { canonicalJson, mcpServerNamespace } from '@relavium/shared';
@@ -89,7 +89,9 @@ export async function prepareMcpConnectionReview(
       'invalid_invocation',
       'Review the HTTPS credential before testing this server.',
     );
-  const remembered = program && readGrants(mcpConsentPath(home))?.has(fingerprint(program.spawn));
+  const grants = program && readGrants(mcpConsentPath(home));
+  if (program && !grants) incident('mcp_consent_unreadable');
+  const remembered = program && grants?.has(fingerprint(program.spawn));
   const destinationLines = [
     'Source: ' + entry.source + ' · transport: ' + registration.transport,
     ...(program === undefined

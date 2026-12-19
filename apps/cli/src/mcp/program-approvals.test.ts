@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createConsentGate, mcpConsentPath } from '../engine/mcp-consent-gate.js';
 import * as consent from '../engine/mcp-consent.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { captureIo } from '../test-support.js';
 import { readProgramApprovals } from './program-approvals.js';
 
@@ -31,6 +32,39 @@ describe('Device-level program approvals', () => {
     vi.restoreAllMocks();
     rmSync(home, { recursive: true, force: true });
   });
+  recordingCase(
+    'separates unreadable approval state and uncertain writes from ordinary decisions',
+    async () => {
+      await verifyRecording(
+        [
+          'mcp_consent_unconfirmed',
+          'mcp_consent_unconfirmed',
+          'mcp_consent_unreadable',
+          'mcp_consent_unreadable',
+          'mcp_consent_unreadable',
+        ],
+        async () => {
+          await expect(check([], 'a', false)).rejects.toThrow('not approved');
+          prompt.mockResolvedValueOnce(false);
+          await expect(check([])).rejects.toThrow('not approved');
+          vi.spyOn(consent, 'appendGrant').mockImplementationOnce(() => {
+            throw new Error('PRIVATE_APPEND');
+          });
+          await expect(check([])).rejects.toThrow('could not be recorded');
+          await check([]);
+          const row = approval();
+          vi.spyOn(consent, 'appendRevocation').mockImplementationOnce((path) => {
+            appendFileSync(path, '\n{PRIVATE_INCOMPLETE');
+            throw new Error('PRIVATE_REVOKE');
+          });
+          expect(row.forget(() => undefined)).toBe('uncertain');
+          expect(row.forget(() => undefined)).toBe('unreadable');
+          expect(readProgramApprovals(home)).toBeUndefined();
+          await expect(check([], 'a', false)).rejects.toThrow('not approved');
+        },
+      );
+    },
+  );
   it('withdraws the exact declaration across artifacts, once, retaining another argument', async () => {
     await check(['sensitive-argument']);
     await check(['sensitive-argument'], 'b');

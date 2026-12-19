@@ -1,5 +1,6 @@
 import { basename } from 'node:path';
 
+import { incident } from '../diagnostics/source.js';
 import { mcpConsentPath } from '../engine/mcp-consent-gate.js';
 import { appendRevocation, isMcpConsentDigest, readGrantLog } from '../engine/mcp-consent.js';
 import { ISO_TIME } from '../permissions/file-state.js';
@@ -17,7 +18,10 @@ export type ForgetApproval =
 export function readProgramApprovals(home: string) {
   const path = mcpConsentPath(home);
   const snapshot = readGrantLog(path);
-  if (!snapshot) return undefined;
+  if (!snapshot) {
+    incident('mcp_consent_unreadable');
+    return undefined;
+  }
   return Array.from(snapshot.grants.values()).flatMap(({ digest, command, grantedAt }) => {
     if (!isMcpConsentDigest(digest)) return [];
     const candidate = basename(command);
@@ -36,7 +40,10 @@ export function readProgramApprovals(home: string) {
         forget(assertAdmitting: () => void): ForgetApproval {
           assertAdmitting();
           const current = readGrantLog(path);
-          if (!current) return 'unreadable';
+          if (!current) {
+            incident('mcp_consent_unreadable');
+            return 'unreadable';
+          }
           if (!current.grants.has(digest)) return 'absent';
           if (current.version !== snapshot.version) return 'changed';
           assertAdmitting();
@@ -49,7 +56,12 @@ export function readProgramApprovals(home: string) {
             appended = false;
           }
           const after = readGrantLog(path);
-          if (!appended || !after?.version) return 'uncertain';
+          // An interrupted append and its failed readback describe one
+          // uncertain change. A later explicit inspection is a new read.
+          if (!appended || !after?.version) {
+            incident('mcp_consent_unconfirmed');
+            return 'uncertain';
+          }
           return after.grants.has(digest) ? 'approved' : 'forgotten';
         },
       },
