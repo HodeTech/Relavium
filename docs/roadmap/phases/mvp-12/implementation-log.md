@@ -4894,3 +4894,32 @@ CLI passed 37,210 with 84 skips in 1,442 files. Core passed 6,856
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Seventeenth cumulative D64 review
+
+Separate defensive review cleared `a6a79a5dc..0bae862aa`.
+General review held two medium findings.
+
+- Q21. A request to run a project review and summarize its findings
+  now leads to scope review on both chat hosts. A request to summarize
+  an example, a quotation, a restriction to a simulation and a negated
+  instruction remain previews. An output clause never grants execution.
+- Q23. A proposed directory assignment to a file identified during
+  discovery could consume a worker attempt before the caller could
+  correct the input. Check complete path references against matching
+  entries in the already required repeat of the approved listing.
+  Retain no listing and make no extra filesystem call. Ignore links
+  and changed listings. Do not reveal a path in a refusal.
+  Author review also found an interval between a scout finishing and
+  its report reaching the planner. Require the observation before a
+  revision. The fixture refuses an early proposal, then the wrong input
+  kind, then accepts a file read and joins without repeating discovery.
+
+All 246 focused cases across the five suites passed, including both
+chat hosts, the planner wire, evidence and scheduling.
+
+All 28 integrated checks (24 cached) and seven builds passed.
+CLI passed 37,217 with 84 skips in 1,442 files. Core passed 6,856
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
