@@ -307,10 +307,34 @@ it.each(
             return 'approve';
           });
         const unsubscribe = built.handle.subscribe((event) => chat.apply(event));
-        const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockResolvedValue(['8.8.4.4']);
+        // A pause can land inside connection preparation, after the
+        // budget and binding have been admitted but before a send.
+        const hold = name === 'Grok in Turkish' ? (inline ? 'planner' : 'reviewer') : undefined;
+        let paused = false;
+        let resumed = false;
+        let sentDuringPause = false;
+        let resume: ReturnType<typeof setTimeout> | undefined;
+        const resolve = vi.spyOn(nodeEgressDeps, 'resolveHost').mockImplementation(() => {
+          const project = built.inlineWorkflows?.list().at(-1)?.project;
+          if (hold && !paused && project) {
+            const { jobs } = project.view.observation;
+            const target =
+              hold === 'planner'
+                ? jobs.length === 1 && jobs[0]?.state === 'usable'
+                : jobs.some((job) => job.role === 'review' && job.state === 'running');
+            if (target) {
+              paused = project.pause(true);
+              resume = setTimeout(() => {
+                resumed = project.pause(false);
+              }, 100);
+            }
+          }
+          return Promise.resolve(['8.8.4.4']);
+        });
         const log: Wire[] = [];
         const roots: Wire[] = [];
         const connect = vi.spyOn(nodeEgressDeps, 'openConnection').mockImplementation((request) => {
+          if (paused && !resumed) sentDuringPause = true;
           const w = wire.parse(JSON.parse(request.body ?? '{}'));
           const id = 'call' + String(log.length);
           log.push(w);
@@ -400,6 +424,12 @@ it.each(
             'synthesis',
           ]);
           expect(summary, proof).toMatchObject({ status: 'completed' });
+          if (hold)
+            expect({ paused, resumed, sentDuringPause }, hold).toEqual({
+              paused: true,
+              resumed: true,
+              sentDuringPause: false,
+            });
           if (provider === 'xai') {
             const comparisons = approvals.mock.calls.flatMap(
               ([request]) =>
@@ -430,6 +460,7 @@ it.each(
           expect(summary?.reason).toContain(String(log.length) + ' requests including planning');
           expect(summary?.tokens).toEqual({ input: 32 * 12 + input, output: 12 * 12 + output });
         } finally {
+          clearTimeout(resume);
           connect.mockRestore();
           resolve.mockRestore();
           gate.mockRestore();

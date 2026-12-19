@@ -40,6 +40,7 @@ export interface FetchWorkOptions extends EgressWorkOptions {
   readonly signal?: AbortSignal;
   readonly markChatDispatched?: () => void;
   readonly assertChatDispatch?: () => void;
+  readonly dispatchHold?: (() => Promise<void> | undefined) | undefined;
   readonly protectResponseCredential?: (value: string) => void;
 }
 
@@ -118,6 +119,17 @@ export function createValidatedFetch(
                           signal,
                           options?.protectResponseCredential,
                         );
+                  // DNS and credential preparation can outlive a pause.
+                  // Wait outside the short registry transaction. Keep the
+                  // same transport deadline and synchronous final checks.
+                  for (
+                    let hold = options?.dispatchHold?.();
+                    hold;
+                    hold = options?.dispatchHold?.()
+                  ) {
+                    await raceCancellation(hold, signal);
+                    assertNotCancelled(signal);
+                  }
                   const start = () => {
                     assertNotCancelled(signal);
                     options?.assertChatDispatch?.();

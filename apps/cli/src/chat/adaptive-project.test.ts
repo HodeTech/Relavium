@@ -1450,6 +1450,40 @@ it.each(['question', 'report'] as const)(
 );
 
 it.each(['planner', 'reviewer'] as const)(
+  'detects an intervening pause and changed evidence during %s transport setup',
+  async (role) => {
+    const { project, begin, execute, revise, task, close } = scheduling();
+    const check = vi.spyOn(AdaptiveEvidence.prototype, 'current');
+    const rejected = vi.fn();
+    const inspect = async (guard: typeof project.attempts) => {
+      await guard.ready?.();
+      expect(guard.needsRecheck?.()).toBe(false);
+      expect(project.pause(true)).toBe(true);
+      expect(project.pause(false)).toBe(true);
+      expect(guard.needsRecheck?.()).toBe(true);
+      check.mockResolvedValue(false);
+      await expect(guard.ready?.()).rejects.toThrow();
+      rejected();
+    };
+    try {
+      await begin();
+      if (role === 'planner') await inspect(project.attempts);
+      else {
+        execute.mockImplementationOnce(async (job) => {
+          await inspect(job.adaptive.attempts);
+          throw new Error('No dispatch after evidence changed.');
+        });
+        await revise('first', [task('a')]);
+      }
+      await vi.waitFor(() => expect(rejected).toHaveBeenCalledOnce());
+    } finally {
+      check.mockRestore();
+      await close();
+    }
+  },
+);
+
+it.each(['planner', 'reviewer'] as const)(
   'rechecks %s evidence after pausing during a read',
   async (owner) => {
     const { project, begin, task, revise, execute, settled, close } = scheduling();

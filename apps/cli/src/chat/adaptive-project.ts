@@ -292,6 +292,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   #lastSequence = -1;
   #parkedObservation: number | undefined;
   #pauseEpoch = 0;
+  #verifiedPlannerEpoch = 0;
   #resuming: Promise<void> | undefined;
   get checkingResume() {
     return !!this.#resuming;
@@ -410,7 +411,10 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       const epoch = this.#pauseEpoch;
       if (this.#started && !(await this.#refresh(this.#abort.signal)))
         throw new Error('Workflow evidence unavailable.');
-      if (!this.#operatorHold && epoch === this.#pauseEpoch) return;
+      if (!this.#operatorHold && epoch === this.#pauseEpoch) {
+        this.#verifiedPlannerEpoch = epoch;
+        return;
+      }
       if (!this.#valid()) throw new Error('Workflow stopped.');
     }
   }
@@ -427,6 +431,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       for (const [id, text] of this.#guidance) this.#newDirections.set(id, text);
       return true;
     },
+    needsRecheck: () => this.#verifiedPlannerEpoch !== this.#pauseEpoch,
     ready: async () => {
       // Also guard a direct provider admission or a new hold after preparation.
       await this.#verifyPlanner();
@@ -1402,7 +1407,9 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       return;
     }
     let requests = 0;
+    let verifiedEpoch = this.#pauseEpoch;
     const attempts: AdaptiveAttemptGuard = {
+      needsRecheck: () => verifiedEpoch !== this.#pauseEpoch,
       ...(history ? { history } : {}),
       ready: async () => {
         for (;;) {
@@ -1417,7 +1424,10 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
             if (current()) this.#state.invalidate(a.id);
             throw new Error('Check changed evidence.');
           }
-          if (!this.#paused && this.#pauseEpoch === epoch) return;
+          if (!this.#paused && this.#pauseEpoch === epoch) {
+            verifiedEpoch = epoch;
+            return;
+          }
         }
       },
       invoked: () => {
