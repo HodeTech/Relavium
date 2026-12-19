@@ -826,3 +826,31 @@ it.each(['linked', 'scout', 'synthesis'])(
     expect(r.running).toEqual([]);
   },
 );
+
+it('finishes after skipping the discovery question instead of requesting a plan without evidence', () => {
+  const r = new AdaptiveRun(run, 0);
+  r.decide(start, 0, admission);
+  r.settle(claim(r), { state: 'question', question: 'scope' }, 0);
+  expect(
+    r.decide(
+      {
+        action: 'skip',
+        operation: 'pass',
+        run,
+        base: 1,
+        id: 'scout',
+        attempt: 1,
+        question: 'scope',
+      },
+      0,
+      admission,
+    ).accepted,
+  ).toBe(true);
+  expect(r.observe(0)).toMatchObject({
+    status: 'failed',
+    jobs: [{ id: 'scout', state: 'skipped' }],
+  });
+  expect(r.request(0, {}, 'planner')).toBe(false);
+  expect(r.request(0, {}, 'reply')).toBe(true);
+  expect(r.request(0, {}, 'reply')).toBe(false);
+});
