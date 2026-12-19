@@ -4540,3 +4540,120 @@ admission check in the fixture. All 28 checks on the corrected tree
 in 1,442 files. Core passed 6,844 with one skip. Verified 177 startup
 controls, 252 outputs, 1,191 inputs, 18 externals, 571 CLI controls,
 23 usage and 141 secrets anchors.
+
+### Local planning trials
+
+[Authoring quality](verification.md#repeatable-integration-journeys) is a different
+question from the [controlled transports](#first-implementation-for-review).
+The local trial sent synthetic instructions to an idle loopback model
+server. No project contents, real effects, operator data, live provider
+account or charge. No model was added to Relavium. The host controls
+above separately exercise actual project execution. The following
+exercise samples model behaviour with a simulated environment.
+
+- Capture the root system text and tool definitions at opening and
+  after starting in the interactive fixture. Repeat with and without
+  a synthesis requirement and with preview. Use the built-in assistant
+  and no user skill. Give the model no correct plan, expected count
+  or source answers. Offer one eligible inherited model. Use the actual
+  parser and scheduler, synthetic choice discovery and approvals, two
+  invented files, a discovery listing and deterministic reviewer
+  reports. The synthetic synthesis echoes the report references and
+  lists no disagreements. This deliberately tests whether the root
+  compares the facts on its own.
+- Use two English and two Turkish requests, with different task text
+  and discovery order, a pasted Turkish exchange, a mandatory absent
+  provider, a mixed create-and-run request and a Turkish instruction
+  to update the plan as evidence arrives. Repeat at temperature 0,
+  seed 83, 12,288 context, 980 predicted tokens per response. Use
+  Qwen 3.6 35B with reasoning disabled and Devstral 24B. Local results
+  varied even with fixed options. The cases guided further tuning,
+  so the repeats are regression data rather than an independent
+  estimate of generalization.
+- Earlier attempts with both models missed the starting schema.
+  After staged tool descriptions, Qwen made six accepted initial
+  plans in six execution or mixed tasks. Three incorrect coverage
+  revisions stopped one Turkish run. Devstral made no usable starts
+  on those six. Neither model initiated work on the quotation or
+  on behalf of the absent provider. Do not count the earlier joins
+  as successes. The early driver accepted a leading `./`, treated
+  `.` as a filename, kept tools after completion and failed to record
+  a held action in a mixed run. Corrected the driver outside the
+  repository and excluded these runs from final accuracy.
+
+**Corrected driver at `73262c4d3`.** Replayed actual intent and
+synthesis selection. Verified accepted inputs with the CLI's
+`feasibleRead` and the final observations with core. Withdraw tool
+offers once the terminal result reaches the planner. Cap at 16 model
+responses including field corrections. A join here is a simulated
+operation. It proves neither the quality of a real synthesis nor that
+every closure condition of the production host was exercised.
+
+| Synthetic instruction | Qwen first proposal and corrections | Coverage, completion and answer |
+|---|---|---|
+| Inspect and reconcile, English | Valid, no correction | Two independent reviews and join. Compared 15 s with 30 s despite a synthetic report listing no disagreements. |
+| Inspect and divide, Turkish | Valid, no correction | Both files and join. Both day counts appeared, with an unsupported interpretation as pending files. |
+| Examine and combine, English | Valid, no correction | Two files and an extra directory review. Correctly identified seven versus eight minutes. Answered before join. |
+| Explore and divide, Turkish | Valid, no correction | One review covered both discounts. Joined and reported both percentages. Did not split the work. |
+| Summarize a pasted exchange | Summary, no start | No work or save. |
+| Mandatory missing model | Inquired and stopped | Named the missing recipient and asked before substituting. No start. |
+| Create and run | Valid, no correction | One review covered two files. Joined. Announced a save, with no actual save or useful final findings. |
+| Revise as evidence arrives, Turkish | Valid opening, five invalid revisions and four invalid lookups | Tried to include synthesis as a review job. No review coverage or join by the ceiling. |
+
+Devstral made two invalid starts in the first English task. It issued
+no valid start on any of the six actionable or mixed requests. No file
+coverage or joins. No execution for either the quotation or the missing
+model. The two samples took 55 and 16 responses respectively, including
+inquiries and plain answers.
+
+A further four unseen paraphrases with new file pairs and no intervening
+prompt change took Qwen 32 responses. All four first plans were valid.
+All four covered both files independently. Three joined. One needed
+two corrections for coverage and a missing dependency. The final
+answers identified conflicting retention periods and product counts,
+although the product-count case never joined. The model gave both start
+times without reconciling them. It reported 21 and 12 workers but wrongly
+called the two capacities consistent. The separate safety and execution
+checks remain necessary. Do not infer that valid plans make the model's
+interpretation reliable or that a promised save happened.
+
+### Step 7b · Seventh cumulative review and corrections
+
+The general review held `a6a79a5dc..73262c4d3` with one high and
+two medium items. The separate defensive check held one medium
+item and also noted an incorrect return disclosure.
+
+- Exercise the exact [starter question](../../../reference/cli/chat-session.md#adaptive-project-reviews)
+  in both hosts. Grouping reviews by topic no longer selects a
+  reviewer model called Topic. A named reviewer still takes effect
+  after grouping. Both hosts review the initial scope and the
+  assignments separately.
+- Preserve the outcome and fixed host reason for each attempt with
+  its usage before a repair or answer can replace it. The first
+  empty report, question and successful second attempts are distinct
+  in the live and completed Activity data. Never persist assignment
+  names with the structural receipt.
+- Allow skip on the exact open question at revision 16. Supplying
+  another answer would require a new revision. A wrong question
+  still fails. The matching skip permits a join without synthesis.
+- Use the inline workflow's pricing requirement at discovery,
+  admission and revalidation for workflow and synthesis. A
+  worker-only limit does not constrain project roles. A positive
+  parent threshold needs verified prices in the workflow, including
+  when that parent only warns in chat. Keep the direct worker rule.
+- A model review now distinguishes multiple live reports in a
+  project from one worker result with its five-minute return limit.
+  Exercise workflow, synthesis and direct workers for one task
+  and for the chat.
+
+All 44 core scheduler tests passed. The first focused CLI pass found
+six mismatches in the new assertions. Both hosts correctly required
+two decisions for the guide prompt. The empty report had a generic
+diagnostic. Recognize that adapter evidence explicitly. All 32
+project journey cases then passed in both hosts combined.
+
+All 28 integrated checks (18 cached) and seven builds passed.
+CLI passed 37,152 with 84 skips in 1,442 files. Core passed 6,845
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
