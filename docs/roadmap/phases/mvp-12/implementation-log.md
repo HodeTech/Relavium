@@ -6644,3 +6644,65 @@ On the first corrections, all 28 tasks and seven builds passed
 with 24 and six cached. CLI passed 37,646 and skipped 84.
 All 23 usage and 141 secret targets remained unique and the
 permanent CLI inventory stayed at 574.
+
+### Step 8c · Second integrated review
+
+Fresh product and defensive reviewers checked the full
+`18885df0e..1724cb110` increment excluding the unrelated Phase 6
+planning commit. A third reviewer checked both manuals, the
+references and the generated site. The first corrections held.
+
+- The product reviewer checked six command cases across 41 widths,
+  two reasons and both denial states. All 984 model frames fit
+  twelve rows. Mounted tests covered inline and alternate renderers
+  in Home and standalone at 80×24. Both hosts preserved command
+  risks and refusal controls. All four structured question trials
+  returned the exact selected label. The clipboard saved one error.
+- The defensive review passed 1,557 focused tests with three timing
+  skips. No blocker, high or medium authorization or privacy finding.
+  Both reviews held overall acceptance. Two medium omissions concerned
+  Undo. The separate security sitting independently reproduced one
+  of them with a successful effect, durable retirement and failed
+  cleanup.
+- A sweep could report incomplete cleanup with no event. A failed
+  release after a successful restore also disappeared. Observe a
+  failed pass once and report failed reclamation without changing
+  the result. Keep a skipped sweep and a bounded continuation quiet.
+  A further real-file case reproduced a failed capacity debit during
+  release. Use one accounting path for voided and retired images.
+- Unavailable storage, settlement and notice failures could leave
+  the journal unavailable while a tool write succeeded. Observe
+  opens, capacity reads, durable capture and notice updates at the
+  journal itself. A freshly failed open reaching the popup must not
+  count twice. Disabled Undo and the ordinary size limit remain
+  controls. No additional alert, retry, retention or capture authority.
+  The failed storage, sweep, image and accounting regressions each
+  failed before the correction and then passed. See the
+  [observation register](diagnose-sources.md).
+- The manual review passed with three low findings. Explain Enter
+  after paging through an Undo plan and after typing a model search.
+  Refer to a recorded change turn in both languages. Describe
+  the popup mappings as mounted fixtures. The generated 279,594-byte
+  bilingual page passed regeneration, browser and website type
+  checks.
+
+On `1724cb110` the independent CLI bootstrap and closure checks
+passed all 177 controls, 256 outputs, 1,220 inputs and 18 dependencies.
+The CI command reached the same incomplete package gate after passing
+the preceding checks. Map controls independently required the same
+missing inventory. CLI, media packaging, overflow capture, budget
+replay and 21 reviewer evaluation checks passed separately. Replay
+verified 16 prefixes, 16 strict refusals and two positive controls
+with zero fetches or provider calls.
+
+On `1724cb110`, `pnpm coverage:enforced` passed with 525 files,
+14,057 passed, 13 skipped, 93.96% lines and 91.23% branches.
+An isolated check of disabled Undo and repeated status reads stayed
+quiet. The first corrected workspace run exposed one additional
+storage failure in a budget test. Its fake session name failed real
+journal UUID validation. A deterministic UUID keeps the test focused
+on the single expected budget warning. The three focused suites passed
+35 tests with three skipped. The full rerun passed all 28 tasks and
+seven builds, with 24 and six cached. CLI passed 37,650 and skipped
+84. Core passed 6,873 and skipped one. All 23 usage and 141 secret
+targets remained unique and the permanent CLI inventory stayed at 574.
