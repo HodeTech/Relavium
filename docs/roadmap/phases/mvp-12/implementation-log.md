@@ -4804,3 +4804,23 @@ CLI passed 37,181 with 84 skips in 1,442 files. Core passed 6,850
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Thirteenth cumulative D64 review
+
+The defensive review cleared `a6a79a5dc..de12c4a50`. The general
+review held one medium issue. A question about a workflow reached
+the runtime prerequisite check even on an agent with no tools.
+
+Let the active root explain or translate examples in text if a
+workflow preview is unavailable. Limit the offer and the actual
+batch to no tools and suppress tool discovery for that turn. An
+execution request still needs the normal host and permissions.
+Verify both hosts with empty grants and with only `read_file`, the
+following ordinary turn, denial of an actual launch and a mixed
+batch. All five focused tests passed.
+
+All 28 integrated checks (24 cached) and seven builds passed.
+CLI passed 37,186 with 84 skips in 1,442 files. Core passed 6,850
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
