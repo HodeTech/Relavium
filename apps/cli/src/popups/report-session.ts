@@ -26,7 +26,7 @@ import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.
 import { openNotesPopup } from './notes-session.js';
 import { openSkillsPopup } from './skills-session.js';
 import { openUndoPopup } from './undo-session.js';
-import { macrotask, startPopupWork } from './popup-work.js';
+import { macrotask, popupFailure, startPopupWork } from './popup-work.js';
 import type { ReportKind, ReportOpenRequest, ReportsPort } from './report-port.js';
 import { openWorkflowNames, SHARE_NAMES } from './workflow-names.js';
 import {
@@ -61,6 +61,7 @@ function openAgent(request: ReportOpenRequest): PopupOpenResult {
     content = agentContent(view());
   } catch (cause) {
     // A defect in the view's builder must not take the prompt down with it: the popup opens and says it could not show the agent.
+    popupFailure(cause);
     port.workOwner?.failure(cause);
     content = agentUnreadableContent();
   }
@@ -109,8 +110,9 @@ function openWorkflows(request: ReportOpenRequest): PopupOpenResult {
       shown = workflowsContent(reading);
       present(context);
     },
-    () => {
+    (cause) => {
       if (!live()) return;
+      popupFailure(cause);
       shown = workflowsFailedContent();
       present(context);
     },

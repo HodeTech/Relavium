@@ -1,3 +1,5 @@
+import { observeNotesChange } from '../notes/port.js';
+import { classified, incident } from '../diagnostics/source.js';
 import type { NoteScope } from '@relavium/shared';
 
 import { nativeWriteFailureFacts } from '../engine/tool-host/fs-native-write.js';
@@ -347,6 +349,14 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
         await macrotask();
         if (context.signal.aborted) return;
         snapshot = notes.store.read();
+        if (snapshot.kind === 'unavailable') incident('storage_failed');
+        else if (snapshot.kind === 'recovering') incident('write_uncertain');
+        else if (
+          snapshot.indexFaults?.length ||
+          snapshot.project?.skipped.length ||
+          snapshot.global?.skipped.length
+        )
+          incident('history_partial');
         if (
           request.tab === undefined &&
           [snapshot.project, snapshot.global].some((source) =>
@@ -361,7 +371,8 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
         await macrotask();
         if (!context.signal.aborted) notes.store.maintainProject(projectKey);
       },
-      () => {
+      (cause) => {
+        if (!context.signal.aborted) classified('storage_failed', cause);
         context.setContent(STEP.list, {
           kind: 'error',
           what: 'Notes could not be loaded.',
@@ -376,6 +387,7 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
     notes.refreshAfterWrite();
     abandoned = notes.store.abandoned();
     port.changed?.();
+    observeNotesChange(result);
     const ok = result.kind === 'saved' || result.kind === 'removed';
     context.setContent(STEP.done, {
       kind: 'done',
@@ -457,6 +469,7 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
               summary: content.summary,
               ...(content.body === undefined ? {} : { body: content.body }),
             });
+            observeNotesChange(result);
             notes.refreshAfterWrite();
             port.changed?.();
             await flow.done({
@@ -521,6 +534,13 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
               const facts = nativeWriteFailureFacts(error);
               if (facts?.primary === 'possibly_published' || facts?.cleanup === 'uncertain')
                 attention = 'uncertain';
+              if (attention === 'uncertain') classified('write_uncertain', error);
+              else if (
+                !signal.aborted &&
+                facts?.primary !== 'cancelled' &&
+                facts?.primary !== 'changed'
+              )
+                classified('access_failed', error);
               done = {
                 tone: 'failed',
                 message: 'Could not confirm the Notes export.',

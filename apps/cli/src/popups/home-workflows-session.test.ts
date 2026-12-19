@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 /**
  * The `/workflows` popup on the Home through the opener and a real popup host on a manual clock ([MVP-11 unit 8](../../../../docs/roadmap/phases/mvp-11/unit-8-plan.md)
  * §4 D1): the catalogue is read in the popup's own work; `Enter` opens one workflow's detail (its description, inputs, nodes, file and last three
@@ -904,4 +905,21 @@ describe('the catalog’s own words of a failed read are stored words too', () =
       expect(words).not.toMatch(/Ctrl\+Y/u);
     },
   );
+});
+
+recordingCase('records a failed Home workflows scan once, independent of display', async () => {
+  const rig = homeRig();
+  await verifyRecording(['invocation_refused'], async () => {
+    rig.open('workflows', {
+      workflows: {
+        ...fakeWorkflows().port,
+        read() {
+          throw new CliError('invalid_invocation', 'PRIVATE_CATALOG');
+        },
+      },
+    });
+    await settleWork();
+    expect(rig.content().kind).toBe('error');
+    expect(rig.words()).toContain('PRIVATE_CATALOG');
+  });
 });

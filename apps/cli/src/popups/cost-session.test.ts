@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 /**
  * The `/cost` popup's state machine on a manual clock ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
  * §3, §6; MVP-11 step 4b): the spend read in the popup's own work, `[r]` offered only when something is held, the release a confirmed step that
@@ -894,3 +895,23 @@ describe('the report is scrubbed (ADR-0145 §5)', () => {
     expect(words).not.toContain('›');
   });
 });
+
+recordingCase(
+  'reports one failed release without recounting a failure from the store',
+  async () => {
+    const { classified } = await import('../diagnostics/source.js');
+    await verifyRecording(['storage_failed', 'persistence_failed'], async () => {
+      for (const observed of [false, true]) {
+        const { r, m } = await openedMoving(450);
+        m.release.mockImplementationOnce(() => {
+          const error = new CliError('storage_unavailable', 'PRIVATE_RELEASE');
+          throw observed ? classified('persistence_failed', error) : error;
+        });
+        await arm(r, 900);
+        ctrlY(r);
+        expect(r.content().kind).toBe('error');
+        expect(m.heldNow()).toBe(450);
+      }
+    });
+  },
+);

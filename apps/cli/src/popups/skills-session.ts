@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { byCodeUnit } from '@relavium/shared';
 import {
   instructionDisplayPath,
@@ -21,7 +22,7 @@ import { copyReport } from './popup-copy.js';
 import type { PopupListRow, PopupRowControl } from './frame-model.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import { wrapPopupText } from './popup-text.js';
-import { macrotask, startPopupWork } from './popup-work.js';
+import { macrotask, popupFailure, startPopupWork } from './popup-work.js';
 import type { SkillPopupRow, SkillsOpenRequest, SkillWithdrawal } from './skills-port.js';
 import { confirmInstructionInPopup } from './instruction-confirmation.js';
 import { skillImportReviewLines, type SkillImportRefusal } from './skill-import-review.js';
@@ -289,6 +290,7 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
       importReadFailed = false;
     } catch (cause) {
       if (context.signal.aborted) return;
+      popupFailure(cause);
       workOwner?.failure(cause);
       candidates = [];
       selectAll = [];
@@ -344,7 +346,8 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           }
         }
       },
-      () => {
+      (cause) => {
+        if (!context.signal.aborted) popupFailure(cause);
         working = false;
         context.notify('Skills could not finish this action.');
         if (context.stepIndex() !== LIST) context.goToStep(LIST);
@@ -544,6 +547,10 @@ export function openSkillsPopup(request: SkillsOpenRequest): PopupOpenResult {
           return;
         }
         const outcomes = await imports.publish(plan.ready, signal);
+        for (const outcome of outcomes) {
+          if (outcome.kind === 'unconfirmed') incident('write_uncertain');
+          else if (outcome.kind === 'failed' && !signal.aborted) incident('access_failed');
+        }
         if (context.signal.aborted) {
           if (outcomes.some(importMayHavePublished)) refreshClosedImport();
           return;

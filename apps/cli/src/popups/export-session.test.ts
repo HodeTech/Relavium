@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 /**
  * The in-chat `/export` popup on a manual clock (MVP-11 unit 6, 6.3; [ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
  * §3, §6, §10; OD-10): where the scaffold would go is worked out in the popup's own work and shown before anything is written, the write is a
@@ -585,3 +586,26 @@ describe('`Ctrl+N` is the line’s explicit No: named on its legend, it writes n
     expect(legendRow(r)).toBe('[Ctrl+Y] Write the file · [Ctrl+N] Write nothing · Esc denies');
   });
 });
+
+recordingCase(
+  'records a failed confirmed export once, leaving a changed review quiet',
+  async () => {
+    const { CliError } = await import('../process/errors.js');
+    await verifyRecording(['storage_failed'], async () => {
+      const cancel = await opened();
+      cancel.fake.move({ target: 'other.relavium.yaml', overwrites: false });
+      ctrlY(cancel.r);
+      expect(cancel.fake.commit).not.toHaveBeenCalled();
+      const { r, fake } = await opened(
+        fakeExport(undefined, {
+          commit: () => {
+            throw new CliError('storage_unavailable', 'PRIVATE_WRITE');
+          },
+        }),
+      );
+      ctrlY(r);
+      expect(fake.commit).toHaveBeenCalledOnce();
+      expect(r.words()).not.toContain('PRIVATE_WRITE');
+    });
+  },
+);

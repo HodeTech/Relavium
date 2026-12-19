@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -385,3 +386,19 @@ it('lets the operator delete an edited Global proposal without activating it', a
   expect(r.notes.store.read().global?.notes).toEqual([]);
   expect(r.ui.words()).toContain('Entry deleted.');
 });
+
+recordingCase(
+  'records one failed Notes read and one unavailable manual save across repaints',
+  async () => {
+    const { notes, ui, open } = setup();
+    await verifyRecording(['storage_failed', 'persistence_failed'], async () => {
+      vi.spyOn(notes.store, 'read').mockReturnValueOnce({ kind: 'unavailable' });
+      open();
+      await pause();
+      ui.show();
+      ui.show();
+      vi.spyOn(notes.store, 'save').mockReturnValueOnce({ kind: 'unavailable' });
+      expect(notes.remember('global', 'PRIVATE_NOTE')).toContain('Not saved');
+    });
+  },
+);

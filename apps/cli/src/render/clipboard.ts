@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 /**
  * The system clipboard over **OSC 52** — the output half of copy-on-select (2.6.F Step 6, ADR-0068 §e amendment).
  *
@@ -122,8 +123,11 @@ export async function attemptClipboardWrite(
   text: string,
 ): Promise<ClipboardOutcome> {
   try {
-    return await copy(text);
-  } catch {
+    const outcome = await copy(text);
+    if (outcome.kind === 'failed') incident('output_failed');
+    return outcome;
+  } catch (cause) {
+    classified('output_failed', cause);
     return { kind: 'failed' };
   }
 }

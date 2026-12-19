@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -167,5 +168,16 @@ describe('copyToClipboard', () => {
     expect(await copyToClipboard(deps, '')).toEqual({ kind: 'empty' }); // never reaches writeControl
     expect((await copyToClipboard(deps, 'x'.repeat(56_245))).kind).toBe('too-large'); // …nor here
     await expect(copyToClipboard(deps, 'hi')).rejects.toBe(boom); // …and the ONE write is not swallowed
+  });
+});
+
+recordingCase('observes returned and thrown clipboard failures without the selection', async () => {
+  const { attemptClipboardWrite } = await import('./clipboard.js');
+  await verifyRecording(['output_failed', 'output_failed'], async () => {
+    await attemptClipboardWrite(() => ({ kind: 'empty' }), '');
+    await attemptClipboardWrite(() => ({ kind: 'failed' }), 'PRIVATE_SELECTION');
+    await attemptClipboardWrite(() => {
+      throw Error('PRIVATE_FAILURE');
+    }, 'PRIVATE_SELECTION');
   });
 });

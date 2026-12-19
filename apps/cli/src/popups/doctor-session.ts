@@ -78,7 +78,7 @@ import type { DoctorOpenRequest } from './doctor-port.js';
 import type { PopupContent } from './frame-model.js';
 import { copyPopupText } from './popup-copy.js';
 import type { ChordRefusal, PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
-import { macrotask, startPopupWork } from './popup-work.js';
+import { macrotask, popupFailure, startPopupWork } from './popup-work.js';
 
 /** How long the presence reads of one check may take before the rest are not read (each read is synchronous: a keychain may prompt). */
 export const DOCTOR_PRESENCE_BOUND_MS = 2000;
@@ -288,8 +288,9 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       quick = checks;
       refresh(context);
     };
-    startPopupWork(port.workOwner, operation, () => {
+    startPopupWork(port.workOwner, operation, (cause) => {
       if (!live()) return;
+      popupFailure(cause);
       quick = undefined;
       quickFailed = true;
       refresh(context);
@@ -358,6 +359,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
         context.setContent(DOCTOR_STEP.line, content);
       })
       .catch((cause: unknown) => {
+        if (live()) popupFailure(cause);
         port.workOwner?.failure(cause);
         if (live())
           context.setContent(DOCTOR_STEP.line, {
@@ -452,6 +454,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
           finish();
           owner?.failure(cause);
           if (controller.signal.aborted) return;
+          popupFailure(cause);
           deepRunning = false;
           showChecks(context, {
             kind: 'error',

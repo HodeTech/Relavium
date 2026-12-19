@@ -53,7 +53,7 @@ import {
   turnInFlightContent,
 } from './cost-popup.js';
 import { copyReport } from './popup-copy.js';
-import { faultCode, macrotask, startPopupWork } from './popup-work.js';
+import { faultCode, macrotask, popupFailure, startPopupWork } from './popup-work.js';
 import { budgetLines, budgetReading } from './budget-pause.js';
 import type { CostPort, CostReading, ReportOpenRequest } from './report-port.js';
 
@@ -128,6 +128,7 @@ export function openCostPopup(request: ReportOpenRequest, cost: CostPort): Popup
 
   const failedRead = (context: PopupContext, cause: unknown): void => {
     named = undefined;
+    popupFailure(cause);
     context.setContent(COST_STEP.cost, costReadFailedContent(cause), []);
     context.setContent(COST_STEP.release, costReadFailedContent(cause));
     context.setContent(COST_STEP.receipts, costReadFailedContent(cause));
@@ -168,7 +169,9 @@ export function openCostPopup(request: ReportOpenRequest, cost: CostPort): Popup
         if (!live()) return;
         context.setContent(COST_STEP.done, releaseDoneContent(outcome, after));
       },
-      () => undefined,
+      (cause) => {
+        if (live()) popupFailure(cause);
+      },
     );
   };
 
@@ -241,6 +244,7 @@ export function openCostPopup(request: ReportOpenRequest, cost: CostPort): Popup
         outcome = cost.release();
       } catch (cause) {
         port.workOwner?.failure(cause);
+        popupFailure(cause);
         context.setContent(COST_STEP.done, releaseFailedContent());
         context.goToStep(COST_STEP.done);
         return;

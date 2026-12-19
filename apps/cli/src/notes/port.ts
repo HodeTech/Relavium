@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import {
   decideNoteCapture,
   verifyNoteQuote,
@@ -25,7 +26,7 @@ import {
   type NotesSection,
 } from './projection.js';
 import { NoteQuoteSources, type SubmittedNoteSource } from './quote-sources.js';
-import { NotesStore, type NotesSnapshot } from './store.js';
+import { NotesStore, type NotesSnapshot, type NotesChange } from './store.js';
 
 export class ChatNotes implements NotesSessionPort {
   readonly store: NotesStore;
@@ -311,6 +312,7 @@ export class ChatNotes implements NotesSessionPort {
       }),
       scope === 'project' ? this.#boundProject : undefined,
     );
+    observeNotesChange(result);
     if (result.kind === 'saved' || result.kind === 'recovering') this.refreshAfterWrite();
     switch (result.kind) {
       case 'saved':
@@ -329,4 +331,10 @@ export class ChatNotes implements NotesSessionPort {
         return 'Not saved · notes are not available';
     }
   }
+}
+
+/** Only explicit operator changes. The tool runtime owns model requests. */
+export function observeNotesChange(result: Pick<NotesChange, 'kind'>) {
+  if (result.kind === 'unavailable') incident('persistence_failed');
+  if (result.kind === 'recovering') incident('write_uncertain');
 }

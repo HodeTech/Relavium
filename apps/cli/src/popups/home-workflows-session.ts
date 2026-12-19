@@ -57,7 +57,7 @@ import {
 } from './home-workflows-popup.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
 import { fitNotice } from './popup-text.js';
-import { macrotask, startPopupWork } from './popup-work.js';
+import { macrotask, popupFailure, startPopupWork } from './popup-work.js';
 
 /**
  * The sentence for a row that cannot be run, exported or pinned: what it cannot do, then why, in whole words. An invalid file's own reason (the
@@ -88,7 +88,8 @@ type DetailRead =
 function lastRunsOf(workflows: HomeWorkflowsPort, slug: string): readonly HomeWorkflowRun[] {
   try {
     return workflows.lastRuns?.(slug, LAST_RUNS) ?? [];
-  } catch {
+  } catch (cause) {
+    popupFailure(cause);
     return [];
   }
 }
@@ -108,6 +109,7 @@ function readDetail(
     return { kind: 'read', detail: workflows.describe(path), runs: lastRunsOf(workflows, slug) };
   } catch (cause) {
     if (!isCliError(cause)) throw cause;
+    popupFailure(cause);
     return { kind: 'failed', reason: stored(cause.message, 90) };
   }
 }
@@ -261,7 +263,8 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
         view = { row, detail: result.detail, runs: result.runs };
         showDetail(context, initialRow);
       },
-      () => {
+      (cause) => {
+        if (live()) popupFailure(cause);
         failed();
       },
     );
@@ -302,7 +305,8 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
     let next: DefinedRead;
     try {
       next = workflows.read();
-    } catch {
+    } catch (cause) {
+      popupFailure(cause);
       context.notify(fitNotice(`${toggled.message} The list could not be read again.`, note));
       return;
     }
@@ -386,6 +390,7 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
       } catch (cause) {
         // A catalogue the project cannot give is a state in the popup, in the catalogue's own words; anything else is a fault of the Home's.
         if (!isCliError(cause)) throw cause;
+        popupFailure(cause);
         if (live()) landed(workflowsUnreadableContent(stored(cause.message, 120)));
         return;
       }
@@ -396,7 +401,8 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
       if (back !== undefined && request.at?.step === 'detail')
         openDetail(context, back, request.at.row);
     },
-    () => {
+    (cause) => {
+      if (live()) popupFailure(cause);
       if (live()) landed(workflowsUnreadableContent());
     },
   );

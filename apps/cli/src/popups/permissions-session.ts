@@ -46,7 +46,7 @@ import {
   withdrawRefusedText,
 } from './permissions-popup.js';
 import type { PopupContext, PopupHandlers, PopupOpenResult } from './popup-host.js';
-import { faultCode, startPopupWork } from './popup-work.js';
+import { faultCode, popupFailure, startPopupWork } from './popup-work.js';
 import type { SettingsOpenRequest } from './settings-port.js';
 
 /** The answer a withdrawal gets when the port itself throws: nothing is known to have changed. */
@@ -84,7 +84,8 @@ function openCommands(
   const read = (): PermissionsSnapshot | undefined => {
     try {
       return permissions.port.load();
-    } catch {
+    } catch (cause) {
+      popupFailure(cause);
       return undefined;
     }
   };
@@ -168,6 +169,7 @@ function openCommands(
       try {
         answer = permissions.port.withdraw(entry);
       } catch (cause) {
+        popupFailure(cause);
         answer = WITHDRAW_FAULT;
         code = faultCode(cause);
       }

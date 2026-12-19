@@ -350,3 +350,78 @@ recordingCase('a budget recheck and the cost panel do not repeat a composer paus
     await chatCommand({ agent: undefined }, deps);
   });
 });
+
+recordingCase(
+  'records live report failures at the popup, with separate usage and budget reads',
+  async () => {
+    const { reportRig, settleWork } = await import('../popups/report.test-support.js');
+    const { CliError } = await import('../process/errors.js');
+    writeGlobal({ mode: 'ask', accepted: false });
+    const { deps } = chatDeps(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      const reports = ctx.reports;
+      if (!reports) throw Error('reports missing');
+      const open = async (kind: 'cost' | 'workflows' | 'export') => {
+        const r = reportRig();
+        expect(r.open(reports, { kind }).opened).toBe(true);
+        r.show();
+        await settleWork();
+        return r.words();
+      };
+      const fail = () => {
+        throw new CliError('storage_unavailable', 'PRIVATE_HISTORY');
+      };
+      writeFileSync(configFile(), '[preferences]\nchat_max_total_tokens = 15\n');
+      const read = vi.spyOn(sessions, 'loadSessionCostBreakdown').mockImplementation(fail);
+      expect(await open('cost')).toContain('Could not read the session cost');
+      expect(reports.cost?.checkBudget?.('submit').kind).toBe('hold');
+      read.mockRestore();
+      writeFileSync(configFile(), 'PRIVATE_BROKEN = [');
+      expect(await open('export')).toContain('Not exported');
+      expect(await open('workflows')).toContain('TOML');
+      return { kind: 'exit' };
+    }, 0);
+    await verifyRecording(
+      [
+        'storage_failed',
+        'budget_usage_unverified',
+        'configuration_invalid',
+        'configuration_invalid',
+      ],
+      async () => {
+        await chatCommand({ agent: undefined }, deps);
+      },
+    );
+  },
+);
+
+recordingCase(
+  'reports failed skill activation and withdrawal, preserving the actual selection',
+  async () => {
+    const { deps } = chatDeps(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      const skills = ctx.reports?.skills;
+      const skill = (await skills?.read())?.builtins[0];
+      if (!skills?.use || !skills.stop || !skills.isActive || !skill)
+        throw Error('missing fixture');
+      try {
+        client.sqlite.pragma('query_only=ON');
+        expect(skills.use(skill).used).toBe(false);
+        client.sqlite.pragma('query_only=OFF');
+        expect(skills.use(skill).used).toBe(true);
+        client.sqlite.pragma('query_only=ON');
+        expect(skills.stop(skill)).toContain('could not be saved');
+        expect(skills.isActive(skill)).toBe(true);
+      } finally {
+        client.sqlite.pragma('query_only=OFF');
+      }
+      expect(skills.stop(skill)).toContain('Stopped');
+      return { kind: 'exit' };
+    }, 0);
+    await verifyRecording(['persistence_failed', 'persistence_failed'], async () => {
+      await chatCommand({ agent: undefined }, deps);
+    });
+  },
+);

@@ -29,7 +29,7 @@ import {
 import type { PopupListRow } from './frame-model.js';
 import { copyReport } from './popup-copy.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
-import { macrotask, startPopupWork } from './popup-work.js';
+import { macrotask, popupFailure, startPopupWork } from './popup-work.js';
 import type { ReportOpenRequest } from './report-port.js';
 
 export function openContextPopup(
@@ -73,7 +73,8 @@ export function openContextPopup(
             await action?.();
             if (context.signal.aborted) return;
             value = await contextPort.read();
-          } catch {
+          } catch (cause) {
+            if (!context.signal.aborted) popupFailure(cause);
             readFailed(context);
             return;
           }
@@ -95,7 +96,10 @@ export function openContextPopup(
           loading = false;
         }
       },
-      () => readFailed(context),
+      (cause) => {
+        if (!context.signal.aborted) popupFailure(cause);
+        readFailed(context);
+      },
     );
   }
 

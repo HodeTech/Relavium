@@ -5248,7 +5248,9 @@ export function createChatLineHandler(
     store.bindRenameChat((raw) => {
       if (renameArgument(raw) === undefined) return;
       const open = () => processLine(raw);
-      void (workOwner ? workOwner.enter(open) : open()).catch(() => {
+      void (workOwner ? workOwner.enter(open) : open()).catch((cause: unknown) => {
+        if (!store.isSealed() && !workOwner?.isStoppedFailure(cause))
+          classified(CLI_FAILURE_SITE[toUserFacing(cause).code], cause);
         if (!store.isSealed())
           store.note('Could not open the name editor. Reopen Resume to check.', 'session');
       });
@@ -5279,7 +5281,8 @@ export function createChatLineHandler(
         () => false,
       );
       return { used: true, text: `${label} is active.` };
-    } catch {
+    } catch (cause) {
+      classified('persistence_failed', cause);
       return { used: false, text: 'The activation could not be saved.' };
     } finally {
       actor.discardTurn();
@@ -5314,7 +5317,8 @@ export function createChatLineHandler(
         try {
           if (!actor.stopIdle(activeSource(entry))) return 'This source is not active.';
           return 'Stopped. It will no longer be sent.';
-        } catch {
+        } catch (cause) {
+          classified('persistence_failed', cause);
           return 'The change could not be saved.';
         }
       },
