@@ -32,7 +32,7 @@ it.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       const names = (await mentions.list('')).map((e) => e.path);
       expect(names).toContain('read.txt');
       for (const name of ['local.txt', 'linked.txt', 'second.txt']) {
-        await expect(fs.readFile(name, {})).rejects.toThrow();
+        await expect(fs.readFile(name, {})).rejects.toThrow('Cannot check file privacy');
         expect(names).not.toContain(name);
       }
     } finally {

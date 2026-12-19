@@ -14,6 +14,7 @@ function fixture() {
   };
   const controls: {
     contention?: number;
+    loseReservation?: boolean;
     fail?: 'changed' | 'quota' | 'uncertain' | 'unavailable';
     withdrawn?: boolean;
     offline?: boolean;
@@ -61,6 +62,11 @@ function fixture() {
               ? { kind: 'failed', reason: 'withdrawn' }
               : { kind: 'active', active: { ...active } };
           case 'reserve':
+            if (controls.loseReservation) {
+              controls.loseReservation = false;
+              disconnect();
+              return { kind: 'failed', reason: 'uncertain' };
+            }
             return { kind: 'reserved' };
           case 'retire':
             return { kind: 'stopped' };
@@ -301,6 +307,17 @@ describe('per-invocation admission and drain', () => {
     f.controls.offline = false;
     await vi.advanceTimersByTimeAsync(10001);
     expect(f.controller.health()).toMatchObject({ saved: 1, pending: 0 });
+  });
+  it('retries a lost reservation after a verified poll before any rows were sent', async () => {
+    await f.join();
+    f.controller.observe({ site: 'worker_failed' });
+    f.controls.loseReservation = true;
+    expect(await f.controller.save()).toBe(false);
+    expect(f.batches()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(14000);
+    expect(f.controller.health()).toMatchObject({ pending: 0, saved: 1 });
+    expect(f.batches()).toHaveLength(1);
+    expect(f.sent.filter((r) => r.kind === 'reserve')).toHaveLength(2);
   });
   it('keeps a failed publication paused across healthy polls and disconnects', async () => {
     await f.join();

@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, it, describe, expect } from 'vitest';
+import { beforeEach, afterEach, it, describe, expect, vi } from 'vitest';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -294,7 +294,16 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       use((lib) => {
         lib.append(current, batch(1), 7);
         for (let i = 1; i < MAX_PARTS; ++i) lib.tx.stage(true);
+        const reserve = vi.spyOn(lib, 'cleanup');
+        const size = Buffer.byteLength(body());
         lib.append(current, batch(2), 7);
+        expect(reserve).toHaveBeenCalledExactlyOnceWith(
+          7,
+          Buffer.byteLength(body()) - size,
+          false,
+          false,
+        );
+        reserve.mockRestore();
         expect(lib.recording(current.recording).order).toBe(2);
         expect(() => lib.cleanup(7, 1)).toThrow('quota');
       });

@@ -104,7 +104,18 @@ export async function verifyDiagnostics(entry) {
   const home = mkdtempSync(join(realpathSync(tmpdir()), 'relavium-incident-'));
   const cwd = join(home, 'work');
   mkdirSync(cwd);
-  const options = { cwd, env: { HOME: home, TMPDIR: home, PATH: '/usr/bin:/bin', TERM: 'dumb' } };
+  const options = {
+    cwd,
+    env: {
+      HOME: home,
+      USERPROFILE: home,
+      TMPDIR: home,
+      TMP: home,
+      TEMP: home,
+      PATH: '/usr/bin:/bin',
+      TERM: 'dumb',
+    },
+  };
   const cli = (args) => spawnBounded([entry, ...args], options, { timeoutMs: 12000 });
   let support;
   let failed = false;

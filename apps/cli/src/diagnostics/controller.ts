@@ -327,13 +327,16 @@ export class DiagnosticController {
     const flight = s.queue.begin();
     if (!flight) return Promise.resolve(true);
     const before = s.unconfirmed;
+    let reserving = false;
     const send = async (): Promise<Answer> => {
       if (s.end && !(await this.#resolveEnd(s))) return fail(s.paused ?? 'uncertain');
       if (!this.#valid(s)) return fail('withdrawn');
       const target = { generation: s.active.generation, recording: s.recording };
       if (!s.reserved) {
+        reserving = true;
         const reply = await this.#send({ kind: 'reserve', ...target });
         if (reply.kind !== 'reserved') return reply;
+        reserving = false;
         if (!this.#valid(s)) return fail('expired');
         s.reserved = true;
       }
@@ -351,7 +354,9 @@ export class DiagnosticController {
             result.reason !== 'unavailable'
           )
             s.unconfirmed = before;
-          this.#failed(s, result.kind === 'failed' ? result.reason : 'uncertain');
+          // A reservation contains no rows. Losing that reply cannot
+          // have published a batch, so a verified reconnect may retry.
+          this.#failed(s, result.kind === 'failed' ? result.reason : 'uncertain', reserving);
           return false;
         }
         s.unconfirmed = 0;

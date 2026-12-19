@@ -402,9 +402,8 @@ it.each(['home-chat', 'standalone-chat'] as const)(
     expect(help).toContain('Workflow runs');
     expect(help).toContain('Agent & inline runs');
     expect(help.replace(/\s+/gu, ' ')).toContain(
-      surface === 'home-chat' ? '/resume' : 'relavium chat resume',
+      surface === 'home-chat' ? '/resume' : 'In Home, use /resume',
     );
-    if (surface === 'standalone-chat') expect(help).not.toContain('/resume');
     expect(help).toContain(surface === 'home-chat' ? '/exit' : 'without arguments');
     ui.esc();
     expect(ui.step().spec.name).toBe('Search');

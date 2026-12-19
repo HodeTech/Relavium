@@ -122,7 +122,7 @@ export function openWebAccess(
             : 'Chat save status unknown. Copy anything you need.',
       surface === 'home-chat'
         ? 'After relaunch, open /resume in Home.'
-        : 'After restart, run relavium chat resume in this folder.',
+        : 'Restart without arguments in this folder. In Home, use /resume.',
       'Send the request again. Page text is not restored.',
     ];
   };

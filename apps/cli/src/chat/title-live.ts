@@ -285,9 +285,15 @@ export function liveTitles(options: Options) {
       if (!automatic || !workOwner) return;
       automatic = false;
       if (at !== epoch || workOwner.signal.aborted) return;
+      let expected: number | undefined;
       try {
-        const expected = revision();
-        if (expected === undefined) return;
+        expected = revision();
+      } catch {
+        failed();
+        return;
+      }
+      if (expected === undefined) return;
+      try {
         void workOwner
           .enter(async () => {
             try {

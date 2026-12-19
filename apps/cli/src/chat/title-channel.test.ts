@@ -550,6 +550,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
   it.each([
     'approved',
     'automatic',
+    'unreadable name',
     'manual',
     'lower output',
     'uneditable separator',
@@ -669,7 +670,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
         }
         const recipient = chatTitleRecipient(adapter);
         if (!recipient) throw new Error('Missing title recipient');
-        const automatic = mode === 'automatic' || mode === 'manual';
+        const automatic = mode === 'automatic' || mode === 'manual' || mode === 'unreadable name';
         const sessionId = automatic ? randomUUID() : h.sessionId;
         const session = new AgentSession({
           sessionId,
@@ -763,6 +764,15 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
                 },
               },
             });
+            if (mode === 'unreadable name') {
+              h.client.sqlite.exec('ALTER TABLE session_names RENAME TO unavailable_names');
+              titles.begin(sources)?.(true);
+              expect(warn).toHaveBeenCalledOnce();
+              expect(refresh).not.toHaveBeenCalled();
+              expect(requests).toHaveLength(0);
+              expect(jobs).toHaveLength(0);
+              return;
+            }
             titles.begin(sources)?.(true);
             expect(jobs).toHaveLength(1);
             if (mode === 'manual') titles.manualSave();

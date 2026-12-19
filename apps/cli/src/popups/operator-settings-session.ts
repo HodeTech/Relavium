@@ -1150,7 +1150,7 @@ export function openOperatorSettings(
     effect:
       request.port.surface === 'home-chat'
         ? 'Use /exit to return to Home when ready. Use /resume in this folder to return to a saved chat.'
-        : 'Start relavium without arguments for Home. Run relavium chat resume in this folder for saved chats.',
+        : 'Start Relavium without arguments in this folder. In Home, use /resume for saved chats.',
   });
   // Keep frequent tasks together and support tools last, including on a config error.
   const rootRows = (failed: boolean): PopupListRow[] => {

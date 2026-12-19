@@ -283,10 +283,6 @@ function removeVerified(directory: InstructionStateDirectory, key: string): bool
   }
 }
 
-function readRecord(directory: InstructionStateDirectory, key: string) {
-  return readStamped(directory, key)?.record;
-}
-
 const DISPLAY = 'display-v1';
 function readDisplay(root: InstructionStateDirectory): DisplayEntry[] {
   try {
@@ -580,24 +576,35 @@ function displayRows(server: string, live: McpDiscovery) {
 export function retireMcpDisplay(home: string, entry: LocalMcpRegistration): boolean {
   try {
     const root = cacheRoot(home, false);
-    const folder = cacheFolder(home, false);
-    if (!root || !folder) return true;
+    if (!root) return true;
     return withMcpOperatorClaim(home, (verify) => {
-      const files = inventory(folder, false);
-      const removed = new Set<string>();
-      for (const key of files) {
-        if (!HEX.test(key) || readRecord(folder, key)?.registration !== registrationCacheId(entry))
-          continue;
-        verify();
-        if (!removeVerified(folder, key)) return false;
-        removed.add(key);
+      // A previous retirement may have removed a digest but failed to
+      // replace display-v1. Keep names only for other verified observations.
+      const folder = cacheFolder(home, false);
+      const previous = new Map(readDisplay(root).map((item) => [item.connection, item]));
+      const surviving: DisplayEntry[] = [];
+      let complete = true;
+      if (folder) {
+        const registration = registrationCacheId(entry);
+        for (const key of inventory(folder, false)) {
+          if (!HEX.test(key)) continue;
+          const slot = readSlot(folder, key);
+          if (!slot) {
+            complete = false;
+            continue;
+          }
+          if (slot.marker) continue;
+          if (slot.record.registration === registration) {
+            verify();
+            if (!removeVerified(folder, key)) complete = false;
+            continue;
+          }
+          const item = previous.get(key);
+          if (item && matchesObservation(slot.record, slot.generation, item)) surviving.push(item);
+        }
+        syncStateDirectory(folder);
       }
-      syncStateDirectory(folder);
-      return writeDisplay(
-        root,
-        readDisplay(root).filter((item) => !removed.has(item.connection)),
-        verify,
-      );
+      return writeDisplay(root, surviving, verify) && complete;
     });
   } catch {
     return false;

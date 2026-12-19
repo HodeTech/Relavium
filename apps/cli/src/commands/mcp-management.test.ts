@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -171,6 +171,55 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
         record: { outcome: 'committed', cleanupPending: false },
       });
       expect(await readMcpToolDisplay(context, entry)).toBeUndefined();
+    },
+  );
+  it.each(['missing', 'malformed', 'no directory'])(
+    'retires orphaned display names with a %s observation',
+    async (damage) => {
+      prepareMcpRegistration(context, {
+        action: 'add',
+        registration: { ...local, name: 'other' },
+      }).publish();
+      const cache = join(context.home, '.relavium', 'mcp-cache');
+      const bytes = () => readFileSync(join(cache, 'display-v1'), 'utf8');
+      let slot = '';
+      const rows = readMcpRegistrations(context);
+      for (const entry of rows) {
+        const name = entry.registration.name;
+        const partition = await discoveryCache.mcpDiscoveryKey(context, entry);
+        if (!partition) throw new Error('Missing partition');
+        if (name === local.name) slot = join(cache, 'v1', partition);
+        expect(
+          await discoveryCache.retainMcpDiscovery(
+            context,
+            entry,
+            partition,
+            {
+              identity: {
+                protocolVersion: '2025-11-25',
+                peerVersion: 'fixture',
+                toolListRevision: 0,
+              },
+              tools: [{ name: name + 'tool', inputSchema: { type: 'object' } }],
+            },
+            Date.now() - 1000,
+            () => undefined,
+            () => true,
+          ),
+        ).toBe(true);
+      }
+      expect(bytes()).toContain('fixturetool');
+      expect(bytes()).toContain('othertool');
+      if (damage === 'missing') rmSync(slot);
+      else if (damage === 'malformed') writeFileSync(slot, '{');
+      else rmSync(join(cache, 'v1'), { recursive: true });
+      const draft = prepareMcpRegistration(context, { action: 'disable', name: local.name });
+      expect(await run('disable', { ifRevision: draft.revision })).toMatchObject({
+        code: 0,
+        record: { outcome: 'committed', cleanupPending: damage === 'malformed' },
+      });
+      expect(bytes()).not.toContain('fixturetool');
+      expect(bytes().includes('othertool')).toBe(damage !== 'no directory');
     },
   );
   it('keeps a committed registration visible when cleanup fails', async () => {

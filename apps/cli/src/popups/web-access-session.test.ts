@@ -627,9 +627,13 @@ describe('Web access in /permissions', () => {
           expect(ui.pages().destinations.every((d) => !d.selected)).toBe(true);
           expect(ui.egress.openConnection).not.toHaveBeenCalled();
           ui.choose('one.example:443');
-          const review = JSON.stringify(ui.content());
+          const content = ui.content();
+          if (content?.kind !== 'report') throw new Error('Missing project review');
+          const review = content.lines.join(' ');
           expect(review).toContain('Copy unsent drafts');
-          expect(review).toContain(surface === 'home-chat' ? '/resume' : 'relavium chat resume');
+          expect(review).toContain(
+            surface === 'home-chat' ? '/resume in Home' : 'In Home, use /resume',
+          );
           expect(review).toContain('Chat save status unknown');
         } finally {
           ui.host.dispose();
