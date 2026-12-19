@@ -639,7 +639,10 @@ Restoration clears the matching tombstones and marks that archive restored in on
 The archive changes visibility and keeps the original owners and their dependent rows.
 The CLI validates run events in cancellable pages during preview. At publication, it verifies
 the original database file's identity and the preview's database revision under exclusive WAL
-access before writing the tombstones. Migration `0027` includes `history_archive_id` in the
+access before writing the tombstones. Check the Home and external session
+writer claims at preview and again under the lock. Reject changes to held
+membership in either direction. Restore only when the archive members
+are free of active claims. Migration `0027` includes `history_archive_id` in the
 session usage revision trigger's business column inventory.
 See [ADR-0173](../../decisions/0173-settings-maintenance-keeps-preferences-and-history-separate.md).
 
@@ -667,6 +670,8 @@ and publication protocol for two independent sets of members.
   chat must be visible and settled in the same canonical folder. Page
   through eight members per review batch plus one bounded lookahead.
   Check retained worker lineage across both lists in windows of eight.
+  Probe a parent chat's writer once per list read, review or publication.
+  Start publication with new probes under the lock.
   A missing parent is allowed. A contradictory retained link keeps that
   chat's worker summaries in place. Move only checked
   summaries in one transaction. The two tables share the ID and
