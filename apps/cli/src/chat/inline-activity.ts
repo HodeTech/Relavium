@@ -280,15 +280,8 @@ export function createInlineWorkflowActivity(input: {
       }));
       if (terminal) {
         delete run.project;
-        // Correlate the live job with its journal-safe ordinal even if
-        // attempts settled out of order. Keep names out of the journal.
-        run.projectUsage = usage.map((attempt) => {
-          const index = observation.jobs.findIndex((job) => job.id === attempt.id);
-          const job = observation.jobs[index];
-          return job && job.attempt === attempt.attempt
-            ? { ...attempt, outcome: job.role + '-' + String(index + 1) + ' · ' + job.state }
-            : attempt;
-        });
+        // Keep names and individual reasons in memory only.
+        run.projectUsage = usage;
         run.endedAt = input.now();
         run.workflowId = 'Project review · ' + observation.status;
         run.status =

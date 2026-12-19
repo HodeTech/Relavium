@@ -1,3 +1,4 @@
+import { requiresVerifiedChatPricing } from '../config/resolve.js';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { catalogPricing, type ProviderId } from '@relavium/llm';
@@ -22,6 +23,30 @@ import { displayText } from './worker-assignment.js';
 
 export type ModelPermission = 'discover' | 'task' | 'chat';
 export type ModelPurpose = ModelInquiry['purpose'];
+/** Match the policy at dispatch. Inline workflows enforce their parent
+ * threshold even when the conversational budget is warning-only. */
+export function choiceRequiresPricing(
+  purpose: ModelPurpose,
+  strictCostCap: boolean,
+  limits:
+    | {
+        readonly parentCostWarn?: boolean;
+        readonly parentMaxCostMicrocents: number | undefined;
+        readonly childMaxCostMicrocents?: number | undefined;
+      }
+    | undefined,
+) {
+  if (purpose === 'workflow' || purpose === 'synthesis')
+    return requiresVerifiedChatPricing({
+      strictCostCap,
+      maxCostMicrocents: limits?.parentMaxCostMicrocents,
+    });
+  return (
+    strictCostCap ||
+    (limits?.childMaxCostMicrocents ?? 0) > 0 ||
+    (!limits?.parentCostWarn && (limits?.parentMaxCostMicrocents ?? 0) > 0)
+  );
+}
 export interface LocalChoice {
   readonly title: string;
   readonly connection: string;
@@ -58,7 +83,7 @@ interface Inventory {
     readonly deployment?: ReviewedModelDeployment;
   };
   readonly review: ReviewModels;
-  readonly capped: () => boolean;
+  readonly capped: (purpose: ModelPurpose) => boolean;
   readonly current: () => boolean;
   readonly mode: () => string;
   readonly prepareParent?: (signal: AbortSignal) => Promise<boolean>;
@@ -531,7 +556,7 @@ export class WorkerChoices {
         // Capture before the operator reads, never after an asynchronous wait.
         const captures: Captures = new Map();
         const choices = entries.filter(matches).map((entry) => {
-          const issue = reason(entry, query, this.#host.capped(), this.#parent(entry));
+          const issue = reason(entry, query, this.#host.capped(query.purpose), this.#parent(entry));
           const witness = issue ? undefined : this.#witness(entry, captures);
           return {
             entry,
@@ -696,7 +721,7 @@ export class WorkerChoices {
         parent &&
         (!pinned ||
           (pinned.current(inventory) && (!query.effort || query.effort === pinned.effort))) &&
-        !reason(parent, query, this.#host.capped(), true)
+        !reason(parent, query, this.#host.capped(query.purpose), true)
       )
         choices.push({
           ...describe(parent),
@@ -713,7 +738,7 @@ export class WorkerChoices {
           (grant.scope === 'task' && (!grant.turn || grant.turn !== turn)) ||
           !matches(grant.entry) ||
           !grant.current(inventory) ||
-          reason(grant.entry, query, this.#host.capped(), this.#parent(grant.entry))
+          reason(grant.entry, query, this.#host.capped(query.purpose), this.#parent(grant.entry))
         )
           continue;
         choices.push({
@@ -987,7 +1012,7 @@ export class WorkerChoices {
         return { reason: 'Effort outside the reviewed range.' };
       const effort = choice.effort ?? grant?.effort;
       const inquiry = { purpose, tools, ...(effort ? { effort } : {}) };
-      const why = reason(entry, inquiry, this.#host.capped(), this.#parent(entry));
+      const why = reason(entry, inquiry, this.#host.capped(inquiry.purpose), this.#parent(entry));
       if (why) return { reason: why };
       const epoch = this.#epoch;
       // A first chat-wide effort restriction can arrive after the
@@ -1040,7 +1065,7 @@ export class WorkerChoices {
               returns(entries) &&
               (!grant || grant.scope !== 'task' || grant.owner === owner) &&
               !grant?.closed &&
-              !reason(entry, inquiry, this.#host.capped(), this.#parent(entry))
+              !reason(entry, inquiry, this.#host.capped(inquiry.purpose), this.#parent(entry))
             );
           } catch {
             return false;
@@ -1050,14 +1075,14 @@ export class WorkerChoices {
           returns() &&
           (!grant || grant.scope !== 'task' || grant.owner === owner) &&
           !grant?.closed &&
-          !reason(entry, inquiry, this.#host.capped(), this.#parent(entry)),
+          !reason(entry, inquiry, this.#host.capped(inquiry.purpose), this.#parent(entry)),
         unchanged: (page) =>
           withinLimit(page) &&
           !grant?.revoked &&
           epoch === this.#epoch &&
           !this.#closed &&
           current(page) &&
-          !reason(entry, inquiry, this.#host.capped(), this.#parent(entry)),
+          !reason(entry, inquiry, this.#host.capped(inquiry.purpose), this.#parent(entry)),
         owner,
         releaseReturn: () => {
           if (grant?.scope === 'task' && grant.owner === owner) {

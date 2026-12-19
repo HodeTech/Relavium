@@ -57,6 +57,7 @@ export interface ProjectUsage {
   readonly effort: string;
   readonly allowedEffort?: string;
   readonly outcome?: string;
+  readonly reason?: string;
   readonly requests: number;
   readonly cost?: number;
   readonly costComplete?: boolean;
@@ -1173,7 +1174,18 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         ? undefined
         : result.summary?.find((item) => item.nodeId === 'inspect')?.evidence?.requestEvidence
             ?.effort;
+    const jobs = this.view.observation.jobs;
+    const index = jobs.findIndex(
+      (job) => job.id === task.assignment.id && job.attempt === task.attempt,
+    );
+    const job = jobs[index];
     this.#usage.push({
+      ...(job
+        ? {
+            outcome: job.role + '-' + String(index + 1) + ' · ' + job.state,
+            ...(job.reason ? { reason: job.reason } : {}),
+          }
+        : {}),
       id: task.assignment.id,
       attempt: task.attempt,
       requests,
@@ -1265,48 +1277,65 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       },
       current: () => !this.#paused && current(),
     };
-    const result = await this.options.execute(
-      {
-        yaml: documentFor(a, route),
-        route,
-        inputs: { packet },
-        adaptive: { attempts, projectRead: evidence.projectRead, restrict: evidence.restrict },
-      },
-      signal,
-    );
-    this.#record(job, route, requests, result);
-    const outcome = assessAssignment(job, evidence, result, gaps, requests > 0);
-    if (outcome.result.state === 'usable' || outcome.result.state === 'question') {
-      if (
-        !current() ||
-        !(await evidence.current(signal)) ||
-        !(await this.#refresh(signal, a.dependsOn)) ||
-        !current()
-      ) {
-        this.#state.settle(
-          job,
-          { state: 'stale', reason: 'Evidence changed. Review affected assignments.' },
-          this.#clock(),
-        );
-        return;
+    let result: RunWorkflowResult | undefined;
+    try {
+      result = await this.options.execute(
+        {
+          yaml: documentFor(a, route),
+          route,
+          inputs: { packet },
+          adaptive: { attempts, projectRead: evidence.projectRead, restrict: evidence.restrict },
+        },
+        signal,
+      );
+      const outcome = assessAssignment(job, evidence, result, gaps, requests > 0);
+      if (outcome.result.state === 'usable' || outcome.result.state === 'question') {
+        if (
+          !current() ||
+          !(await evidence.current(signal)) ||
+          !(await this.#refresh(signal, a.dependsOn)) ||
+          !current()
+        ) {
+          this.#state.settle(
+            job,
+            { state: 'stale', reason: 'Evidence changed. Review affected assignments.' },
+            this.#clock(),
+          );
+          return;
+        }
       }
+      const accepted = this.#state.settle(job, outcome.result, this.#clock());
+      if (accepted && outcome.report) this.#receipts.set(a.id, outcome.report);
+      if (
+        outcome.question &&
+        this.view.observation.jobs.some((j) => j.id === a.id && j.state === 'question')
+      ) {
+        this.#questions.set(a.id, outcome.question);
+        this.#questionEvidence.set(a.id, evidence);
+      }
+      const response = accepted ? outcome.report?.text : outcome.question;
+      if (response) {
+        const exchanges = [...(history ?? []), { assignment: packet, response }];
+        if (Buffer.byteLength(JSON.stringify(exchanges)) <= cap.perTaskBytes)
+          this.#history.set(a.id, exchanges);
+        else this.#history.delete(a.id);
+      }
+      if (guidance === this.#guidance.get(a.id)) this.#guidance.delete(a.id);
+    } catch {
+      this.#state.settle(
+        job,
+        { state: 'unknown', reason: 'Check the assignment and provider usage.' },
+        this.#clock(),
+      );
+    } finally {
+      // Preserve this disposition before an answer or repair replaces
+      // the job. Only fixed host reasons belong in Activity.
+      this.#record(
+        job,
+        route,
+        requests,
+        result ?? { status: 'failed', reason: 'Delivery unavailable.' },
+      );
     }
-    const accepted = this.#state.settle(job, outcome.result, this.#clock());
-    if (accepted && outcome.report) this.#receipts.set(a.id, outcome.report);
-    if (
-      outcome.question &&
-      this.view.observation.jobs.some((j) => j.id === a.id && j.state === 'question')
-    ) {
-      this.#questions.set(a.id, outcome.question);
-      this.#questionEvidence.set(a.id, evidence);
-    }
-    const response = accepted ? outcome.report?.text : outcome.question;
-    if (response) {
-      const exchanges = [...(history ?? []), { assignment: packet, response }];
-      if (Buffer.byteLength(JSON.stringify(exchanges)) <= cap.perTaskBytes)
-        this.#history.set(a.id, exchanges);
-      else this.#history.delete(a.id);
-    }
-    if (guidance === this.#guidance.get(a.id)) this.#guidance.delete(a.id);
   }
 }

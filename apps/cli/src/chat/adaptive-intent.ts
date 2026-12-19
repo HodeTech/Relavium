@@ -85,7 +85,14 @@ export function requestedSynthesis(brief: string) {
 /** Recognize explicit role requests conservatively. Model and provider
  * are compared privately. An unmatched name never selects a substitute. */
 export function requestedRecipient(brief: string, role: 'scout' | 'synthesis' | 'review') {
-  const text = brief.normalize('NFKC');
+  const normalized = brief.normalize('NFKC');
+  const text =
+    role === 'review'
+      ? normalized.replace(
+          /\b(?:split|divide|organize|group|separate|partition|arrange)\s+(?:the\s+)?(?:independent\s+)?reviews?\s+by\s+(?:topic|area|component|directory|module|subject|category|file|domain|concern|task|specialty|complexity|language|risk)s?\b/giu,
+          'group reviews',
+        )
+      : normalized;
   const capture =
     role === 'review'
       ? /(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:for (?:all |the )?(?:reviews|reviewers|review jobs)|to (?:perform|run|do) (?:the |all )?reviews)|\b(?:reviewers?|reviews?) (?:with|using|by) ([\w.-]+)|\b(?:reviewer model|review model)\s*[:=]?\s*([\w.-]+))/iu.exec(

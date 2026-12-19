@@ -138,3 +138,14 @@ describe('interactive project origin', () => {
     },
   );
 });
+
+it('distinguishes grouping reviews by topic from a named review model', () => {
+  expect(
+    requestedRecipient('Split the reviews by topic and combine the findings.', 'review'),
+  ).toBeUndefined();
+  expect(
+    requestedRecipient('Split the reviews by topic. Require PolarVista for all reviews.', 'review'),
+  ).toBe('polarvista');
+  expect(requestedRecipient('Reviews by PolarVista.', 'review')).toBe('polarvista');
+  expect(requestedRecipient('Use Topic for reviews.', 'review')).toBe('topic');
+});

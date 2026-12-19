@@ -118,6 +118,10 @@ export function assessAssignment(
     };
   if (result.status === 'failed' && result.cancelled)
     return { result: { state: 'cancelled', reason: 'Cancelled.' } };
+  if (proof?.delivery === 'empty-collection')
+    return failure('Empty report. Check the required fields before repair.');
+  if (proof?.delivery === 'malformed')
+    return failure('Invalid report format. Check the required fields before repair.');
   if (proof?.cause === 'response_call_limit')
     return failure('Too many calls. Split into batches of at most 16.');
   if (proof?.delivery === 'reasoning-only' || proof?.stopReason === 'length')

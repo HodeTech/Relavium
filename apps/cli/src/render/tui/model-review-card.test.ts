@@ -145,3 +145,34 @@ it('requires the complete current workflow disclosure at narrow widths and after
   cols = 39;
   expect(press('y', { ctrl: true })).toBe('foreign');
 });
+
+it.each(['worker', 'workflow', 'synthesis'] as const)(
+  'states the actual return policy for %s',
+  (purpose) => {
+    const card = openInstructionCard({
+      questions: [],
+      ledgerUnreadable: false,
+      modelReview: {
+        purpose,
+        options: [{ title: 'Example', connection: 'Home', facts: 'Available' }],
+        decision: vi.fn(),
+      },
+    });
+    if (!card.models) throw new Error('Missing model card');
+    for (const scope of ['task', 'chat'] as const) {
+      const state = { ...card, models: { ...card.models, scope, confirming: true, selected: [0] } };
+      const paint = (page: number) =>
+        projectInstructionCard({ ...state, page }, { cols: 88, rows: 24 }, false);
+      const words = Array.from({ length: paint(0).lastPage + 1 }, (_, i) => paint(i).rows)
+        .flat()
+        .join(' ')
+        .replace(/\s+/gu, ' ');
+      if (purpose === 'worker') expect(words).toContain('5 minutes');
+      else {
+        expect(words).not.toContain('5 minutes');
+        expect(words).toContain('multiple reports');
+        expect(words).toContain(scope === 'task' ? 'workflow settles' : 'withdrawal');
+      }
+    }
+  },
+);

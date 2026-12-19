@@ -2304,7 +2304,9 @@ it.each(
           ? 'Run an adaptive workflow limited to docs/.'
           : scenario === 'preview'
             ? 'Translate the next sentence. Run an adaptive workflow.'
-            : 'Inspect this project, divide the review into independent jobs and run them in parallel. Reconcile the evidence.',
+            : scenario === 'default' && count === 1
+              ? 'Run an adaptive project review. Inspect the repository, split the reviews by topic and combine the findings.'
+              : 'Inspect this project, divide the review into independent jobs and run them in parallel. Reconcile the evidence.',
       );
       const summary = built.inlineWorkflows?.list().at(-1);
       if (scenario === 'default') {
@@ -2408,6 +2410,14 @@ it.each(
             expect(second, evidence()).toHaveLength(0);
             expect(summary.status, evidence()).toBe('completed');
             expect(jobs.filter((job) => job === 'area0')).toHaveLength(2);
+            expect(
+              built.inlineWorkflows
+                ?.projectUsage?.(summary.id)
+                ?.filter((row) => row.id === 'area0'),
+            ).toMatchObject([
+              { attempt: 1, outcome: 'review-2 · question' },
+              { attempt: 2, outcome: 'review-2 · usable' },
+            ]);
             expect(jobs.filter((job) => job === 'area1')).toHaveLength(1);
             expect(jobs.at(-1)).toBe('synthesis');
             const reset = roots.findIndex((r) =>
@@ -2444,7 +2454,20 @@ it.each(
         ...(count ? ['synthesis'] : []),
       ]);
       expect(summary, evidence()).toMatchObject({ status: 'completed' });
-      expect(approvals).toHaveBeenCalledTimes(count === 4 ? 1 : 0);
+      expect(approvals).toHaveBeenCalledTimes(count === 1 ? 2 : count === 4 ? 1 : 0);
+      if (count === 4 && summary) {
+        const attempts = built.inlineWorkflows
+          ?.projectUsage?.(summary.id)
+          ?.filter((row) => row.id === 'area0');
+        expect(attempts).toMatchObject([
+          {
+            attempt: 1,
+            outcome: 'review-2 · failed',
+            reason: 'Empty report. Check the required fields before repair.',
+          },
+          { attempt: 2, outcome: 'review-2 · usable' },
+        ]);
+      }
       if (count === 1 && summary) {
         const path = join(cwd, '.relavium', 'workflows', 'project-review.relavium.yaml');
         const before = requests.length;

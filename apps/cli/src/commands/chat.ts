@@ -261,7 +261,7 @@ import {
 import { ProjectMemory } from '../chat/adaptive-memory.js';
 import { AdaptiveProject } from '../chat/adaptive-project.js';
 import { adaptiveEnabled, adaptiveIntent, requestedSynthesis } from '../chat/adaptive-intent.js';
-import { WorkerChoices } from '../delegation/worker-choices.js';
+import { WorkerChoices, choiceRequiresPricing } from '../delegation/worker-choices.js';
 import { delegationLimits } from '../delegation/driver-limits.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
 import {
@@ -3541,11 +3541,12 @@ export function createChatLineHandler(
             ...(built.context.modelDeployment ? { deployment: built.context.modelDeployment } : {}),
           },
           mode: () => store.getSnapshot().mode,
-          capped: () =>
-            wiring.driverLimits?.strictCostCap === true ||
-            (wiring.delegation?.childMaxCostMicrocents ?? 0) > 0 ||
-            (!wiring.delegation?.parentCostWarn &&
-              (wiring.delegation?.parentMaxCostMicrocents ?? 0) > 0),
+          capped: (purpose) =>
+            choiceRequiresPricing(
+              purpose,
+              wiring.driverLimits?.strictCostCap === true,
+              wiring.delegation,
+            ),
           current: () =>
             !stop &&
             !cancelled &&

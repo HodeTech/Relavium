@@ -2,7 +2,13 @@ import { it, expect, vi } from 'vitest';
 import { projectPublishedBuiltInModels } from '../engine/published-model-roster.js';
 import { bundledProviderDefinitions } from '../engine/signed-catalog/setup-proposals.js';
 import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
-import { inspectRoutes, WorkerChoices, type ModelPermission } from './worker-choices.js';
+import {
+  choiceRequiresPricing,
+  type ModelPurpose,
+  inspectRoutes,
+  WorkerChoices,
+  type ModelPermission,
+} from './worker-choices.js';
 import { AdaptiveRoutes } from '../chat/adaptive-routes.js';
 import { LiveEvidence } from '../chat/live-evidence.js';
 
@@ -22,7 +28,11 @@ function row(i: number): ModelPickerEntry {
     toolsQualified: true,
   };
 }
-function inventory(scope: ModelPermission | 'cancel' | 'rotate', pinned?: 'high') {
+function inventory(
+  scope: ModelPermission | 'cancel' | 'rotate',
+  pinned?: 'high',
+  policy?: (purpose: ModelPurpose) => boolean,
+) {
   const entries = Array.from({ length: 14 }, (_, i) => row(i));
   let version = 0;
   let capped = false;
@@ -51,7 +61,7 @@ function inventory(scope: ModelPermission | 'cancel' | 'rotate', pinned?: 'high'
     current: () => true,
     parentCurrent: () => true,
     mode: () => mode,
-    capped: () => capped,
+    capped: policy ?? (() => capped),
   });
   return {
     choices,
@@ -783,5 +793,40 @@ it.each(['workflow', 'synthesis'] as const)(
       'low',
     );
     expect(valid()).toBe(false);
+  },
+);
+
+it.each(['workflow', 'synthesis'] as const)(
+  'checks the parent policy and excludes the specialist limit for %s',
+  async (purpose) => {
+    const limits = {
+      parentMaxCostMicrocents: 0,
+      parentCostWarn: true,
+      childMaxCostMicrocents: 150,
+    };
+    const capped = (role: ModelPurpose) => choiceRequiresPricing(role, false, limits);
+    const { choices } = inventory('task', undefined, capped);
+    const turn = {};
+    choices.beginTurn(turn);
+    const request = { purpose, tools: purpose === 'workflow' };
+    expect(capped('worker')).toBe(true);
+    expect(await choices.browse(query, 1, turn)).toMatchObject({ models: [] });
+    const offered = await choices.browse({ ...request, review: true, query: 'm-01' }, 1, turn);
+    if (!('models' in offered) || !offered.models[0])
+      throw new Error('Missing unpriced workflow role');
+    const key = offered.models[0].choice;
+    const route = choices.admit({ key }, purpose, request.tools, {});
+    if ('reason' in route) throw new Error(route.reason);
+    expect(route.valid()).toBe(true);
+    expect(choiceRequiresPricing(purpose, true, limits)).toBe(true);
+    limits.childMaxCostMicrocents = 0;
+    limits.parentMaxCostMicrocents = 100;
+    expect(capped('worker')).toBe(false);
+    expect(route.valid()).toBe(false);
+    expect(choices.admit({ key: 'inherit' }, purpose, request.tools, {})).toHaveProperty('reason');
+    expect(await choices.browse(request, 1, turn)).toMatchObject({ models: [] });
+    limits.parentCostWarn = false;
+    expect(capped('worker')).toBe(true);
+    route.releaseReturn();
   },
 );

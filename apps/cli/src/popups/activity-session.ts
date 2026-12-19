@@ -90,6 +90,12 @@ function inlineRole(run: InlineWorkflowSnapshot): StatusGlyphRole {
   }
 }
 
+function projectOutcome(attempt: import('../chat/adaptive-project.js').ProjectUsage) {
+  return (
+    (attempt.outcome ? ' · ' + flowLine(attempt.outcome) : '') +
+    (attempt.reason ? ' · ' + flowLine(attempt.reason) : '')
+  );
+}
 function projectEffort(usage: import('../chat/adaptive-project.js').ProjectUsage) {
   const allowed = usage.allowedEffort ? 'Allowed effort ' + usage.allowedEffort + ' · ' : '';
   if (usage.effort === 'unsent') return allowed + 'No request sent';
@@ -134,6 +140,7 @@ function projectLines(project: import('../chat/adaptive-project.js').AdaptivePro
               flowLine(attempt.recipient) +
               ' · ' +
               projectEffort(attempt) +
+              projectOutcome(attempt) +
               ' · ' +
               String(attempt.requests) +
               ' requests · ' +
@@ -272,7 +279,7 @@ function openInline(
           flowLine(a.recipient) +
           ' · ' +
           projectEffort(a) +
-          (a.outcome ? ' · ' + flowLine(a.outcome) : ''),
+          projectOutcome(a),
         String(a.requests) +
           ' requests · ' +
           (a.tokens ? activityTokens(a.tokens, a.usageComplete) : 'usage unknown') +
