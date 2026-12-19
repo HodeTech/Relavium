@@ -1,5 +1,17 @@
 # Phase 6 — Cloud execution and web portal
 
+> **Scope correction · 2026-12-19 · Product Phase 2.** Read this before
+> scheduling the historical work below. Existing references to building
+> `apps/api`, `apps/portal`, billing or identity here no longer allocate
+> those services to this repository. Use the [Portal plan](../../../../relavium-portal/docs/roadmap/README.md).
+> Before 6.A, 6.D or 6.G–6.K, reconcile the [Phase 5 ownership review](phase-5-managed-inference.md#r5-00-reconcile-product-decisions)
+> with Portal P13-03. Retain only execution-specific extensions, such as
+> run dispatch, replay, cloud gates and delegated execution permissions.
+> Reuse account, workspace, role, usage and invoice identities. Verify that
+> enabling cloud execution creates no second customer, subscription or ledger.
+> A separate cloud proposal must identify the host and repository for each
+> extension. This leaves the Managed pilot independent of cloud execution.
+
 > Status: Not started — **PRODUCT PHASE 2**, the **second** Phase-2 deliverable (after [phase-5-managed-inference.md](phase-5-managed-inference.md)). Hard-gated on all of Product Phase 1 (Phases 0–4) being shipped and battle-tested by real users.
 
 - **Related**: [phase-5-managed-inference.md](phase-5-managed-inference.md) (prior phase, the first Phase-2 deliverable), [phase-4-vscode.md](phase-4-vscode.md) (closes Product Phase 1), [../README.md](../README.md), [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md), [../../architecture/managed-inference.md](../../architecture/managed-inference.md), [../../architecture/local-first-and-security.md](../../architecture/local-first-and-security.md), [../../architecture/shared-core-engine.md](../../architecture/shared-core-engine.md), [../../reference/portal/api-reference.md](../../reference/portal/api-reference.md), [../../reference/contracts/sse-event-schema.md](../../reference/contracts/sse-event-schema.md), [../../reference/shared-core/database-schema.md](../../reference/shared-core/database-schema.md), [../../decisions/0008-local-first-phase-1-cloud-phase-2.md](../../decisions/0008-local-first-phase-1-cloud-phase-2.md), [../../decisions/0012-managed-inference-dual-mode.md](../../decisions/0012-managed-inference-dual-mode.md), [../../decisions/0005-sqlite-drizzle-local-postgres-cloud.md](../../decisions/0005-sqlite-drizzle-local-postgres-cloud.md)
