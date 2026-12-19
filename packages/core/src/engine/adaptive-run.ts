@@ -66,6 +66,8 @@ interface Job {
 }
 type Decision = { readonly accepted: true } | { readonly accepted: false; readonly reason: string };
 export type AdaptiveDecision = Decision & { readonly replayed?: true; readonly revision: number };
+const frozenSource =
+  'An approved synthesis source changed. Start a new review with current inputs.';
 const yes = { accepted: true } as const;
 const refuse = (reason: string): Decision => ({ accepted: false, reason });
 const terminal = (status: AdaptiveStatus) =>
@@ -548,6 +550,13 @@ export class AdaptiveRun {
     const job = this.#jobs.get(op.id);
     if (!job || job.attempt !== op.attempt) return refuse('Refresh the task and attempt.');
     if (op.action === 'repair') {
+      // Joining freezes the exact source set. A replacement for this
+      // synthesis would wait forever for a review we can no longer edit.
+      if (
+        job.assignment.role === 'synthesis' &&
+        job.assignment.dependsOn.some((id) => this.#jobs.get(id)?.state !== 'usable')
+      )
+        return refuse(frozenSource);
       if (
         (this.#jobs.has('synthesis') && op.id !== 'synthesis') ||
         !host.reviewedRepair ||
@@ -816,6 +825,7 @@ export class AdaptiveRun {
       if (!job) continue;
       if (!['unknown', 'cancelled', 'skipped'].includes(job.state)) {
         job.state = job.attempt ? 'stale' : 'blocked';
+        if (job.assignment.role === 'synthesis' && key !== id) job.reason = frozenSource;
         delete job.question;
       }
       for (const dep of this.#jobs.values())
@@ -829,6 +839,11 @@ export class AdaptiveRun {
     return [...this.#jobs.values()].some((job) => reservedSource(job) === id);
   }
 
+  /** Without discovery, a committed synthesis or the one linked reviewer
+   * no further decision can produce the requested result. */
+  cancelStopsRun(id: string) {
+    return this.#linked?.id === id || id === 'synthesis' || id === 'scout';
+  }
   cancel(id: string): boolean {
     const job = this.#jobs.get(id);
     if (
@@ -838,6 +853,10 @@ export class AdaptiveRun {
       !['running', 'queued', 'blocked', 'question'].includes(job.state)
     )
       return false;
+    if (this.cancelStopsRun(id)) {
+      this.stop('cancelled');
+      return true;
+    }
     job.state = 'cancelled';
     delete job.question;
     this.#changed();

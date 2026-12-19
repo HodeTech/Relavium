@@ -214,7 +214,7 @@ function variant(preview: boolean, linked = false): ToolDef {
     requiresDelegate: 'runWorkflow',
     policy: { fsScoped: false, spawnsProcess: false, requiresGateApproval: false },
     description: linked
-      ? 'The user selected an exact workflow reviewer for one follow-up. Call run_workflow once with adaptive {action: "follow", operation: "begin"}. The host supplies the instruction, earlier conversation and original scope. Use observe with run, base, after and a fresh operation ID. No other jobs or join.'
+      ? 'The user selected an exact workflow reviewer for one follow-up. Call run_workflow once with adaptive {action: "follow", operation: "begin"}. The host supplies the instruction and original scope. Only continuation includes earlier conversation. An independent reviewer starts fresh. Use observe with run, base, after and a fresh operation ID. No other jobs or join.'
       : preview
         ? 'Preview only when requested. For quotations, pasted transcripts and examples answer directly. Never claim execution.'
         : [

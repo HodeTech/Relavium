@@ -760,3 +760,69 @@ it('settles a skipped linked question with one final explanation and no join', (
   expect(r.request(0, {}, 'reply')).toBe(false);
   expect(r.claim(0)).toBeUndefined();
 });
+
+it('refuses a synthesis repair before review when a joined source has changed', () => {
+  const r = launch();
+  expect(revise(r, [task('a')]).accepted).toBe(true);
+  success(r);
+  expect(join(r).accepted).toBe(true);
+  const attempt = claim(r);
+  expect(r.invalidate('a')).toBe(true);
+  expect(r.settle(attempt, { state: 'usable', bytes: 12 }, 0)).toBe(false);
+  const op = {
+    action: 'repair' as const,
+    run,
+    base: r.revision,
+    id: 'synthesis',
+    attempt: 1,
+    reason: 'Retry',
+    instruction: 'Compare again',
+    operation: 'repair',
+  };
+  const authorize = vi.fn(() => true);
+  const reason = 'An approved synthesis source changed. Start a new review with current inputs.';
+  expect(r.proposal(op)).toBeUndefined();
+  expect(r.decide(op, 0, { authorize, reviewedRepair: true })).toMatchObject({
+    accepted: false,
+    reason,
+  });
+  expect(authorize).not.toHaveBeenCalled();
+  expect(r.observe(0)).toMatchObject({
+    revision: op.base,
+    jobs: [{ state: 'usable' }, { state: 'stale' }, { state: 'stale', reason }],
+  });
+  expect(r.claim(0)).toBeUndefined();
+});
+
+it.each(['linked', 'scout', 'synthesis'])(
+  'drains a stopped %s without funding a planner reply',
+  (kind) => {
+    const r =
+      kind === 'synthesis'
+        ? launch()
+        : new AdaptiveRun(
+            run,
+            0,
+            kind === 'linked' ? { linked: { ...task('a', []), optional: false } } : {},
+          );
+    if (kind === 'synthesis') {
+      revise(r, [task('a')]);
+      success(r);
+      join(r);
+    } else
+      expect(
+        r.decide(kind === 'linked' ? { action: 'follow', operation: 'begin' } : start, 0, admission)
+          .accepted,
+      ).toBe(true);
+    const attempt = claim(r);
+    expect(r.pause(true)).toBe(true);
+    expect(r.cancel(attempt.assignment.id)).toBe(true);
+    expect(r.observe(0).status).toBe('settling');
+    expect(r.request(0, {}, 'planner')).toBe(false);
+    expect(r.settle(attempt, { state: 'unknown', reason: 'Receipt unavailable' }, 0)).toBe(false);
+    expect(r.observe(0).status).toBe('cancelled');
+    expect(r.observe(0).jobs.at(-1)?.state).toBe('unknown');
+    expect(r.request(0, {}, 'reply')).toBe(false);
+    expect(r.running).toEqual([]);
+  },
+);
