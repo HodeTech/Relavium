@@ -4868,3 +4868,29 @@ CLI passed 37,199 with 84 skips in 1,442 files. Core passed 6,855
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Sixteenth cumulative D64 review
+
+The separate defensive review cleared `a6a79a5dc..809972c98`.
+General review held two medium findings.
+
+- Distinguish reviewer counts and team descriptions from model names.
+  Continue looking for a recipient after a non-recipient phrase.
+  Keep an explicit role directive binding even if the chosen name
+  resembles a number. Verify matching and mismatched proposals at
+  admission.
+- After a skipped or locally cancelled required review and declined
+  partial result, keep the gap and confirmed independent results.
+  The project failed to meet its requirements. A global stop still
+  cancels the project without retaining these results. Skipping the
+  discovery question leaves no viable plan, so finish with one
+  explanation as for a skipped linked question.
+
+All 101 focused intent and project cases and all 50 scheduler
+cases passed.
+
+All 28 integrated checks (18 cached) and seven builds passed.
+CLI passed 37,210 with 84 skips in 1,442 files. Core passed 6,856
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
