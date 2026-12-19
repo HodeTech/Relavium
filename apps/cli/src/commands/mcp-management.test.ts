@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -210,6 +211,8 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
       }
       expect(bytes()).toContain('fixturetool');
       expect(bytes()).toContain('othertool');
+      const staged = [cache, join(cache, 'v1')].map((dir) => join(dir, '.pending-' + randomUUID()));
+      for (const path of staged) writeFileSync(path, bytes(), { mode: 0o600 });
       if (damage === 'missing') rmSync(slot);
       else if (damage === 'malformed') writeFileSync(slot, '{');
       else rmSync(join(cache, 'v1'), { recursive: true });
@@ -218,6 +221,7 @@ describe.skipIf(process.platform === 'win32')('MCP management through shell disp
         code: 0,
         record: { outcome: 'committed', cleanupPending: damage === 'malformed' },
       });
+      for (const path of staged) expect(existsSync(path)).toBe(false);
       expect(bytes()).not.toContain('fixturetool');
       expect(bytes().includes('othertool')).toBe(damage !== 'no directory');
     },

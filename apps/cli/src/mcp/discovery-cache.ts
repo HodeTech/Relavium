@@ -584,10 +584,22 @@ export function retireMcpDisplay(home: string, entry: LocalMcpRegistration): boo
       const previous = new Map(readDisplay(root).map((item) => [item.connection, item]));
       const surviving: DisplayEntry[] = [];
       let complete = true;
+      // Both indexes can have a verified private stage after an interrupted
+      // publication. Under the operator claim no stage belongs to a live writer.
+      const files = folder ? inventory(folder, false) : [];
+      for (const name of inventory(root, true)) {
+        if (!name.startsWith('.pending-')) continue;
+        verify();
+        if (!removeVerified(root, name)) complete = false;
+      }
       if (folder) {
         const registration = registrationCacheId(entry);
-        for (const key of inventory(folder, false)) {
-          if (!HEX.test(key)) continue;
+        for (const key of files) {
+          if (key.startsWith('.pending-')) {
+            verify();
+            if (!removeVerified(folder, key)) complete = false;
+            continue;
+          }
           const slot = readSlot(folder, key);
           if (!slot) {
             complete = false;
