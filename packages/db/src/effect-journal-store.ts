@@ -167,7 +167,11 @@ export function scopeRange(prefix: string): {
 }
 
 /** Archive admission needs an existence check and never reads retained effect payloads. */
-export function hasUnsettledHistoryEffect(db: TxDb, kind: 'run' | 'session', id: string): boolean {
+export function hasUnsettledHistoryEffect(
+  db: Db | TxDb,
+  kind: 'run' | 'session',
+  id: string,
+): boolean {
   const { from, toExclusive } = scopeRange(`${kind}:${encodeURIComponent(id)}:`);
   return (
     db

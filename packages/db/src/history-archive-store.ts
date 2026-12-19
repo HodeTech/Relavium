@@ -9,7 +9,7 @@ import type { Db, TxDb } from './client.js';
 import { verifyDatabaseLocation } from './database-file-identity.js';
 import { hasUnsettledHistoryEffect, scopeRange } from './effect-journal-store.js';
 import { isRetryableLockError } from './retry.js';
-import { spendOwnerSha256 } from './route-spend-store.js';
+import { spendOwnerSha256, spendUsageSha256 } from './route-spend-store.js';
 import { isCorruptRunEventError, readStoredEventRow } from './run-history-store.js';
 import {
   agentSessions,
@@ -17,13 +17,14 @@ import {
   historyArchives,
   runEvents,
   runLeases,
+  runRemovals,
   runs,
 } from './schema.js';
 import { withSessionMaintenance } from './session-usage-write.js';
 
 export class HistoryArchiveError extends RelaviumError {
   constructor(
-    readonly code: 'busy' | 'changed' | 'storage' | 'limit',
+    readonly code: 'busy' | 'changed' | 'storage' | 'limit' | 'unsettled',
     options?: ErrorOptions,
   ) {
     super('Local history maintenance was refused.', options);
@@ -107,7 +108,7 @@ export function exclusive<T>(
   return { value, connectionVerified };
 }
 
-const ARCHIVABLE_RUNS = ['completed', 'failed', 'cancelled'] as const;
+export const ARCHIVABLE_RUNS = ['completed', 'failed', 'cancelled'] as const;
 const ARCHIVABLE_SESSIONS = ['ended', 'exported'] as const;
 const OWNER_BATCH_SIZE = 200;
 const EVENT_PAGE_SIZE = 64;
@@ -128,8 +129,24 @@ export function databaseRevision(db: Db): readonly [number, number, number] {
   return [external, local, schema];
 }
 
+export function hasPendingRunCharge(db: Db | TxDb, owner: string): boolean {
+  return (
+    db.get(sql`SELECT 1 WHERE EXISTS (
+       SELECT 1 FROM route_unpriced_grants WHERE owner_scope_sha256=${owner}
+        AND status IN ('claimed','uncertain'))
+    OR EXISTS (SELECT 1 FROM route_spend_attempts WHERE owner_scope_sha256=${owner}
+        AND (status IN ('reserved','pending_dispatch','uncertain') OR
+          (status='settled' AND unit='USD' AND (usage_sha256 IS NULL OR usage_sha256='' OR scale<>8))))`) !==
+    undefined
+  );
+}
+
+function outsideDeletedRuns() {
+  return sql`NOT EXISTS (SELECT 1 FROM ${runRemovals} WHERE ${runRemovals.runId}=${runs.id})`;
+}
+
 /** Seek by run and event sequence. Never walk old pages again while checking a long log. */
-async function blockedRunUsage(
+export async function blockedRunUsage(
   db: Db,
   ids: readonly string[],
   check: () => void,
@@ -153,6 +170,40 @@ async function blockedRunUsage(
     .prepare();
 
   for (const runId of ids) {
+    const status = db
+      .select({ status: runs.status })
+      .from(runs)
+      .where(eq(runs.id, runId))
+      .get()?.status;
+    const owner = spendOwnerSha256({ kind: 'run', id: runId });
+    if (!status || hasPendingRunCharge(db, owner)) {
+      blocked.add(runId);
+      continue;
+    }
+    // A zero-valued USD receipt still needs a matching realized ledger event.
+    // A session acknowledgement is not evidence for a workflow.
+    const outstanding = new Map<string, number>();
+    let afterUsage = '';
+    for (;;) {
+      const charges = db.all<{ usage: string | null; realized: number }>(sql`
+        SELECT usage_sha256 AS usage,realized FROM route_spend_attempts
+        WHERE owner_scope_sha256=${owner} AND unit='USD' AND status='settled'
+          AND usage_sha256 > ${afterUsage}
+        ORDER BY usage_sha256 LIMIT ${OWNER_BATCH_SIZE}`);
+      for (const { usage, realized } of charges) {
+        if (!usage || usage.length !== 64) {
+          blocked.add(runId);
+          break;
+        }
+        outstanding.set(usage, realized);
+        afterUsage = usage;
+      }
+      if (blocked.has(runId) || charges.length < OWNER_BATCH_SIZE) break;
+      await yieldToLoop();
+      check();
+    }
+    if (blocked.has(runId)) continue;
+    let terminal = false;
     const fold = new UsageCoverageFold();
     let after = Number.NEGATIVE_INFINITY;
     try {
@@ -167,11 +218,36 @@ async function blockedRunUsage(
             blocked.add(runId);
             break;
           }
+          if (
+            event.type === 'run:completed' ||
+            event.type === 'run:failed' ||
+            event.type === 'run:cancelled'
+          ) {
+            if (terminal || event.type !== 'run:' + status) {
+              blocked.add(runId);
+              break;
+            }
+            terminal = true;
+          }
+          if (
+            outstanding.size &&
+            event.type === 'cost:attempt_settled' &&
+            event.invocation &&
+            event.priced !== false
+          ) {
+            const key = spendUsageSha256(event.invocation);
+            if (outstanding.get(key) === event.costMicrocents) outstanding.delete(key);
+          }
           fold.apply(event);
         }
         if (blocked.has(runId) || page.length < EVENT_PAGE_SIZE) break;
       }
-      if (fold.retainedInvocations > 0 || fold.snapshot().coverage.pendingInvocations > 0)
+      if (
+        !terminal ||
+        outstanding.size > 0 ||
+        fold.retainedInvocations > 0 ||
+        fold.snapshot().coverage.pendingInvocations > 0
+      )
         blocked.add(runId);
     } catch (cause) {
       if (!isCorruptRunEventError(cause)) throw cause;
@@ -229,6 +305,7 @@ export function createHistoryArchiveStore(
     isNull(agentSessions.historyArchiveId),
   );
   const visibleRuns = and(
+    outsideDeletedRuns(),
     eq(runs.projectRoot, projectRoot),
     isNull(runs.deletedAt),
     isNull(runs.historyArchiveId),
@@ -433,6 +510,7 @@ export function createHistoryArchiveStore(
           eq(agentSessions.deletedAt, archive.archivedAt),
         );
         const runScope = and(
+          outsideDeletedRuns(),
           eq(runs.projectRoot, projectRoot),
           eq(runs.historyArchiveId, id),
           eq(runs.deletedAt, archive.archivedAt),

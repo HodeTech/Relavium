@@ -365,6 +365,7 @@ export {
   type TitleSubtotals,
 } from './chat-title-accounting.js';
 export { ChatNameError, createChatNameStore, type SavedChatName } from './chat-name-store.js';
+export { createActivityHistoryStore, createWorkflowHistoryStore } from './run-removal-store.js';
 export {
   createChatHistoryStore,
   CHAT_HISTORY_SELECTION_LIMIT,

@@ -23,13 +23,16 @@ import {
   runEffects,
   runEvents,
   runLeases,
+  routeSpendAttempts,
   runPins,
   runs,
   workflows,
   type NewRunRow,
 } from './schema.js';
+import { createWorkflowHistoryStore, createActivityHistoryStore } from './run-removal-store.js';
+import { createRunPinStore } from './run-pins.js';
 import { createChatHistoryStore } from './chat-history-store.js';
-import { spendOwnerSha256 } from './route-spend-store.js';
+import { spendOwnerSha256, spendUsageSha256 } from './route-spend-store.js';
 import { createRouteUnpricedStore } from './route-unpriced-store.js';
 import { recordSessionActivity, listSessionActivity } from './session-activity.js';
 import { createSessionStore } from './session-store.js';
@@ -116,6 +119,29 @@ function run(id: string, overrides: Partial<NewRunRow> = {}): void {
       ...overrides,
     })
     .run();
+  if ((overrides.status ?? 'completed') === 'completed') {
+    const end = RunEventSchema.parse({
+      runId: id,
+      sequenceNumber: 2,
+      timestamp: saved,
+      type: 'run:completed',
+      outputs: {},
+      totalTokensUsed: { input: 0, output: 0 },
+      totalCostMicrocents: 60,
+      durationMs: 1,
+    });
+    client.db
+      .insert(runEvents)
+      .values({
+        id: 'end-' + id,
+        runId: id,
+        seq: 2,
+        eventType: end.type,
+        payloadJson: JSON.stringify(end),
+        ts: 2,
+      })
+      .run();
+  }
 }
 
 function effect(scope: string): void {
@@ -1023,3 +1049,311 @@ it.each(['move', 'archive'] as const)(
     ]);
   },
 );
+
+const workflowHistory = (held = new Set<string>()) =>
+  createWorkflowHistoryStore(client.db, project, {
+    uuid: randomUUID,
+    now: () => now,
+    heldRuns: () => held,
+  });
+function activityHistory(held = new Set<string>(), writers = new Set<string>()) {
+  return createActivityHistoryStore(client.db, project, {
+    uuid: randomUUID,
+    now: () => now,
+    heldSessions: () => held,
+    writerHeld: (id) => writers.has(id),
+    inspect: (r) => (r.payloadJson === '{}' ? r.refId : undefined),
+  });
+}
+
+it('moves exact cross-page workflow selections, preserving durable runs, events and pins', async () => {
+  for (const id of ['a', 'b', 'c']) run(id);
+  run('other', { projectRoot: otherProject });
+  run('paused', { status: 'paused' });
+  client.db
+    .insert(runPins)
+    .values([
+      { kind: 'run', ref: 'b', pinnedAt: 1 },
+      { kind: 'run', ref: 'missing', pinnedAt: 2 },
+    ])
+    .run();
+  const pins = createRunPinStore(client.db);
+  const visible = () => pins.listPins({ excludeArchivedRuns: true }).map((x) => x.ref);
+  const history = workflowHistory();
+  const first = history.list('move', { limit: 2 });
+  expect(first.rows.map((r) => r.id)).toEqual(['paused', 'c']);
+  expect(first.rows[0]?.blocked).toBe('inUse');
+  if (!first.next) throw new Error('Missing cursor');
+  const second = history.list('move', { limit: 2, cursor: first.next });
+  expect(second.rows.map((r) => r.id)).toEqual(['b', 'a']);
+  const chosen = [...first.rows.slice(1), ...second.rows.slice(0, 1)];
+  const review = await history.prepare('move', chosen);
+  expect(review.publish().count).toBe(2);
+  expect(() => review.publish()).toThrow();
+  expect(visible()).toEqual(['missing']);
+  // Older Homes can list an orphan pin. The stored pin and timestamp survive.
+  expect(pins.listPins().map((row) => row.ref)).toEqual(['missing', 'b']);
+  const reader = createRunHistoryReader(client.db);
+  expect(reader.loadRun('b')).toBeUndefined();
+  expect(reader.loadRun('other')).toBeDefined();
+  expect(client.db.select().from(runEvents).all()).toHaveLength(4);
+  const archive = maintenance();
+  const saved = (await archive.prepare()).publish().archive;
+  expect(saved.runCount).toBe(1);
+  const removed = history.list('restore', { limit: 1 });
+  expect(removed.rows.map((row) => row.id)).toEqual(['c']);
+  if (!removed.next) throw new Error('Missing removed cursor');
+  const removedCursor = removed.next;
+  expect(() => history.list('move', { cursor: removedCursor })).toThrow();
+  const b = history.list('restore', { cursor: removed.next }).rows;
+  expect((await history.prepare('restore', b)).publish().count).toBe(1);
+  expect(visible()).toEqual(['missing', 'b']);
+  expect(reader.loadRun('b')).toBeDefined();
+  archive.restore(saved);
+  expect(reader.loadRun('c')).toBeUndefined();
+  expect(history.list('restore').rows.map((row) => row.id)).toEqual(['c']);
+  await expect(history.prepare('move', chosen)).rejects.toThrow();
+});
+
+it('keeps missing terminal, held, effects and outstanding route grants out of both workflow operations', async () => {
+  for (const id of ['missing', 'held', 'pending', 'grant', 'ok']) run(id);
+  client.db.delete(runEvents).where(eq(runEvents.runId, 'missing')).run();
+  effect('run:pending:node');
+  expect(
+    createRouteUnpricedStore(client.db).claim({
+      grantSha256: 'a'.repeat(64),
+      invocationId: 'workflow-grant',
+      routeKey: 'b'.repeat(64),
+      provider: 'test',
+      route: 'test',
+      model: 'test',
+      maxInputTokens: 1,
+      maxOutputTokens: 1,
+      expiresAt: now + 1,
+      claimedAt: now,
+      ownerScopeSha256: spendOwnerSha256({ kind: 'run', id: 'grant' }),
+    }),
+  ).toBe(true);
+  const held = new Set(['held']);
+  const store = workflowHistory(held);
+  expect(
+    store
+      .list('move')
+      .rows.filter((row) => !row.blocked)
+      .map((row) => row.id),
+  ).toEqual(['ok']);
+  const all = await store.prepare('move', 'all');
+  expect(all.excluded).toEqual({ inUse: 1, unsettled: 3 });
+  expect(await maintenance(project, held).prepare()).toMatchObject({ runCount: 1, excluded: 4 });
+  held.add('ok');
+  expect(() => all.publish()).toThrow();
+  expect(store.list('restore').rows).toHaveLength(0);
+});
+
+function legacyWrite(
+  sessionId: string,
+  ref: string,
+  createdAt: number,
+  kind = 'worker',
+  id = sessionId + '-' + ref,
+) {
+  client.sqlite
+    .prepare(
+      'INSERT INTO session_activity(id,session_id,kind,ref_id,status,payload_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
+    )
+    .run(id, sessionId, kind, ref, 'completed', '{}', createdAt, createdAt);
+}
+it('moves only the selected worker and inline summaries and needs the original visible chat for recovery', async () => {
+  session('owner');
+  session('other', 'ended', otherProject);
+  legacyWrite('owner', 'one', 1);
+  legacyWrite('owner', 'two', 2, 'inline_workflow');
+  legacyWrite('owner', 'three', 3);
+  legacyWrite('other', 'one', 3);
+  const before = listSessionActivity(client.db, 'owner');
+  const writers = new Set<string>();
+  const activities = activityHistory(new Set(), writers);
+  const all = activities.list('move').rows;
+  expect(all.map((r) => r.title)).toEqual(['three', 'two', 'one']);
+  expect(JSON.stringify(all)).not.toContain('payloadJson');
+  const guarded = await activities.prepare('move', all.slice(1));
+  writers.add('owner');
+  expect(() => guarded.publish()).toThrow();
+  expect(activities.list('move').rows.every((r) => r.blocked === 'inUse')).toBe(true);
+  writers.clear();
+  expect((await activities.prepare('move', all.slice(1))).publish().count).toBe(2);
+  expect(listSessionActivity(client.db, 'owner')).toEqual(before.slice(0, 1));
+  expect(listSessionActivity(client.db, 'other')).toHaveLength(1);
+  const chatsStore = chats();
+  (await chatsStore.prepare('move', 'all')).publish();
+  expect(activities.list('restore').rows).toEqual([]);
+  (await chatsStore.prepare('restore', 'all')).publish();
+  expect((await activities.prepare('restore', 'all')).publish().count).toBe(2);
+  expect(listSessionActivity(client.db, 'owner')).toEqual(before);
+});
+
+it('shares the 32 summary limit with earlier writers and refuses duplicate removed identities', async () => {
+  session('owner');
+  for (let n = 1; n <= 32; n++) legacyWrite('owner', String(n), n);
+  const history = activityHistory();
+  (await history.prepare('move', 'all')).publish();
+  expect(listSessionActivity(client.db, 'owner')).toHaveLength(0);
+  expect(() => legacyWrite('owner', '1', 33, 'worker', 'different')).toThrow();
+  expect(() => legacyWrite('owner', 'different', 33, 'worker', 'owner-1')).toThrow();
+  legacyWrite('owner', 'new', 33);
+  const restore = history.list('restore', { limit: 32 });
+  expect(restore.rows).toHaveLength(31);
+  expect(restore.rows.map((row) => row.title)).not.toContain('1');
+  expect((await history.prepare('restore', 'all')).publish().count).toBe(31);
+  expect(listSessionActivity(client.db, 'owner')).toHaveLength(32);
+});
+
+it('refuses a late change and rolls back every activity batch on a late storage failure', async () => {
+  session('owner');
+  for (let i = 0; i < 12; i++) legacyWrite('owner', String(i), i + 1);
+  const history = activityHistory();
+  const stale = await history.prepare('move', 'all');
+  legacyWrite('owner', 'new', 14);
+  expect(() => stale.publish()).toThrow();
+  client.sqlite.exec(
+    "CREATE TRIGGER test_stop BEFORE INSERT ON removed_session_activity WHEN NEW.ref_id='0' BEGIN SELECT RAISE(ABORT,'stop'); END",
+  );
+  const next = await history.prepare('move', 'all');
+  expect(() => next.publish()).toThrow();
+  expect(history.list('restore').rows).toHaveLength(0);
+  expect(listSessionActivity(client.db, 'owner')).toHaveLength(13);
+});
+
+it('requires the exact realized USD ledger event even at zero before removal or archive', async () => {
+  const invocation = {
+    round: 1,
+    chainAttempt: 1,
+    ordinal: 1,
+    producerId: 'fixture',
+    dispatchId: 'ledger',
+  };
+  for (const id of ['match', 'mismatch', 'missing', 'reserved', 'wrong-scale']) {
+    run(id);
+    client.db
+      .insert(routeSpendAttempts)
+      .values({
+        invocationId: id,
+        ownerScopeSha256: spendOwnerSha256({ kind: 'run', id }),
+        usageSha256: spendUsageSha256(invocation),
+        provider: 'test',
+        route: 'test',
+        model: 'test',
+        unit: 'USD',
+        scale: id === 'wrong-scale' ? 7 : 8,
+        billingScopeSha256: 'a'.repeat(64),
+        basisSha256: 'b'.repeat(64),
+        basisJson: '{}',
+        reserved: 1,
+        createdAt: 1,
+        ...(id === 'reserved'
+          ? { status: 'reserved' as const }
+          : {
+              status: 'settled' as const,
+              dispatchAt: 1,
+              finishedAt: 2,
+              realized: 0,
+              outcomeJson: '{}',
+            }),
+      })
+      .run();
+    if (id === 'missing') continue;
+    const cost = id === 'mismatch' ? 1 : 0;
+    const event = RunEventSchema.parse({
+      type: 'cost:attempt_settled',
+      runId: id,
+      timestamp: saved,
+      sequenceNumber: 1,
+      nodeId: 'test',
+      model: 'test',
+      invocation,
+      attemptNumber: 1,
+      inputTokens: 1,
+      outputTokens: 1,
+      costMicrocents: cost,
+      cumulativeCostMicrocents: cost,
+      priced: true,
+    });
+    client.db
+      .insert(runEvents)
+      .values({
+        id: 'settled-' + id,
+        runId: id,
+        seq: 1,
+        eventType: event.type,
+        payloadJson: JSON.stringify(event),
+        ts: 1,
+      })
+      .run();
+  }
+  const store = workflowHistory();
+  await expect(
+    store.prepare(
+      'move',
+      store.list('move').rows.filter((r) => r.id === 'mismatch'),
+    ),
+  ).rejects.toMatchObject({ code: 'unsettled' });
+  expect((await store.prepare('move', 'all')).rows.map((r) => r.id)).toEqual(['match']);
+  expect(await maintenance().prepare()).toMatchObject({ runCount: 1, excluded: 4 });
+});
+
+it('keeps invalid summary bytes and refuses to prune outside a reviewed selection', async () => {
+  session('owner');
+  legacyWrite('owner', 'invalid', 1);
+  client.sqlite.exec("UPDATE session_activity SET payload_json=cast(x'7BFF7D' as text)");
+  const history = createActivityHistoryStore(client.db, project, {
+    now: () => now,
+    uuid: randomUUID,
+    heldSessions: () => new Set(),
+    writerHeld: () => false,
+    inspect: () => 'name',
+  });
+  expect(history.list('move').rows[0]?.blocked).toBe('unsettled');
+  for (let i = 0; i < 32; i++) legacyWrite('owner', 'extra-' + i, 10 + i);
+  const first = history.list('move', { limit: 1 }).rows;
+  const review = await history.prepare('move', first);
+  expect(() => review.publish()).toThrow(HistoryArchiveError);
+  expect(history.list('restore').rows).toHaveLength(0);
+  expect(history.list('move', { limit: 40 }).rows).toHaveLength(33);
+});
+
+it('rolls back 0064 together and backfills project paging for existing activity on replay', async () => {
+  session('owner');
+  client.sqlite.exec(`
+   DROP TRIGGER session_activity_shared_retention;
+   DROP TRIGGER session_activity_paging_key;
+   DROP TRIGGER session_activity_identity_guard;
+   DROP TRIGGER session_activity_insert_guard;
+   DROP INDEX idx_session_activity_scope;
+   ALTER TABLE session_activity DROP COLUMN working_dir;
+   DROP TABLE removed_session_activity;
+   DROP TABLE run_removals;
+   DELETE FROM __drizzle_migrations WHERE created_at>=1797690872503;
+   CREATE TRIGGER session_activity_shared_retention AFTER INSERT ON session_activity BEGIN SELECT 1; END;
+  `);
+  legacyWrite('owner', 'original', 1);
+  expect(() => runMigrations(client.db)).toThrow();
+  expect(client.sqlite.inTransaction).toBe(false);
+  expect(
+    client.sqlite
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE name IN ('removed_session_activity','run_removals','idx_session_activity_scope')",
+      )
+      .all(),
+  ).toEqual([]);
+  expect(
+    client.sqlite
+      .prepare("SELECT name FROM pragma_table_info('session_activity') WHERE name='working_dir'")
+      .all(),
+  ).toEqual([]);
+  client.sqlite.exec('DROP TRIGGER session_activity_shared_retention');
+  runMigrations(client.db);
+  runMigrations(client.db);
+  expect(activityHistory().list('move').rows[0]?.id).toBe('owner-original');
+  expect((await activityHistory().prepare('move', 'all')).publish().count).toBe(1);
+  expect(client.sqlite.pragma('foreign_key_check')).toEqual([]);
+});

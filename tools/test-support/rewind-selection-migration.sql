@@ -1,4 +1,12 @@
--- Test-only reset for historical schema fixtures before replaying migrations 0052 through 0063.
+-- Test-only reset for historical schema fixtures before replaying migrations 0052 through 0064.
+DROP TRIGGER session_activity_shared_retention;
+DROP TRIGGER session_activity_paging_key;
+DROP TRIGGER session_activity_identity_guard;
+DROP TRIGGER session_activity_insert_guard;
+DROP INDEX idx_session_activity_scope;
+ALTER TABLE session_activity DROP COLUMN working_dir;
+DROP TABLE removed_session_activity;
+DROP TABLE run_removals;
 DROP TABLE IF EXISTS session_title_usage;
 DROP TABLE IF EXISTS title_activations;
 DROP TRIGGER IF EXISTS session_seed_fixed;

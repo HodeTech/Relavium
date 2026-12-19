@@ -32,6 +32,10 @@ export type ChatHistoryAction = 'move' | 'restore';
 export interface ChatHistoryRow {
   readonly id: string;
   readonly agentSlug: string;
+  /** Only activity summaries have a parent chat. */
+  readonly parentId?: string;
+  readonly kind?: 'workflow' | 'worker' | 'inline_workflow';
+  readonly status?: string;
   readonly updatedAt: number;
   readonly title?: string;
   readonly clipped: boolean;
@@ -58,7 +62,7 @@ export interface ChatHistoryOptions {
   readonly limit?: number;
   readonly query?: string;
 }
-interface Controls extends TitlePolicy {
+export interface HistoryControls extends TitlePolicy {
   readonly heldSessions: () => ReadonlySet<string>;
   readonly writerHeld: (id: string) => boolean;
   readonly now: () => number;
@@ -90,7 +94,7 @@ function page(
   action: ChatHistoryAction,
   opts: ChatHistoryOptions,
   held: ReadonlySet<string>,
-  deps: Controls,
+  deps: HistoryControls,
   selected?: readonly string[],
 ): ChatHistoryPage {
   const { cursor, limit = 20 } = opts;
@@ -239,7 +243,73 @@ function page(
   };
 }
 
-export function createChatHistoryStore(db: Db, project: string, deps: Controls) {
+function changeChats(
+  tx: TxDb,
+  project: string,
+  action: ChatHistoryAction,
+  batch: string[],
+  operationId: string | undefined,
+  now: number,
+) {
+  if (operationId !== undefined) {
+    const inserted = tx
+      .insert(removals)
+      .values(
+        batch.map((sessionId) => ({
+          sessionId,
+          workingDir: project,
+          operationId,
+          removedAt: now,
+        })),
+      )
+      .run();
+    if (inserted.changes !== batch.length) refuse();
+  } else if (
+    tx
+      .delete(removals)
+      .where(and(inArray(removals.sessionId, batch), eq(removals.workingDir, project)))
+      .run().changes !== batch.length
+  )
+    refuse();
+  if (
+    tx
+      .update(sessions)
+      .set({ deletedAt: action === 'move' ? now : null })
+      .where(and(scope(action, project, true), inArray(sessions.id, batch)))
+      .run().changes !== batch.length
+  )
+    refuse();
+}
+
+export function createChatHistoryStore(db: Db, project: string, deps: HistoryControls) {
+  return createHistorySelection(db, project, deps, {
+    page,
+    apply: changeChats,
+    owner: (row) => row.id,
+  });
+}
+
+export interface SelectionSource {
+  readonly page: typeof page;
+  readonly apply: typeof changeChats;
+  readonly owner: (row: ChatHistoryRow) => string | undefined;
+  readonly checkUsage?: (
+    db: Db,
+    ids: readonly string[],
+    check: () => void,
+  ) => Promise<ReadonlySet<string>>;
+  readonly batchSize?: number;
+}
+
+/** Every maintenance list shares the same revision, external writer and exclusive publish boundary. */
+export function createHistorySelection(
+  db: Db,
+  project: string,
+  deps: HistoryControls,
+  source: SelectionSource,
+) {
+  const batchSize = source.batchSize ?? BATCH;
+
   const verify = () => {
     if (!verifyDatabaseLocation(db)) throw new HistoryArchiveError('storage');
   };
@@ -255,7 +325,9 @@ export function createChatHistoryStore(db: Db, project: string, deps: Controls) 
   return {
     list(action: ChatHistoryAction, options: ChatHistoryOptions = {}): ChatHistoryPage {
       verify();
-      return db.transaction((tx) => page(tx, project, action, options, deps.heldSessions(), deps));
+      return db.transaction((tx) =>
+        source.page(tx, project, action, options, deps.heldSessions(), deps),
+      );
     },
     async prepare(
       action: ChatHistoryAction,
@@ -290,7 +362,7 @@ export function createChatHistoryStore(db: Db, project: string, deps: Controls) 
       let cursor: ChatHistoryCursor | undefined;
       let scanned = 0;
       const blockedWriters = new Set<string>();
-      const observe: Controls = {
+      const observe: HistoryControls = {
         ...deps,
         writerHeld(id) {
           const blocked = deps.writerHeld(id);
@@ -301,19 +373,30 @@ export function createChatHistoryStore(db: Db, project: string, deps: Controls) 
       do {
         await yieldToLoop();
         check();
-        const current: ChatHistoryPage = page(
+        const current: ChatHistoryPage = source.page(
           db,
           project,
           action,
-          { limit: BATCH, ...(cursor ? { cursor } : {}) },
+          { limit: batchSize, ...(cursor ? { cursor } : {}) },
           held,
           observe,
-          selectedIds?.slice(scanned, scanned + BATCH),
+          selectedIds?.slice(scanned, scanned + batchSize),
+        );
+        if (
+          selectedIds &&
+          current.rows.length !== Math.min(batchSize, selectedIds.length - scanned)
+        )
+          refuse();
+        const blockedByUsage = await source.checkUsage?.(
+          db,
+          current.rows.filter((row) => !row.blocked).map((row) => row.id),
+          check,
         );
         for (const row of current.rows) {
           if (++scanned > 20000 && !wanted) throw new HistoryArchiveError('limit');
-          if (row.blocked) {
-            excluded[row.blocked]++;
+          if (row.blocked || blockedByUsage?.has(row.id)) {
+            if (wanted && blockedByUsage?.has(row.id)) throw new HistoryArchiveError('unsettled');
+            excluded[row.blocked ?? 'unsettled']++;
             continue;
           }
           if (wanted && wanted.get(row.id) !== row.revision) refuse();
@@ -322,6 +405,7 @@ export function createChatHistoryStore(db: Db, project: string, deps: Controls) 
         }
         cursor = current.next;
       } while (selectedIds ? scanned < selectedIds.length : cursor);
+      if (!rows.length && excluded.unsettled && !wanted) throw new HistoryArchiveError('unsettled');
       if ((wanted && wanted.size !== rows.length) || !rows.length) refuse();
       writable();
       check();
@@ -342,17 +426,18 @@ export function createChatHistoryStore(db: Db, project: string, deps: Controls) 
               Array.from(blockedWriters).some((id) => !deps.writerHeld(id))
             )
               refuse();
-            return withSessionMaintenance(db, ids, (tx) => {
+            const owners = rows.map(source.owner).filter((id) => id !== undefined);
+            return withSessionMaintenance(db, owners, (tx) => {
               verify();
               // The WAL snapshot is exclusive. Recheck selected members, including
               // external writer claims, before the first visibility change.
-              for (let i = 0; i < rows.length; i += BATCH) {
-                const batch = rows.slice(i, i + BATCH);
-                const current = page(
+              for (let i = 0; i < rows.length; i += batchSize) {
+                const batch = rows.slice(i, i + batchSize);
+                const current = source.page(
                   tx,
                   project,
                   action,
-                  { limit: BATCH },
+                  { limit: batchSize },
                   held,
                   deps,
                   batch.map((x) => x.id),
@@ -363,38 +448,9 @@ export function createChatHistoryStore(db: Db, project: string, deps: Controls) 
               const now = deps.now();
               const operationId = action === 'move' ? deps.uuid() : undefined;
               if (!Number.isSafeInteger(now) || now <= 0) refuse();
-              for (let i = 0; i < rows.length; i += BATCH) {
-                const batch = ids.slice(i, i + BATCH);
-                if (operationId !== undefined) {
-                  const inserted = tx
-                    .insert(removals)
-                    .values(
-                      batch.map((sessionId) => ({
-                        sessionId,
-                        workingDir: project,
-                        operationId,
-                        removedAt: now,
-                      })),
-                    )
-                    .run();
-                  if (inserted.changes !== batch.length) refuse();
-                } else if (
-                  tx
-                    .delete(removals)
-                    .where(
-                      and(inArray(removals.sessionId, batch), eq(removals.workingDir, project)),
-                    )
-                    .run().changes !== batch.length
-                )
-                  refuse();
-                if (
-                  tx
-                    .update(sessions)
-                    .set({ deletedAt: action === 'move' ? now : null })
-                    .where(and(scope(action, project, true), inArray(sessions.id, batch)))
-                    .run().changes !== batch.length
-                )
-                  refuse();
+              for (let i = 0; i < rows.length; i += batchSize) {
+                const batch = ids.slice(i, i + batchSize);
+                source.apply(tx, project, action, batch, operationId, now);
               }
               verify();
               checkHolders();

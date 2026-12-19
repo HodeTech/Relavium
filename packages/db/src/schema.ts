@@ -1491,24 +1491,69 @@ export const sessionMessages = sqliteTable(
 // summary each settled item needs so `/activity` can still name it after `chat resume`. It is deliberately NOT a
 // child transcript: no messages, tool arguments or raw outputs beyond the same bounded result the activity view
 // already shows. `payload_json` is parsed and validated by the CLI; a damaged row is skipped, never trusted.
+// ADR-0256. The same bounded summary moves between two lists.
+const activityColumns = () => ({
+  id: uuidPk(),
+  sessionId: text('session_id')
+    .notNull()
+    .references(() => agentSessions.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<'worker' | 'inline_workflow'>().notNull(),
+  refId: text('ref_id').notNull(),
+  status: text('status').notNull(),
+  payloadJson: jsonText('payload_json').notNull(),
+  createdAt: epochMs('created_at').notNull(),
+  updatedAt: epochMs('updated_at').notNull(),
+});
 export const sessionActivity = sqliteTable(
   'session_activity',
   {
-    id: uuidPk(),
-    sessionId: text('session_id')
-      .notNull()
-      .references(() => agentSessions.id, { onDelete: 'cascade' }),
-    kind: text('kind').$type<'worker' | 'inline_workflow'>().notNull(),
-    refId: text('ref_id').notNull(),
-    status: text('status').notNull(),
-    payloadJson: jsonText('payload_json').notNull(),
-    createdAt: epochMs('created_at').notNull(),
-    updatedAt: epochMs('updated_at').notNull(),
+    ...activityColumns(),
+    // The migration fills this paging key on older writers' inserts too.
+    workingDir: text('working_dir'),
   },
   (t) => [
+    index('idx_session_activity_scope').on(t.workingDir, desc(t.updatedAt), desc(t.id)),
     uniqueIndex('idx_session_activity_ref').on(t.sessionId, t.kind, t.refId),
     index('idx_session_activity_session').on(t.sessionId, desc(t.createdAt)),
     check('session_activity_kind_check', sql`${t.kind} in ('worker', 'inline_workflow')`),
+  ],
+);
+
+export const removedSessionActivity = sqliteTable(
+  'removed_session_activity',
+  {
+    ...activityColumns(),
+    workingDir: text('working_dir').notNull(),
+    operationId: text('operation_id').notNull(),
+    removedAt: epochMs('removed_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('idx_removed_session_activity_ref').on(t.sessionId, t.kind, t.refId),
+    index('idx_removed_session_activity_scope').on(t.workingDir, desc(t.removedAt), desc(t.id)),
+    check('removed_session_activity_kind', sql`${t.kind} in ('worker','inline_workflow')`),
+    check(
+      'removed_session_activity_identity',
+      sql`length(${t.operationId}) > 0 and length(${t.workingDir}) > 0 and ${t.removedAt} > 0`,
+    ),
+  ],
+);
+
+export const runRemovals = sqliteTable(
+  'run_removals',
+  {
+    runId: text('run_id')
+      .primaryKey()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    operationId: text('operation_id').notNull(),
+    projectRoot: text('project_root').notNull(),
+    removedAt: epochMs('removed_at').notNull(),
+  },
+  (t) => [
+    index('idx_run_removals_scope').on(t.projectRoot, desc(t.removedAt), desc(t.runId)),
+    check(
+      'run_removals_identity',
+      sql`length(${t.operationId}) > 0 and length(${t.projectRoot}) > 0 and ${t.removedAt} > 0`,
+    ),
   ],
 );
 

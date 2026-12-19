@@ -406,6 +406,14 @@ it('rolls back all of 0063 and never infers historical title coverage on replay'
   const usage = createSessionUsageStore(client.db);
   usage.createFreshSession(seed);
   client.sqlite.exec(`
+   DROP TRIGGER session_activity_shared_retention;
+   DROP TRIGGER session_activity_paging_key;
+   DROP TRIGGER session_activity_identity_guard;
+   DROP TRIGGER session_activity_insert_guard;
+   DROP INDEX idx_session_activity_scope;
+   ALTER TABLE session_activity DROP COLUMN working_dir;
+   DROP TABLE removed_session_activity;
+   DROP TABLE run_removals;
    DROP TABLE session_title_usage;
    DROP TABLE title_activations;
    DROP TRIGGER title_generation_fixed;

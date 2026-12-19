@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { and, isNull, desc, eq, getTableColumns, notInArray, sql } from 'drizzle-orm';
+import { and, isNull, desc, eq, notInArray, sql } from 'drizzle-orm';
 
 import { requireVisibleSession } from './session-visibility.js';
 import type { Db } from './client.js';
@@ -21,7 +21,7 @@ export interface SessionActivityRecord {
 
 /** How many activity rows one session retains. Older settled rows are pruned after each write. */
 export const SESSION_ACTIVITY_LIMIT = 32;
-const MAX_ACTIVITY_BYTES = 256 * 1024;
+export const MAX_ACTIVITY_BYTES = 256 * 1024;
 
 /**
  * Upsert one activity summary and keep the session's journal bounded. `createdAt` is preserved across an
@@ -74,7 +74,13 @@ export function recordSessionActivity(
 export function listSessionActivity(db: Db, sessionId: string): readonly SessionActivityRecord[] {
   return db
     .select({
-      ...getTableColumns(sessionActivity),
+      id: sessionActivity.id,
+      sessionId: sessionActivity.sessionId,
+      kind: sessionActivity.kind,
+      refId: sessionActivity.refId,
+      status: sessionActivity.status,
+      createdAt: sessionActivity.createdAt,
+      updatedAt: sessionActivity.updatedAt,
       // Bound materialization before JSON parsing, including old or damaged stores.
       // A supported worker can include 32,000 heavily escaped UTF-16 units.
       payloadJson: sql<string>`CASE WHEN length(cast(${sessionActivity.payloadJson} as blob)) <= ${MAX_ACTIVITY_BYTES} THEN ${sessionActivity.payloadJson} ELSE '' END`,
