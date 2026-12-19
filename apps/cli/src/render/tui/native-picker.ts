@@ -107,7 +107,7 @@ export function createNativePicker(
               true,
             ).text
           : undefined),
-      current?.options[selected]?.otherFolder
+      !chooseAgain && current?.options[selected]?.otherFolder
         ? 'Open Home in that folder to resume this chat.'
         : undefined,
     ]
@@ -186,10 +186,8 @@ export function createNativePicker(
       };
       if (result.position !== undefined) {
         page = result.position.page;
-        selected = Math.max(
-          0,
-          current.options.findIndex(({ value }) => value === result.position?.value),
-        );
+        selected = current.options.findIndex(({ value }) => value === result.position?.value);
+        if (selected < 0) chooseAgain = true;
       }
       if (landAtEnd && result.position === undefined)
         selected = Math.max(0, current.options.length - 1);

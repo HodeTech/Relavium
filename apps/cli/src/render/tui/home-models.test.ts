@@ -580,6 +580,51 @@ describe('/models in a chat the Home hosts: the chat’s member, the Home’s re
     },
   );
 
+  it.each(['before', 'building', 'activation'])(
+    'keeps a report attached %s a tool refresh',
+    async (phase) => {
+      const a = chatSession('current');
+      const b = chatSession('replacement');
+      const attach = () =>
+        a.store.showReports?.({
+          labels: ['Retained report'],
+          mode: 'ask',
+          phase: 'draft',
+          remove: vi.fn(),
+          clear: vi.fn(),
+          submit: vi.fn(() => Promise.resolve()),
+        });
+      const next: HomeChatSession = {
+        ...b.session,
+        startReseated: async (drain) => {
+          if (phase === 'activation') attach();
+          return drain();
+        },
+      };
+      const reseatChat = vi.fn(async () => {
+        if (phase === 'building') attach();
+        return Promise.resolve(next);
+      });
+      const { c, opened, typeLine } = await inChat(
+        { models: homeModels().port, reseatChat },
+        a.session,
+      );
+      typeLine('/models');
+      if (phase === 'before') attach();
+      membersOf(opened).switchModel?.({
+        modelId: 'current',
+        provider: 'openai',
+        refreshTools: 'ask',
+      });
+      await vi.waitFor(() => expect(c.getSnapshot().submitBusy).toBe(false));
+      expect(reseatChat).toHaveBeenCalledTimes(phase === 'before' ? 0 : 1);
+      expect(b.teardown).toHaveBeenCalledTimes(phase === 'before' ? 0 : 1);
+      expect(a.teardown).not.toHaveBeenCalled();
+      expect(c.getSnapshot().session).toBe(a.session);
+      expect(a.store.getSnapshot().resultChips?.labels).toEqual(['Retained report']);
+    },
+  );
+
   it('refuses to retire a command chip on a model change', async () => {
     const active = chatSession('fixture');
     const reseatChat = vi.fn(() => Promise.resolve(chatSession('next').session));

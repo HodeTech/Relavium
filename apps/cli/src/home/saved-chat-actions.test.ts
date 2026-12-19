@@ -88,7 +88,9 @@ it.each(['home', 'chat', 'standalone'] as const)(
       const claimSessionWriter = vi.fn(() => () => {});
       const assertAdmitting = () => {};
       const flow = origin === 'standalone' ? channel.flow : resumePopup(channel.flow, origin);
+      let held = false;
       const actions = savedChatActions({
+        held: () => held,
         flow: { ...flow, chord: channel.flow.chord },
         opened: { db: client.db, store, claimSessionWriter, close: () => {} },
         cwd,
@@ -159,6 +161,12 @@ it.each(['home', 'chat', 'standalone'] as const)(
         await expectRefused();
         now += 2500;
         ui.input('n', ctrl);
+        await review();
+        held = true;
+        ui.input('y', ctrl);
+        expect((await selected()).note).toContain('Chat in use');
+        expect(existsSync(path)).toBe(false);
+        held = false;
         await review();
         expect(claimSessionWriter).not.toHaveBeenCalled();
         expect(store.readExport('a')?.seed).toBe('pending');

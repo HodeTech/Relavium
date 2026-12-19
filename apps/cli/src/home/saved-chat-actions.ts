@@ -32,7 +32,8 @@ export function savedChatActions(deps: SavedActions) {
         (opened.claimSessionWriter !== undefined || opened.db.$client.memory)
       );
     };
-    if (!current()) return { notice: 'Chat in use. Close it before making changes.' };
+    const unavailable = { notice: 'Chat in use. Close it before making changes.' };
+    if (!current()) return unavailable;
     const decision =
       action === 'rename'
         ? 'rename'
@@ -46,7 +47,7 @@ export function savedChatActions(deps: SavedActions) {
             ],
             escape: 'back',
           });
-    if (!current()) return {};
+    if (!current()) return unavailable;
     if (decision === 'rename')
       return editChatName({
         db: opened.db,
@@ -72,7 +73,7 @@ export function savedChatActions(deps: SavedActions) {
     );
     try {
       const { exportReviewContent } = await import('../popups/export-popup.js');
-      if (!current()) return {};
+      if (!current()) return unavailable;
       const preview = port.prepare();
       const body = exportReviewContent(preview, port.review);
       if (body.kind !== 'report') return { notice: 'Cannot show the workflow destination safely.' };
@@ -84,7 +85,8 @@ export function savedChatActions(deps: SavedActions) {
         escape: 'back',
         signal,
       });
-      if (answer !== 'allow' || !current()) return {};
+      if (answer !== 'allow') return {};
+      if (!current()) return unavailable;
       const written = port.commit(preview);
       await flow.select({
         message: 'Exported this chat as a workflow',

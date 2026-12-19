@@ -177,6 +177,7 @@ function sameRow(a: SessionPageRow, b: SessionPageRow | undefined): boolean {
     a.workingDir === b.workingDir &&
     a.updatedAt === b.updatedAt &&
     a.title === b.title &&
+    !!a.clipped === !!b.clipped &&
     a.nameRevision === b.nameRevision &&
     a.agentSlug === b.agentSlug
   );
@@ -233,8 +234,8 @@ export function createSessionPickerSource(deps: SessionPickerDeps): NativePicker
                     : ' No matches. Edit the filter.')
                 : changed
                   ? sessions.some((row) => row.id === target.row.id)
-                    ? 'Chat changed. Choose again.'
-                    : 'This chat is no longer listed. Choose again.'
+                    ? 'Chat changed. Use arrows to choose again.'
+                    : 'This chat is no longer listed. Use arrows to choose again.'
                   : stale
                     ? 'No more chats there. Results refreshed.'
                     : restoredNotice;
@@ -247,7 +248,7 @@ export function createSessionPickerSource(deps: SessionPickerDeps): NativePicker
             });
             return {
               options: sessionRows(sessions, deps, allDirectories),
-              ...(changed && restoredNotice ? { chooseAgain: true } : {}),
+              ...(changed ? { chooseAgain: true } : {}),
               ...(notice ? { notice } : {}),
               ...(target || stale
                 ? { position: { page, value: target?.row.id ?? requested.cursor?.id ?? '' } }

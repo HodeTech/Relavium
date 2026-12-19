@@ -349,6 +349,41 @@ describe.each(HOSTS)('/models in the %s host', (host) => {
       }
     });
 
+    it('keeps a report-only draft across model selection and opens discard review before leaving', async () => {
+      const setup = chatSetup();
+      const m = await mountChat(host, variant, setup);
+      const clear = vi.fn();
+      try {
+        await openModels(m, () => m.typeLine('/models'));
+        await toOpenAiForm(m);
+        m.key(KEYS.up);
+        await m.settle();
+        m.store.showReports?.({
+          mode: 'ask',
+          phase: 'draft',
+          labels: ['Report only'],
+          remove: vi.fn(),
+          clear,
+          submit: vi.fn(() => Promise.resolve()),
+        });
+        await m.settle();
+        await pressUntil(m, KEYS.enter, () => !m.popups.getSnapshot().open);
+        await m.settle();
+        expect(setup.reseats).toHaveLength(0);
+        expect(setup.builds).toHaveLength(0);
+        expect(setup.exits).toHaveLength(0);
+        expect(m.text()).toContain('Report only');
+        expect(m.text()).toContain('Draft kept');
+        m.key('\x03');
+        await m.settle();
+        expect(m.text()).toContain('Discard 1 report?');
+        expect(clear).not.toHaveBeenCalled();
+        expect(m.submitted).toEqual([]);
+      } finally {
+        m.unmount();
+      }
+    });
+
     it('keeps the current chat and its command attachment when a switch would lose it', async () => {
       const setup = chatSetup();
       const m = await mountChat(host, variant, setup);

@@ -107,9 +107,11 @@ function describe(
       ? 'Start a new chat'
       : action === 'resume'
         ? 'Switch chats'
-        : home
-          ? 'Return Home'
-          : 'Exit Relavium';
+        : action === 'cancel'
+          ? 'End this chat'
+          : home
+            ? 'Return Home'
+            : 'Exit Relavium';
   return {
     question: destination + ' and discard ' + loss + '?',
     detail:

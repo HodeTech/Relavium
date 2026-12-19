@@ -537,6 +537,13 @@ describe('bounded resume navigation and stale selection', () => {
     r.key({ ...ENTER, eventType: 'release' });
     expect(r.snapshot().picker?.loading).toBe(false);
     r.key(ENTER);
+    expect(r.snapshot().selected).toBe(-1);
+    expect(pages).toHaveBeenCalledTimes(2);
+    r.key({ ...none, downArrow: true });
+    expect(r.snapshot().selected).toBe(0);
+    r.show();
+    r.advance(APPROVAL_LOCKOUT_MS);
+    r.key(ENTER);
     expect(await result).toBe('s2');
     r.channel.ui.dispose();
   });
@@ -616,7 +623,7 @@ describe('bounded resume navigation and stale selection', () => {
             seedRows(client.db, store, cwd, () => id, 1);
             if (mode === 'keep')
               client.sqlite
-                .prepare("UPDATE session_names SET source='local' WHERE session_id=?")
+                .prepare("UPDATE session_names SET seed='fixed',source='local' WHERE session_id=?")
                 .run(id);
             const names = createChatNameStore(client.db);
             const close = vi.fn();
@@ -991,14 +998,20 @@ describe('bounded resume navigation and stale selection', () => {
         nameFixture(client.db, target.id, target.context.workingDir, 'x%_ revised', 1);
         r.advance(APPROVAL_LOCKOUT_MS);
         r.key(ENTER);
-        await ready(8);
-        expect(r.snapshot().note).toContain('Choose again');
+        await until(r, loaded);
+        expect(r.snapshot().selected).toBe(-1);
+        expect(r.snapshot().note).toContain('choose again');
         expect(r.snapshot().options[1]?.label).toContain('revised');
+        r.show();
+        r.key(ENTER);
+        expect(r.snapshot().picker?.loading).toBe(false);
+        r.key(DOWN);
+        await ready(7);
+        r.key(DOWN);
+        await ready(8);
         read.mockImplementationOnce(() => {
           throw new Error('private location');
         });
-        r.key(ENTER);
-        expect(r.snapshot().picker?.loading).toBe(false);
         r.key({ ...ENTER, eventType: 'press' });
         await until(r, loaded);
         expect(r.snapshot().picker?.retryable).toBe(true);

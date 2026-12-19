@@ -2361,12 +2361,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   // go into history, the snapshot used by the Home view or another chat.
   const recovered = new Map<string, UnsentWork>();
   let fileReads = 0;
-  const hasPendingInput = () =>
-    fileReads > 0 ||
+  const hasDraft = () =>
     state.input.text.length > 0 ||
     state.attachments.length > 0 ||
-    !!state.session?.store.getSnapshot().resultChips ||
-    (state.session?.store.getSnapshot().queue.items.length ?? 0) > 0;
+    !!state.session?.store.getSnapshot().resultChips;
+  const hasPendingInput = () =>
+    fileReads > 0 || hasDraft() || (state.session?.store.getSnapshot().queue.items.length ?? 0) > 0;
   function promptRestored(): void {
     if (hasPendingInput()) discard.restored();
   }
@@ -2892,15 +2892,14 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
   const reseatChat = (old: HomeChatSession, target: ReseatTarget): void => {
     if (!isCurrentChat(old) || buildInFlight !== undefined || tearingDown === old) return;
     if (
-      state.input.text ||
-      state.attachments.length ||
+      hasDraft() ||
       state.shellBusy ||
       state.submitBusy ||
       old.store.getSnapshot().state.status === 'running' ||
       isQueueReleasing(old.store.getSnapshot().queue)
     ) {
       const message =
-        (state.input.text || state.attachments.length ? 'Draft kept. ' : '') +
+        (hasDraft() ? 'Draft kept. ' : '') +
         (target.refreshTools !== undefined
           ? 'Refresh tools when idle with an empty prompt.'
           : 'Switch models when idle with an empty prompt.');
@@ -2961,7 +2960,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
             }
             return;
           }
-          if (state.input.text || state.attachments.length) {
+          if (hasDraft()) {
             disposeCandidate(next);
             set({ submitBusy: false });
             old.store.notice('Draft changed. Switch with an empty prompt.');
@@ -2986,6 +2985,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
                 if (
                   switching.signal.aborted ||
                   buildInFlight !== build ||
+                  hasDraft() ||
                   next.buildCurrent?.() === false
                 )
                   return false;
@@ -3012,8 +3012,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
               .catch(() => false);
             if (
               !ready ||
-              state.input.text ||
-              state.attachments.length ||
+              hasDraft() ||
               switching.signal.aborted ||
               exiting ||
               state.session !== old ||
@@ -6024,10 +6023,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return {
         kind: 'home',
         loading: state.mode === 'loading',
-        hasDraft:
-          state.input.text.length > 0 ||
-          state.attachments.length > 0 ||
-          !!state.session?.store.getSnapshot().resultChips,
+        hasDraft: hasDraft(),
         recovery: recovered.size > 0,
       };
     const snap = active.store.getSnapshot();
@@ -6040,7 +6036,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       ? { kind: 'work' }
       : {
           kind: 'prompt',
-          hasText: state.input.text.length > 0 || state.attachments.length > 0,
+          hasText: hasDraft(),
           pausedQueue: snap.queue.paused && snap.queue.items.length > 0,
         };
   };

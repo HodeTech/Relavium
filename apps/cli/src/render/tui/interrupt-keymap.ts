@@ -55,7 +55,7 @@ export type InterruptAction =
   | 'arm-hint'
   /** The first press with an overlay open: close it; nothing is armed. */
   | 'close-overlay'
-  /** The Home while it is still loading: leave at once (nothing is loaded and nothing can be lost). */
+  /** The Home while it is still loading: request exit after the loading view's loss warning. */
   | 'exit-now';
 
 /** The keymap's whole state: when it was armed, on the injected clock, or `undefined` when it is not. */

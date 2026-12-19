@@ -8,7 +8,7 @@ import {
 } from './surface-matrix/chat-host.js';
 import { pauseQueue } from './type-ahead-queue.js';
 
-async function highlightCommand(chat: ChatMount, name: 'clear' | 'exit') {
+async function highlightCommand(chat: ChatMount, name: 'clear' | 'exit' | 'cancel') {
   chat.key('/');
   await chat.settle();
   chat.key(name);
@@ -103,7 +103,7 @@ describe.each([
     }
   });
 
-  it.each(['clear', 'exit'] as const)(
+  it.each(['clear', 'exit', 'cancel'] as const)(
     'keeps paused work when dismissing /%s from the palette',
     async (name) => {
       const chat = await mount();
@@ -131,9 +131,11 @@ describe.each([
         const destination =
           name === 'clear'
             ? 'Start a new chat'
-            : host === 'hosted'
-              ? 'Return Home'
-              : 'Exit Relavium';
+            : name === 'cancel'
+              ? 'End this chat'
+              : host === 'hosted'
+                ? 'Return Home'
+                : 'Exit Relavium';
         expect(chat.text()).toContain(
           destination + ' and discard 1 waiting message and 1 queued attachment?',
         );

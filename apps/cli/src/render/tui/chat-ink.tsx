@@ -1128,8 +1128,8 @@ function hintFor(
   if (props.queueControls?.kind === 'remove')
     return props.queueRemovalVisible ? queueRemoveHint(plain) : queueBackHint(plain);
   const hasQueue = props.queueCount > 0;
+  const draft = props.editor.text !== '' || props.attachments.length > 0 || !!props.resultChips;
   if (props.interruptArmed) {
-    const draft = props.editor.text !== '' || props.attachments.length > 0;
     if (draft) {
       const waiting = hasQueue ? ' + ' + String(props.queueCount) + ' waiting' : '';
       const warning = 'Lose draft' + waiting;
@@ -1157,7 +1157,7 @@ function hintFor(
       ),
     );
   }
-  const empty = props.editor.text === '' && props.attachments.length === 0;
+  const empty = !draft;
   if (props.notification !== undefined && !props.running) {
     if (!props.inline)
       return sentenceRow(clipLine(props.notification, props.grid.content, plain ? '...' : '…'));
@@ -2758,6 +2758,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           fileReads.current > 0 ||
           editorRef.current.text ||
           attachmentsRef.current.length ||
+          storeRef.current.getSnapshot().resultChips ||
           storeRef.current.getSnapshot().queue.items.length
         )
           discard.restored();
@@ -2987,29 +2988,29 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       ? undefined
       : (target: ReseatTarget): void => {
           if (!acceptsInput()) return;
-          if (
-            target.refreshTools === undefined &&
-            (editorRef.current.text || attachmentsRef.current.length)
-          ) {
+          const snap = props.store.getSnapshot();
+          const draft =
+            editorRef.current.text !== '' ||
+            attachmentsRef.current.length > 0 ||
+            !!snap.resultChips;
+          if (target.refreshTools === undefined && draft) {
             const message = 'Draft kept. Switch models with an empty prompt.';
             if (notifications) notifications.notify(message);
             else props.store.notice(message);
             return;
           }
           if (target.refreshTools !== undefined) {
-            const snap = props.store.getSnapshot();
             if (
               snap.state.status === 'running' ||
               isQueueReleasing(snap.queue) ||
               shellBusyRef.current ||
               submitBusyRef.current ||
-              editorRef.current.text !== '' ||
-              attachmentsRef.current.length
+              draft
             ) {
-              notifications?.notify(
-                (editorRef.current.text || attachmentsRef.current.length ? 'Draft kept. ' : '') +
-                  'Refresh tools when idle with an empty prompt.',
-              );
+              const message =
+                (draft ? 'Draft kept. ' : '') + 'Refresh tools when idle with an empty prompt.';
+              if (notifications) notifications.notify(message);
+              else props.store.notice(message);
               return;
             }
           }
@@ -3823,6 +3824,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       fileReads.current > 0 ||
       editorRef.current.text.length > 0 ||
       attachmentsRef.current.length > 0 ||
+      !!props.store.getSnapshot().resultChips ||
       props.store.getSnapshot().queue.items.length > 0;
     pickEnter.observe(key, protectsDraft && (overlay || !acceptsInput()), () => performance.now());
     if (!plainTypedSpace(char, key) || overlay) doubleSpace.reset();
