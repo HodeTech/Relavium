@@ -29,7 +29,7 @@ The [English](../../../usermanuals/en/README.md) and [Turkish](../../../usermanu
 
 - [x] Compare the actual CLI, command registry, Settings inventory, help, change log and unit results with both language trees and the generated site. Follow the matrix below as a minimum. Include any additional paths affected by the final diff. Resolve contradictions and obsolete screenshots or examples.
 - [x] Record one result per unit. Link changed EN and TR pages and the website destination, or explain why a verified internal change has no user-visible documentation impact. Remove instructions for withdrawn behaviour. Mark platform or build limitations where people encounter them.
-- [ ] Repeat the [shared checks](#checks-for-both-updates) after the last corrections. Reopen the affected rows if behaviour changes again. Attach evidence to the [unit 11 closing record](verification.md#unit-11--review-rollout-and-closing-record) even if the regenerated page has no diff. Leave MVP-12 open until both checkpoints are complete.
+- [x] Repeat the [shared checks](#checks-for-both-updates) after the last corrections. Reopen the affected rows if behaviour changes again. Attach evidence to the [unit 11 closing record](verification.md#unit-11--review-rollout-and-closing-record) even if the regenerated page has no diff. Leave MVP-12 open until both checkpoints are complete.
 
 Paths below are relative to each edition of `docs/usermanuals`. Verify the steps a reader can take and what they will observe.
 
@@ -79,6 +79,14 @@ Use the topic directory below for the two source pages and generated
 destination. [Integrated results](results.md) identify the builds and
 remaining limits. The two checklists above track the development
 documentation. They confer no installed or release qualification.
+
+**After the walkthrough** the [integrated checks](implementation-log.md#integrated-local-checks-on-7b851a611)
+repeat the phase-wide checks on `7b851a611`. The Models guide now
+distinguishes catalog references, Chat covers folded notes and workflow
+receipts, and Sessions explains short local names. Settings, Sessions,
+Runs and Delegation distinguish the three recovery lists and the limit
+on Activity. The index below links the corresponding pages in both
+languages and on the site.
 
 | Unit | Result on development |
 |---|---|

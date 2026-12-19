@@ -1,6 +1,6 @@
 # MVP-12 — A readable CLI that keeps work in view
 
-> In qualification on `development` · [Integrated results](mvp-12/results.md) · [Implementation record](mvp-12/implementation-log.md) · Reviewed 2026-12-16 · Scope extended 2026-12-17 · Phase 2.6 · M3.5 · [Live order](../current.md#next-work--the-cli-mvp) · [Unit guide](mvp-12/README.md) · [Evidence and acceptance](mvp-12/verification.md)
+> In qualification on `development` · [Review handoff](mvp-12/review-handoff.md) · [Integrated results](mvp-12/results.md) · [Implementation record](mvp-12/implementation-log.md) · Reviewed 2026-12-16 · Scope extended 2026-12-17 · Phase 2.6 · M3.5 · [Live order](../current.md#next-work--the-cli-mvp) · [Unit guide](mvp-12/README.md) · [Evidence and acceptance](mvp-12/verification.md)
 
 A developer asks nine workers to review a change. The chat shows **one launch line**. One worker has a question. The developer opens Activity, follows the branch to that worker, reads the assignment and checks which model actually ran. After the answers arrive, a report cannot be written. The developer can tell what was saved, what the next message can use and how to finish without repeating earlier work.
 
@@ -55,6 +55,17 @@ and profile qualification remain unchanged.
 | [ADR-0241](../../decisions/0241-coordinate-dynamic-workflows-in-the-root-chat.md) | Direct the root during a live workflow. Preserve useful work and explain incomplete coverage. |
 | [ADR-0242](../../decisions/0242-continue-eligible-agents-across-chat-turns.md) | Return to a specialist after completion, transfer reviewed evidence or start independently. See exactly what was retained. |
 | [Retain ADR-0215](../../decisions/0215-offer-account-free-search-through-one-selected-route.md) | [No two qualified anonymous backups](../../analysis/account-free-search-2026-12-14.md). Keep the reviewed recipient and expose the reason for a stop. A conditional plan protects future work. |
+
+### Walkthrough on 2026-12-19
+
+[ADR-0255](../../decisions/0255-keep-compact-chat-views-separate-from-execution.md)
+covers comparing model windows, folding long notes and workflow receipts,
+and shortening a new chat's name locally. [ADR-0256](../../decisions/0256-recover-individual-workflow-and-agent-history-items.md)
+extends the third demonstration to separate workflow and agent history
+lists on Home. Repeat the two-item selection and one-item restoration in
+each list. Check live writers and recovery after a clock correction.
+See the [walkthrough results](mvp-12/results.md#walkthrough-corrections)
+and [later decisions](mvp-12/findings.md#decisions-during-implementation).
 
 ### Scope update on 2026-12-17
 
@@ -229,4 +240,4 @@ Begin [10.6a](mvp-12/diagnose-mode.md#106a--establish-coverage) with unit 0. Pro
 - [ ] Both pastel profiles and the terminal fallback are tested on light and dark samples. The same operations work in monochrome, inline, keyboard-only and assistive-technology trials. Report terminal-specific limitations.
 - [ ] Real users can locate a worker, explain a permission and recover from a failure within the [task thresholds](mvp-12/verification.md). Missing evidence remains open.
 - [ ] Each implementation unit has its tests, reference updates, review disposition, rollback proof and owner. MVP-7 activation, MVP-9 production qualification, release authorization and older platform obligations keep their own evidence. MVP-10 remains last.
-- [ ] **After all MVP-12 development and corrections**, [review every unit](mvp-12/manuals.md#after-all-mvp-12-development), update all affected English and Turkish manual pages and regenerate and verify website Docs. Record both documentation results before closing MVP-12.
+- [x] **After all MVP-12 development and corrections**, [review every unit](mvp-12/manuals.md#after-all-mvp-12-development), update all affected English and Turkish manual pages and regenerate and verify website Docs. Record both documentation results before closing MVP-12.

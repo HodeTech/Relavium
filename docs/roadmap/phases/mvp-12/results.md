@@ -1,6 +1,6 @@
 # MVP-12 development results
 
-[Phase](../mvp-12.md) · [Scenarios](verification.md#repeatable-integration-journeys) · [Implementation record](implementation-log.md) · [Manuals](manuals.md)
+[Phase](../mvp-12.md) · [Scenarios](verification.md#repeatable-integration-journeys) · [Implementation record](implementation-log.md) · [Manuals](manuals.md) · [Review handoff](review-handoff.md)
 
 ## How to read these results
 
@@ -105,6 +105,35 @@ cost or budget had seven and preserved the draft. Declining removal
 left the chat in place. These are controlled runs with scripted
 requests. The displayed counter, saved chat and captured calls were
 checked independently.
+
+### Walkthrough corrections
+
+The maintainer's [walkthrough](implementation-log.md#maintainer-walkthrough-on-2026-12-19)
+extended these checks on 2026-12-19. In [Step 9](implementation-log.md#step-9--compact-comparison-transcript-and-chat-names)
+the model list shows the provider and context window with costs in
+the selected details. Across 138 pinned setup records, 37 lacked
+a context value. Eight had a separately checked reference for the
+official Anthropic connection. Leave the other 29 unconfirmed.
+The reference conveys no permission or execution capacity. Compare
+the [catalog record](../../../decisions/0255-keep-compact-chat-views-separate-from-execution.md)
+and the tests in the implementation log.
+
+The full-screen transcript collapses long restoration notes and
+adjacent workflow requests. A click and keyboard details expose the
+original evidence. Inline keeps complete notices. Local names shorten
+the task without rewriting existing names or sending a model request.
+The [history update](implementation-log.md#step-10--settings-and-individual-history-maintenance)
+adds selection, removal and recovery for workflow runs and earlier
+Activity. An agent chat stays in Chat history. A one-shot accounting
+record has no disposable entry. [Recovery](../../../decisions/0256-recover-individual-workflow-and-agent-history-items.md)
+retains local data and accounting. Removed summaries share the
+32-entry limit with the rest of their chat.
+
+See the [final development checks](implementation-log.md#integrated-local-checks-on-7b851a611)
+for the six terminal runs, integrated tests and package limitations.
+The reported failure to remove an individual chat did not recur with
+the updated Settings and isolated stores. The cause in the original
+operator session remains unknown.
 
 ### Terminal evidence
 

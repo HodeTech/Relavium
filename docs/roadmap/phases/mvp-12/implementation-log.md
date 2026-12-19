@@ -17,6 +17,8 @@ Use these groups to review changes that share a user journey. The unit numbers i
 | 6 | 10.5, 10.7a and 10.7b. Test removal, restoration and offline naming under contention before connecting optional title generation to accounting. |
 | 7 | 3H, 3I.2–4 and 3J. Prove recipient admission and spend bounds before live coordination, continuity, intervention and reuse. |
 | 8 | 9, 10.6 and 11. Check shell compatibility, opt-in diagnostics and support copies. Update feature manuals and Docs, then qualify the combined journeys and repeat the publication review. |
+| 9 | [Walkthrough](#maintainer-walkthrough-on-2026-12-19). Check compact model choices against catalog evidence, restored transcript disclosures and short local names. |
+| 10 | [Settings and history](#step-10--settings-and-individual-history-maintenance). Check single and grouped recovery of chats, workflow runs and prior Activity. |
 
 ## Development baseline on 2026-12-17
 
@@ -7125,3 +7127,131 @@ following observed cases.
 - The 47 database cases passed. So did the 442 focused CLI cases and
   a separate 56-case command and help run, with overlap. The website
   smoke and site type check passed again.
+
+### Step 10 · Integrated rechecks
+
+- The cumulative product review across `830597594..a2390fbdf`
+  and the first lease correction covered 821 distinct tests in 30
+  files. The reviewer also drove Home in both renderers. At 80×24,
+  the reviewer selected two items on separate pages and restored
+  one in each of the three lists. At 110×30, the reviewer created a
+  chat, left it, filtered by name, declined removal, reviewed again
+  and moved and restored it. Home stayed idle. The original failure
+  could not be reproduced on the revised screens.
+- The separate D64 sitting (166 database and 364 CLI tests) found
+  that restoring a whole archive checked Home claims but omitted live
+  workflow leases. A backwards clock correction can make a lease live
+  again. The new test failed on `a2390fbdf`. Check the lease in the
+  archive scope under the exclusive lock at the restoration time.
+  Leave the sibling chat hidden too. The reviewer repeated all
+  48 cases after `b6b2a8d9d`.
+- Two new independent reviews around `285f0845e` agreed on a second
+  clock case. The product review covered 141 database and 339 CLI
+  cases and the separate D64 review 261 and 128. A selected run
+  could pass its last check at 2,000,000 and be removed at 1,999,999,
+  inside the lease. Reproduced in the database test with a sibling.
+  `a27e56c3f` uses one validated instant for all selected records and
+  their change under the exclusive lock. Retain exclusion checks and
+  test both directions. Both reviewers verified the correction against
+  the 49 archive cases. These counts overlap.
+- During correction the combined workspace run passed 28 tasks.
+  The CLI passed 37,703 tests with 84 skipped, the libraries 14,073
+  with 13 skipped. The archive lease change landed after the database
+  suite. The subsequent seven builds therefore have different inputs.
+  Three acceptance-tool controls correctly reported changed source
+  or Git state during edits. On a stable `285f0845e` all 1,233 passed.
+  The startup control inventory caught the extra two Home cases.
+  Move them unchanged to their own file in `7b851a611`. The original
+  42 startup tests and two archive cases passed separately from the
+  189 focused database tests.
+
+### Step 10 · Final cumulative reviews
+
+Two more independent reviewers covered `830597594..7b851a611`.
+The product review passed 760 focused tests in 33 files (573 CLI
+and 187 database cases) and confirmed the unchanged 42-case startup
+inventory. The separate D64 sitting passed 489 tests in 14 files
+(286 CLI and 203 database cases). Both examined the two lease
+corrections, project and owner checks, earlier history, selection,
+recovery, claims, retained accounting and last-result behaviour.
+Neither found a remaining material issue.
+
+In an in-memory measurement through the built database package,
+64 parent chats held 32 summaries each. An explicit 2,048-item
+selection invoked the writer predicate 64 times during preparation
+and 64 more during publication. Worker validation visited 2,048
+sibling records and then zero under the same verified revision.
+The predicates used synthetic values. The counts measure call volume,
+not filesystem or terminal latency.
+
+### Integrated local checks on 7b851a611
+
+The tested development revision was
+`7b851a61138300870ce14ffb20f2c643d98b4b58`. As in previous runs,
+independent Managed planning edits were present outside the product,
+manuals and test controls. Leave those edits with their author.
+
+Six new pseudo-terminal runs used isolated synthetic homes with
+12 chats and eight workflow runs, three tasks in each renderer at
+80×24. Open Settings, move down to Maintenance and open each list.
+Select two rows with Space. Use Actions, page through the review,
+arm with Enter and approve with Ctrl+Y. Open recovery with `d` and
+restore one. Compare the receipts, final lists and databases.
+
+| Task | Result in each renderer | Final chat, run and summary removal counts |
+|---|---|---|
+| Chat history | Two moved and one chat restored | 1, 0, 0 |
+| Workflow runs | Two moved and one run restored | 0, 1, 0 |
+| Agent & inline runs | Two moved and one summary restored | 0, 0, 1 |
+
+Each database passed `foreign_key_check`. None of the six sets of
+captured frames displayed the private fixture marker. The checks
+used no personal history or actual provider account.
+
+- `pnpm turbo run build` passed all seven tasks, six cached.
+  `pnpm run ci` passed isolation, 20 lint, type and prerequisite
+  tasks (15 cached), 14 test and prerequisite tasks (11 cached),
+  migration sync, tool types and lint, eight build and format tasks
+  (six cached), the catalog contract, import fences, dependency
+  allowlists and bundle closure. It stopped at `smoke:cli-package`
+  with `INCOMPLETE`. This is not a passing CI run.
+- 37,703 CLI tests passed with 84 skipped. The libraries passed
+  14,075 with 13 skipped. The 1,456 CLI files retained all 574
+  permanent cases in 11 files and the expected control populations.
+  The streaming Activity test passed in the full run.
+- `pnpm coverage:enforced` passed with 525 files and 14,075 tests
+  (13 skipped). Coverage in `packages/` was 94% of lines and 91.22%
+  of branches. CLI tests are outside this measurement.
+
+The independently run bootstrap suite passed 177 controls. A closure
+check started while the workspace test dependency was rebuilding the
+CLI and saw no inventory. Repeating after build passed with 256 outputs,
+1,221 inputs and 18 declared external dependencies. The independent
+CLI, media packaging, overflow capture and budget replay checks
+passed. Replay used 16 prefixes, 16 strict refusals and two positive
+controls, with no fetches. All 1,233 acceptance-tool tests and all 21
+reviewer evaluations passed on the unchanged source.
+
+The [native manifest](../../../../tools/native-fs/README.md) had
+`development-current` with one Apple silicon asset. Map controls and
+production into an empty package directory each stopped at
+`INCOMPLETE`. An initial pack invocation without a destination only
+checked argument handling. The required eight native receipts must
+come from the matching CI run. Do not substitute local source output.
+The previous mutation and native results in this log remain attached
+to their respective revisions.
+
+Codex repeated the [Unit 11 documentation review](manuals.md#checks-for-both-updates)
+after the walkthrough. Compare the [command changes](../../../../apps/cli/CHANGELOG.md)
+with the real Settings menu, title and transcript fixtures and the
+three sets of history receipts. The latest changes in both editions
+included comparing complete workflow IDs and matching Activity by
+reference and UTC time. Python 3.13.14 regenerated and checked 289,034
+bytes with no remaining diff. The core dependency build, website
+smoke with Chrome 156, strict site JavaScript check and seven installer
+tests passed. The browser checks include six site languages and 18
+templates. They cover all 30 guide topics in English and Turkish,
+phone width, keyboard search, source links, keeping the topic across
+language changes, Diagnose navigation and English without scripts.
+The installed-candidate and physical-user conditions remain open.
+See [the review handoff](review-handoff.md).

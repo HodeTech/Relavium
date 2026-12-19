@@ -19,6 +19,18 @@ This register connects a reported observation to a work item and an observable o
 | December 17 maintainer request · MVP-A43 | [Naming probes](chat-titles.md#baseline-and-failure-controls) cover repeated prefixes, attachment framing, lost edits, coverage and workflow identity. Both stages are in scope. ADR-0243 and ADR-0244 accepted. Q30–Q33 open. | CLI, database, core and provider owners in 5.4, 10.4, 10.7 and 11 |
 | Operator notes | Assigned by journey below. Automatic switching is blocked pending a decision and qualification. | Units 1, 3, 4, 7 and 8 |
 
+## Decisions during implementation
+
+The [implementation record](implementation-log.md) links the reviews
+and tests. These decisions supplement the planning register below.
+
+| Area | Decisions and ownership |
+|---|---|
+| Delegation, dispatch and fallback | Core and CLI · [message origin](../../../decisions/0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md), [Savant answer space](../../../decisions/0246-reserve-answer-space-on-the-reviewed-savant-connection.md) and [tool changes after a refusal or uncertainty](../../../decisions/0247-keep-refused-or-uncertain-actions-from-switching-tools.md). |
+| Chat and local data | CLI and storage · [leaving a chat](../../../decisions/0248-confirm-a-fresh-chat-once-at-the-point-of-departure.md), [title accounting](../../../decisions/0249-use-one-cli-child-per-title-attempt-for-accounting.md) and [diagnostic files](../../../decisions/0250-coordinate-private-diagnostic-files-in-the-cli-adapter.md). |
+| Interactive decisions | CLI and core · [structured questions](../../../decisions/0253-admit-bounded-conjuncts-in-structured-questions.md) and [inspection at 80×24](../../../decisions/0254-keep-twelve-inspection-rows-at-the-terminal-floor.md). |
+| [Maintainer walkthrough](results.md#walkthrough-corrections) | CLI, catalog and storage · [compact views and names](../../../decisions/0255-keep-compact-chat-views-separate-from-execution.md) and [workflow and Activity recovery](../../../decisions/0256-recover-individual-workflow-and-agent-history-items.md). |
+
 ## Implementation decisions · 2026-12-17
 
 Codex accepted the six reviewed designs under delegated maintainer
