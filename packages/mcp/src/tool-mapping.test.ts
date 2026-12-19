@@ -117,15 +117,17 @@ describe('buildServerToolDefs', () => {
   });
 
   it('honors the per-server tools_allowlist (admits only listed tools)', () => {
-    const { defs, skipped } = buildServerToolDefs('s', [tool('a'), tool('b')], ['a']);
+    const result = buildServerToolDefs('s', [tool('a'), tool('b')], ['a']);
+    const { defs, skipped } = result;
+    expect(result.partialDiscovery).toBeUndefined();
     expect(defs.map((d) => d.id)).toEqual(['mcp_s_a']);
     expect(skipped).toEqual([{ name: 'b', reason: 'not in the server tools_allowlist' }]);
   });
 
   it('drops a tool whose inputSchema is outside the supported subset (fail closed)', () => {
-    const { defs, skipped } = buildServerToolDefs('s', [
-      tool('bad', { oneOf: [{ type: 'string' }] }),
-    ]);
+    const result = buildServerToolDefs('s', [tool('bad', { oneOf: [{ type: 'string' }] })]);
+    const { defs, skipped } = result;
+    expect(result.partialDiscovery).toBe(true);
     expect(defs).toHaveLength(0);
     expect(skipped[0]!.name).toBe('bad');
     expect(skipped[0]!.reason).toMatch(/unsupported inputSchema/);

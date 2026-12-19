@@ -58,6 +58,7 @@ export interface ServerToolDefs {
   readonly defs: readonly ToolDef[];
   readonly admitted: ReadonlyMap<ToolDef, DiscoveredTool>;
   readonly skipped: readonly SkippedTool[];
+  readonly partialDiscovery?: true;
 }
 
 /**
@@ -120,6 +121,7 @@ export function buildServerToolDefs(
   // back empty for a catalogue whose allowlisted tool was present. A cap on how much we SAY must never change
   // what we ADMIT.
   let suppressedDiagnostics = 0;
+  let partialDiscovery = false;
   const noteSkip = (name: string, reason: string): void => {
     if (skipped.length >= INGRESS_BOUNDS.toolsPerServer) {
       suppressedDiagnostics += 1;
@@ -131,12 +133,14 @@ export function buildServerToolDefs(
   for (const [index, tool] of tools.entries()) {
     const outcome = admitTool(tool, index, { serverId, tools, allow, budget, seenToolIds });
     if (outcome.kind === 'exhausted') {
+      partialDiscovery = true;
       // The budget is order-stable and refuses everything after it is spent, so this entry is NOT capped —
       // it names the remainder and is the whole diagnostic for every tool behind it.
       skip(tool.name, outcome.reason);
       break;
     }
     if (outcome.kind === 'skip') {
+      if (!outcome.policy) partialDiscovery = true;
       noteSkip(tool.name, outcome.reason);
       continue;
     }
@@ -153,7 +157,12 @@ export function buildServerToolDefs(
       reason: `and ${suppressedDiagnostics} further tool(s) refused — the server's catalogue is beyond the ingress bounds`,
     });
   }
-  return { defs, admitted, skipped };
+  return {
+    defs,
+    admitted,
+    skipped,
+    ...(partialDiscovery ? { partialDiscovery: true as const } : {}),
+  };
 }
 
 /**
@@ -332,7 +341,7 @@ function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown
 /** What one tool's gate sequence decided. `exhausted` stops the walk; `skip` drops just this tool. */
 type AdmitOutcome =
   | { readonly kind: 'admit'; readonly def: ToolDef }
-  | { readonly kind: 'skip'; readonly reason: string }
+  | { readonly kind: 'skip'; readonly reason: string; readonly policy?: true }
   | { readonly kind: 'exhausted'; readonly reason: string };
 
 const skipWith = (reason: string): AdmitOutcome => ({ kind: 'skip', reason });
@@ -359,7 +368,7 @@ function admitTool(
   { serverId, tools, allow, budget, seenToolIds }: AdmitContext,
 ): AdmitOutcome {
   if (allow !== undefined && !allow.has(tool.name)) {
-    return skipWith('not in the server tools_allowlist');
+    return { kind: 'skip', reason: 'not in the server tools_allowlist', policy: true };
   }
   // **Bounded BEFORE the schema is compiled**, because compiling is the expensive part and a hostile server
   // should not get it for free. The description bound refuses one tool; the budget refuses the rest of the

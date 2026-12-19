@@ -103,6 +103,8 @@ export interface McpClient {
   readonly toolIdsByServer: ReadonlyMap<string, readonly string[]>;
   /** Tools dropped at discovery, per server. */
   readonly skipped: readonly ManagerSkippedTool[];
+  /** At least one candidate was lost for reasons other than local selection. */
+  readonly partialDiscovery?: true;
   /** Whether this connected server negotiated the tools capability. */
   hasToolsCapability?(serverId: string): boolean | undefined;
   /** Available only after complete, unchanged live discovery on a capture-enabled connection. */
@@ -209,6 +211,7 @@ export async function startMcpClient(
   const toolDefs: ToolDef[] = [];
   const toolIdsByServer = new Map<string, readonly string[]>();
   const skipped: ManagerSkippedTool[] = [];
+  let partialDiscovery = false;
   const discoveries = new Map<string, McpDiscovery>();
   const listings = new Set(servers.filter((server) => server.discoveryOnly).map(({ id }) => id));
   const restricted = new Set(servers.filter(exactDiscovery).map(({ id }) => id));
@@ -388,6 +391,7 @@ export async function startMcpClient(
       server.id,
       admitted.map((def) => def.id),
     );
+    partialDiscovery ||= shaped.partialDiscovery === true;
     for (const s of shaped.skipped) {
       skipped.push({ server: server.id, name: s.name, reason: s.reason });
     }
@@ -545,6 +549,7 @@ export async function startMcpClient(
     toolDefs,
     toolIdsByServer,
     skipped,
+    ...(partialDiscovery ? { partialDiscovery: true as const } : {}),
     readDiscovery,
     hasToolsCapability(serverId) {
       return connections.get(serverId)?.hasToolsCapability?.();
