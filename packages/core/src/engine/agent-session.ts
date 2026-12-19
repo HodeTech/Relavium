@@ -2476,6 +2476,9 @@ export class AgentSession {
     };
     return {
       system: authoredSystemPrompt({ kind: 'engine', prompt: input.prompt }),
+      ...(input.prompt === 'chat-title' || deps.onTurnFailure === undefined
+        ? {}
+        : { onTurnFailure: deps.onTurnFailure }),
       messages: [{ role: 'user', content: [{ type: 'text', text: input.user }] }],
       planEntries: [{ provider, model: input.model, maxAttempts: 1 }],
       chainCapabilities: capabilities,

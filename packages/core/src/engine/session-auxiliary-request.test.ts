@@ -220,6 +220,43 @@ describe('the auxiliary request', () => {
     expect(requests.every((entry) => entry.provider === 'anthropic')).toBe(true);
   });
 
+  it.each(['reviewer', 'authoring', 'draft-sample'] as const)(
+    'observes one refused %s attempt without changing the event stream or retrying',
+    async (prompt) => {
+      const refused = new LlmProviderError(
+        makeLlmError({ provider: 'anthropic', kind: 'rate_limit', message: 'busy', status: 429 }),
+      );
+      const onTurnFailure = vi.fn();
+      const { session, calls, events } = rig([refused, answer(REPLY)], { onTurnFailure });
+      session.start();
+      const before = events.length;
+      const cancelled = new AbortController();
+      cancelled.abort();
+      expect(
+        (
+          await session.runAuxiliaryRequest({
+            ...input(cancelled.signal),
+            model: AGENT.model,
+            prompt,
+          })
+        ).kind,
+      ).toBe('cancelled');
+      expect(onTurnFailure).not.toHaveBeenCalled();
+      expect(
+        (await session.runAuxiliaryRequest({ ...input(), model: AGENT.model, prompt })).kind,
+      ).toBe('failed');
+      expect(calls()).toBe(1);
+      expect(onTurnFailure).toHaveBeenCalledTimes(1);
+      expect(onTurnFailure.mock.calls[0]?.[0]).toMatchObject({
+        kind: 'provider',
+        reason: 'rate_limit',
+        attempt: 1,
+        delivery: 'refused',
+      });
+      expect(events).toHaveLength(before);
+    },
+  );
+
   it('never calls the authentication-error callback', async () => {
     const onAuthError = vi.fn();
     const auth = Object.assign(new Error('bad key'), { kind: 'auth' });
