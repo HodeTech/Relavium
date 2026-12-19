@@ -298,6 +298,7 @@ flowchart TD
 | 0253 | [Admit bounded conjuncts in structured questions](0253-admit-bounded-conjuncts-in-structured-questions.md) | Accepted | 2026-12-19 |
 | 0254 | [Keep twelve inspection rows at 80×24](0254-keep-twelve-inspection-rows-at-the-terminal-floor.md) | Accepted | 2026-12-19 |
 | 0255 | [Keep compact chat views separate from execution](0255-keep-compact-chat-views-separate-from-execution.md) | Accepted | 2026-12-19 |
+| 0256 | [Recover individual workflow and agent history items](0256-recover-individual-workflow-and-agent-history-items.md) | Accepted | 2026-12-19 |
 
 ## Creating a new ADR
 

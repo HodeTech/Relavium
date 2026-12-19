@@ -97,6 +97,14 @@ WAL, media and backups. Do not label this action permanent, offer a silent
 purge or suggest deleting the database. Keep [D33](../../current.md#wave-gating-decisions)
 shell retention and compatibility work separate.
 
+The [maintainer walkthrough](implementation-log.md#maintainer-walkthrough-on-2026-12-19)
+extends Settings with [separate recovery](../../../decisions/0256-recover-individual-workflow-and-agent-history-items.md)
+for workflow runs and historical Activity. Repeat the selection and
+confirmation checks below for each list. Verify pin preservation,
+retention across visible and removed summaries, parent chat recovery,
+terminal settlement and isolation from archives. Removing a chat must
+still leave every independent workflow run intact.
+
 ### Selection and review
 
 ```text
