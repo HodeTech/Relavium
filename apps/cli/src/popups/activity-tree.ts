@@ -1,4 +1,4 @@
-import type { DelegationSnapshot } from '@relavium/shared';
+import { byCodeUnit, type DelegationSnapshot } from '@relavium/shared';
 import {
   ACTIVITY_PAGE_SIZE,
   type ActivityWorker,
@@ -154,7 +154,7 @@ export class ActivityTree {
       if (this.parent === undefined && this.#roots) return 0;
       if (!initial) return (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size);
       if (this.parent === undefined && attention(a) !== attention(b)) return attention(a) ? -1 : 1;
-      return a.startedAt - b.startedAt || a.id.localeCompare(b.id);
+      return a.startedAt - b.startedAt || byCodeUnit(a.id, b.id);
     });
     this.#order = ordered.map((row) => row.id);
     this.#visible = [];
@@ -176,7 +176,7 @@ export class ActivityTree {
       siblings.sort((a, b) =>
         known
           ? (previous.get(a.id) ?? appended) - (previous.get(b.id) ?? appended)
-          : a.startedAt - b.startedAt || a.id.localeCompare(b.id),
+          : a.startedAt - b.startedAt || byCodeUnit(a.id, b.id),
       );
       for (const child of siblings) append(child);
     };

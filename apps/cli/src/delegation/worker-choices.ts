@@ -10,6 +10,7 @@ import {
   type ReasoningFacts,
 } from '../chat/effort-notice.js';
 import {
+  byCodeUnit,
   type WorkerChoice,
   type ModelInquiry,
   type ReasoningEffort,
@@ -20,6 +21,8 @@ import type { ModelCatalogPort } from '../engine/model-catalog-port.js';
 import type { ModelPickerEntry } from '../engine/model-catalog-view.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { displayText } from './worker-assignment.js';
+import { purposeLabel } from './model-purpose.js';
+import { formatPricePair, pricePhrase } from '../render/notation.js';
 
 export type ModelPermission = 'discover' | 'task' | 'chat';
 export type ModelPurpose = ModelInquiry['purpose'];
@@ -338,28 +341,28 @@ function describe(entry: ModelPickerEntry) {
     health: 'not probed',
   };
 }
+function localCost(rate: ReturnType<typeof rates>) {
+  if (rate.kind === 'unknown') return 'Price unknown';
+  if (rate.kind === 'non-USD') return 'Non-USD tariff';
+  if (rate.kind === 'no-charge') return 'No charge';
+  // Native tariffs use integer microcents. Preserve decimal schedules
+  // exactly, including missing meters, without converting through float.
+  const price = (amount: string) => (amount === 'unknown' ? 'unknown' : pricePhrase(amount));
+  const tokens =
+    typeof rate.input === 'number' && typeof rate.output === 'number'
+      ? 'Input / output ' + formatPricePair(rate.input, rate.output)
+      : 'Input ' + price(String(rate.input)) + ' / output ' + price(String(rate.output));
+  return [
+    tokens,
+    ...(rate.tiered ? ['base rates, context tiers apply'] : []),
+    ...('timeMultipliers' in rate && rate.timeMultipliers?.length
+      ? ['base rates, time multipliers ' + rate.timeMultipliers.join(', ')]
+      : []),
+    ...('perRequest' in rate && rate.perRequest ? ['$' + rate.perRequest + ' per request'] : []),
+  ].join(' · ');
+}
 function local(entry: ModelPickerEntry, issue: string | undefined): LocalChoice {
   const facts = describe(entry);
-  const rate = rates(entry);
-  const cost =
-    rate.kind === 'metered'
-      ? String(rate.input) +
-        ' in / ' +
-        String(rate.output) +
-        ' out ' +
-        rate.unit +
-        (rate.tiered ? ' · base rates, context tiers apply' : '') +
-        ('timeMultipliers' in rate && rate.timeMultipliers?.length
-          ? ' · base rates, time multipliers ' + rate.timeMultipliers.join(', ')
-          : '') +
-        ('perRequest' in rate && rate.perRequest
-          ? ' · ' + rate.perRequest + ' USD per request'
-          : '')
-      : rate.kind === 'unknown'
-        ? 'Price unknown'
-        : rate.kind === 'non-USD'
-          ? 'Non-USD tariff'
-          : 'No charge';
   return {
     title: safeLabel(entry.modelId) ? entry.modelId : 'Model withheld',
     connection: displayText(
@@ -369,11 +372,11 @@ function local(entry: ModelPickerEntry, issue: string | undefined): LocalChoice 
     ),
     efforts: facts.efforts,
     facts: [
-      facts.tools + ' tools',
+      'Tools · ' + facts.tools,
       reasoningLabel(facts),
       facts.efforts.join(', ') || 'Default effort',
       ...facts.adapterAliases,
-      cost,
+      localCost(facts.pricing),
       'Context ' + String(facts.contextTokens),
       'Output ' + String(facts.outputTokens),
     ].join(' · '),
@@ -472,9 +475,9 @@ export class WorkerChoices {
       })
       .sort(
         (a, b) =>
-          a.modelId.localeCompare(b.modelId) ||
-          a.provider.localeCompare(b.provider) ||
-          (a.routeId ?? '').localeCompare(b.routeId ?? ''),
+          byCodeUnit(a.modelId, b.modelId) ||
+          byCodeUnit(a.provider, b.provider) ||
+          byCodeUnit(a.routeId ?? '', b.routeId ?? ''),
       );
   }
   #parent(entry: ModelPickerEntry, parent = this.#host.parent) {
@@ -952,7 +955,7 @@ export class WorkerChoices {
     }
     return [...alternatives].map((grant) => {
       const entry = local(grant.entry, undefined);
-      return grant.purpose + ' · ' + entry.title + ' · ' + entry.connection;
+      return purposeLabel[grant.purpose] + ' · ' + entry.title + ' · ' + entry.connection;
     });
   }
   allowsDiscovery(
@@ -1189,7 +1192,7 @@ export class WorkerChoices {
           details: [
             ...affected,
             entry.connection,
-            grant.purpose,
+            purposeLabel[grant.purpose],
             grant.expired
               ? 'Expired · Review again or withdraw'
               : grant.closed

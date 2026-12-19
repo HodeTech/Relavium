@@ -140,7 +140,7 @@ export function workerData(item: WorkerDelivery, nested = false): WorkerData {
 }
 
 // Keep at most four batches of references at the root. When all slots
-// hold questions, a result cannot displace one of them.
+// hold questions, decline the newest arrival and settle its exact wait.
 const ROOT_CAPACITY = 4 * MAX_WORKER_FRAMES;
 export class WorkerInbox {
   #pending: WorkerDelivery[] = [];
@@ -187,7 +187,7 @@ export class WorkerInbox {
   #bound() {
     while (this.size > ROOT_CAPACITY) {
       const result = this.#pending.findIndex((item) => !('request' in item));
-      const [removed] = this.#pending.splice(Math.max(0, result), 1);
+      const [removed] = this.#pending.splice(result === -1 ? this.size - 1 : result, 1);
       if (removed) this.#dropped(removed);
     }
   }

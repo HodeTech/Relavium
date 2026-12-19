@@ -1,4 +1,6 @@
 import type { ChoiceReview, ModelPermission } from '../../delegation/worker-choices.js';
+import { purposeLabel } from '../../delegation/model-purpose.js';
+import { scrubConsentText } from './run-card-model.js';
 import type {
   InstructionCardState,
   InstructionCardFrame,
@@ -58,7 +60,7 @@ export function modelReviewFrame(
     ? ['Checking the selected accounts locally. No model request.']
     : state.confirming
       ? [
-          'Review · ' + review.purpose + ' · ' + summary,
+          'Review · ' + purposeLabel[review.purpose] + ' · ' + summary,
           'Share model IDs, capabilities, limits and rates with the current chat model. Connection names stay here.',
           ...(state.scope === 'discover'
             ? [
@@ -85,27 +87,34 @@ export function modelReviewFrame(
               ]),
           ...state.selected.flatMap((index) => {
             const row = review.options[index];
-            return row ? [row.title + ' · ' + row.connection, row.facts] : [];
+            return row
+              ? [
+                  scrubConsentText(row.title) + ' · ' + scrubConsentText(row.connection),
+                  scrubConsentText(row.facts),
+                ]
+              : [];
           }),
         ]
       : [
-          'Review models for this task · ' + review.purpose,
+          'Review models for this task · ' + purposeLabel[review.purpose],
           ...(state.failed ? ['Account unavailable. Check Models and try again.'] : []),
           summary,
           ...(state.editing || state.search
             ? [
                 (state.editing ? 'Find · ' : 'Filter · ') +
-                  (state.search || 'Type a model or account'),
+                  (state.search ? scrubConsentText(state.search) : 'Type a model or account'),
               ]
             : []),
           String((state.matches ? state.matches.indexOf(card.selected) : card.selected) + 1) +
             ' of ' +
             String(state.matches?.length ?? review.options.length) +
             (state.selected.includes(card.selected) ? ' · Selected' : ' · Not selected'),
-          choice?.title ?? 'No matching models. Change the filter.',
-          choice?.connection ?? '',
-          choice?.facts ?? '',
-          choice?.reason ?? 'Choose one or more models and review the permission.',
+          choice ? scrubConsentText(choice.title) : 'No matching models. Change the filter.',
+          choice ? scrubConsentText(choice.connection) : '',
+          choice ? scrubConsentText(choice.facts) : '',
+          choice?.reason
+            ? scrubConsentText(choice.reason)
+            : 'Choose one or more models and review the permission.',
         ];
   const body = lines.flatMap((line) => wrapWords(line, width));
   const perPage = Math.max(1, height - 1);

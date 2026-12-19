@@ -32,6 +32,7 @@ function inventory(
   scope: ModelPermission | 'cancel' | 'rotate',
   pinned?: 'high',
   policy?: (purpose: ModelPurpose) => boolean,
+  official = false,
 ) {
   const entries = Array.from({ length: 14 }, (_, i) => row(i));
   let version = 0;
@@ -53,6 +54,7 @@ function inventory(
   const choices = new WorkerChoices({
     catalog: {
       load,
+      ...(official ? { endpointKind: () => 'official' as const } : {}),
       captureConnection,
       captureWorkerAccount: () => Promise.resolve(captureConnection()),
     },
@@ -304,8 +306,19 @@ it('detects a membership change between pages without revealing a hidden account
   expect(await choices.browse(query, 1, turn)).toHaveProperty('nextPage', 2);
   expect(await choices.browse(query, 2, turn)).toHaveProperty('nextPage', 3);
 });
+it('shows native prices in USD and a distinct tools state when reviewing an official model', async () => {
+  const { choices, entries, review } = inventory('chat', undefined, undefined, true);
+  entries.splice(0, entries.length, { ...row(0), modelId: 'gpt-5.5', toolsQualified: false });
+  await choices.browse({ purpose: 'synthesis', tools: false, review: true }, 1, {});
+  const option = review.mock.calls[0]?.[0].options[0];
+  expect(option?.facts).toContain('Input / output $5 / $30 per M');
+  expect(option?.facts).toContain('context tiers apply');
+  expect(option?.facts).toContain('Tools · unavailable');
+  expect(option?.facts).not.toContain('microcents');
+  expect(choices.actions.inspect()[0]?.details).toContain('Final synthesis');
+});
 it('refuses interactive-only attempts on an alternate route and keeps qualified USD schedules under a cap', async () => {
-  const { choices, entries, cap } = inventory('chat');
+  const { choices, entries, cap, review } = inventory('chat');
   entries[1] = { ...row(1), toolAttempt: true };
   entries[2] = { ...row(2), independentAttempt: true };
   entries[3] = {
@@ -335,6 +348,9 @@ it('refuses interactive-only attempts on an alternate route and keeps qualified 
   };
   const first = await choices.browse({ ...query, review: true }, 1, {});
   expect(JSON.stringify(first)).not.toMatch(/m-01|m-02/u);
+  const option = review.mock.calls[0]?.[0].options.find((row) => row.title === 'm-03');
+  expect(option?.facts).toContain('Input $1.7 per M / output $2.5 per M');
+  expect(option?.facts).toContain('$0.001 per request');
   cap();
   expect(await choices.browse(query, 1, {})).toMatchObject({
     models: [

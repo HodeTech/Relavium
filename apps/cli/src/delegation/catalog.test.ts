@@ -94,6 +94,18 @@ describe('the project catalog as a delegation source', () => {
     expect(clamped.omittedTools).toEqual(['write_file', 'run_command']);
   });
 
+  it('never infers read or delegation access from an omitted authored grant', () => {
+    const agent = { ...CATALOG_AGENT };
+    delete agent.tools;
+    writeCatalogAgent(agent);
+    const parsed = resolveCatalogAgent(agent.id, opts());
+    if (!parsed) throw new Error('Missing authored agent');
+    const parent = ['read_file', 'delegate_task', 'ask_user'];
+    for (const definition of [parsed, { ...parsed, tools: [] }]) {
+      expect(clampCatalogAgent(definition, parent, parent).agent.tools).toEqual([]);
+    }
+  });
+
   it('lists nothing without a project and ignores an invalid file', () => {
     expect(listDelegableAgents({ ...opts(), projectConfigDir: undefined })).toEqual([]);
     writeFileSync(join(root, '.relavium', 'agents', 'broken.agent.yaml'), 'id: [');

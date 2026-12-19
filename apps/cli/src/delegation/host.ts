@@ -444,7 +444,9 @@ const DELEGATION_TRANSCRIPT_MAX_ENTRIES = 200;
 const DELEGATION_TRANSCRIPT_MAX_TEXT = 4_000;
 
 function transcriptText(text: string, max = DELEGATION_TRANSCRIPT_MAX_TEXT): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+  if (text.length <= max) return text;
+  const end = /[\ud800-\udbff]/u.test(text.charAt(max - 2)) ? max - 2 : max - 1;
+  return text.slice(0, end) + '…';
 }
 
 function transcriptInput(value: unknown): string {
@@ -992,9 +994,14 @@ export class DelegationHost {
     source: DelegatedOutcome | DelegatedQuestion,
     details: Omit<WorkerDeliveryUpdate, 'id' | 'revision' | 'parentId'>,
   ): void {
-    if ('request' in source) return;
     const worker = this.#workers.get(source.worker.id);
     if (!worker) return;
+    if ('request' in source) {
+      // A delayed overflow callback cannot retire a successor question.
+      if (details.state === 'dropped' && worker.currentDelivery === source)
+        this.#clearQuestion(worker, 'unavailable');
+      return;
+    }
     if (worker.currentDelivery !== source)
       return this.#tree.reports.record(source, details, this.#parentId);
     delete worker.deliveryInFlight;
@@ -1634,7 +1641,7 @@ export class DelegationHost {
       delete worker.currentDelivery;
       worker.settledOnce = false;
       this.#armTimeout(worker);
-      worker.run = this.#runTurn(worker, followUp.text, followUp.summary);
+      worker.run = this.#observeRun(worker, this.#runTurn(worker, followUp.text, followUp.summary));
     } else this.#updateActivity(worker);
     return this.#read(worker, true, read);
   }
@@ -1952,12 +1959,29 @@ export class DelegationHost {
         if ((worker.handoff || worker.disclosures.size) && !this.#authorized(worker, inspect))
           revoke();
       });
-    worker.run = this.#run(worker, input.task);
+    worker.run = this.#observeRun(worker, this.#run(worker, input.task));
     return {
       status: 'accepted',
       worker: { ...receipt, status: 'starting' },
       note: launchNote(input.source, input.omitted, grant, !!input.selection),
     };
+  }
+
+  async #observeRun(worker: Worker, run: Promise<void>): Promise<void> {
+    try {
+      await run;
+    } catch {
+      // A local failure after sendMessage (for example while joining a
+      // child) must still settle a reopened assignment and release its slot.
+      if (!worker.settledOnce) {
+        if (!isTerminated(worker)) this.#fail(worker, 'The worker could not complete its turn.');
+        try {
+          await this.#settle(worker);
+        } catch {
+          this.#cleanupNotice('Worker settlement could not be confirmed.');
+        }
+      } else this.#cleanupNotice('Worker completion could not be reported.');
+    }
   }
 
   async #run(worker: Worker, task: DelegatedTaskInput): Promise<void> {
@@ -2426,6 +2450,7 @@ export class DelegationHost {
         }
         worker.currentDelivery = question;
         this.#options.onQuestion(question);
+        if (worker.currentDelivery !== question) return;
         this.#appendTranscript(worker, {
           role: 'question',
           text: questionText,
@@ -2905,6 +2930,21 @@ export class DelegationHost {
     if (isTerminated(worker)) this.#releaseContext(worker);
   }
 
+  #postOutcome(outcome: DelegatedOutcome): void {
+    const failed = () => {
+      this.recordDelivery(outcome, { state: 'dropped' });
+      this.#cleanupNotice('Worker result could not be queued. Check Activity.');
+    };
+    try {
+      // The host callback is synchronous, but an async observer may
+      // also reject after the outcome has already been published.
+      const posted: unknown = this.#options.onSettled(outcome);
+      if (posted instanceof Promise) void posted.catch(failed);
+    } catch {
+      failed();
+    }
+  }
+
   async #settle(worker: Worker): Promise<void> {
     if (worker.settledOnce) return;
     worker.settling = false;
@@ -2950,11 +2990,11 @@ export class DelegationHost {
       worker.id,
       this.#usableReport(worker) && !worker.truncated && worker.displayResult === undefined,
       this.#options.now(),
-      this.#options.onSettled,
+      (frame) => this.#postOutcome(frame),
     );
     this.#park(worker);
     if (worker.status !== 'stopped' && worker.currentDelivery === outcome)
-      this.#options.onSettled(outcome);
+      this.#postOutcome(outcome);
     if (worker.summarized && worker.status === 'completed') return;
     this.#options.onProgress(
       worker.status === 'completed'
@@ -3287,7 +3327,9 @@ export class DelegationHost {
       ...(worker.agent.tools === undefined || worker.agent.tools.length === 0
         ? {}
         : { tools: [...worker.agent.tools] }),
-      ...(worker.error === undefined ? {} : { error: this.#inert(displayText(worker.error)) }),
+      ...(worker.error === undefined
+        ? {}
+        : { error: transcriptText(this.#inert(displayText(worker.error)), 1_000) }),
       ...(worker.question === undefined
         ? {}
         : {

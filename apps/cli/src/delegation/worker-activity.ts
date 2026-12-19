@@ -1,3 +1,4 @@
+import { byCodeUnit } from '@relavium/shared';
 import type {
   DelegationResult,
   DelegationSnapshot,
@@ -9,6 +10,9 @@ import { WorkerAssignments, displayText, type WorkerAssignment } from './worker-
 
 export type { WorkerAssignment };
 export const ACTIVITY_PAGE_SIZE = 100;
+// Keep two pages of released summaries, plus any ancestors still needed
+// to reach live workers. Report bodies have their own retention ledger.
+const RELEASED_ROWS = 2 * ACTIVITY_PAGE_SIZE;
 type Counts = Readonly<ReturnType<typeof countWorkers>>;
 
 export interface ActivityWorker extends DelegationSnapshot {
@@ -212,6 +216,7 @@ function immutable(row: ActivityWorker): ActivityWorker {
 export class WorkerProjection {
   readonly assignments = new WorkerAssignments();
   readonly #entries = new Map<string, Entry>();
+  readonly #released = new Set<Entry>();
   readonly #order: Entry[] = [];
   #roots: Entry[] = [];
   readonly #alerts = new Map<string, WorkerAlert>();
@@ -220,8 +225,8 @@ export class WorkerProjection {
   constructor(history?: import('./report-history.js').ReportHistory) {
     this.#history = history;
   }
-  readonly #forget = new WeakSet<ForgetPreview>();
-  readonly #previews = new WeakMap<WorkerStopPreview, number>();
+  readonly #forget = new WeakMap<ForgetPreview, Entry>();
+  readonly #previews = new WeakMap<WorkerStopPreview, { entry: Entry; generation: number }>();
   #counts: Counts = empty;
   #attentionCount = 0;
   #revision = 0;
@@ -265,16 +270,18 @@ export class WorkerProjection {
       return entry.owner.holdReview ? entry.owner.holdReview() : () => {};
     },
     previewForget: (id: string) => {
-      const scope = this.#entries.get(id)?.owner?.forgetScope?.();
-      if (!scope?.length) return;
+      const entry = this.#entries.get(id);
+      const scope = entry?.owner?.forgetScope?.();
+      if (!entry || !scope?.length) return;
       const preview = Object.freeze({
         id,
         scope: Object.freeze(scope.map((row) => Object.freeze(row))),
       });
-      this.#forget.add(preview);
+      this.#forget.set(preview, entry);
       return preview;
     },
     confirmForget: (preview: ForgetPreview) => {
+      if (this.#forget.get(preview) !== this.#entries.get(preview.id)) return false;
       if (!this.#forget.delete(preview)) return false;
       const owner = this.#entries.get(preview.id)?.owner;
       const current = owner?.forgetScope?.();
@@ -319,7 +326,7 @@ export class WorkerProjection {
   });
 
   #openRoots() {
-    const roots = this.#roots;
+    let roots = this.#roots;
     // One rank per root on explicit open. Do not copy worker records,
     // descendant trees, or transcripts. Refresh reads just the visible page.
     const priority = (entry: Entry) => {
@@ -332,16 +339,25 @@ export class WorkerProjection {
           row.descendants.waiting + row.descendants.failed > 0,
       );
     };
-    const initial = roots
+    let initial = roots
       .slice()
       .sort(
         (a, b) =>
           priority(b) - priority(a) ||
           a.row.startedAt - b.row.startedAt ||
-          a.row.id.localeCompare(b.row.id),
+          byCodeUnit(a.row.id, b.row.id),
       );
-    return (offset: number) =>
-      this.#snapshot(offset, this.#roots, roots === this.#roots ? initial : undefined);
+    return (offset: number) => {
+      if (roots !== this.#roots) {
+        // Eviction must not replace the inspector's priority order with
+        // admission order, or leave an old id pointing at a new worker.
+        const surviving = initial.filter((row) => this.#entries.get(row.row.id) === row);
+        const seen = new Set(surviving);
+        roots = this.#roots;
+        initial = [...surviving, ...roots.filter((row) => !seen.has(row))];
+      }
+      return this.#snapshot(offset, roots, initial);
+    };
   }
   #snapshot(start: number, entries = this.#order, initial?: readonly Entry[]): WorkerPage {
     // Admission order and sibling membership are indexed once. A branch
@@ -466,6 +482,7 @@ export class WorkerProjection {
       ...(previous.parentId === undefined ? {} : { parentId: previous.parentId }),
     });
     this.#publish(entry, previous);
+    if (!entry.owner) this.#trimReleased();
   }
 
   #publish(entry: Entry, previous: ActivityWorker | undefined): void {
@@ -536,15 +553,17 @@ export class WorkerProjection {
       revision,
       activeDescendants: descendants.running + descendants.waiting,
     });
-    this.#previews.set(preview, entry.stopGeneration);
+    this.#previews.set(preview, { entry, generation: entry.stopGeneration });
     return preview;
   }
 
   #confirm(preview: WorkerStopPreview): 'requested' | 'changed' | 'finished' {
     const entry = this.#entries.get(preview.id);
     if (!entry?.owner?.canStop()) return 'finished';
+    const issued = this.#previews.get(preview);
     if (
-      this.#previews.get(preview) !== entry.stopGeneration ||
+      issued?.entry !== entry ||
+      issued.generation !== entry.stopGeneration ||
       entry.row.revision !== preview.revision
     )
       return 'changed';
@@ -558,11 +577,53 @@ export class WorkerProjection {
     if (!entry) return;
     entry.owner = undefined;
     entry.row = Object.freeze({ ...entry.row, resultAvailable: false });
+    this.#released.add(entry);
+    this.#trimReleased();
     this.#invalidate();
+  }
+
+  #trimReleased() {
+    while (this.#released.size > RELEASED_ROWS) {
+      let oldest: Entry | undefined;
+      for (const entry of this.#released) {
+        if (
+          entry.children.length === 0 &&
+          (entry.row.endedAt !== undefined ||
+            ['failed', 'completed', 'stopped'].includes(entry.row.status))
+        ) {
+          oldest = entry;
+          break;
+        }
+      }
+      if (!oldest) return;
+      this.#released.delete(oldest);
+      this.#entries.delete(oldest.row.id);
+      this.#order.splice(this.#order.indexOf(oldest), 1);
+      const siblings = oldest.parent?.children;
+      if (siblings) siblings.splice(siblings.indexOf(oldest), 1);
+      else this.#roots = this.#roots.filter((root) => root !== oldest);
+      this.#setAlert(oldest, undefined, oldest.row);
+      const before = countWorkers([oldest.row]);
+      this.#counts = adjust(this.#counts, before, empty);
+      for (let ancestor = oldest.parent; ancestor; ancestor = ancestor.parent) {
+        ancestor.stopGeneration++;
+        ancestor.row = Object.freeze({
+          ...ancestor.row,
+          descendants: adjust(ancestor.row.descendants, before, empty),
+        });
+      }
+      if (this.#latestEndedAt === oldest.row.endedAt) {
+        this.#latestEndedAt = undefined;
+        for (const { row } of this.#order)
+          if (row.endedAt !== undefined)
+            this.#latestEndedAt = Math.max(this.#latestEndedAt ?? 0, row.endedAt);
+      }
+    }
   }
 
   clear(): void {
     this.#entries.clear();
+    this.#released.clear();
     this.#order.length = 0;
     this.#roots = [];
     this.#alerts.clear();

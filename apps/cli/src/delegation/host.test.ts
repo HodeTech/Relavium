@@ -19,7 +19,11 @@ import {
   type SessionStreamHandleEvent,
   type SessionTurnPolicy,
 } from '@relavium/core';
-import { DELEGATION_RESULT_MAX_CHARS, DelegationLaunchSchema } from '@relavium/shared';
+import {
+  DELEGATION_RESULT_MAX_CHARS,
+  DelegationLaunchSchema,
+  DelegationSnapshotSchema,
+} from '@relavium/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { activityWithHistory } from '../home/activity-history.js';
@@ -191,6 +195,7 @@ function rig(options?: {
   readonly maxDepth?: number;
   readonly endpoint?: 'official' | 'custom';
   readonly onQuestion?: (question: import('./host.js').DelegatedQuestion) => void;
+  readonly onSettled?: DelegationHostOptions['onSettled'];
   readonly questionTimeoutMs?: number;
   readonly hangFirstOnly?: boolean;
   readonly hangNestedOnly?: boolean;
@@ -294,7 +299,7 @@ function rig(options?: {
       return Promise.resolve(child);
     },
     onSettledActivity: (outcome) => journal.push(outcome),
-    onSettled: (outcome) => outcomes.push(outcome),
+    onSettled: options?.onSettled ?? ((outcome) => outcomes.push(outcome)),
     onProgress: (notice) => notices.push(notice),
   });
   const port = createDelegationPort();
@@ -1185,6 +1190,58 @@ describe('the delegation host (2.6.N)', () => {
     await host.close();
   });
 
+  it('bounds the model-facing error without splitting a surrogate pair', async () => {
+    const { host, children, outcomes } = rig({ hang: true });
+    try {
+      const launch = await host.delegateTask({ name: 'failure', task: 'first' });
+      if (launch.status !== 'accepted') throw new Error('launch refused');
+      children[0]?.release('failure '.repeat(124) + 'short 😀' + ' details'.repeat(500));
+      await vi.waitFor(() => expect(outcomes).toHaveLength(1));
+      const worker = DelegationSnapshotSchema.parse(outcomes[0]?.worker);
+      expect(worker.error).toHaveLength(999);
+      expect(worker.error).toMatch(/short …$/u);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it.each(['queue', 'async queue', 'join'])(
+    'settles a follow-up despite a %s failure',
+    async (failure) => {
+      const onSettled = vi.fn<(outcome: DelegatedOutcome) => unknown>();
+      const { host, notices } = rig({ onSettled, maxActive: 1 });
+      try {
+        const launch = await host.delegateTask({ name: 'again', task: 'first' });
+        if (launch.status !== 'accepted') throw new Error('launch refused');
+        const id = launch.worker.id;
+        await vi.waitFor(() => expect(onSettled).toHaveBeenCalledOnce());
+        if (failure === 'join')
+          vi.spyOn(host.workflowSlots.reports, 'replacement').mockImplementationOnce(() => {
+            throw new Error('local');
+          });
+        else if (failure === 'async queue')
+          onSettled.mockImplementationOnce(() => Promise.reject(new Error('delivery')));
+        else
+          onSettled.mockImplementationOnce(() => {
+            throw new Error('delivery');
+          });
+        await host.control({ action: 'send', id, message: 'second turn' });
+        await vi.waitFor(() =>
+          expect(host.operator.worker(id)?.status).toBe(
+            failure === 'join' ? 'failed' : 'completed',
+          ),
+        );
+        if (failure !== 'join') {
+          expect(host.operator.delivery?.(id, 2)).toBe('Delivery dropped');
+          expect(notices.join(' ')).toContain('could not be queued');
+        }
+        expect((await host.delegateTask({ name: 'next', task: 'third' })).status).toBe('accepted');
+      } finally {
+        await host.close();
+      }
+    },
+  );
+
   it('re-admits a completed worker for a follow-up and gives the new turn its own timeout', async () => {
     const { host, children } = rig({
       hangSecondTurnOnly: true,
@@ -1407,6 +1464,46 @@ describe('the delegation host (2.6.N)', () => {
       expect(host.operator.worker(launch.worker.id)?.question).toBeDefined();
       host.stop(launch.worker.id);
       await expect(next).resolves.toEqual({ kind: 'skipped' });
+    } finally {
+      await host.close();
+    }
+  });
+
+  it('drops only the exact overflowing question and resumes its worker immediately', async () => {
+    const questions: import('./host.js').DelegatedQuestion[] = [];
+    const { host, built } = rig({ hang: true, onQuestion: (item) => questions.push(item) });
+    try {
+      const launch = await host.delegateTask({ name: 'asker', task: 'decide' });
+      const ask = built[0]?.options.askUser;
+      if (launch.status !== 'accepted' || !ask) throw new Error('missing child');
+      const request = {
+        questions: [
+          {
+            header: 'Path',
+            question: 'Where?',
+            multiSelect: false,
+            options: [
+              { label: 'Left', description: 'Try left.' },
+              { label: 'Right', description: 'Try right.' },
+            ],
+          },
+        ],
+      };
+      const first = ask(request);
+      const item = questions[0];
+      if (!item) throw new Error('missing question');
+      host.recordDelivery(item, { state: 'dropped' });
+      await expect(first).resolves.toEqual({ kind: 'skipped' });
+      expect(host.operator.transcript(launch.worker.id)?.at(-1)?.text).toContain(
+        'could not be relayed',
+      );
+      const second = ask(request);
+      host.recordDelivery(item, { state: 'dropped' });
+      expect(host.operator.worker(launch.worker.id)?.questionRevision).toBe(2);
+      const newer = questions[1];
+      if (!newer) throw new Error('missing second question');
+      host.recordDelivery(newer, { state: 'dropped' });
+      await expect(second).resolves.toEqual({ kind: 'skipped' });
     } finally {
       await host.close();
     }

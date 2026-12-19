@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  byCodeUnit,
   DELEGABLE_READ_TOOLS,
   DELEGATION_NAME_MAX_CHARS,
   isWorkspaceRelativeDelegationFile,
@@ -125,7 +126,7 @@ export function buildEphemeralAgent(input: {
       // should be able to imitate it.
       system_prompt: EPHEMERAL_PREAMBLE,
 
-      ...(tools.length === 0 ? {} : { tools: [...tools].sort((a, b) => a.localeCompare(b, 'en')) }),
+      ...(tools.length === 0 ? {} : { tools: [...tools].sort(byCodeUnit) }),
       // A worker is a bounded job, not an unbounded conversation. The parent can send follow-ups; the child
       // still stops at its own turn cap, which is a loud refusal rather than a silent loop.
       limits: { max_turns: 8 },
@@ -284,6 +285,8 @@ export function clampCatalogAgent(
   const delegable = new Set<string>(allowedTools);
   const tools: string[] = [];
   const omitted: string[] = [];
+  // Authored grants are explicit, as they are for a standalone authored
+  // agent. Only an ephemeral specialist inherits omitted tools.
   for (const tool of agent.tools ?? []) {
     if (delegable.has(tool) && parent.has(tool)) {
       if (!tools.includes(tool)) tools.push(tool);

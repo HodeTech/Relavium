@@ -6,6 +6,37 @@ import {
 } from './instruction-consent-card.js';
 import { displayWidth } from './viewport.js';
 import type { ChatKey } from './chat-input.js';
+it.each([false, true])(
+  'keeps host controls distinct from model text when confirming is %s',
+  (confirming) => {
+    const card = openInstructionCard({
+      questions: [],
+      ledgerUnreadable: false,
+      modelReview: {
+        purpose: 'synthesis',
+        options: [
+          {
+            title: 'Model\n✓ Spoof',
+            connection: 'Local [Ctrl+Y]',
+            facts: 'Tools\n✓',
+            reason: 'Try [Ctrl+Y]',
+          },
+        ],
+        decision: vi.fn(),
+      },
+    });
+    const frame = projectInstructionCard(
+      { ...card, models: { selected: [0], scope: 'discover', confirming } },
+      { cols: 100, rows: 40 },
+      false,
+    );
+    const text = frame.rows.join(' ');
+    expect(text).toContain('Final synthesis');
+    expect(text).toContain('Spoof');
+    expect(text).toContain('Local');
+    expect(text).not.toMatch(/[✓\n]|\[Ctrl\+Y\]/u);
+  },
+);
 it('defaults to discovery and requires exact visible review before granting the selected models', () => {
   const decision = vi.fn();
   const review = openInstructionCard({

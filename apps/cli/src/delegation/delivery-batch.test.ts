@@ -129,6 +129,25 @@ it('bounds a paused queue, keeps pending questions and identifies dropped revisi
   expect(inbox.take().frames[0]?.source).toBe(first);
 });
 
+it('keeps earlier questions ahead of arrivals even when a paused batch is restored', () => {
+  const lost: WorkerDelivery[] = [];
+  const inbox = new WorkerInbox(
+    () => true,
+    (item) => lost.push(item),
+  );
+  const questions = Array.from({ length: 33 }, (_, id) => sample(id, true));
+  questions.forEach((item) => inbox.enqueue(item));
+  const first = inbox.take().frames.map((row) => row.source);
+  expect(first).toEqual(questions.slice(0, 8));
+  expect(lost).toEqual(questions.slice(32));
+  const next = sample(34, true);
+  inbox.enqueue(next);
+  inbox.restore(first);
+  expect(lost.at(-1)).toBe(next);
+  expect(inbox.size).toBe(32);
+  expect(inbox.take().frames.map((row) => row.source)).toEqual(first);
+});
+
 it('keeps a full four-question card intact under the encoded delivery bound', () => {
   const source = sample(1, true);
   const request = {
