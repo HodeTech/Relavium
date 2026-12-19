@@ -657,14 +657,14 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
       home: {
         group: 'setup',
         rank: 55,
-        description: 'View and edit operator preferences.',
+        description: `Edit operator preferences. ${keyToken('Ctrl+P')} keeps your draft.`,
         positional: { name: 'section', values: settingsSectionsFor(true).map(({ id }) => id) },
         surface: 'popup',
       },
       ...inChats({
         group: 'model',
         rank: 60,
-        description: `Edit preferences. ${settingsHomeSummary}`,
+        description: `Edit preferences. ${keyToken('Ctrl+P')} keeps your draft. ${settingsHomeSummary}`,
         positional: { name: 'section', values: settingsSectionsFor(false).map(({ id }) => id) },
         surface: 'popup',
         available: ({ turnRunning }) =>

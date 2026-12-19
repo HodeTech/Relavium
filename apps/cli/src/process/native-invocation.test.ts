@@ -1,3 +1,5 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { incident } from '../diagnostics/source.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OwnedTtyOutput } from '../test-support.js';
 import {
@@ -66,9 +68,13 @@ afterEach(() => {
   for (const dispose of cleanup.splice(0)) dispose();
 });
 
-function fixture(stderr: OwnedTtyOutput = new OwnedTtyOutput(), stdout = new OwnedTtyOutput()) {
+function fixture(
+  stderr: OwnedTtyOutput = new OwnedTtyOutput(),
+  stdout = new OwnedTtyOutput(),
+  record = false,
+) {
   const clock = new Clock();
-  const registry = new InvocationRegistry(clock);
+  const registry = new InvocationRegistry(clock, undefined, record ? incident : undefined);
   let fatal: () => void = () => undefined;
   let background: (reason: unknown) => void = () => undefined;
   let exitCode: string | number | undefined;
@@ -284,6 +290,23 @@ describe('inert native invocation foundation', () => {
     expect(f.exit).toHaveBeenCalledOnce();
   });
 
+  recordingCase(
+    'observes background, broken output and fatal paths without changing exit or repeating a sink failure',
+    async () => {
+      await verifyRecording(['background_failed', 'output_failed', 'process_fatal'], async () => {
+        const f = fixture(undefined, undefined, true);
+        f.background(new Error('PRIVATE_NOTICE'));
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        f.registry.assertAdmitting();
+        f.stdout.emit('error', Object.assign(new Error('PRIVATE_STDOUT'), { code: 'EPIPE' }));
+        f.stdout.emit('close');
+        expect(await f.native.finished).toBe(9);
+        const g = fixture(undefined, undefined, true);
+        g.fatal();
+        expect(await g.native.finished).toBe(9);
+      });
+    },
+  );
   it('preserves background keepalive without sealing admission or forcing exit', async () => {
     const f = fixture();
     const touched = vi.fn(() => {

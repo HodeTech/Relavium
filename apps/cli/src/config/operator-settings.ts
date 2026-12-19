@@ -68,11 +68,15 @@ export const SETTINGS_SECTIONS = [
     effect: 'Check the bundled list, retained updates and signed update options.',
   },
   {
+    id: 'diagnostics',
+    label: 'Diagnostics',
+    effect: 'Record warnings and errors locally. Inspect a log or prepare a support report.',
+  },
+  {
     id: 'install',
     homeOnly: true,
     label: 'This install',
-    effect:
-      'Inspect the running version, Node, configuration and local files. Open diagnostics here.',
+    effect: 'Inspect the running version, Node, configuration and local files. Run local checks.',
   },
   {
     id: 'maintenance',

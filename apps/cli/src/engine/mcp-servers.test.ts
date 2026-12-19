@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { parseWorkflow, type WorkflowDefinition } from '@relavium/core';
 import {
   McpError,
@@ -1079,6 +1080,23 @@ describe('connectAgentMcp', () => {
     ).toThrow(/must not embed credentials/);
   });
 
+  recordingCase(
+    'classifies a typed connection refusal and a separate opaque failure once each',
+    async () => {
+      await verifyRecording(['mcp_failed', 'mcp_failed'], async () => {
+        for (const cause of [new McpError('PRIVATE_ENDPOINT'), new Error('PRIVATE_STARTUP')]) {
+          const result = connectAgentMcp([stdioRef()], {
+            cwd: '/work',
+            consentGate: PASS_CONSENT,
+            startMcpClient: () => Promise.reject(cause),
+          });
+          if (cause instanceof McpError)
+            await expect(result).rejects.toMatchObject({ code: 'invalid_invocation' });
+          else await expect(result).rejects.toBe(cause);
+        }
+      });
+    },
+  );
   it('wraps an McpError connect failure as a typed CliError with the secret-free message, no cause', async () => {
     const promise = connectAgentMcp([stdioRef()], {
       cwd: '/work',

@@ -247,7 +247,11 @@ export interface PopupForm {
  * - `form`: fields set together and applied by `Enter` ({@link PopupForm}).
  * - `done`: a flow's persistent result ({@link PopupDone}), in the one shape every flow's last step has.
  */
-export type PopupContent =
+export type PopupContent = PopupBodyContent & {
+  /** Reserve these lines on every page, including the short guarded prompt. */
+  readonly safetyNotice?: string;
+};
+type PopupBodyContent =
   | { readonly kind: 'loading'; readonly what: string }
   | { readonly kind: 'empty'; readonly what: string; readonly next: string }
   | { readonly kind: 'error'; readonly what: string; readonly next: string }
@@ -760,7 +764,8 @@ export function naturalBodyRows(
   maxListRows = Number.POSITIVE_INFINITY,
   innerWidth?: number,
 ): number {
-  const filterRows = state.filter === undefined ? 0 : 1;
+  const filterRows =
+    (state.filter === undefined ? 0 : 1) + noticeHeight(content, innerWidth ?? FLOOR_INNER_WIDTH);
   switch (content.kind) {
     case 'loading':
       return filterRows + 1;
@@ -803,15 +808,22 @@ export function naturalBodyRows(
  * a list draws its rows in (below its filter line and its heading, above its effect paragraph, and at most the list window). What a page
  * moves by and what a confirmation line or a form must fit whole to be answered: the slot binds it, and the legend is judged on it.
  */
+function noticeHeight(content: PopupContent, width: number) {
+  return content.safetyNotice === undefined ? 0 : warningRows(content.safetyNotice, width).length;
+}
 export function bodyPageRows(
   content: PopupContent,
   hasFilter: boolean,
   geometry: Pick<PopupBoxGeometry, 'bodyRows' | 'listRows' | 'innerWidth'>,
 ): number {
-  const filterRows = hasFilter ? 1 : 0;
+  const filterRows = (hasFilter ? 1 : 0) + noticeHeight(content, geometry.innerWidth);
   switch (content.kind) {
     case 'report':
-      return reportPageRows(geometry, hasFilter, content.page === true);
+      return reportPageRows(
+        { ...geometry, bodyRows: geometry.bodyRows - noticeHeight(content, geometry.innerWidth) },
+        hasFilter,
+        content.page === true,
+      );
     case 'form':
       return Math.max(1, geometry.bodyRows - filterRows);
     case 'list': {
@@ -1102,7 +1114,12 @@ export function popupBody(
   const lines: SheetLine[] = [];
   if (state.filter !== undefined)
     lines.push(bodyLine('row', inputRow(state, state.filter, width), width));
-  const room = Math.max(1, geometry.bodyRows - lines.length);
+  const notice =
+    content.safetyNotice === undefined
+      ? []
+      : warningRows(content.safetyNotice, width).map((text) => bodyLine('notice', text, width));
+  const available = geometry.bodyRows - notice.length;
+  const room = Math.max(1, available - lines.length);
   switch (content.kind) {
     case 'loading': {
       const clock = elapsed === undefined ? '' : `  ${elapsed}`;
@@ -1154,7 +1171,7 @@ export function popupBody(
         ...reportLines(
           content.lines,
           state.offset,
-          reportPageRows(geometry, state.filter !== undefined, content.page === true),
+          bodyPageRows(content, state.filter !== undefined, geometry),
           width,
         ),
       );
@@ -1165,6 +1182,12 @@ export function popupBody(
     case 'done':
       lines.push(...doneBody(content, room, width));
       break;
+  }
+  if (notice.length) {
+    while (lines.length < available) lines.push(bodyLine('text', '', width));
+    return {
+      lines: [...lines.slice(0, Math.max(0, available)), ...notice].slice(0, geometry.bodyRows),
+    };
   }
   return { lines: lines.slice(0, geometry.bodyRows) };
 }

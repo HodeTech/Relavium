@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { CliError } from '../process/cli-error.js';
 import type { CliInvocation } from '../process/invocation.js';
 import type { SuspendAttachment, SuspendPort } from '../render/suspend.js';
@@ -133,11 +134,20 @@ export class SessionInkMount {
       this.#input?.enter();
       this.#assertEntering();
       if (this.#sealed) throw new CliError('cli_internal', '');
-      const handle = create();
-      native.unmount = handle.unmount.bind(handle);
-      this.#exited = handle.waitUntilExit();
-      void this.#exited.catch(this.#report);
-      return handle;
+      // Observe native construction and autonomous Ink exit once. Later
+      // joins still see the same rejection without another renderer event.
+      try {
+        const handle = create();
+        native.unmount = handle.unmount.bind(handle);
+        this.#exited = handle.waitUntilExit();
+        void this.#exited.catch((cause: unknown) =>
+          this.#report(classified('renderer_failed', cause)),
+        );
+        return handle;
+      } catch (cause) {
+        classified('renderer_failed', cause);
+        throw cause;
+      }
     });
   }
 

@@ -1,4 +1,4 @@
-import { incident, classified } from '../diagnostics/source.js';
+import { classified } from '../diagnostics/source.js';
 import type { WorkflowDefinition, ToolHostCallOptions } from '@relavium/core';
 import {
   MCP_DEADLINES,
@@ -889,10 +889,12 @@ async function startMcpClientFailLoud(
       ? start(configs, connectSignal, work ?? owned)
       : start(configs, connectSignal, work ?? owned, lifecycle));
   } catch (err) {
-    if (!(err instanceof McpError) && !windowsTeardownRefusal(err)) incident('mcp_failed');
     // Typed MCP refusals retain their existing public classifier below. An opaque failure must
     // reach its owner before a self-cleanup lifetime can hold this rejection indefinitely.
-    if (!(err instanceof McpError) && !windowsTeardownRefusal(err)) onFailure?.(err);
+    if (!(err instanceof McpError) && !windowsTeardownRefusal(err)) {
+      classified('mcp_failed', err);
+      onFailure?.(err);
+    }
     // A session builder without an external pre-handle owner must self-clean before propagating.
     owned?.seal();
     await owned?.done;

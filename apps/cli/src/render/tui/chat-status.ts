@@ -19,6 +19,7 @@ export function chatStatusLine(
   state: SessionViewState,
   facts: {
     readonly mode: ChatMode;
+    readonly diagnostic?: string | undefined;
     readonly effortTiers?: readonly ReasoningEffort[] | undefined;
     readonly reasoningEffort?: ReasoningEffort | undefined;
     readonly provider?: string | undefined;
@@ -50,5 +51,6 @@ export function chatStatusLine(
     },
     columns,
     leftMargin,
+    facts.diagnostic,
   );
 }

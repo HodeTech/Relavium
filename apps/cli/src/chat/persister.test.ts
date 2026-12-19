@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { prepareOutputCapPlan } from '@relavium/llm';
 import { noInstructions } from '../instructions/options.js';
 import { DEFAULT_CHAT_MODEL } from './default-agent.js';
@@ -517,6 +518,25 @@ describe('createSessionPersister', () => {
     persister.close();
   });
 
+  recordingCase(
+    'records one failed durable turn while preserving the original failure latch',
+    async () => {
+      await verifyRecording(['persistence_failed'], async () => {
+        const { built, persister } = await setup(scriptedResolver([textTurn('PRIVATE_REPLY')]));
+        built.session.start();
+        persister.start();
+        const blocked = new Error('PRIVATE_DB_FAILURE');
+        vi.spyOn(store, 'writeTurn').mockImplementationOnce(() => {
+          throw blocked;
+        });
+        persister.beginUserTurn('PRIVATE_INPUT');
+        await built.session.sendMessage('PRIVATE_INPUT');
+        expect(persister.durabilityFailure).toBe(blocked);
+        expect(listenerNotes).toHaveLength(1);
+        expect(store.loadMessages('sess-1')).toHaveLength(0);
+      });
+    },
+  );
   /* --- #228: a failed turn write must leave NOTHING, not half a turn --- */
 
   it('SELF-ATTACHES to a real governor, so a commitment reaches the db with no manual wiring', async () => {

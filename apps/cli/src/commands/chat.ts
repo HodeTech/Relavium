@@ -1,3 +1,4 @@
+import { diagnosticsAccess } from '../diagnostics/entry.js';
 import type { AbortSignalLike } from '@relavium/shared';
 import { savedChatActions } from '../home/saved-chat-actions.js';
 import { freshTitleGeneration, titleOperator } from '../chat/title-operator.js';
@@ -5712,6 +5713,7 @@ export function createChatLineHandler(
             ? {}
             : {
                 operator: {
+                  diagnostics: diagnosticsAccess(deps.invocation),
                   titles: titleControl,
                   ...createOperatorSettingsPort(
                     wiring.startingModes,

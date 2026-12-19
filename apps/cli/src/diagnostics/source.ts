@@ -5,6 +5,7 @@ import type { DiagnosticController } from './controller.js';
 
 export interface Slot {
   current?: DiagnosticController;
+  changed?: Set<() => void>;
 }
 const observed = new WeakMap<Slot, WeakSet<object>>();
 export function wasClassified(slot: Slot | undefined, error: unknown) {
@@ -15,10 +16,13 @@ export function wasClassified(slot: Slot | undefined, error: unknown) {
     observed.get(slot)?.has(error) === true
   );
 }
-export function classified<E extends object>(site: DiagnosticSite, error: E): E {
+export function classified<E>(site: DiagnosticSite, error: E): E {
   const target = observation.getStore();
-  if (target && !target.seen.has(error)) {
-    target.seen.add(error);
+  if (target) {
+    if (typeof error === 'object' && error !== null) {
+      if (target.seen.has(error)) return error;
+      target.seen.add(error);
+    }
     incident(site);
   }
   return error;
@@ -123,7 +127,9 @@ export function streamSink(source: object) {
     details: Partial<Omit<DiagnosticFact, 'site' | 'stream' | 'sequence' | 'event'>> = {},
   ) => {
     const stream = observer.stream(source);
-    if (stream !== undefined) observer.emit({ site, stream, sequence, event, ...details });
+    if (stream === undefined) return false;
+    observer.emit({ site, stream, sequence, event, ...details });
+    return true;
   };
 }
 /** Local MCP can fulfil the call while reporting an application error.

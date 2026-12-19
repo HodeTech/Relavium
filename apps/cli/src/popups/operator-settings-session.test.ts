@@ -1219,7 +1219,7 @@ describe('operator Settings', () => {
     expect(test.lines()[0]).toBe('Relavium 0.0.0-dev · source run');
     expect(test.lines()).toContain('History database');
     expect(openDoctor).not.toHaveBeenCalled();
-    expect(test.step().spec.enter).toBe('open diagnostics');
+    expect(test.step().spec.enter).toBe('run local checks');
     test.key('', ENTER);
     expect(openDoctor).toHaveBeenCalledOnce();
   });
@@ -1239,6 +1239,8 @@ describe('operator Settings', () => {
     test.key('', ESC);
     expect(test.rows().all.join()).toContain('Web access');
     test.key('', DOWN);
+    test.key('', DOWN);
+    expect(test.rows().highlighted).toBe('diagnostics');
     test.key('', DOWN);
     expect(test.rows().highlighted).toBe('install');
     test.key('', ENTER);
@@ -1299,10 +1301,10 @@ describe('operator Settings', () => {
     },
   );
 
-  it('finds installation diagnostics through search on the Home', () => {
+  it('finds local checks through search on the Home', () => {
     const test = rig();
     test.key('/');
-    test.key('diagnostics');
+    test.key('local checks');
     expect(test.rows().highlighted).toBe('install');
     test.key('', ENTER);
     expect(test.step().spec.name).toBe('This install · install');
@@ -1429,6 +1431,7 @@ describe('operator Settings', () => {
         ['terminal', 'Terminal & display'],
         ['requests', 'Requests & data'],
         ['catalog', 'Model catalog'],
+        ['diagnostics', 'Diagnostics'],
         ['install', 'This install'],
         ['maintenance', 'Maintenance'],
       ] as const;
@@ -1451,7 +1454,8 @@ describe('operator Settings', () => {
           continue;
         }
         expect(direct).toEqual({ kind: 'operator-settings', section: id });
-        const title = id === 'web' ? 'Tasks' : label + ' · ' + id;
+        const title =
+          id === 'diagnostics' ? 'Diagnostics' : id === 'web' ? 'Tasks' : label + ' · ' + id;
         expect(rig(id, { surface }).step().spec.name).toBe(title);
         expect(listed.rows().all).toContain(label);
         for (let left = listed.rows().all.length; left > 0; left--) {

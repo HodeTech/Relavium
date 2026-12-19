@@ -1,3 +1,4 @@
+import { openDiagnostics } from './diagnostics-session.js';
 import { workerPermissions } from './worker-permissions.js';
 import { openAccess, type SettingsAnchor } from './access-navigation.js';
 import { basename, join } from 'node:path';
@@ -237,13 +238,17 @@ export function openOperatorSettings(
   port: OperatorSettingsPort,
   anchor?: SettingsAnchor,
 ): PopupOpenResult {
+  if (request.section === 'diagnostics') return openDiagnostics(request, port);
   if (request.section === 'web') return openAccess(request);
   const { host, origin } = request;
   const confinement = request.port.permissions?.confinement;
   const projectConfinement = confinement?.currentProject;
   const atHome = request.port.surface === 'home';
   const available = settingsSectionsFor(atHome);
-  const sections = available.filter((section) => section.id !== 'web');
+  const sections = available.filter(
+    (section) => section.id !== 'web' && section.id !== 'diagnostics',
+  );
+  const diagnostics = available.find((section) => section.id === 'diagnostics');
   const webSection = available.find((section) => section.id === 'web');
   const target = reviewedPath(displayPath(port.target, displayRoots(undefined, port.home)));
   const fileLabel = reviewedPath(basename(port.target));
@@ -933,7 +938,7 @@ export function openOperatorSettings(
                   ? []
                   : pathLines(join(dir, 'workspace.toml'))),
               ]),
-        ...(request.openDoctor === undefined ? ['For diagnostics, open /doctor.'] : []),
+        ...(request.openDoctor === undefined ? ['For local checks, open /doctor.'] : []),
       ],
     };
   };
@@ -1060,6 +1065,15 @@ export function openOperatorSettings(
       match: 'search page fetch domain internet web tools',
       enterVerb: 'open',
     });
+  if (diagnostics)
+    shortcuts.push({
+      id: diagnostics.id,
+      label: diagnostics.label,
+      effect: diagnostics.effect,
+
+      match: 'diagnose diagnostics logs support crash crashes warnings errors fatal',
+      enterVerb: 'open',
+    });
   const searchSections = new Map<string, SettingsSection>();
 
   const paintSections = (context: PopupContext): void => {
@@ -1073,14 +1087,14 @@ export function openOperatorSettings(
         steps.list,
         content,
         [SEARCH, PATH],
-        id === 'install' && request.openDoctor !== undefined ? 'open diagnostics' : undefined,
+        id === 'install' && request.openDoctor !== undefined ? 'run local checks' : undefined,
       );
       if (id === 'install') {
         rows.push({
           id,
           label,
           effect,
-          match: 'about platform config path history database version diagnostics',
+          match: 'about platform config path history database version doctor local checks',
           enterVerb: 'go to setting',
         });
         searchSections.set(id, id);
@@ -1163,7 +1177,7 @@ export function openOperatorSettings(
           homeOnlySettingsSection(steps.section) ? sectionView(steps.section) : error,
           [REFRESH, PATH],
           install && request.openDoctor !== undefined
-            ? 'open diagnostics'
+            ? 'run local checks'
             : steps.section === 'maintenance' && port.history !== undefined
               ? 'open'
               : false,
@@ -1768,7 +1782,8 @@ export function openOperatorSettings(
             openOperatorSettings(request, port, place);
           };
           context.close();
-          if (target === 'web') openAccess({ ...request, returnToSettings });
+          if (target === 'diagnostics') openDiagnostics({ ...request, returnToSettings }, port);
+          else if (target === 'web') openAccess({ ...request, returnToSettings });
           else
             void openSettings({
               ...request,

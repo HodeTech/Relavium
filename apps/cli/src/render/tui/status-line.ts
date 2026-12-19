@@ -584,7 +584,19 @@ export function statusLine(
   input: StatusLineInput,
   columns: number,
   leftMargin?: number,
+  diagnostic?: string,
 ): StatusLine {
   const budget = budgetOf(columns, leftMargin);
-  return input.surface === 'home' ? homeStatus(input, budget) : chatStatus(input, budget);
+  const render = (space: number) =>
+    input.surface === 'home' ? homeStatus(input, space) : chatStatus(input, space);
+  if (diagnostic && budget >= 48) {
+    const badge = flowLine(diagnostic);
+    const prefix = badge + (plainFormInForce() ? ' | ' : ' · ');
+    const rest = budget - displayWidth(prefix);
+    if (rest >= 30) {
+      const fitted = render(rest);
+      if (displayWidth(fitted.text) <= rest) return { ...fitted, text: prefix + fitted.text };
+    }
+  }
+  return render(budget);
 }

@@ -8,6 +8,21 @@
 import { exitKey, legend } from './legend.js';
 
 /** The minimal `ink` `Key` fields the reducer reads (a structural subset, so a test needs no ink import). */
+// A preferences shortcut keeps the entire editor and queued messages in place.
+// Callers check the ordinary popup gate and the current keyboard owner.
+export function opensPreferences(input: string, key: ChatKey) {
+  return (
+    input === 'p' &&
+    key.ctrl === true &&
+    !key.meta &&
+    !key.shift &&
+    !key.hyper &&
+    !key.super &&
+    key.eventType !== 'repeat' &&
+    key.eventType !== 'release'
+  );
+}
+
 export interface ChatKey {
   readonly eventType?: 'press' | 'repeat' | 'release' | undefined;
   readonly ctrl?: boolean;

@@ -20,6 +20,7 @@ import {
 import type { HomeSnapshot } from '../../home/home-store.js';
 import type { RunHostSnapshot } from '../../home/run-host.js';
 import { createChatStore } from './chat-store.js';
+import { operatorSettingsPortFor } from './surface-matrix/settings-fixture.js';
 import { HOME_KEYS, type HelpKeyPress } from './help-sheet.js';
 import {
   createHomeController,
@@ -87,10 +88,12 @@ function mount(
     readonly snapshot?: HomeSnapshot;
     readonly hosted?: RunHostSnapshot;
     readonly popups?: boolean;
+    readonly settings?: boolean;
   } = {},
 ) {
   const onExit = vi.fn();
   const openHomePopup = vi.fn();
+  const openSettings = vi.fn();
   const startChat = vi.fn(() => new Promise<HomeChatSession>(() => {}));
   const deps: HomeControllerDeps = {
     startChat,
@@ -105,6 +108,9 @@ function mount(
             close: () => Promise.resolve(),
           },
         }),
+    ...(options.settings
+      ? { announce: () => {}, openSettings, operatorSettings: operatorSettingsPortFor() }
+      : {}),
     ...(options.popups === true ? { openHomePopup } : {}),
     schedule: () => () => {},
     now: () => 1_000,
@@ -113,7 +119,7 @@ function mount(
       throw cause;
     },
   };
-  return { controller: createHomeController(deps), onExit, startChat, openHomePopup };
+  return { controller: createHomeController(deps), onExit, startChat, openHomePopup, openSettings };
 }
 type Home = ReturnType<typeof mount>;
 
@@ -587,6 +593,16 @@ describe('every key the popup names does what it says on the landing', () => {
       pressAll(home, 'newline');
       home.controller.handleKey('b', {});
       expect(home.controller.getSnapshot().input.text).toBe('a\nb');
+      expect(home.startChat).not.toHaveBeenCalled();
+    },
+    preferences: () => {
+      const home = mount({ settings: true });
+      home.controller.handlePaste('unsent');
+      pressAll(home, 'preferences');
+      expect(home.openSettings).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ command: 'operator' }),
+      );
+      expect(home.controller.getSnapshot().input.text).toBe('unsent');
       expect(home.startChat).not.toHaveBeenCalled();
     },
     commands: () => {

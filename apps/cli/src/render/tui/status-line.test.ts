@@ -697,3 +697,25 @@ describe('keepStart', () => {
     expect(displayWidth(keepStart('提供者提供者', 6))).toBe(5);
   });
 });
+
+it('keeps diagnostic state, approval mode and the cost qualification readable at supported sizes', () => {
+  for (const columns of [80, 100, 120]) {
+    for (const label of [
+      'Diagnostics on',
+      'Diagnostics paused',
+      'Diagnostics incomplete',
+      'Diagnostics partial',
+    ]) {
+      for (const input of [HOME, QUALIFIED]) {
+        const line = statusLine({ ...input, mode: 'auto' }, columns, undefined, label);
+        expect(line.text).toContain(label);
+        expect(line.text).toContain('auto mode');
+        expect(displayWidth(line.text)).toBeLessThanOrEqual(budgetOf(columns));
+        if (input.surface === 'chat')
+          expect(line.text.includes(QUALIFIED_FULL) || line.text.includes(QUALIFIED_SHORT)).toBe(
+            true,
+          );
+      }
+    }
+  }
+});

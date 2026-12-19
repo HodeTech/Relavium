@@ -1,4 +1,4 @@
-import { incident } from '../diagnostics/source.js';
+import { classified, incident } from '../diagnostics/source.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   resumableMessageSequences,
@@ -525,7 +525,7 @@ export function createSessionPersister(
     try {
       write();
     } catch (err) {
-      incident('persistence_failed');
+      classified('persistence_failed', err);
       durabilityFailure ??= err instanceof Error ? err : new Error(String(err), { cause: err });
       throw err;
     }
@@ -803,7 +803,7 @@ export function createSessionPersister(
         unsubscribe = deps.handle.subscribe(onEvent);
         started = true;
       } catch (error) {
-        incident('storage_failed');
+        classified('storage_failed', error);
         releaseSessionWriter?.();
         releaseSessionWriter = undefined;
         throw error;

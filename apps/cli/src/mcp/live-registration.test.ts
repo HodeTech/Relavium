@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -177,6 +178,30 @@ describe.skipIf(process.platform === 'win32')(
         }
         expect(call).toHaveBeenCalledOnce();
         await client.close();
+      },
+    );
+
+    recordingCase(
+      'warns about partial discovery without calling a tool or copying a server echo',
+      async () => {
+        prepareMcpRegistration(context, { action: 'add', registration: remote }).publish();
+        const call = vi.fn(() => Promise.resolve('PRIVATE_RESPONSE'));
+        await verifyRecording(['mcp_partial'], async () => {
+          const result = await testMcpConnection(entry(), {
+            cwd: context.cwd,
+            startMcpClient: () =>
+              Promise.resolve({
+                capability: { call },
+                toolDefs: [],
+                skipped: [],
+                childPids: [],
+                toolIdsByServer: new Map(),
+                close: () => Promise.resolve(),
+              }),
+          });
+          expect(result.discovery).toBe('partial');
+          expect(call).not.toHaveBeenCalled();
+        });
       },
     );
 

@@ -2,9 +2,31 @@ import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { CliInvocation } from '../process/invocation.js';
-import { titleEntry } from '../process/title-entry.js';
+import { titleEntry, qualifiedDiagnosticProfile } from '../process/title-entry.js';
 import { duringCommand } from './source.js';
 
+export function diagnosticsAccess(invocation: CliInvocation | undefined) {
+  const slot = invocation?.diagnostics;
+  if (!invocation || !slot) return;
+  return async () => {
+    if (
+      !qualifiedDiagnosticProfile(process.platform, process.arch) ||
+      !process.getuid ||
+      !titleEntry() ||
+      invocation.registry.termination
+    )
+      return;
+    const runtime = await import('./runtime.js');
+    if (invocation.registry.termination) return;
+    const home = homedir();
+    if (!slot.current) {
+      slot.current = runtime.diagnosticController(invocation.registry, home);
+      slot.changed?.forEach((listener) => listener());
+    }
+    const current = slot.current;
+    return { controller: current, home, format: runtime.reportText };
+  };
+}
 async function inspect(home: string) {
   const info = await lstat(join(home, '.relavium', 'diagnose-control', 'consent.json'), {
     bigint: true,
@@ -42,7 +64,13 @@ export async function eligible<T>(
   execute: () => Promise<T>,
 ): Promise<T> {
   const slot = invocation.diagnostics;
-  if (!slot || !titleEntry() || !process.getuid) return execute();
+  if (
+    !slot ||
+    !qualifiedDiagnosticProfile(process.platform, process.arch) ||
+    !titleEntry() ||
+    !process.getuid
+  )
+    return execute();
   try {
     const home = homedir();
     const match = await candidate(home);

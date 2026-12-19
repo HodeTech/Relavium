@@ -1,3 +1,4 @@
+import { classified, incident } from '../../diagnostics/source.js';
 import { render } from 'ink';
 import { createElement } from 'react';
 
@@ -99,6 +100,7 @@ export function createInkRenderer(options: InkRendererOptions): RunRenderer {
       instance = mount(store);
       unacknowledgedMount = false;
     } catch (err) {
+      classified('renderer_failed', err);
       clearInterval(f); // mount threw — don't leak the frame loop (finalize won't run)
       throw err;
     }
@@ -186,6 +188,7 @@ export function createInkRenderer(options: InkRendererOptions): RunRenderer {
             });
           write(`Run ${outcome}; run cleanup is pending.\n`);
         } catch {
+          incident('output_failed');
           // A cosmetic sink fault cannot authorize teardown, change the outcome or print a final summary.
         }
       }

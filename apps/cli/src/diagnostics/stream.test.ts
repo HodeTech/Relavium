@@ -3,7 +3,7 @@ import { RunEventSchema, SessionEventSchema } from '@relavium/shared';
 import { ownSessionSubscriber } from '../chat/session-presentation.js';
 import { recordingCase, verifyRecording } from './recording.test-support.js';
 import { observeStream } from './stream.js';
-import { observeMcp } from './source.js';
+import { observeTurn, observeMcp } from './source.js';
 
 const timestamp = '2026-12-18T00:00:00.000Z';
 const error = { code: 'validation', retryable: false, message: 'PRIVATE_ECHO\n\u001b' };
@@ -18,6 +18,7 @@ recordingCase(
         'node_failed',
         'run_timeout',
         'run_failed',
+        'budget_exhausted',
         'compaction_failed',
         'turn_failed',
         'delivery_unknown',
@@ -70,6 +71,15 @@ recordingCase(
             type: 'run:failed',
             sequenceNumber: 0,
             partialOutputs: { key: 'PRIVATE_RESULT' },
+          }),
+        );
+        observeStream()?.(
+          RunEventSchema.parse({
+            ...base,
+            type: 'run:failed',
+            sequenceNumber: 9,
+            error: { ...error, code: 'budget_exceeded', nodeId: base.nodeId },
+            partialOutputs: {},
           }),
         );
         const session = ownSessionSubscriber(undefined, () => {
@@ -129,10 +139,11 @@ recordingCase(
       [1, 2],
       [2, 1],
       [3, 0],
-      [4, 0],
-      [4, 1],
-      [4, 3],
-      [4, 5],
+      [4, 9],
+      [5, 0],
+      [5, 1],
+      [5, 3],
+      [5, 5],
     ]);
   },
 );
@@ -153,5 +164,97 @@ recordingCase(
       );
     });
     expect(reads).toBe(0);
+  },
+);
+
+recordingCase(
+  'keeps each turn classification, retry and occurrence distinct at the file boundary',
+  async () => {
+    const providers = [
+      'preparation',
+      'auth',
+      'rate_limit',
+      'overloaded',
+      'timeout',
+      'transport',
+      'protocol',
+      'bad_request',
+      'context_overflow',
+      'content_filter',
+      'unknown',
+      'unresolved',
+      'recovered',
+    ] as const;
+    const tools = [
+      'invalid_args',
+      'unknown_tool',
+      'capability_unavailable',
+      'tool_denied',
+      'approval_error',
+      'no_approval_hook',
+      'effect_conflict',
+      'effect_unrecorded',
+      'effect_uncertain',
+      'execution_failed',
+      'timed_out',
+      'start_failed',
+      'attention',
+      'network_response',
+      'returned_failure',
+    ] as const;
+    const rows = await verifyRecording(
+      [
+        'provider_preparation',
+        'provider_refused',
+        'provider_limited',
+        'provider_overloaded',
+        'provider_timeout',
+        'provider_transport',
+        'provider_protocol',
+        'provider_request',
+        'provider_context',
+        'provider_filter',
+        'provider_failed',
+        'delivery_unknown',
+        'provider_recovered',
+        'receipt_late',
+        'tool_invalid',
+        'tool_unavailable',
+        'tool_unavailable',
+        'access_failed',
+        'approval_failed',
+        'approval_missing',
+        'effect_conflict',
+        'effect_unrecorded',
+        'effect_uncertain',
+        'tool_failed',
+        'command_timeout',
+        'sandbox_failed',
+        'command_attention',
+        'network_failed',
+        'tool_failed',
+      ],
+      () => {
+        const sink = observeTurn().onTurnFailure;
+        if (!sink) throw new Error('Missing turn consumer');
+        const operation = Symbol('PRIVATE_OPERATION');
+        for (const [index, reason] of providers.entries()) {
+          sink({
+            kind: 'provider',
+            reason,
+            operation,
+            attempt: 1,
+            occurrence: index + 1,
+            delivery: reason === 'recovered' ? 'received' : 'unknown',
+          });
+        }
+        sink({ kind: 'receipt', reason: 'late', delivery: 'unknown' });
+        for (const reason of tools) sink({ kind: 'tool', reason, delivery: 'unknown' });
+      },
+    );
+    expect(
+      rows.slice(0, providers.length).map((r) => [r.operation, r.attempt, r.occurrence]),
+    ).toEqual(providers.map((_, i) => [1, 1, i + 1]));
+    expect(rows.find((r) => r.site === 'provider_recovered')?.recovery).toBe('continued');
   },
 );

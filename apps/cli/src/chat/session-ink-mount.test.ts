@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { invocationFixture } from '../process/invocation.test-support.js';
@@ -230,6 +231,23 @@ describe('actual session Ink mount custody', () => {
     expect(released).toBe(false);
     expect(f.registry.activeOwners).toBe(1);
   });
+
+  recordingCase(
+    'records autonomous Ink failure once even when terminal release observes the same exit',
+    async () => {
+      await verifyRecording(['renderer_failed'], async () => {
+        const f = fixture();
+        const cause = new Error('PRIVATE_INK_FAILURE');
+        f.mount.acquire(() => ({ unmount: () => {}, waitUntilExit: () => Promise.reject(cause) }));
+        await expect(f.mount.exited).rejects.toBe(cause);
+        await turn();
+        expect(f.failure).toHaveBeenCalledWith(cause);
+        f.advance(3000);
+        await turn();
+        expect(f.exit).toHaveBeenCalledExactlyOnceWith(9);
+      });
+    },
+  );
 
   it('observes autonomous Ink failure before an independently held suspension can finish', async () => {
     let rejectExit: (cause: unknown) => void = () => undefined;

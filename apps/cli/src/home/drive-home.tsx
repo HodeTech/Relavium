@@ -1,3 +1,5 @@
+import { withDiagnosticStatus } from '../render/tui/diagnostic-status.js';
+import { diagnosticsAccess } from '../diagnostics/entry.js';
 import { chatHistoryTitlePolicy } from '../chat/session-title.js';
 import { savedChatActions } from './saved-chat-actions.js';
 import { seedMeter } from '../render/usage-summary.js';
@@ -3074,6 +3076,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         // The settings popups (ADR-0148 §3, §6) open on the Home's host: over the chat in front with its port, or (`/models`) over the bare
         // Home with the Home's own, the origin said by the port's surface.
         operatorSettings: {
+          diagnostics: diagnosticsAccess(deps.invocation),
           titles: titleOperator(opened.db, globalConfigPath, () => {
             const deployment = readEffectiveChat().defaultDeployment;
             if (!deployment) return undefined;
@@ -3645,35 +3648,41 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       };
       const mount = () =>
         deps.render === undefined
-          ? render(paintRoot(createElement(RootApp, props), deps.global.display), {
-              ...(ownership === undefined
-                ? {}
-                : {
-                    stdin: deps.io.nativeStdin && withoutLegacyMouse(deps.io.nativeStdin),
-                    stdout: deps.io.nativeStdout,
-                    stderr: deps.io.nativeStderr,
-                  }),
-              // ink writes the alternate-screen enter without a cursor home: on the alternate screen its stream is ours, which does.
-              ...(alternateScreen
-                ? {
-                    stdout: homeAfterInkEnter(
-                      ownership === undefined
-                        ? process.stdout
-                        : (deps.io.nativeStdout ?? process.stdout),
-                    ),
-                  }
-                : {}),
-              exitOnCtrlC: false, // the controller drives Ctrl-C, not ink's process.exit
-              patchConsole: false,
-              maxFps: Math.max(1, Math.round(1000 / FRAME_MS)),
-              ...(interactive ? { kittyKeyboard: CHAT_KEYBOARD_OPTIONS } : {}),
-              // Share Relavium's output policy rather than Ink's different ambient CI predicate.
-              // Noninteractive Ink buffers dynamic notices until unmount, too late for disclosure.
-              interactive,
-              // ADR-0068 §e: mount the alternate screen only when resolved to 'alt' (TTY + opt-in). ink 7 handles the
-              // DECSET-1049 enter/exit; `false` is a no-op (the inline default), so machine/opt-out paths are untouched.
-              alternateScreen,
-            })
+          ? render(
+              paintRoot(
+                withDiagnosticStatus(createElement(RootApp, props), deps.invocation?.diagnostics),
+                deps.global.display,
+              ),
+              {
+                ...(ownership === undefined
+                  ? {}
+                  : {
+                      stdin: deps.io.nativeStdin && withoutLegacyMouse(deps.io.nativeStdin),
+                      stdout: deps.io.nativeStdout,
+                      stderr: deps.io.nativeStderr,
+                    }),
+                // ink writes the alternate-screen enter without a cursor home: on the alternate screen its stream is ours, which does.
+                ...(alternateScreen
+                  ? {
+                      stdout: homeAfterInkEnter(
+                        ownership === undefined
+                          ? process.stdout
+                          : (deps.io.nativeStdout ?? process.stdout),
+                      ),
+                    }
+                  : {}),
+                exitOnCtrlC: false, // the controller drives Ctrl-C, not ink's process.exit
+                patchConsole: false,
+                maxFps: Math.max(1, Math.round(1000 / FRAME_MS)),
+                ...(interactive ? { kittyKeyboard: CHAT_KEYBOARD_OPTIONS } : {}),
+                // Share Relavium's output policy rather than Ink's different ambient CI predicate.
+                // Noninteractive Ink buffers dynamic notices until unmount, too late for disclosure.
+                interactive,
+                // ADR-0068 §e: mount the alternate screen only when resolved to 'alt' (TTY + opt-in). ink 7 handles the
+                // DECSET-1049 enter/exit; `false` is a no-op (the inline default), so machine/opt-out paths are untouched.
+                alternateScreen,
+              },
+            )
           : deps.render(props, { alternateScreen, interactive });
       confinementCheck ??= setImmediate(() => void homeConfinement.detect());
       instance = ownedMount === undefined ? mount() : ownedMount.acquire(mount);

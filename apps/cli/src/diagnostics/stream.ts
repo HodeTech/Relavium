@@ -10,6 +10,9 @@ export function observeStream(source: object = {}) {
   const sink = streamSink(source);
   if (!sink) return;
   let timedOut = false;
+  // A failure while preparing or settling a run can name a node without a
+  // preceding node terminal. Remember only the observed product codes.
+  const failedCodes = new Set<Extract<RunEvent, { type: 'node:failed' }>['error']['code']>();
   return (event: Event): void => {
     try {
       switch (event.type) {
@@ -35,23 +38,25 @@ export function observeStream(source: object = {}) {
             detail.stage = evidence.stage;
             detail.delivery = evidence.send === 'received' ? 'received' : 'unknown';
           }
-          sink(
-            event.sequenceNumber,
-            event.type,
-            event.error.code === 'budget_exceeded' ? 'budget_exhausted' : 'node_failed',
-            detail,
-          );
+          if (
+            sink(
+              event.sequenceNumber,
+              event.type,
+              event.error.code === 'budget_exceeded' ? 'budget_exhausted' : 'node_failed',
+              detail,
+            )
+          )
+            failedCodes.add(event.error.code);
           return;
         }
         case 'run:timeout':
-          timedOut = true;
-          sink(event.sequenceNumber, event.type, 'run_timeout');
+          timedOut = sink(event.sequenceNumber, event.type, 'run_timeout');
           return;
         case 'run:failed':
           // A typed root node already owns this occurrence. Do not merge
           // unrelated failures merely because they occurred close together.
           if (
-            event.error.nodeId !== undefined ||
+            (event.error.nodeId !== undefined && failedCodes.has(event.error.code)) ||
             event.error.code === 'cancelled' ||
             (timedOut && event.error.code === 'run_timeout')
           )

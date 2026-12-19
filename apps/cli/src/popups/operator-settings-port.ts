@@ -125,6 +125,7 @@ export interface WebPermissionsPort {
 }
 
 export interface OperatorSettingsPort {
+  readonly diagnostics?: import('./diagnostics-session.js').OpenDiagnostics | undefined;
   readonly titles?: import('../chat/title-operator.js').TitleOperator | undefined;
   readonly web?: WebPermissionsPort;
   readonly cwd: string;

@@ -276,7 +276,7 @@ Choose how to work
   /thinking  Toggle the reasoning panel setting. The panel appears only in interactive chat.
   /permissions  Review live approvals in an interactive chat. List inactive records with relavium permissions list.
   /settings  Open settings in an interactive chat.
-      /settings [section] · models, web, safeguards, limits, delegation, context, terminal, requests, catalog
+      /settings [section] · models, web, safeguards, limits, delegation, context, terminal, requests, catalog, diagnostics
   /mcp  Interactive only · View local MCP servers and discovery status.
 Manage conversation context
   /context  See loaded instructions and their sources.

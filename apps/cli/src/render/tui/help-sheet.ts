@@ -59,6 +59,12 @@ export const HOME_KEYS = {
     short: 'add a line to what you are typing',
     presses: [{ input: 'j', key: { ctrl: true } }],
   },
+  preferences: {
+    keys: 'Ctrl+P',
+    verb: 'open Settings while idle and keep your draft',
+    short: 'open Settings and keep your draft',
+    presses: [{ input: 'p', key: { ctrl: true } }],
+  },
   commands: {
     keys: '/',
     verb: 'the commands, from an empty prompt',

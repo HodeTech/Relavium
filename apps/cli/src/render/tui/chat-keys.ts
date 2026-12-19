@@ -65,6 +65,11 @@ export const CHAT_KEYS = {
     verb: 'from an empty draft, take the last queued message back to edit it',
     presses: [{ input: '', key: { upArrow: true } }],
   },
+  preferences: {
+    keys: 'Ctrl+P',
+    verb: 'open Settings while idle and keep your draft',
+    presses: [{ input: 'p', key: { ctrl: true } }],
+  },
   rename: {
     keys: 'Ctrl+X then r',
     verb: 'rename this chat while idle and keep your draft',

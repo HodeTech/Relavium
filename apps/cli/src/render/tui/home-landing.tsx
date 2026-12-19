@@ -1,3 +1,4 @@
+import { useDiagnosticStatus } from './diagnostic-status.js';
 import { ROLE_COLOUR } from './display-colours.js';
 import { Box } from 'ink';
 import { useMemo, type ReactElement, type ReactNode } from 'react';
@@ -148,10 +149,15 @@ function FactsRow(
   props: Readonly<{ facts: HomeStatusFacts; cols: number; color: boolean }>,
 ): ReactElement {
   const { facts, cols, color } = props;
+  const diagnostic = useDiagnosticStatus();
   const plain = usePlainGlyphs(color);
   const text = useMemo(
-    () => withGlyphForm(plain, () => statusLine({ surface: 'home', ...facts }, cols).text),
-    [facts, cols, plain],
+    () =>
+      withGlyphForm(
+        plain,
+        () => statusLine({ surface: 'home', ...facts }, cols, undefined, diagnostic).text,
+      ),
+    [facts, cols, plain, diagnostic],
   );
   return (
     <Text {...colorProps(props.color, ROLE_COLOUR.secondary)} wrap="truncate-end">
@@ -165,15 +171,17 @@ export function StatusRow(
   props: Readonly<{ status: LandingStatus; cols: number; color: boolean }>,
 ): ReactElement {
   const { status } = props;
+  const diagnostic = useDiagnosticStatus();
   if (status.kind === 'facts')
     return <FactsRow facts={status.facts} cols={props.cols} color={props.color} />;
   if (status.kind === 'keyless')
     return (
       <Text {...colorProps(props.color, ROLE_COLOUR.accent)} wrap="truncate-end">
+        {diagnostic ? diagnostic + ' · ' : ''}
         {status.line}
       </Text>
     );
-  return <Blank rows={1} />;
+  return diagnostic ? <Text wrap="truncate-end">{diagnostic}</Text> : <Blank rows={1} />;
 }
 
 /**

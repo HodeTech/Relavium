@@ -1,0 +1,247 @@
+import { join, isAbsolute, resolve } from 'node:path';
+import { DIAGNOSTIC_SITES, readDiagnosticLine, type DiagnosticRecord } from '@relavium/shared';
+import type { Health } from '../diagnostics/controller.js';
+import type { Issue, Options } from '../diagnostics/schema.js';
+import type { Reply, Snapshot } from '../diagnostics/protocol.js';
+import { popupText, wrapRows, type PopupContent, type PopupListRow } from './frame-model.js';
+import { exactReviewPath, concisePath, SETTINGS_REPORT_WIDTH } from './settings-path.js';
+
+export const warning =
+  'Before sharing logs with technical support, check them for personal information and secrets.';
+export const waiting: PopupContent = {
+  kind: 'loading',
+  what: 'Checking local storage',
+  safetyNotice: warning,
+};
+const issues = {
+  busy: 'Another command is using the folder. Try again.',
+  unsupported: 'Private storage is unavailable on this platform.',
+  unavailable: 'Private storage could not be opened. Check access.',
+  unsafe: 'Choose a private local folder without links.',
+  expired: 'The recording window ended.',
+  withdrawn: 'Recording stopped or changed in another command.',
+  changed: 'The selection changed. Refresh and review again.',
+  quota: 'Storage limit reached. Review old logs or reports.',
+  corrupt: 'Local evidence could not be verified.',
+  uncertain: 'Save unconfirmed. Check saved files before retrying.',
+  timeout: 'No acknowledgement. Check the saved files.',
+  disabled: 'Recording is off.',
+  incomplete: 'Pending records could not be saved.',
+  closed: 'The recording is in use or has already closed.',
+  invalid: 'Choose a valid setting and review again.',
+} satisfies Record<Issue, string>;
+export function message(reason: Issue) {
+  return issues[reason];
+}
+export function page(lines: readonly string[]): PopupContent {
+  return {
+    kind: 'report',
+    page: true,
+    safetyNotice: warning,
+    lines: lines.flatMap((line) => wrapRows(line, SETTINGS_REPORT_WIDTH)),
+  };
+}
+export function menu(
+  rows: readonly PopupListRow[],
+  lead?: string,
+  initialRow?: string,
+): PopupContent {
+  return { kind: 'list', safetyNotice: warning, lead, rows, initialRow };
+}
+export function destination(path: string) {
+  const full = exactReviewPath(path);
+  if (!full || popupText(full) !== full) throw new Error('Unreviewable location');
+  return full;
+}
+export function folder(home: string, value: string) {
+  const expanded = value === '~' ? home : value.startsWith('~/') ? home + value.slice(1) : value;
+  if (
+    !isAbsolute(expanded) ||
+    expanded !== expanded.trim() ||
+    /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(expanded)
+  )
+    return;
+  const parent = expanded === '/' ? expanded : expanded.replace(/\/$/u, '');
+  if (resolve(parent) !== parent) return;
+  const target = join(parent, '.relavium-diagnostics');
+  if (Buffer.byteLength(target) > 2048 || !exactReviewPath(target)) return;
+  return target;
+}
+export function defaultOptions(home: string): Options {
+  return { folder: join(home, '.relavium', 'diagnostics'), interval: 10, minutes: 30, days: 7 };
+}
+export function when(time: number) {
+  return new Date(time).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+}
+export function duration(minutes: Options['minutes']) {
+  return minutes === null ? 'Until stopped' : String(minutes) + ' minutes';
+}
+export function seconds(n: number) {
+  return String(n) + (n === 1 ? ' second' : ' seconds');
+}
+export function days(n: number) {
+  return String(n) + (n === 1 ? ' day' : ' days');
+}
+export const countLost = (h: Health['lost']) => h.warn + h.error + h.fatal + h.rejected;
+export function resultSummary(h: Health) {
+  const notes = [String(h.saved) + ' saved', String(h.pending) + ' pending'];
+  if (h.lastSave) notes.push('Last save ' + when(h.lastSave));
+  const lost = countLost(h.lost) + h.discarded;
+  if (lost) notes.push(String(lost) + ' lost');
+  if (h.uncertain) notes.push(String(h.uncertain) + ' unconfirmed');
+  return notes.join(' · ');
+}
+export function overview(state: Snapshot, h: Health): PopupContent {
+  const { settings, active } = state;
+  const status = !active
+    ? 'Off'
+    : !h.active
+      ? 'On for new commands'
+      : h.paused
+        ? 'Paused'
+        : countLost(h.lost)
+          ? 'Partial'
+          : h.pending
+            ? 'Pending'
+            : h.saved
+              ? 'Saved'
+              : 'Ready';
+  const end = active?.until ? 'Until ' + when(active.until) : 'Until stopped';
+  const rows: PopupListRow[] = [
+    {
+      id: 'mode',
+      label: active ? 'Stop and save' : 'Diagnose mode',
+      detail: status,
+      effect: active
+        ? 'End recording across projects. Other commands may lose pending events.'
+        : 'Record warnings, errors and fatal failures locally. Nothing is sent to support.',
+      deliberateEnter: true,
+      enterVerb: active ? 'stop and save' : 'review start',
+    },
+  ];
+  if (active && h.active)
+    rows.push({
+      id: 'save',
+      label: h.paused ? 'Retry write' : 'Save now',
+      detail: String(h.pending) + ' pending',
+      effect: 'Write pending diagnostics from this CLI only. Never repeat the failed operation.',
+      enterVerb: h.paused ? 'retry' : 'save',
+      deliberateEnter: true,
+    });
+  if (!state.degraded)
+    rows.push(
+      {
+        id: 'folder',
+        label: 'Log folder',
+        detail: concisePath(settings.folder, 37),
+        effect: 'Review the full path, choose a local parent or use the default folder.',
+      },
+      {
+        id: 'interval',
+        label: 'Write every',
+        detail: seconds(settings.interval),
+        effect: 'Events enter the queue immediately. Idle intervals create no logs.',
+      },
+      {
+        id: 'minutes',
+        label: 'Stop after',
+        detail: duration(settings.minutes),
+        effect: active ? end : 'Choose a time limit or keep recording until you stop.',
+      },
+      {
+        id: 'days',
+        label: 'Keep logs',
+        detail: days(settings.days),
+        effect:
+          'Up to 20 MiB. Cleanup runs while active and on next start. Reports are kept separately.',
+      },
+      {
+        id: 'logs',
+        label: 'Review logs',
+        detail: state.places.length ? 'Logs and reports' : 'No logs saved',
+        effect: 'Inspect an incident, prepare a private support copy or remove a saved file.',
+        enterVerb: 'review',
+      },
+    );
+  const lead = state.degraded
+    ? 'Preferences unreadable. You can still stop recording.'
+    : h.paused && active
+      ? message(h.paused) + ' ' + String(h.pending) + ' pending.'
+      : active
+        ? end +
+          ' · ' +
+          (h.active
+            ? h.saved || h.pending || countLost(h.lost)
+              ? resultSummary(h)
+              : 'Ready · No warnings or errors yet'
+            : 'This CLI is not recording.')
+        : h.discarded || h.uncertain || h.saved
+          ? resultSummary(h)
+          : 'Local only · Nothing is sent to support.';
+  return { kind: 'list', safetyNotice: warning, lead, rows, preserveChoice: true };
+}
+
+export function reviewLines(review: Reply<'review'>, state: Snapshot, discard?: number) {
+  const { settings, change, until } = review;
+  const old = state.settings;
+  return [
+    change === 'start'
+      ? 'Start Diagnose mode'
+      : change === 'change'
+        ? 'Change current recording'
+        : 'Save preferences · Recording stays off',
+    'Private log folder',
+    destination(settings.folder),
+    'Write every ' +
+      seconds(settings.interval) +
+      ' · Keep logs ' +
+      days(settings.days) +
+      ' or up to 20 MiB.',
+    change === 'preferences'
+      ? 'Next recording · ' + duration(settings.minutes)
+      : until === null
+        ? 'Persistent · Recording continues until you stop it.'
+        : until <= Date.now()
+          ? 'This shorter limit ends recording now.'
+          : 'Stop at ' + when(until) + '.',
+    ...(settings.days < old.days ? ['Shorter retention can remove older closed logs.'] : []),
+    'Cleanup runs while active and on the next start. Reports stay until removed.',
+    ...(change === 'preferences'
+      ? []
+      : [
+          'Includes warnings, errors and fatal failures across projects under this operator home.',
+          change === 'start'
+            ? 'This CLI and new commands, including scripts, participate. Other running commands stay unchanged.'
+            : 'New settings apply to future commands. A new folder or deadline ends the old recording. Other commands can lose unsaved events.',
+          'Logs are local plaintext. Choose a folder without sync. Nothing is sent to support.',
+        ]),
+    ...(settings.folder !== old.folder ? ['Existing logs stay where they are.'] : []),
+    ...(discard === undefined
+      ? []
+      : [
+          'The old folder could not be written. Discard ' +
+            String(discard) +
+            ' pending events there. Some may have reached disk.',
+        ]),
+  ];
+}
+export function listing(items: Reply<'incidents'>) {
+  const parsed = items.lines.map((text) => readDiagnosticLine(text));
+  const records: DiagnosticRecord[] = [];
+  for (const r of parsed) {
+    if (!r) throw new Error('Unverified incident');
+    records.push(r);
+  }
+  const latest = items.latest === null ? undefined : readDiagnosticLine(items.latest);
+  return { records, latest };
+}
+export function incidentRow(r: DiagnosticRecord, id: string, label?: string): PopupListRow {
+  const [severity, component, operation, description] = DIAGNOSTIC_SITES[r.site];
+  return {
+    id,
+    label: label ?? '#' + String(r.order) + ' · ' + component + ' · ' + operation,
+    detail: severity + ' · ' + r.utc.slice(11, 19) + ' UTC',
+    effect: description + ' Delivery ' + (r.delivery ?? 'unknown') + '.',
+    enterVerb: 'inspect',
+  };
+}

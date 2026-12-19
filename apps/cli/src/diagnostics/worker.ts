@@ -1,3 +1,4 @@
+import { qualifiedDiagnosticProfile } from '../process/title-entry.js';
 import { diagnosticNative } from './native.js';
 import { frame, incoming, outgoing, readFrame, type Outgoing } from './protocol.js';
 import { DiagnosticService } from './service.js';
@@ -7,7 +8,8 @@ export async function runDiagnosticWorker(): Promise<number> {
   if (!channel || !process.connected || !process.send) return 2;
   let native: Awaited<ReturnType<typeof diagnosticNative>> | undefined;
   try {
-    native = await diagnosticNative();
+    if (qualifiedDiagnosticProfile(process.platform, process.arch))
+      native = await diagnosticNative();
   } catch {
     /* Report unsupported only through the private handshake. */
   }

@@ -103,19 +103,17 @@ export class DiagnosticController {
   }
   status() {
     const h = this.health();
-    if (!h.active) return h.uncertain || h.discarded ? 'Diagnostics · incomplete' : undefined;
-    return (
-      'Diagnose · ' +
-      (h.paused
-        ? 'paused'
-        : hasLoss(h.lost)
-          ? 'partial'
-          : h.pending
-            ? String(h.pending) + ' pending'
-            : h.saved
-              ? 'saved'
-              : 'on')
-    );
+    if (!h.active)
+      return h.uncertain || h.discarded
+        ? 'Diagnostics incomplete'
+        : h.paused && h.paused !== 'expired' && h.paused !== 'withdrawn'
+          ? 'Diagnostics paused'
+          : undefined;
+    return h.paused
+      ? 'Diagnostics paused'
+      : hasLoss(h.lost)
+        ? 'Diagnostics partial'
+        : 'Diagnostics on';
   }
   #valid(s: Running) {
     if (s !== this.#session) return false;

@@ -1,3 +1,5 @@
+import { withDiagnosticStatus, useDiagnosticStatus } from './diagnostic-status.js';
+import { opensPreferences } from './chat-input.js';
 import { launchText } from './launch-summary.js';
 import { ROLE_COLOUR } from './display-colours.js';
 import { sanitizeInline, sanitizeUntrustedInline } from '../sanitize.js';
@@ -1266,6 +1268,7 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
     </Text>
   );
   const prefix = glyphOf('yourTurn', plain);
+  const diagnostic = useDiagnosticStatus();
   // The prompt, hints, status and rule share both edges of the rail.
   const status = useMemo(
     () =>
@@ -1274,6 +1277,7 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
           props.state,
           {
             mode: props.mode,
+            diagnostic,
             reasoningEffort: props.reasoningEffort,
             effortTiers: props.effortTiers,
             provider: props.provider,
@@ -1284,6 +1288,7 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
     [
       plain,
       grid,
+      diagnostic,
       props.state,
       props.mode,
       props.reasoningEffort,
@@ -4071,6 +4076,16 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     // It is offered when this chat has any work, so an ordinary empty composer still keeps `Down` for history
     // recall. The sheet is an inspection: it opens through a running turn, and its stop/watch actions keep the
     // turn gate.
+    if (
+      !isRunning &&
+      !approvalPending &&
+      popups &&
+      settingsPort?.operator &&
+      opensPreferences(char, key)
+    ) {
+      openPopupRoute(popups, { kind: 'operator-settings' });
+      return;
+    }
     const activityPort = props.reports?.activity;
     if (
       !approvalPending &&
@@ -5079,55 +5094,58 @@ export function driveInk(ctx: ChatDriveContext): Promise<ChatDriveOutcome> {
     const mountNative = () =>
       render(
         paintRoot(
-          createElement(ChatApp, {
-            inputEnabled: () => active && !driverStopped,
-            store: ctx.store,
-            ...(ctx.modePrompt === undefined ? {} : { modePrompt: ctx.modePrompt }),
-            onActivated,
-            // The COMPONENT prop `alternateScreen` (ADR-0068 §c) selects the transcript viewport (vs `<Static>`) — kept
-            // as the resolved mode. It is INDEPENDENT of ink's render OPTION below (now hard `false`, Step 4b-3): ink
-            // renders full-screen via log-update regardless, and the hoisted `runReplLoop` owns the alt-buffer toggle.
-            alternateScreen,
-            onSubmit: ctx.processLine,
-            shouldStop: ctx.shouldStop,
-            onExit: () => resolveExit(),
-            // An unexpected turn-core throw reaches the original owner before native teardown, matching
-            // the plain driver's escaping cause. Classified outcomes retain their existing surface policy.
-            onError: (err) => rejectExit(err),
-            // ADR-0057 mode/abort wiring — the REPL loop always supplies these. onModeChange defaults to a no-op so a
-            // driver wired without it degrades to a fixed mode; onAbort is passed through AS-IS (optional) so the
-            // 'abort' handler can reject a pending approval when it is absent (never a dead Esc — see ChatApp).
-            onAbort: ctx.onAbort,
-            onModeChange: ctx.onModeChange ?? ((): void => undefined),
-            // ADR-0066 §5 effort setter — passed AS-IS (optional).
-            onSetEffort: ctx.onSetEffort,
-            // `/models` reseat (ADR-0059) — the REPL loop wires it only for an interactive session; passed AS-IS (optional) so a driver
-            // wired without it has no `/models` popup (the session's member is withdrawn: `bindModelSwitch`).
-            onReseat: ctx.onReseat,
-            reports: ctx.reports,
-            delegationHost: ctx.delegationHost,
-            // The bound agent's provider id, first on the status line (ADR-0146 §2): read once per mount, from the same view `/agent` reads.
-            provider: ctx.boundAgent?.().detail.provider,
-            // The inline intro written above the live region before this mount (the first entry then has the blank row between turns above it).
-            introPrinted: !alternateScreen && ctx.intro !== undefined,
-            // The settings popups (`/mode`, `/effort`, `/models`, `/permissions`; ADR-0148 §3, §6), and where their announcements and the typed
-            // settings' go: this chat's notification channel, bound while it is mounted. The plain and `--json` drivers have neither and print
-            // their text.
-            settings: ctx.settings,
-            setAnnouncer: ctx.setAnnouncer,
-            // `/doctor` opens its popup over this chat (ADR-0148 §8); the plain and `--json` drivers have none and print the text report.
-            doctor: ctx.doctor,
-            // `@`-mention completion (2.5.D, ADR-0061) — the REPL loop wires it only for an interactive session; passed
-            // AS-IS (optional) so an absent reader degrades `@` to a literal char (never a dead key — see ChatApp).
-            mentionReader: ctx.mentionReader,
-            // `!`-shell runner (2.5.D, ADR-0061) — interactive-only; absent ⇒ a leading `!` is a literal message.
-            runShellCommand: ctx.runShellCommand,
-            suspendPort: ownedMount?.port ?? ctx.suspendPort,
-            onSuspend: ctx.onSuspend,
-            clipboard: ctx.clipboard,
-            reviewClipboard: ctx.reviewClipboard,
-            writeApprovalControl: ctx.writeApprovalControl,
-          }),
+          withDiagnosticStatus(
+            createElement(ChatApp, {
+              inputEnabled: () => active && !driverStopped,
+              store: ctx.store,
+              ...(ctx.modePrompt === undefined ? {} : { modePrompt: ctx.modePrompt }),
+              onActivated,
+              // The COMPONENT prop `alternateScreen` (ADR-0068 §c) selects the transcript viewport (vs `<Static>`) — kept
+              // as the resolved mode. It is INDEPENDENT of ink's render OPTION below (now hard `false`, Step 4b-3): ink
+              // renders full-screen via log-update regardless, and the hoisted `runReplLoop` owns the alt-buffer toggle.
+              alternateScreen,
+              onSubmit: ctx.processLine,
+              shouldStop: ctx.shouldStop,
+              onExit: () => resolveExit(),
+              // An unexpected turn-core throw reaches the original owner before native teardown, matching
+              // the plain driver's escaping cause. Classified outcomes retain their existing surface policy.
+              onError: (err) => rejectExit(err),
+              // ADR-0057 mode/abort wiring — the REPL loop always supplies these. onModeChange defaults to a no-op so a
+              // driver wired without it degrades to a fixed mode; onAbort is passed through AS-IS (optional) so the
+              // 'abort' handler can reject a pending approval when it is absent (never a dead Esc — see ChatApp).
+              onAbort: ctx.onAbort,
+              onModeChange: ctx.onModeChange ?? ((): void => undefined),
+              // ADR-0066 §5 effort setter — passed AS-IS (optional).
+              onSetEffort: ctx.onSetEffort,
+              // `/models` reseat (ADR-0059) — the REPL loop wires it only for an interactive session; passed AS-IS (optional) so a driver
+              // wired without it has no `/models` popup (the session's member is withdrawn: `bindModelSwitch`).
+              onReseat: ctx.onReseat,
+              reports: ctx.reports,
+              delegationHost: ctx.delegationHost,
+              // The bound agent's provider id, first on the status line (ADR-0146 §2): read once per mount, from the same view `/agent` reads.
+              provider: ctx.boundAgent?.().detail.provider,
+              // The inline intro written above the live region before this mount (the first entry then has the blank row between turns above it).
+              introPrinted: !alternateScreen && ctx.intro !== undefined,
+              // The settings popups (`/mode`, `/effort`, `/models`, `/permissions`; ADR-0148 §3, §6), and where their announcements and the typed
+              // settings' go: this chat's notification channel, bound while it is mounted. The plain and `--json` drivers have neither and print
+              // their text.
+              settings: ctx.settings,
+              setAnnouncer: ctx.setAnnouncer,
+              // `/doctor` opens its popup over this chat (ADR-0148 §8); the plain and `--json` drivers have none and print the text report.
+              doctor: ctx.doctor,
+              // `@`-mention completion (2.5.D, ADR-0061) — the REPL loop wires it only for an interactive session; passed
+              // AS-IS (optional) so an absent reader degrades `@` to a literal char (never a dead key — see ChatApp).
+              mentionReader: ctx.mentionReader,
+              // `!`-shell runner (2.5.D, ADR-0061) — interactive-only; absent ⇒ a leading `!` is a literal message.
+              runShellCommand: ctx.runShellCommand,
+              suspendPort: ownedMount?.port ?? ctx.suspendPort,
+              onSuspend: ctx.onSuspend,
+              clipboard: ctx.clipboard,
+              reviewClipboard: ctx.reviewClipboard,
+              writeApprovalControl: ctx.writeApprovalControl,
+            }),
+            workOwner?.invocation.diagnostics,
+          ),
           ctx.global.display,
         ),
         {

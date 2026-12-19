@@ -10,6 +10,7 @@ import './force-color.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { nextMode } from '../../chat/chat-mode.js';
+import { operatorSettingsPortFor } from './surface-matrix/settings-fixture.js';
 import { CHAT_KEYS, type ChatKeyPress } from './chat-keys.js';
 import { CHAT_HEADER_ROWS } from './chat-layout.js';
 import { chatGrid } from './chat-grid.js';
@@ -1203,6 +1204,31 @@ const CHECKS: Readonly<Record<Id, (host: Host) => Promise<void>>> = {
       m.unmount();
     }
   },
+  preferences: async (host) => {
+    const operator = operatorSettingsPortFor();
+    const settings = { operator, announce: () => {} };
+    const m =
+      host === 'chat'
+        ? await mountHostedChat(ALT, { settings: { ...settings, surface: 'home-chat' } })
+        : mountStandaloneChat(ALT, { settings: { ...settings, surface: 'standalone-chat' } });
+    try {
+      await m.settle();
+      queueDraft(m.store, 'still waiting', [], true);
+      m.store.updateQueue(pauseQueue);
+      const previous = m.store.getSnapshot().queue;
+      m.key('draft');
+      await m.settle();
+      pressAll(m, 'preferences');
+      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBe('operator-settings'));
+      m.key('\u001b');
+      await vi.waitFor(() => expect(m.popupFrame()?.spec.id).toBeUndefined());
+      await vi.waitFor(() => expect(m.text()).toContain('draft'));
+      expect(m.store.getSnapshot().queue).toBe(previous);
+      expect(m.submitted).toEqual([]);
+    } finally {
+      m.unmount();
+    }
+  },
   rename: async (host) => {
     for (const waiting of [true, false]) {
       let size = { cols: 80, rows: 24 };
@@ -1660,6 +1686,7 @@ describe('every key `/help` lists for a chat does what its verb says', () => {
         'queue a plain draft during work. When idle, send the draft, run the command, or send waiting messages together from an empty prompt',
       ],
       ['queueRecall', '↑', 'from an empty draft, take the last queued message back to edit it'],
+      ['preferences', 'Ctrl+P', 'open Settings while idle and keep your draft'],
       ['rename', 'Ctrl+X then r', 'rename this chat while idle and keep your draft'],
       [
         'queueManage',

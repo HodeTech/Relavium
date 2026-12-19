@@ -1,3 +1,4 @@
+import { opensPreferences } from './chat-input.js';
 import {
   createDiscardReview,
   sameWork,
@@ -6236,6 +6237,16 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     // The work sheet (agents and workflows): `Down` on an empty composer opens the same bottom sheet `/activity`
     // uses. Offered when this chat has work, so an ordinary empty composer keeps `Down` for history recall; the
     // sheet is an inspection through a running turn, while its stop/watch actions keep the turn gate.
+    if (
+      !running &&
+      !approvalPending &&
+      opensPreferences(input, key) &&
+      chatSettings(active)?.operator &&
+      deps.openSettings
+    ) {
+      openPopupOverChat(active, { kind: 'operator-settings' });
+      return;
+    }
     const activityPort = active.reports?.activity;
     if (
       !approvalPending &&
@@ -6455,6 +6466,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     }
     // Open the `/` palette at an idle, EMPTY Home prompt (the Home has no running turn) — the discovery entry point
     // (2.5.C S3c). The Home palette shows the home-applicable commands; selecting runs over the Home context.
+    if (opensPreferences(input, key) && openLandingSetting('/settings')) return;
     if (shouldOpenPalette(input, key, false, state.input.text.length)) {
       set({ ...openPaletteState(undefined), notice: undefined }); // running another command clears a stale notice
       refreshHomePalette();
