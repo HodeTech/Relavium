@@ -83,11 +83,15 @@ function freeze<T>(value: T): T {
 }
 
 // A cancellation before the first claim leaves the earlier history intact.
-// An attempt with an uncertain outcome must still own its source.
+// An uncertain send still owns exactly the earlier conversation. A
+// reviewed repair creates a new attempt even when its job ID is reused.
+function sourceKey(id: string, attempt: number) {
+  return JSON.stringify([id, attempt]);
+}
 function reservedSource(job: Job) {
-  return job.state === 'cancelled' && job.attempt === 0
-    ? undefined
-    : job.assignment.continueFrom?.id;
+  if (job.state === 'cancelled' && job.attempt === 0) return;
+  const source = job.assignment.continueFrom;
+  return source && sourceKey(source.id, source.attempt);
 }
 
 function pending(assignment: AdaptiveAssignment, revision: number, previous?: Job): Job {
@@ -837,7 +841,10 @@ export class AdaptiveRun {
   }
 
   continued(id: string): boolean {
-    return [...this.#jobs.values()].some((job) => reservedSource(job) === id);
+    const current = this.#jobs.get(id);
+    if (!current) return false;
+    const key = sourceKey(id, current.attempt);
+    return [...this.#jobs.values()].some((job) => reservedSource(job) === key);
   }
 
   /** Without discovery, a committed synthesis or the one linked reviewer

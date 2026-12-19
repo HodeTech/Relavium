@@ -487,6 +487,44 @@ describe('revisions after a failed or invalidated assignment', () => {
     expect(success(r).assignment.id).toBe('b');
     expect(success(r).assignment.id).toBe('c');
   });
+  it.each(['retain', 'continue', 'unknown'])(
+    'reserves the actual conversation version through a source repair (%s)',
+    (mode) => {
+      const r = launch();
+      revise(r, [task('a')]);
+      success(r);
+      const next = (id: string, attempt: number) => ({
+        ...task(id, ['a']),
+        inputs: [{ id: 'folder', path: id, kind: 'directory' as const }],
+        optional: true,
+        continueFrom: { id: 'a', attempt },
+      });
+      expect(revise(r, [next('earlier', 1)], 'first').accepted).toBe(true);
+      if (mode === 'unknown')
+        r.settle(claim(r), { state: 'unknown', reason: 'Missing receipt.' }, 0);
+      else success(r);
+      expect(r.continued('a')).toBe(true);
+      expect(revise(r, [next('duplicate', 1)], 'duplicate').accepted).toBe(false);
+      expect(r.invalidate('a')).toBe(true);
+      expect(repair(r, 'a').accepted).toBe(true);
+      expect(success(r).attempt).toBe(2);
+      expect(r.continued('a')).toBe(false);
+      expect(revise(r, [next('old', 1)], 'old').accepted).toBe(false);
+      if (mode !== 'retain') {
+        expect(revise(r, [next('latest', 2)], 'second').accepted).toBe(true);
+        expect(success(r).assignment.continueFrom).toEqual({ id: 'a', attempt: 2 });
+        expect(r.continued('a')).toBe(true);
+        expect(revise(r, [next('extra', 2)], 'extra').accepted).toBe(false);
+      }
+      expect(join(r).accepted).toBe(true);
+      success(r);
+      expect(r.observe(0)).toMatchObject({
+        status: 'complete',
+        optionalOmissions: ['job:earlier'],
+      });
+      expect(r.continued('a')).toBe(mode !== 'retain');
+    },
+  );
   it('requires a new continuation decision if the ancestor attempt changed', () => {
     const r = launch();
     revise(r, [task('a')]);
