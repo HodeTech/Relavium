@@ -4657,3 +4657,44 @@ CLI passed 37,152 with 84 skips in 1,442 files. Core passed 6,845
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Eighth cumulative D64 review
+
+Both independent reviews held `a6a79a5dc..97c8e9ec4`. The general
+round reported one high and two medium items. The separate defensive
+round found one medium issue with access to retained records. Both
+identified missing or outdated live information.
+
+- Separate comparison facts from the choices that receive work.
+  Recheck the role, permission, turn and active account. Disclose
+  the alternatives at project confirmation and check the same
+  labels again on admission. They get no assignment from a comparison.
+  Keep withdrawal effective while others work. Label a task in
+  Permissions with its project and revision. A discovery-only grant
+  is insufficient.
+- Count an invocation at dispatch even when a request is still
+  outstanding. Refresh the Activity detail without waking a waiting
+  planner. Identify the recipient before settlement and show the
+  deadline in UTC to the second.
+- Keep live project actions reachable for the separate lifetime of
+  the eight project records. Eight unrelated inline runs no longer
+  hide a retained reviewer. Test selection, release, owner disposal
+  and the omitted count. Journal summaries never gain live controls.
+- A single linked reviewer that asks a question and receives a skip
+  finishes with a recorded failure and no report. The turn may
+  explain the result once. It cannot join, plan more work or replace
+  the previous reviewer. Ordinary projects can still join past an
+  allowed omission.
+
+The first compile caught a test delimiter, a widened path type and
+missing test arguments. Fix those and the lint issue in the stub.
+All 45 scheduler tests and 218 focused CLI tests passed. Repeated
+the four packaged transport cases with the new comparison in both
+hosts. Only Grok 4.7 receives synthesis work when 4.6 is also
+approved. The captured EVREN cases use one selection.
+
+All 28 integrated checks (12 cached) and seven builds passed.
+CLI passed 37,157 with 84 skips in 1,442 files. Core passed 6,846
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
