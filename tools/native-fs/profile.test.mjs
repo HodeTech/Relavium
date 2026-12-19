@@ -30,6 +30,9 @@ import {
 for (const platform of ['darwin', 'linux', 'win32']) {
   test(`native profile population refuses missing, duplicated, ignored or failed ${platform} cases`, () => {
     const population = rustPopulation(platform);
+    const stampCleanup = 'diagnostic::tests::failed_stamp_releases_only_its_own_empty_entry';
+    assert.equal(population.passed.includes(stampCleanup), platform !== 'win32');
+    assert.equal(population.ignored.includes(stampCleanup), false);
     const names = [...population.passed, ...population.ignored];
     const listing = names.map((name) => `${name}: test`).join('\n');
     assert.deepEqual(parseRustListing(listing, platform), population);
@@ -373,8 +376,8 @@ test('Windows measurement case runs first while all production parents and eleve
   );
   assert.ok(windows.passed.includes(WINDOWS_OWNER_CASE));
   for (const [platform, count, ignored] of [
-    ['darwin', 85, 5],
-    ['linux', 53, 6],
+    ['darwin', 86, 5],
+    ['linux', 54, 6],
   ]) {
     const population = rustPopulation(platform);
     assert.equal(population.passed.length, count);

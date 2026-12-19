@@ -231,6 +231,7 @@ export function rustPopulation(platform) {
       ...(platform === 'win32'
         ? []
         : [
+            'diagnostic::tests::failed_stamp_releases_only_its_own_empty_entry',
             'stage_index::custody_tests::a_claim_error_that_is_not_contention_fails_at_once',
             'stage_index::custody_tests::a_claim_on_a_replaced_lock_file_is_refused',
             'stage_index::custody_tests::an_entry_unlinked_after_it_was_opened_still_counts_toward_the_bound',
