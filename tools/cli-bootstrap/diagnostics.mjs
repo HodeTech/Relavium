@@ -149,7 +149,8 @@ export async function verifyDiagnostics(entry) {
     const database = join(home, '.relavium', 'history.db');
     if (existsSync(database)) renameSync(database, database + '.fixture');
     mkdirSync(database);
-    writeFileSync(join(home, '.relavium', 'mcp-authority.db'), 'not a database'.repeat(45), {
+    const authority = join(home, '.relavium', 'mcp-authority.db');
+    writeFileSync(authority, 'not a database'.repeat(45), {
       mode: 0o600,
     });
     writeFileSync(join(cwd, 'rates.json'), '{broken', { mode: 0o600, flag: 'wx' });
@@ -176,7 +177,41 @@ workflow:
     - { from: review, to: result }
 `,
     );
+    writeFileSync(
+      join(cwd, 'invalid.agent.yaml'),
+      'id: invalid_agent\nprovider: anthropic\nmodel: fixture-model\nsystem_prompt: Check\n',
+    );
     const cases = [
+      {
+        args: [
+          '--json',
+          'agent',
+          'run',
+          'invalid.agent.yaml',
+          '--input',
+          'topic=sample',
+          '--fixture',
+          'fixture.json',
+        ],
+        code: 2,
+        checks: true,
+        site: 'validation_failed',
+      },
+      ...['operator', 'project'].map((scope) => ({
+        args: ['--json', 'mcp', 'attach', 'sample', '--scope', scope],
+        code: 9,
+        checks: true,
+        stdio: './missing-fixture-program',
+        site: 'mcp_failed',
+      })),
+      ...['./missing-fixture-program', process.execPath].map((stdio) => ({
+        args: ['--json', '--config', 'alternate.toml', 'mcp', 'test', 'sample'],
+        code: 2,
+        reason: 'stdio_consent_required',
+        stdio,
+        alternate: true,
+        site: stdio === process.execPath ? null : 'mcp_failed',
+      })),
       ...[invalidFile, unwired].flatMap((file) =>
         ['run', 'import'].map((command) => ({
           args: ['--json', command, file],
@@ -332,7 +367,6 @@ workflow:
       { args: ['--json', 'provider', 'probe', 'example-ai', '--model', 'demo'], code: 2 },
     ];
     const variants = cases.flatMap((sample) => [sample, { ...sample, args: sample.args.slice(1) }]);
-    const config = join(home, '.relavium', 'config.toml');
     const runCase = async (sample) => {
       if (sample.closedPipe)
         return spawnBounded([entry, ...sample.args], options, {
@@ -351,7 +385,12 @@ workflow:
         }
       }
       if (!sample.config && !sample.networkRegistration && !sample.stdio) return cli(sample.args);
-      // The unusable authority database stops admission before any connection.
+      const config = sample.alternate
+        ? join(cwd, 'alternate.toml')
+        : join(home, '.relavium', 'config.toml');
+      // Test resolution with a healthy authority store. No executable is approved.
+      // Keep the unusable database for the network case, before any connection.
+      if (sample.stdio) renameSync(authority, authority + '.broken');
       const input = sample.stdio
         ? `[[mcp_servers]]\nname="sample"\ntransport="stdio"\ncommand=` +
           JSON.stringify(sample.stdio) +
@@ -364,6 +403,11 @@ workflow:
         return await cli(sample.args);
       } finally {
         rmSync(config);
+        if (sample.stdio) {
+          for (const suffix of ['', '-wal', '-shm', '-journal'])
+            rmSync(authority + suffix, { force: true });
+          renameSync(authority + '.broken', authority);
+        }
       }
     };
     const controls = [];
