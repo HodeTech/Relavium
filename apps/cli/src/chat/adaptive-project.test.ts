@@ -227,6 +227,34 @@ describe('activity and recipient ownership', () => {
       }
     }
   });
+  it.each(['Combine the findings.', 'No synthesis.', 'Show the review plan.'])(
+    'previews only matching final roles without dispatch · %s',
+    async (clause) => {
+      for (const include of [true, false]) {
+        const { project, execute, key } = setup({
+          intent: 'preview',
+          brief: 'Preview an adaptive project review. ' + clause,
+        });
+        try {
+          const reply = await project.run(
+            {
+              action: 'preview',
+              operation: 'preview',
+              plan: include ? { ...plan, synthesis: await key('synthesis', 'two') } : plan,
+            },
+            undefined,
+          );
+          const allowed = include ? clause !== 'No synthesis.' : clause !== 'Combine the findings.';
+          expect(reply.status, reply.reason).toBe(allowed ? 'ok' : 'refused');
+          if (allowed) expect(reply.information).toEqual({ preview: true, started: false });
+          expect(project.started).toBe(false);
+          expect(execute).not.toHaveBeenCalled();
+        } finally {
+          await project.close();
+        }
+      }
+    },
+  );
   it('cancels an active follow-up when a contributing scout permission is withdrawn', async () => {
     const source = setup();
     const choices = source.choices;
