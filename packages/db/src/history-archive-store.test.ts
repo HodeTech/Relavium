@@ -1567,3 +1567,39 @@ it('restores no archive member while a run lease is live again after a clock cor
   clock++;
   expect(archive.restore(saved).archive).toEqual(saved);
 });
+
+it('uses the same publication instant for every selected lease and the visibility change', async () => {
+  run('leased');
+  run('sibling');
+  client.db
+    .insert(runLeases)
+    .values({
+      runId: 'leased',
+      ownerId: 'old',
+      generation: 1,
+      expiresAt: now,
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+  const clock = vi.fn(() => now);
+  const store = createWorkflowHistoryStore(client.db, project, {
+    now: clock,
+    uuid: randomUUID,
+    heldRuns: () => new Set(),
+  });
+  for (const action of ['move', 'restore'] as const) {
+    clock.mockReturnValue(now);
+    const review = await store.prepare(action, 'all');
+    // The first locked read sees an expired lease. A second timestamp
+    // would put this change on the wrong side of the lease boundary.
+    clock
+      .mockClear()
+      .mockReturnValueOnce(now)
+      .mockReturnValue(now - 1);
+    expect(review.publish().count).toBe(2);
+    for (const saved of client.db.select().from(runs).all())
+      expect(saved.deletedAt).toBe(action === 'move' ? now : null);
+    expect(clock).toHaveBeenCalledTimes(1);
+  }
+});

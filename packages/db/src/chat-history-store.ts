@@ -361,8 +361,8 @@ export function createHistorySelection(
       const read = source.startRead();
       const held = new Set(deps.heldSessions());
       let leaseDeadline = Infinity;
-      const checkHolders = () => {
-        if (leaseDeadline !== Infinity && deps.now() >= leaseDeadline) refuse();
+      const checkHolders = (at?: number) => {
+        if (leaseDeadline !== Infinity && (at ?? deps.now()) >= leaseDeadline) refuse();
         if (signal?.aborted || !isDeepStrictEqual(held, new Set(deps.heldSessions()))) refuse();
       };
       const check = () => {
@@ -454,7 +454,11 @@ export function createHistorySelection(
           writable();
           const ids = rows.map((row) => row.id);
           const result = exclusive(db, () => {
-            checkHolders();
+            // Keep all selected lease comparisons and the removal timestamp
+            // on the same side of expiry, including across a clock correction.
+            const now = deps.now();
+            if (!Number.isSafeInteger(now) || now <= 0) refuse();
+            checkHolders(now);
             check();
             if (
               selection === 'all' &&
@@ -462,7 +466,7 @@ export function createHistorySelection(
             )
               refuse();
             const owners = [...new Set(rows.map(source.owner).filter((id) => id !== undefined))];
-            const claims = claimsForRead(deps);
+            const claims = claimsForRead({ ...deps, now: () => now });
             return withSessionMaintenance(db, owners, (tx) => {
               verify();
               // The WAL snapshot is exclusive. Recheck selected members, including
@@ -481,9 +485,7 @@ export function createHistorySelection(
                 if (!isDeepStrictEqual(batch, current.rows)) refuse();
               }
               checkHolders();
-              const now = deps.now();
               const operationId = action === 'move' ? deps.uuid() : undefined;
-              if (!Number.isSafeInteger(now) || now <= 0) refuse();
               for (let i = 0; i < rows.length; i += batchSize) {
                 const batch = ids.slice(i, i + batchSize);
                 source.apply(tx, project, action, batch, operationId, now);
