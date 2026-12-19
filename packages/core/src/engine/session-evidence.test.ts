@@ -66,7 +66,7 @@ const unavailable: StreamChunk[] = [
   },
 ];
 
-function fixture(scripts: StreamChunk[][], memory?: Memory, fallback = false) {
+function fixture(scripts: StreamChunk[][], memory?: Memory, fallback = false, bound = false) {
   const agent = AgentSchema.parse({
     id: 'speaker',
     provider: 'anthropic',
@@ -124,6 +124,7 @@ function fixture(scripts: StreamChunk[][], memory?: Memory, fallback = false) {
   let key = 0;
   const deps: SessionDeps = {
     liveEvidence: {
+      boundRequest: () => (bound ? true : undefined),
       summaryEffort: () => 'off',
       select: (value) => {
         state.active = value;
@@ -405,6 +406,32 @@ describe('live session evidence (ADR-0245)', () => {
     }
   });
 
+  it('narrows a bound worker before the first turn and before compaction', async () => {
+    const h = fixture(
+      [
+        answer('a'),
+        answer('b'),
+        answer('first summary'),
+        unavailable,
+        unavailable,
+        answer('wrong'),
+      ],
+      undefined,
+      true,
+      true,
+    );
+    await h.session.sendMessage('one');
+    await h.session.sendMessage('two');
+    expect(await h.session.compact()).toMatchObject({
+      kind: 'compacted',
+      summary: 'first summary',
+    });
+    await h.session.sendMessage('three');
+    expect(h.admissions).not.toContain('gpt-5');
+    expect(h.requests.length).toBeGreaterThan(3);
+    expect(h.requests.every((request) => request.model === 'claude-opus-4-8')).toBe(true);
+  });
+
   it('guards summaries separately, preserves the newest boundary and never calls a model for a denied fold', async () => {
     const h = fixture([
       answer('first'),
@@ -420,12 +447,14 @@ describe('live session evidence (ADR-0245)', () => {
     expect(h.requests).toHaveLength(2);
     h.state.summary = true;
     const before = h.session.lastRequestComposition();
-    expect((await h.session.compact()).kind).toBe('compacted');
+    const gap = '[Earlier evidence withheld. Do not assume its contents.]';
+    expect(await h.session.compact()).toMatchObject({ kind: 'compacted', summary: gap });
     expect(h.session.lastRequestComposition()).toBe(before);
     expect(h.wire(2)).toContain('Historical data');
     expect(h.wire(2)).not.toMatch(/live-id|second/u);
     expect(h.terminals[2]?.scope).toEqual(scope);
-    expect(h.terminals[2]?.event).not.toContain('live-id');
+    expect(h.terminals[2]?.event).toContain(gap);
+    expect(h.terminals[2]?.event).not.toMatch(/live-id|compressed/u);
     expect(h.state.active).toBeUndefined();
     await h.session.sendMessage('continue');
     expect(h.wire(3)).toContain('compressed (inert)');

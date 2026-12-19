@@ -244,6 +244,64 @@ describe('createSessionPersister', () => {
     }
   });
 
+  it('persists a protected summary through the private binding while public consumers see the omission', async () => {
+    const { built, persister } = await setup(
+      scriptedResolver([textTurn('first'), textTurn('second'), textTurn('protected excerpt')]),
+    );
+    const live = built.liveEvidence;
+    if (!live) throw new Error('Expected a live host.');
+    const events: SessionStreamHandleEvent[] = [];
+    const off = built.handle.subscribe((event) => events.push(event));
+    try {
+      persister.start();
+      built.session.start();
+      live.protectLaunch();
+      const scope = live.current();
+      if (!scope) throw new Error('Missing scope.');
+      const input = {
+        type: 'session_evidence' as const,
+        version: 1 as const,
+        purpose: 'automatic' as const,
+        frames: [
+          {
+            source: 'worker-result' as const,
+            assignment: 'a'.repeat(32),
+            revision: 1,
+            scope,
+            excerpt: 'report',
+            clipped: false,
+          },
+        ],
+      };
+      persister.beginUserTurn('first', undefined, live, input);
+      await built.session.sendMessage('first', undefined, input);
+      persister.beginUserTurn('second', undefined, live);
+      await built.session.sendMessage('second');
+      const result = await built.session.compact();
+      expect(result).toMatchObject({
+        kind: 'compacted',
+        summary: '[Earlier evidence withheld. Do not assume its contents.]',
+      });
+      expect(JSON.stringify(events)).not.toContain('protected excerpt');
+      expect(live.retainedSummary()).toBeUndefined();
+      expect(store.loadMessages(built.sessionId).at(-1)?.content).toEqual([
+        {
+          type: 'session_derivative',
+          version: 1,
+          purpose: 'summary',
+          scope,
+          body: 'protected excerpt',
+        },
+      ]);
+      expect(listenerNotes).toEqual([]);
+    } finally {
+      off();
+      built.session.cancel();
+      await built.whenHostSafeToClose();
+      persister.close();
+    }
+  });
+
   it('binds an attachment to its instruction and combines all frame restrictions before the write', async () => {
     const { built, persister } = await setup(scriptedResolver([textTurn('answer')]));
     const scope = {

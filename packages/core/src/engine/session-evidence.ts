@@ -38,7 +38,9 @@ export interface LiveEvidence {
   /** The live host may intersect its own opaque restrictions. Missing
    * authority never falls back to a broader audience. */
   intersect?(left: Scope, right: Scope): Scope | undefined;
-  select(scope: Scope | undefined): void;
+  /** A protected summary is handed to the private persistence binding
+   * only for the synchronous boundary write, never via a public event. */
+  select(scope: Scope | undefined, summary?: SessionDerivative): void;
   inert(text: string): string;
   /** A history read shares one inventory snapshot, never a dispatch
    * decision. The host must evaluate each scope separately. */
@@ -184,6 +186,19 @@ export class EvidenceProjection {
 
   get protected(): boolean {
     return this.#scope !== undefined;
+  }
+
+  /** A worker can be bound before there is any protected history. Keep
+   * the initial plan, quote and measured request on that same recipient. */
+  get primaryOnly(): boolean {
+    return (
+      this.protected ||
+      this.archive.host.boundRequest?.(
+        this.purpose,
+        this.primary.model,
+        this.primary.provider.id,
+      ) === true
+    );
   }
 
   /** Revocation blocks egress, but can never declassify a settled item. */

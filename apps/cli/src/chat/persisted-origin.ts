@@ -2,6 +2,7 @@ import {
   SessionEvidenceInputSchema,
   resemblesLegacyDelivery,
   type SessionEvidenceInput,
+  type SessionDerivative,
   type SessionEvidenceScope,
   type SessionContentPart,
   type SessionToolResultPart,
@@ -11,6 +12,7 @@ import {
  * after the person's message was staged, before the terminal event. */
 export interface SessionOriginBinding {
   current(): SessionEvidenceScope | undefined;
+  retainedSummary?(): SessionDerivative | undefined;
   covers?: (scope: SessionEvidenceScope, part: SessionEvidenceScope) => boolean;
   inert(text: string): string;
 }
@@ -57,6 +59,12 @@ export function durableReply(
   binding: SessionOriginBinding | undefined,
   scope: SessionEvidenceScope | undefined,
 ): SessionContentPart {
+  const summary = purpose === 'summary' ? binding?.retainedSummary?.() : undefined;
+  if (summary) {
+    if (summary.purpose !== 'summary' || summary.scope !== scope)
+      throw new Error('Cannot retain this summary.');
+    return summary;
+  }
   if (!scope) return { type: 'text', text: body };
   if (!binding) throw new Error('Cannot retain this reply.');
   return { type: 'session_derivative', version: 1, scope, purpose, body: binding.inert(body) };

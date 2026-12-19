@@ -19,6 +19,34 @@ const nodeStarted = (runId: string, nodeId: string): RunEventDraft => ({
 });
 
 describe('RunEventBus — sequence stamping (the single producer-side translation point)', () => {
+  it('keeps attempt evidence by default and strips it before JSON delivery without altering the draft', () => {
+    const common = {
+      runId: 'r',
+      nodeId: 'n',
+      evidence: { stage: 'generation', send: 'received' },
+    } as const;
+    const failure = {
+      attemptNumber: 1,
+      error: { code: 'validation', message: 'Invalid', retryable: false, correlationId: 'c' },
+    } as const;
+    const drafts: RunEventDraft[] = [
+      {
+        ...common,
+        type: 'node:completed',
+        output: {},
+        tokensUsed: { input: 1, output: 1 },
+        durationMs: 1,
+      },
+      { ...common, ...failure, type: 'node:failed' },
+      { ...common, ...failure, type: 'node:retrying', delayMs: 1 },
+    ];
+    const defaults = new RunEventBus({ now: fakeNow() });
+    const json = new RunEventBus({ now: fakeNow(), includeAttemptEvidence: false });
+    for (const draft of drafts) {
+      expect(json.next(draft)).not.toHaveProperty('evidence');
+      expect(defaults.next(draft)).toHaveProperty('evidence', common.evidence);
+    }
+  });
   it('assigns a monotonic, gap-free sequenceNumber per correlation key starting at 0', () => {
     const bus = new RunEventBus({ now: fakeNow() });
     const a = bus.next(nodeStarted('run-1', 'a'));

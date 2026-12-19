@@ -148,6 +148,17 @@ const input = (signal = new AbortController().signal, over = {}) => ({
 });
 
 describe('the auxiliary request', () => {
+  it('does not join a parked adaptive planner or charge its request allowance', async () => {
+    const adaptiveWorkflow = vi.fn(() => ({
+      previewOnly: false,
+      run: vi.fn(),
+      attempts: { reserve: () => false, current: () => false },
+    }));
+    const { session } = rig([answer(REPLY)], { adaptiveWorkflow });
+    session.start();
+    expect((await session.runAuxiliaryRequest(input())).kind).toBe('completed');
+    expect(adaptiveWorkflow).not.toHaveBeenCalled();
+  });
   it('returns the one text reply and its usage', async () => {
     const { session } = rig([answer(REPLY)]);
     session.start();
@@ -1342,6 +1353,9 @@ describe('ADR-0244 · independent title purpose', () => {
       {
         keyFor,
         preEgress,
+        adaptiveWorkflow: () => {
+          throw new Error('Title requests must not join the planner.');
+        },
         scopedRootChatDeployment: deployment,
         setTimer: (ms, fire) => {
           const timer = setTimeout(fire, ms);
@@ -1395,6 +1409,20 @@ describe('ADR-0244 · independent title purpose', () => {
       expect(reply.kind).toBe('completed');
     },
   );
+  it('leaves an unclaimed title available after a busy or already cancelled call', async () => {
+    const h = setup(task);
+    const pending = h.session.runAuxiliaryRequest({ ...input(), model: CATALOG_AGENT.model });
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('busy');
+    await pending;
+    const control = new AbortController();
+    control.abort();
+    expect(
+      (await h.session.runAuxiliaryRequest({ ...h.request, signal: control.signal })).kind,
+    ).toBe('cancelled');
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('completed');
+    expect((await h.session.runAuxiliaryRequest(h.request)).kind).toBe('failed');
+    expect(h.money.beginUsageInvocation).toHaveBeenCalledOnce();
+  });
   it('sends one tool-free user excerpt and the engine prompt, binding the matching usage owner', async () => {
     const h = setup(task);
     const before = h.events.length;

@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 
 import {
   type AbortSignalLike,
+  type SessionDerivative,
   SessionEvidenceInputSchema,
   type SessionEvidenceFrame,
   type SessionEvidenceInput,
@@ -166,9 +167,16 @@ export class LiveEvidence implements SessionOriginBinding {
   networkResult(): boolean {
     return !!this.#selected && this.grants.has(this.#selected, 'network');
   }
-  select(scope: SessionEvidenceScope | undefined): void {
+  #summary: SessionDerivative | undefined;
+  retainedSummary() {
+    return this.#summary;
+  }
+  select(scope: SessionEvidenceScope | undefined, summary?: SessionDerivative): void {
     if (scope && !this.grants.known(scope))
       throw new Error('Worker evidence belongs to a different conversation.');
+    if (summary && (summary.purpose !== 'summary' || summary.scope !== scope))
+      throw new Error('The summary recipient changed.');
+    this.#summary = summary;
     this.#selected = scope;
   }
 

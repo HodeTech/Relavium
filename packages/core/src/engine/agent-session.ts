@@ -1771,8 +1771,9 @@ export class AgentSession {
   #buildDispatchContext(
     grantedToolIds: ReadonlySet<ToolId>,
     turnPolicy: SessionTurnPolicy | undefined,
+    purpose: 'turn' | 'auxiliary' = 'turn',
   ): Omit<ToolDispatchContext, 'signal'> {
-    const adaptive = this.#deps.adaptiveWorkflow?.();
+    const adaptive = purpose === 'turn' ? this.#deps.adaptiveWorkflow?.() : undefined;
     return {
       ...(adaptive ? { adaptive } : {}),
       ...(this.#memory?.type === 'none' ? {} : this.#deps.notes?.beginTurn()),
@@ -2273,10 +2274,13 @@ export class AgentSession {
     const root = this.#deps.scopedRootChatDeployment;
     const refused = { kind: 'failed', message: 'Chat title unavailable.' } as const;
     if (this.#consumedTitles.has(title)) return refused;
-    this.#consumedTitles.add(title);
     if (!this.#statusIs('idle') || this.#titleAbort || this.#auxiliaryInFlight)
       return { kind: 'busy' };
     if (signal.aborted || !current.call(title)) return { kind: 'cancelled' };
+    // A busy or pre-cancelled request never claimed the slot. Recheck
+    // after calling the host, which may have re-entered this method.
+    if (this.#consumedTitles.has(title)) return refused;
+    this.#consumedTitles.add(title);
     if (
       !root ||
       this.#deps.scopedParentSessionId !== undefined ||
@@ -2507,7 +2511,7 @@ export class AgentSession {
       ...(this.#deps.whenReady === undefined ? {} : { whenReady: this.#deps.whenReady }),
       signal,
       registry: this.#deps.registry,
-      dispatchContext: this.#buildDispatchContext(new Set(), undefined),
+      dispatchContext: this.#buildDispatchContext(new Set(), undefined, 'auxiliary'),
       // One request, never a loop: the request declares no tools, so a tool call in the reply is not a call to run and not an error to correct. Zero
       // rounds stop the turn at the first one, whatever the session's own limits are (ADR-0158 sections 6 and 10).
       limits: { maxToolTurns: 0, maxToolCorrections: 0 },
@@ -2641,7 +2645,7 @@ export class AgentSession {
       const operation = {
         ...params,
         ...(evidence ? { evidence } : {}),
-        ...(evidence?.protected ? { planEntries: [plan.entries[0]] } : {}),
+        ...(evidence?.primaryOnly ? { planEntries: [plan.entries[0]] } : {}),
       };
       const prepare = (message: LlmMessage): PreparedAgentTurnRequest => {
         evidence?.check();
@@ -2740,9 +2744,13 @@ export class AgentSession {
           'the conversation requires more than four summarisation passes',
           false,
         );
-      const summary = unwrapUntrusted(running);
       const scope = evidence?.settle();
-      if (scope && this.#evidence) running = this.#evidence.summary(summary, scope);
+      if (scope && this.#evidence)
+        running = this.#evidence.summary(unwrapUntrusted(running), scope);
+      // The archived slot contains only the omission in the protected
+      // case. The public event and compact() result must use that slot.
+      const summary = unwrapUntrusted(running);
+      const retained = this.#evidence?.summaries.get(running);
       const tokensAfter = this.#estimateTokens(
         this.#systemPrompt(),
         this.#turnMessages({
@@ -2759,21 +2767,26 @@ export class AgentSession {
       this.#replaceHistory(split.kept);
       try {
         await observe(() => {
-          this.#emitProjectionEvent({
-            type: 'session:compacted',
-            reason,
-            summary,
-            keptMessageCount: split.kept.length,
-            // Legacy retained exchange slots belong in the durable boundary; a pending user never does.
-            keptTurnCount: split.kept.filter(
-              (message) => message.role === 'user' && message !== this.#pendingUser,
-            ).length,
-            tokensBefore,
-            tokensAfter,
-            tokensUsed: usage,
-            summaryUsageCoverage,
-          });
-          closed = true;
+          if (retained) this.#evidence?.host.select(scope, retained);
+          try {
+            this.#emitProjectionEvent({
+              type: 'session:compacted',
+              reason,
+              summary,
+              keptMessageCount: split.kept.length,
+              // Legacy retained exchange slots belong in the durable boundary; a pending user never does.
+              keptTurnCount: split.kept.filter(
+                (message) => message.role === 'user' && message !== this.#pendingUser,
+              ).length,
+              tokensBefore,
+              tokensAfter,
+              tokensUsed: usage,
+              summaryUsageCoverage,
+            });
+            closed = true;
+          } finally {
+            if (retained) this.#evidence?.host.select(scope);
+          }
         });
       } catch (error) {
         // The synchronous sink must accept the boundary before the replacement is committed.
@@ -3078,7 +3091,7 @@ export class AgentSession {
     const evidence = this.#evidence
       ? new EvidenceProjection(this.#evidence, plan.entries[0], 'turn', this.#source)
       : undefined;
-    const entries = () => (evidence?.protected ? [plan.entries[0]] : plan.entries);
+    const entries = () => (evidence?.primaryOnly ? [plan.entries[0]] : plan.entries);
     const messages = this.#turnMessages({
       evidence,
       context,
