@@ -111,26 +111,30 @@ function setup(
   return { project, live, choices, key, abort, execute, admit, release, retention };
 }
 describe('activity and recipient ownership', () => {
-  it.each(['match', 'wrong scout', 'wrong synthesis', 'qualifiers'])(
+  it.each(['match', 'wrong scout', 'wrong synthesis', 'qualifiers', 'Turkish', 'Turkish mismatch'])(
     'checks explicit role assignments before the scope review (%s)',
     async (mode) => {
       const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
       const { project, execute, key } = setup({
         intent: 'review',
         review,
-        brief:
-          mode === 'qualifiers'
+        brief: mode.startsWith('Turkish')
+          ? 'One ile projeyi keşfet. Bulguları bir Two ajanıyla birleştir.'
+          : mode === 'qualifiers'
             ? 'Run an adaptive project review with high effort.'
             : 'Run an adaptive project review with one for the scout and two for synthesis.',
       });
       try {
         const choice = await key('workflow', mode === 'wrong scout' ? 'two' : 'one');
-        const synthesis = await key('synthesis', mode === 'wrong synthesis' ? 'one' : 'two');
+        const synthesis = await key(
+          'synthesis',
+          mode === 'wrong synthesis' || mode === 'Turkish mismatch' ? 'one' : 'two',
+        );
         const reply = await project.run(
           { ...start, plan: { ...plan, scout: { ...plan.scout, choice }, synthesis } },
           undefined,
         );
-        if (mode === 'match' || mode === 'qualifiers') {
+        if (mode === 'match' || mode === 'qualifiers' || mode === 'Turkish') {
           expect(reply.status, reply.reason).toBe('ok');
           expect(review).toHaveBeenCalledOnce();
           await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());

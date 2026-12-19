@@ -187,6 +187,15 @@ function decision(request: Wire, ordinal: number, final: string) {
 it.each(
   [true, false].flatMap((inline) => [
     { inline, provider: 'xai', final: 'grok-4.7', name: 'Grok', input: 35, output: 16 },
+    { inline, provider: 'xai', final: 'grok-4.7', name: 'Grok in Turkish', input: 35, output: 16 },
+    {
+      inline,
+      provider: 'evren',
+      final: 'glm-5.3',
+      name: 'Turkish mismatch',
+      input: 32,
+      output: 12,
+    },
     { inline, provider: 'evren', final: 'glm-5.3', name: 'EVREN', input: 32, output: 12 },
   ]),
 )(
@@ -354,9 +363,11 @@ it.each(
           persister.start();
           built.session.start();
           await handler.processLine(
-            'Use Savant to inspect this project and divide the review into independent jobs. Run those reviews in parallel. Choose effort by complexity. Ask ' +
-              name +
-              ' to reconcile the evidence. Run it now.',
+            name.includes('Turkish')
+              ? 'SubQ Savant ile projeyi keşfet. Keşiften çıkan işleri paralel inceleme ajanlarına dağıt. Her ajan için işin zorluğuna göre uygun reasoning düzeyini seç. Bulguları bir Grok ajanıyla birleştir ve akışı şimdi çalıştır.'
+              : 'Use Savant to inspect this project and divide the review into independent jobs. Run those reviews in parallel. Choose effort by complexity. Ask ' +
+                  name +
+                  ' to reconcile the evidence. Run it now.',
           );
           const summary = built.inlineWorkflows?.list().at(-1);
           const proof = JSON.stringify([
@@ -373,6 +384,15 @@ it.each(
             roots.map((w) => w.messages?.at(-1)?.content),
             approvals.mock.calls.length,
           ]).slice(0, 3600);
+          if (name === 'Turkish mismatch') {
+            expect(JSON.stringify(roots.at(-1)?.messages?.at(-1)?.content)).toContain(
+              'Required model unavailable for this role',
+            );
+            expect(seen).toEqual([]);
+            expect(log.some((request) => request.model === final)).toBe(false);
+            expect(approvals.mock.calls.some(([request]) => request.projectReview)).toBe(false);
+            return;
+          }
           expect([seen[0], ...seen.slice(1, 5).sort(), ...seen.slice(5)], proof).toEqual([
             'scout',
             ...[...items].sort(),

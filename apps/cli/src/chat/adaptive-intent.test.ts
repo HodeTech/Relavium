@@ -91,6 +91,53 @@ describe('interactive project origin', () => {
     expect(adaptiveIntent('Think carefully. Run an adaptive workflow.')).toBe('review');
     expect(adaptiveIntent('An adaptive workflow for the project')).toBe('review');
   });
+  it('keeps complete Turkish words and the named final model in the reference journey', () => {
+    const brief =
+      'SubQ Savant ile projeyi keşfet. Keşiften çıkan işleri paralel inceleme ajanlarına dağıt. Her ajan için işin zorluğuna göre uygun reasoning düzeyini seç. Bulguları bir Grok ajanıyla birleştir ve akışı şimdi çalıştır.';
+    expect(adaptiveIntent(brief)).toBe('review');
+    expect(requestedRecipient(brief, 'scout')).toBe('savant');
+    expect(requestedRecipient(brief, 'review')).toBeUndefined();
+    expect(requestedRecipient(brief, 'synthesis')).toBe('grok');
+    expect(
+      matchesRecipient(requestedRecipient(brief, 'synthesis'), {
+        provider: 'xai',
+        model: 'grok-4.7',
+      }),
+    ).toBe(true);
+    expect(
+      matchesRecipient(requestedRecipient(brief, 'synthesis'), {
+        provider: 'openai',
+        model: 'other',
+      }),
+    ).toBe(false);
+  });
+  it.each([
+    'Bulguları',
+    'Bütün raporları',
+    'Önerileri',
+    'Değişiklikleri',
+    'çıktıları',
+    'sonuçlarını',
+    'inceleme bulgularını',
+    'bir ajanla',
+    'bir ajan ile',
+    'tek bir modelle',
+  ])('does not invent a model from %s', (subject) => {
+    expect(requestedRecipient(subject + ' birleştir', 'synthesis')).toBeUndefined();
+  });
+  it.each([
+    "Grok'la",
+    'Grok’la',
+    'Grok ile',
+    'Grok ajanı ile',
+    'bir Grok modeliyle',
+    'Grok ajanıyla',
+    'Grok-4.7 ile',
+  ])('recognizes an explicit Turkish recipient in %s', (subject) => {
+    expect(requestedRecipient('Sonuçları ' + subject + ' uzlaştır', 'synthesis')).toBe(
+      subject.includes('4.7') ? 'grok-4.7' : 'grok',
+    );
+  });
   it('does not substitute a different final receiver', () => {
     const brief = 'Use Savant to inspect the project. Ask Grok to reconcile the findings.';
     expect(requestedRecipient('Synthesize with Grok.', 'synthesis')).toBe('grok');

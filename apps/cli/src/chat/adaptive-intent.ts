@@ -152,12 +152,24 @@ export function requestedRecipient(brief: string, role: 'scout' | 'synthesis' | 
           'grouped by',
         )
       : remaining;
+  // In Turkish the receiver takes an instrumental marker. A word
+  // before the verb alone is usually the object. In particular, ASCII
+  // word boundaries can split the ending of 'ajanıyla' into a name.
+  if (role !== 'review') {
+    const receiver =
+      /(?<![\p{L}\p{M}\p{N}_.-])([\p{L}\p{M}\p{N}_.-]+)(?:['’]y?l[ae]|\s+(?:ile|ajanıyla|modeliyle|(?:ajanı|modeli)\s+ile))\s+(?:projeyi\s+)?(incele|keşfet|birleştir|uzlaştır|sentez)/giu;
+    for (const [, name, verb] of text.matchAll(receiver)) {
+      if (!name || !verb || /^(?:bir|aynı|başka|ajan|ajanı|model|modeli|ve|o|bu|şu)$/iu.test(name))
+        continue;
+      if ((role === 'scout') === /^(?:incele|keşfet)$/iu.test(verb)) return name.toLowerCase();
+    }
+  }
   const pattern =
     role === 'review'
       ? /(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:for (?:all |the )?(?:reviews|reviewers|review jobs)|to (?:perform|run|do) (?:the |all )?reviews)|\b(?:reviewers?|reviews?) (?:with|using|by) ([\w.-]+)|\b(?:reviewer model|review model)\s*[:=]?\s*([\w.-]+))/giu
       : role === 'synthesis'
-        ? /(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:to|for)\s+(?:reconcile|synthesi[sz]|combine|merge|the final)|(?:final model|synthesis by|(?:synthesi[sz]e|reconcile|combine|merge)(?: the (?:reports|evidence|results|findings))? (?:with|using))\s*[:=]?\s*([\w.-]+)|\b([\w.-]+)(?:['’][\p{L}]+)?\s+(?:ile\s+)?(?:birleştir|uzlaştır|sentez))/giu
-        : /(?:\b(?:scout|inspect|discover)(?: the (?:project|repo))? (?:with|using)\s+([\w.-]+)|\buse\s+([\w.-]+)\s+to\s+(?:inspect|explore|review|scout|discover|survey|scan)|\b([\w.-]+)\s+ile\s+(?:projeyi\s+)?(?:incele|keşfet))/giu;
+        ? /(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:to|for)\s+(?:reconcile|synthesi[sz]|combine|merge|the final)|(?:final model|synthesis by|(?:synthesi[sz]e|reconcile|combine|merge)(?: the (?:reports|evidence|results|findings))? (?:with|using))\s*[:=]?\s*([\w.-]+))/giu
+        : /(?:\b(?:scout|inspect|discover)(?: the (?:project|repo))? (?:with|using)\s+([\w.-]+)|\buse\s+([\w.-]+)\s+to\s+(?:inspect|explore|review|scout|discover|survey|scan))/giu;
 
   for (const match of text.matchAll(pattern)) {
     const token = match.slice(1).find(Boolean);
