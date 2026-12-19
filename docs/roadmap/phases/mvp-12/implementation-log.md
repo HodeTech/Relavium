@@ -5571,3 +5571,182 @@ its retired queue and cannot automatically join a new recording.
 The [dated amendment](../../../decisions/0125-file-writes-preserve-security-metadata-through-a-native-host-adapter.md)
 preserves the earlier native design. Implementation and platform
 qualification remain separate obligations.
+
+### Step 8b · Observation, storage and lifetime checks
+
+**Engine boundary.** The [source review](diagnose-sources.md) records
+the missing attempts in a recovered workflow and the distinction
+between a returned failure and a refusal. Independent review before
+wiring identified native repair, returned failures, observer isolation
+and correlation across overlapping calls. `fad99545f`, `60b797e1d` and
+`bdddb6498` address those points. The three initial suites and the
+new projection checks passed 437 tests. The full gate passed 28 tasks
+and seven builds. Shared passed 2,084 tests and core passed 6,866, with
+one skip in each. CLI passed 37,357 with 84 skips.
+
+**Storage.** `816ae5a64` includes private directories, kernel claims,
+staged JSON Lines, separate support copies and report verification.
+On the local macOS arm64 host, a second process could take the lifetime
+claim only after the holder died. Replacing a directory or reaching
+either deadline refused publication. The 21 CLI tests included two
+interrupted commits, a truncated file, quota pressure, rotation, exact
+preview bytes and a moved target during withdrawal. All 28 tasks and
+seven builds passed. CLI passed 37,378 with 84 skips. An exploratory
+parallel debug Cargo run lost a stage claim in
+`a_cancelled_recovery_behind_a_holder_is_cancelled`. The documented
+release invocation with `--test-threads=1` passed 85 tests, five ignored.
+The source binding correctly refused an older helper until rebuilding
+from the changed TypeScript loader. All 59 asset, artifact, checkout,
+delivery and profile tests then passed. This is local development
+evidence. It cannot certify a release package or another platform.
+
+**Invocation.** The first execution check observed a presence read too
+early. The corrected route preserves filesystem grant admission and the
+existing dispatch and price-seed ordering. Meta operations never start
+recording. The worker has a separate internal entry. The initial module
+count exceeded 256. Reusing the Settings catalog profile import already
+present removed a redundant dynamic edge. The independent worker load
+then fit the original ceiling. The 177 compiled bootstrap controls passed.
+
+A first built run timed out after writing its original error. The registry
+freezes a copy of each owner. Waiting by object identity made the writer
+wait for itself. Excluding the registered diagnostic owner from the
+ordinary cleanup barrier fixed this. The same offline missing-workflow
+command exited 2 before, during and after recording with identical stdout
+and stderr, one classified incident and a closed recording. A separate
+compiled test exercised concurrent commands and withdrawal with the
+destination moved. The timer checks also caught a same-tick status poll
+postponing the first write. Only a changed interval now reschedules it.
+
+
+At `3cce755f1` the full gate passed 28 tasks and seven builds with
+37,388 CLI tests and 84 skips. The bundle used 256 outputs, 1,213
+inputs and 18 declared externals.
+
+
+**Writers and consent.** Independent design review while connecting
+the sources found that a replacement worker could neither recover an
+acknowledged prefix nor prove it had closed the log. It also found an
+incorrect shortened deadline, an early count limit, an unreachable
+Stop after preference corruption and an off-state reconciliation gap.
+`1f79a763c` checks the generation and exact last batch on reacquisition.
+The 129th writer exercises eviction without touching a live claim.
+Other checks cover shortening an elapsed window, the consent-only stop
+path, recovery of a published support copy while off, loss of a writer
+between acknowledgements and the separation of discarded from
+unconfirmed rows. A stale participant cannot enroll by editing a peer's
+new generation.
+
+**Source integration.** `47e14e4b4`, `9a0cb1a5c` and `da96c8562`.
+A late receipt was checked while a fallback ran, before return and
+after return. The original response and call counts stayed unchanged.
+The driver keeps the original callback identity for ownerless use.
+Live host checks now read the closed private file, reject synthetic
+content before printing any row and compare ordered site codes. The
+worker failure and an undelivered report are separate occurrences.
+Re-reading worker status and repeating the same delivery do not repeat
+either one. The full gate passed 28 tasks and seven builds, 37,409 CLI
+tests with 84 skips, 6,866 core tests with one skip, 2,084 shared tests
+with one skip, the 177 bootstrap controls and the additional compiled
+diagnostic smoke (`a006dfb42`). The bundle has 256 outputs and 1,214
+inputs. The keychain integration case initially joined a fixed-count
+causal suite. Moving it to a companion file preserves all 50 original
+tests. Both files then passed together (51 tests).
+
+### Step 8b · Settings and support reports
+
+**Q18 and Q19.** The development entry and matching native component
+were exercised on macOS arm64. Keep the compiled entry and its writer
+closed on other targets pending their storage evidence. An adapter
+implementation alone does not qualify its platform. Docker reported
+its local service stopped. No external credential or paid test was
+used. Qualification of installed packages still depends on the full
+native asset set. The development check cannot certify an installer.
+
+The first terminal run used the macOS `/var` alias and was refused.
+The same fixture under its actual `/private/var` parent passed without
+relaxing path verification. In an 80 × 24 monochrome terminal, use
+`/settings diagnostics`, review, confirm, run the missing-file command
+in the [guide](../../../usermanuals/en/reference/diagnose-mode.md) in
+another terminal, stop, open the closed log and save one incident.
+`invocation_refused` identified command startup. Delivery remained
+unknown. The receipt showed a private 273-byte UTF-8 copy. The copy
+matched both guide samples including blank lines and final LF. It
+contained neither the missing file name nor the operator home.
+The configuration bytes stayed unchanged.
+
+The mounted terminal matrix covers Home and both chats, alternate
+and inline, colour and monochrome, 80 × 24 and 100 × 30. It exercises
+the draft and cursor, Settings search, warning, paging and a fresh
+confirmation, including resize and a transition below the floor.
+The direct popup tests also check refusal of pasted and stale answers,
+editing invalid paths, preserving a report across log removal, and
+deleting a report independently. A draft test first advanced only
+the popup clock. The final fixture advances the shared keyboard clock,
+including the guard on returning to a draft. No production lock was
+shortened. The help tests caught a lost match for `operator` and a
+missing key in the standalone report contract. Both were corrected.
+Regenerated and read the legend changes for the three descriptions
+and the two chat help views.
+
+**Scripting comparison.** Seven missing-workflow commands on each of
+four states. Plain, quiet, verbose, JSON, CI with colour disabled, CI
+with quiet JSON and piped verbose JSON. Each matched its own stdout
+and stderr byte for byte and exited 2 before, during, with the storage
+folder moved and after withdrawal. Seven participating invocations
+produced seven separate closed recordings with one error each. Median
+elapsed times for the groups were 583, 979, 682 and 564 ms on this
+host during concurrent tests. These are process launch through exit
+times, not isolated startup timings.
+
+**Pressure.** The TypeScript intake and compiled child used a fresh
+private home per run. Generate `runtime_warning` repeatedly through
+`duringCommand` and `incident`, then drain and independently count
+complete lines and bytes. Compare saved, lost, discarded and uncertain.
+The host ran the workspace suite concurrently. Timing is indicative.
+
+| Warnings and pacing | Off / On p95 intake per group | Peak queue | Saved / lost | Log bytes | On drain |
+| --- | --- | --- | --- | --- | --- |
+| 10,000 in groups of 100, 10 ms between groups | 0.028 / 1.57 ms | 255 | 2,175 / 7,825 | 288,912 | 126 ms |
+| 2,000 in groups of 100, 500 ms between groups | 0.034 / 3.52 ms | 255 | 1,983 / 17 | 262,632 | 211 ms |
+| 2,000 in groups of 20, 100 ms between groups | 0.015 / 0.72 ms | 228 | 2,000 / 0 | 264,893 | 198 ms |
+
+Off produced no queue or log. The first run's parent RSS went from
+125.2 to 126.0 MB Off and 128.2 to 174.6 MB On. These figures include
+the test process, exclude the isolated child and do not measure retained
+heap. In every run the accounting matched the generated count. The
+burst losses show why the recording cannot certify an absence of faults.
+
+**10.6d feature documentation.** The [English guide](../../../usermanuals/en/reference/diagnose-mode.md)
+and [Turkish guide](../../../usermanuals/tr/reference/diagnose-mode.md)
+are indexed and linked from Settings, commands, troubleshooting,
+privacy, automation and runs. See the [contract](../../../reference/cli/diagnose-mode.md).
+Preserving the sample's blank lines required treating a fenced block
+as one unit in the generator. Python 3.13.14 generated and checked
+`site/docs/index.html`. The core build and browser suite ran with
+Chrome for Testing 156.0.8078.4 in a temporary profile. The added
+checks exercise both deep links, language changes on the same topic,
+search and keyboard focus, navigation from Settings and troubleshooting
+and back, exact warnings, narrow layout, the report paragraph break
+and a visible English warning with scripting disabled. Existing fallback,
+download, 18 example and six language checks passed. Browser script
+type checking passed. No website was deployed.
+
+The compiled standalone chat (`--no-alt-screen` at 100 × 30) and
+Home-hosted chat (alternate screen at 80 × 24) were also exercised
+in separate isolated tmux sessions. Type an unsent draft, move left,
+use `Ctrl+P` and search `support`. Start, return to the draft and insert
+a character before its last character. Both retained the insertion
+point, showed `Diagnostics on` and stopped from a fresh Settings visit.
+The local fixture counted zero calls in standalone chat and one in
+hosted chat, the turn used to enter chat. Recording made no extra
+call. Neither run changed the operator configuration file.
+
+The integrated feature check passed all 28 lint, type and test tasks,
+seven builds, 37,456 CLI tests with 84 skipped, 6,866 core tests with
+one skipped, 177 bootstrap controls plus the compiled writer check.
+The ESM closure contains 256 outputs, 1,217 inputs and 18 declared
+external dependencies. The platform predicate shares the existing
+internal entry module after a separate entry added a 257th output.
+The original ceiling is unchanged. The eleven pinned CLI accounting
+files still contribute 573 tests.

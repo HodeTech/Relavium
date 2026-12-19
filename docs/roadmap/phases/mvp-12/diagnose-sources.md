@@ -84,3 +84,61 @@ hard kill, power loss or complete resource exhaustion. A missing close
 record does not prove the cause of termination. A provider or child can
 hide its own internal failure. Only the outcome exposed to Relavium
 is in scope. Diagnostics cannot inspect opaque SDK or child output.
+
+## Integrated register · 2026-12-19
+
+Use the [recording contract](../../../reference/cli/diagnose-mode.md)
+and [closed site registry](../../../../packages/shared/src/diagnostic-incident.ts).
+Every row below uses the same boundary. Only the active generation
+of a participating command admits events. Unless marked warning (W)
+or fatal (F), a site is an error. Expect one row per observed occurrence,
+zero for the named controls. Recovered attempts and separately failed
+effects retain their own evidence. A symptom displayed by multiple
+renderers has one producer.
+
+Paths below are relative to [CLI source](../../../../apps/cli/src/)
+unless qualified. **File** means the fixture uses the real private
+adapter and reads canonical rows after drain through
+[the recording harness](../../../../apps/cli/src/diagnostics/recording.test-support.ts).
+It checks every managed name and body for synthetic private markers
+and control bytes before comparing site codes. **Projection** exercises
+the classified result at the consumer through that same harness.
+**Command** starts the compiled entry and its own writer. Keep those
+distinctions when reviewing evidence. An injected port failure
+does not certify an external service or a packaged platform.
+
+| Producer and scope | Accepted sites and controls | Evidence and responsibility |
+| --- | --- | --- |
+| `run.ts` at typed command exit, `process/owned-storage.ts` | `configuration_invalid`, `invocation_refused`, `command_failed`, `access_failed`, `storage_failed`, `recovery_failed`, `unknown_failure`. Exclude parser and meta operations before eligibility. A classified exception keeps its identity at the generic handler. | Command, `tools/cli-bootstrap/diagnostics.mjs` and the scripting matrix in the implementation log. The command witness is a missing workflow. CLI owners retain coverage of each individual exit mapping. |
+| `commands/drive.ts`, `commands/provider-definition.ts`, `authoring/authoring.ts` | `validation_failed` for rejected definitions, whether returned or thrown. No payload from the parser, authoring or shared validation. | File, `commands/provider-definition.test.ts`. The direct return path establishes why the global throw handler alone is insufficient. |
+| `commands/drive.ts`, `commands/agent-run.ts`, `chat/inline-workflow.ts`, `home/sample-workflow.ts`, `diagnostics/stream.ts` | `node_retry` (W), `node_failed`, `run_timeout`, `run_failed`, `budget_exhausted`. Exclude ordinary cancellation, propagated node failure and the terminal of an observed timeout. A node reference alone cannot suppress an unobserved root failure. | Projection, `diagnostics/stream.test.ts`. Separate streams can use the same sequence. Engine owns stamps and retry order. |
+| `chat/session-presentation.ts`, `chat/session-host.ts`, `diagnostics/stream.ts` | `turn_failed`, `compaction_failed` (W), `write_uncertain`, `delivery_unknown`, `budget_warning` (W), `budget_exhausted` and `usage_unknown` (W). Exclude ordinary abort and declined review. Preserve uncertainty on interruption. | File, `chat/session-host.test.ts`. Projection, `diagnostics/stream.test.ts`. Use only the existing subscriber. Restored presentation and redraw do not emit incidents. |
+| `packages/core/src/engine/turn-failure.ts` and `diagnostics/source.ts`, including workflow and compaction | `provider_preparation`, `provider_refused`, `provider_limited`, `provider_overloaded`, `provider_timeout`, `provider_transport`, `provider_protocol`, `provider_context`, `provider_request`, `provider_filter`, `provider_failed`, `delivery_unknown`, `provider_recovered` (W), `receipt_late` (W). One occurrence per physical failure. No cooldown, final coverage duplicate or fabricated recovery. | Core `turn-failure.test.ts`, `late-receipt-ownership.test.ts` and the reproductions above. Projection, `diagnostics/stream.test.ts`, including repeated attempt numbers. LLM owns normalization. Adapter exceptions never cross this port. |
+| Core dispatch and the same CLI consumer | `tool_invalid`, `tool_failed`, `tool_unavailable`, `access_failed`, `approval_missing`, `approval_failed`, `sandbox_failed`, `command_attention`, `command_timeout`, `effect_conflict`, `effect_unrecorded` and `effect_uncertain`. Exclude human refusal and journal replay. | File, `chat/session-structure.e2e.test.ts`, including a handled tool failure. Projection, `diagnostics/stream.test.ts`. Core owns effect and delivery classification. No claim about the contents of an external command. |
+| `engine/mcp-servers.ts`, `mcp/test-connection.ts`, `chat/session-host.ts`, `engine/build-engine.ts` and network receipts | `mcp_failed`, `mcp_partial` (W), `mcp_returned_error`, `network_failed`, `cleanup_failed` (W). A fulfilled local call can report a failure. An accessor, intentional cancellation or unsupported optional listing is insufficient. Web and network MCP use the dispatch receipt. | File, `engine/mcp-servers.test.ts`, `mcp/live-registration.test.ts`, `chat/session-structure.e2e.test.ts`. Projection, `diagnostics/stream.test.ts`. MCP owns the server boundary. No echoed output, URL, query, secret or response classification by message text. |
+| `providers/model-diagnostic.ts`, `providers/route-adapter.ts`, `engine/providers.ts` | Explicit attempts use provider codes, `usage_unknown` (W), `delivery_unknown` and `receipt_late` (W). A separately failed receipt write uses `persistence_failed`. Exclude unsupported or skipped checks and cancellation before dispatch. | Provider, route and receipt suites cover branch outcomes. The closed mapping and delivery qualifiers are exercised in projection. No live account or paid request is needed for a recording. |
+| `engine/catalog-refresh.ts`, `engine/model-refresh.ts`, `providers/route-discovery.ts`, `secrets/os-keychain.ts` | `catalog_stale` (W), `discovery_failed`, `credential_failed`, `storage_failed` and `persistence_failed`. A failed shared refresh counts once at the owner. A missing key and normal cancellation are controls. | File, `engine/catalog-refresh.test.ts`, `engine/model-refresh.test.ts` and `secrets/keychain-diagnostics.test.ts`. Hosts keep raw credential and transport data. |
+| `delegation/host.ts`, `chat/reviewer-port.ts` | `worker_failed`, `child_report_failed` and `reviewer_failed`. A successful parent does not erase a failed worker. Re-reading status or repeating the same delivery does not create another failure. | File, `delegation/host.test.ts` and `chat/reviewer-port.test.ts`. Keep child outcome, parent delivery and cleanup distinct. |
+| `chat/persister.ts`, `db/open.ts`, `history/open.ts`, `history/per-run-read.ts`, `engine/media-gc.ts` | `storage_failed`, `persistence_failed`, `checkpoint_deferred` (W), `history_partial` (W), `media_cleanup_failed` (W). Failed sweep once, skipped sweep zero. Notice failure cannot erase the deferred checkpoint. | File, `chat/persister.test.ts`, `db/open.test.ts`, `history/per-run-read.test.ts` and `engine/media-gc.test.ts`. DB retains the original durability result and the CLI observes it outside the store. |
+| `chat/session-ink-mount.ts`, `render/tui/ink-renderer.ts`, `process/native-invocation.ts`, `process/invocation-registry.ts` and `run-core/run-resources.ts` | `renderer_failed`, `output_failed`, `background_failed`, `runtime_warning` (W), `cleanup_failed` (W), `process_fatal` (F). Separate loss of output from failure to draw. A stream error followed by its close counts once. Fatal is reserved for the process termination hook. | File, `chat/session-ink-mount.test.ts` and `process/native-invocation.test.ts`. Controller and queue tests cover warning pressure and immediate fatal flush. Runtime owns restoration, output and exit precedence. No recursive writer warning. |
+
+### Change scan and limits
+
+The TypeScript syntax scan of the seven source roots went from 1,332 to
+1,356 files, 2,039 to 2,080 catch clauses (907 to 936 without a binding)
+and 332 to 335 property calls to `catch`. Both scans saw 101 `writeErr`
+calls and zero direct console calls. Exclude test, spec and declaration
+suffixes, test and fixture directories and `test-support.ts`. Count
+syntax with the workspace TypeScript parser. Review returned errors,
+callbacks, timers, protocol statuses and typed events separately.
+
+The changes include private writer, recovery, review, input and
+presentation code. Handling an invalid candidate, losing a recording
+claim, rejecting an expired review, refusing a stale answer or reporting
+a writer timeout must not recursively create incidents. Routine
+availability checks, cancellation, language fallbacks, empty searches,
+expected denials and display clipping are controls. A host that
+suppresses an outcome without exposing any typed fact cannot be covered
+by counting catch clauses. The CLI owners above remain responsible for
+family-specific qualification. The register covers the classified sites,
+not every possible exception in an SDK, operating system or child.
