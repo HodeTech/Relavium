@@ -68,6 +68,10 @@ function compactChatName(text: string, project: Projection): LocalChatName | und
   return checked ? { ...checked, clipped } : undefined;
 }
 
+// The first capture distinguishes Turkish capitalization. The delimiter is
+// part of the match, so an opening word inside a task is left alone.
+const SALUTATION =
+  /^(?:((?:merhaba|selam)(?: (?:ekip|arkadaşlar|herkese))?|[iİ]yi (?:günler|akşamlar|sabahlar))|(?:hello|hi|hey)(?: (?:there|everyone|team|all))?|good (?:morning|evening|afternoon))(?:[,!.?…]+(?: |$)|$)/iu;
 const GREETING =
   /^(?:hi|hello|hey|thanks|thank you|ok|okay|yes|no|selam|merhaba|teşekkürler|teşekkür ederim|tamam|evet|hayır)[\s.!,?…]*$/iu;
 
@@ -116,6 +120,7 @@ export function* eligibleChatTasks(
     const prose = authoredText(text, source.fileMarkers ?? []);
     if (
       !prose ||
+      SALUTATION.exec(prose)?.[0] === prose ||
       GREETING.test(prose) ||
       GREETING.test(prose.toLocaleLowerCase('tr')) ||
       mask(prose) !== prose
@@ -130,10 +135,8 @@ export function* eligibleChatTasks(
 // Choose words from the already checked task. Keep identifiers, versions and
 // negation. Only the first retained label can seed a newly created export.
 function localTopic(prose: string, original: LocalChatName, project: Projection) {
-  const withoutGreeting = prose.replace(
-    /^(?:(?:hello|hi|hey|merhaba|selam)(?: (?:there|everyone|team|all|ekip|arkadaşlar|herkese))?|[iİ]yi (?:günler|akşamlar|sabahlar)|good (?:morning|evening|afternoon))[,!.] /iu,
-    '',
-  );
+  const greeting = SALUTATION.exec(prose);
+  const withoutGreeting = greeting ? prose.slice(greeting[0].length) : prose;
   const withoutPreface = withoutGreeting.replace(
     /^(?:(?:could|can|would) you (?:please )?|please |lütfen )/iu,
     '',
@@ -155,15 +158,10 @@ function localTopic(prose: string, original: LocalChatName, project: Projection)
     if (first && first.length >= 16 && first.includes(' ')) topic = first;
   }
   if (launch?.[1]) topic = launch[1] + ' - ' + topic;
-  else if (withoutPreface !== prose)
-    topic = topic.replace(/^[a-zçğıöşü](?=\p{Ll}+(?: |$))/u, (c) =>
-      c === 'i' &&
-      /(?:lütfen|merhaba|selam|[iİ]yi) /iu.test(
-        prose.slice(0, prose.length - withoutPreface.length),
-      )
-        ? 'İ'
-        : c.toUpperCase(),
-    );
+  else if (withoutPreface !== prose) {
+    const locale = greeting?.[1] || /^lütfen /iu.test(withoutGreeting) ? 'tr' : 'en';
+    topic = topic.replace(/^[a-zçğıöşü](?=\p{Ll}+(?: |$))/u, (c) => c.toLocaleUpperCase(locale));
+  }
   if (!topic || GREETING.test(topic)) return original;
   const compact = compactChatName(topic, project);
   if (!compact) return original;
