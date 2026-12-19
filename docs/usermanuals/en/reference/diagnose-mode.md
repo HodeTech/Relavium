@@ -14,7 +14,7 @@ This build enables recording on Apple silicon Macs with the matching native comp
 2. Open **Log folder** and **Show full location**. The default is `~/.relavium/diagnostics/`. To change it, choose **Choose local parent** and enter the absolute path of an existing private folder. New logs go in its `.relavium-diagnostics/` subfolder. If verification fails, correct the path or press Esc and choose **Use default folder**.
 3. **Write every** defaults to 10 seconds. Choose another interval from 1 to 300 seconds if needed. **Stop after** defaults to 30 minutes. You can also choose 15 or 60 minutes or **Until stopped**. Review each change. Read all pages with Page Down, press Enter and use Ctrl+Y once the confirmation is ready. Changing preferences while Off leaves recording off.
 4. Select **Diagnose mode**. Check the full destination, deadline and scope. This CLI and new commands under your operator home, including scripts and other projects, can record. Other commands already running stay out. Confirm only if that scope is appropriate.
-5. Look for **Stop and save** and the recording status. Esc returns to the previous screen. Close Settings to resume editing your draft. A restart keeps the same deadline. **Until stopped** continues across restarts.
+5. Look for **Stop and save** and the recording status. Esc returns to the previous screen. Close Settings to resume editing your draft. A restart keeps the same deadline. A shorter limit counts from the original start and can stop recording immediately. **Until stopped** continues across restarts.
 
 ## Try a safe example
 
@@ -28,7 +28,7 @@ Expect exit code 2. The CLI cannot start the missing workflow. Return to **Diagn
 
 A pending count means this CLI has events waiting to be saved. Choose **Save now** to write them sooner. **Retry write** retries only the local save. Before repeating an actual request, check whether it was delivered, charged or changed files. An unknown outcome may mean it already took effect.
 
-Select **Stop and save**. Check the local counts for saved, lost and unconfirmed events and the separate message about stopping for the operator home. Other commands may lose pending events. If stopping is unconfirmed, refresh with `r`, check the current state and try stopping again.
+Select **Stop and save**. Check the local counts for saved, lost and unconfirmed events and the separate message about stopping for the operator home. Other commands may lose pending events. If stopping is unconfirmed, press Enter or Esc to return to Diagnostics. The state refreshes. If **Stop and save** is still available, try it again.
 
 ## Review one incident while Off
 
@@ -58,10 +58,10 @@ Open the saved `support-….txt` file locally and read it again. Share only the 
 
 ## Handle gaps and remove files
 
-If access changes or the disk fills up, check the pending count. Restore access to the original private folder or make space, then retry the write. A folder change starts a separate recording with the existing deadline. Read any warning about discarding pending events. Old recordings stay in place. A crash, forced exit or expired window can leave missing events.
+If access changes or the disk fills up, check the pending count. Restore access to the original private folder or make space, then retry the write. A folder change starts a separate recording with the existing deadline. Read the second review carefully. You may lose pending events, or the old recording may lack a confirmed end even if every event was saved. Old recordings stay in place. A crash, forced exit or expired window can leave missing events.
 
 If the CLI cannot reopen, inspect only a known private `log-….jsonl` file with a local plain text viewer. Read complete lines only. Treat an incomplete tail as missing evidence. Leave unfamiliar files, links and control files alone. Do not upload a raw log to a web viewer.
 
-**Keep logs** defaults to seven days. Choose 1, 3, 7 or 14 days. A new part starts at the 2 MiB limit. The folder holds up to 20 MiB of log data and 128 parts. Cleanup can remove older closed recordings sooner to make space. It runs while active and on the next start.
+**Keep logs** defaults to seven days. Choose 1, 3, 7 or 14 days. Before shortening this period, check the number of closed recordings eligible for cleanup. A new part starts at the 2 MiB limit. The folder holds up to 20 MiB of log data and 128 parts. Cleanup can remove older closed recordings sooner to make space. It runs while active and on the next start.
 
 In **Review logs**, open a closed recording and choose **Remove this recording**. Review and confirm removal. Separately select a report row to review and remove that copy. Reports survive log cleanup. Copies you made elsewhere require separate removal. Chat and workflow history stay intact.

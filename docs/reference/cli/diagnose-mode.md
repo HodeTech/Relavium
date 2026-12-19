@@ -31,12 +31,15 @@ output is involved.
 
 The default deadline is 30 minutes. The other choices are 15 minutes,
 60 minutes and **Until stopped**. The reviewed time is absolute. A restart
-does not renew it. Shortening uses the original start and can end
-recording immediately. A separately approved increase uses the newly
+does not renew it. Shortening uses the original start, including when leaving
+**Until stopped**, and can end recording immediately. Both clocks are
+checked again on confirmation. Observed expiry retires the generation under
+the operator lock. A failed withdrawal remains unconfirmed. A separately approved increase uses the newly
 reviewed time. Changing only the folder preserves the deadline. A folder
 or deadline change ends the old generation. The initiating command tries
 to finish its old batch in the original folder. A failed save requires
-another review before abandoning pending records. Other writers may lose
+another review before abandoning pending records. Even with zero pending
+events, an unconfirmed end requires a separate review before switching. Other writers may lose
 their pending events.
 
 The writer checks authority during recording and immediately before
@@ -66,6 +69,12 @@ Programs with the same privileges can still read or copy them.
 | Log retention per managed folder | Up to 20 MiB of log data, 128 parts and 128 recordings. Default seven days since last activity, configurable to 1, 3, 7 or 14. Cleanup runs during recording and on activation. Under pressure the oldest eligible closed recordings can go sooner. |
 | Reports | Up to 64 independent `support-<random>.txt` files per managed folder, at most 24 KiB each. They stay until removed separately. |
 | Locations | Up to 48 remembered private destinations. Switching folders never migrates existing recordings. Review and remove old files in their original locations. |
+
+Before reducing retention, check how many closed recordings in this
+destination already meet the proposed age limit. A change in the affected
+set invalidates the review. A separate reservation must be acknowledged
+before the first batch can be saved. A retry of that batch after removal
+or eviction cannot create a replacement.
 
 Private control state, inventory, claims and staging files belong to the
 adapter. Do not rename, replace or edit them. The writer checks identity

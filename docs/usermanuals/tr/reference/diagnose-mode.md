@@ -14,7 +14,7 @@ Bu sürümde kayıt, Apple silicon işlemcili Mac’lerde uyumlu yerel bileşen 
 2. **Log folder** altında **Show full location** ile tam yolu görün. Varsayılan klasör `~/.relavium/diagnostics/`. Değiştirmek için **Choose local parent** seçeneğine girip mevcut özel bir klasörün mutlak yolunu yazın. Yeni günlükler buradaki `.relavium-diagnostics/` alt klasörüne kaydedilir. Doğrulama başarısız olursa yolu düzeltin veya Esc ile dönüp **Use default folder** seçeneğini kullanın.
 3. **Write every** varsayılan olarak 10 saniyedir. Gerekirse 1 ile 300 saniye arasında bir süre seçin. **Stop after** varsayılan olarak 30 dakikadır. 15 veya 60 dakikayı ya da siz durdurana kadar kayıt için **Until stopped** seçeneğini kullanabilirsiniz. Her değişikliği inceleyin. Page Down ile tüm sayfaları okuyun, Enter’a basın ve onay hazır olduğunda Ctrl+Y kullanın. Kayıt kapalıyken tercih değiştirmek kaydı başlatmaz.
 4. **Diagnose mode** satırını seçin. Klasörün tam yolunu, bitiş zamanını ve kapsamı kontrol edin. Bu CLI ve aynı kullanıcı diziniyle başlatılan yeni komutlar kayıt tutabilir. Betikler ve diğer projeler de kapsama girer. Hâlihazırda çalışan diğer komutlar kayda katılmaz. Yalnızca bu kapsam uygunsa onaylayın.
-5. **Stop and save** satırını ve kayıt durumunu kontrol edin. Esc ile önceki ekrana dönün. Ayarları kapatıp taslağınıza devam edebilirsiniz. Yeniden başlatmak bitiş zamanını değiştirmez. **Until stopped** seçtiyseniz yeniden başlattığınızda kayıt devam eder.
+5. **Stop and save** satırını ve kayıt durumunu kontrol edin. Esc ile önceki ekrana dönün. Ayarları kapatıp taslağınıza devam edebilirsiniz. Yeniden başlatmak bitiş zamanını değiştirmez. Daha kısa bir süre seçerseniz süre ilk başlangıçtan itibaren hesaplanır ve kayıt hemen durabilir. **Until stopped** seçtiyseniz yeniden başlattığınızda kayıt devam eder.
 
 ## Güvenli bir örnek deneyin
 
@@ -28,7 +28,7 @@ Beklenen çıkış kodu 2’dir. Dosya bulunmadığı için iş akışı başlam
 
 Bekleyen olay sayısı, bu CLI’de diske yazılmayı bekleyen olayları gösterir. Hemen kaydetmek için **Save now** seçin. **Retry write** yalnızca yerel kayıt işlemini tekrarlar. Gerçek bir isteği yinelemeden önce iletilip iletilmediğini, ücret alınıp alınmadığını ve dosyaların değişip değişmediğini kontrol edin. Sonuç belirsizse işlem gerçekleşmiş olabilir.
 
-**Stop and save** seçeneğini kullanın. Yerel olarak kaydedilen, kaybolan ve kaydedildiği doğrulanamayan olay sayılarını inceleyin. Kullanıcı dizininin tamamı için kaydın durduğunu ayrıca kontrol edin. Diğer komutlar bekleyen olaylarını kaybedebilir. Durdurma doğrulanamazsa `r` ile yenileyin, durumu kontrol edin ve tekrar durdurmayı deneyin.
+**Stop and save** seçeneğini kullanın. Yerel olarak kaydedilen, kaybolan ve kaydedildiği doğrulanamayan olay sayılarını inceleyin. Kullanıcı dizininin tamamı için kaydın durduğunu ayrıca kontrol edin. Diğer komutlar bekleyen olaylarını kaybedebilir. Durdurma doğrulanamazsa Enter veya Esc ile Diagnostics ekranına dönün. Durum yenilenir. **Stop and save** hâlâ görünüyorsa yeniden deneyin.
 
 ## Kayıt kapalıyken bir olayı inceleyin
 
@@ -58,10 +58,10 @@ Kaydettiğiniz `support-….txt` dosyasını cihazınızda açıp tekrar okuyun.
 
 ## Eksik kayıtları kontrol edin ve dosyaları silin
 
-Erişim değişirse veya disk dolarsa bekleyen olay sayısına bakın. Özgün özel klasöre erişimi geri kazanın veya yer açın, ardından yazmayı yeniden deneyin. Klasör değişikliği aynı bitiş zamanı ile ayrı bir kayıt başlatır. Bekleyen olayların silinmesiyle ilgili uyarıyı okuyun. Eski kayıtlar yerinde kalır. Çökme, zorla çıkış veya sürenin dolması olay kaybına neden olabilir.
+Erişim değişirse veya disk dolarsa bekleyen olay sayısına bakın. Özgün özel klasöre erişimi geri kazanın veya yer açın, ardından yazmayı yeniden deneyin. Klasör değişikliği aynı bitiş zamanı ile ayrı bir kayıt başlatır. İkinci onay ekranını dikkatle okuyun. Bekleyen olaylar kaybolabilir. Tüm olaylar kaydedilmiş olsa bile önceki kaydın sona erdiği doğrulanamayabilir. Eski kayıtlar yerinde kalır. Çökme, zorla çıkış veya sürenin dolması olay kaybına neden olabilir.
 
 CLI açılamıyorsa yalnızca size ait olduğunu bildiğiniz özel `log-….jsonl` dosyasını cihazınızdaki düz metin görüntüleyicide inceleyin. Tam satırları okuyun. Yarım kalmış son satırı eksik kabul edin. Tanımadığınız dosyalara, bağlantılara ve denetim dosyalarına dokunmayın. Ham günlükleri çevrimiçi bir görüntüleyiciye yüklemeyin.
 
-**Keep logs** varsayılan olarak yedi gündür. 1, 3, 7 veya 14 gün seçebilirsiniz. 2 MiB sınırında yeni bir parça başlar. Klasörde en fazla 20 MiB günlük verisi ve 128 parça tutulur. Yer açmak için eski kapalı kayıtlar daha erken silinebilir. Temizlik kayıt sürerken ve bir sonraki başlatmada yapılır.
+**Keep logs** varsayılan olarak yedi gündür. 1, 3, 7 veya 14 gün seçebilirsiniz. Süreyi kısaltmadan önce silinebilecek kapalı kayıtların sayısını kontrol edin. 2 MiB sınırında yeni bir parça başlar. Klasörde en fazla 20 MiB günlük verisi ve 128 parça tutulur. Yer açmak için eski kapalı kayıtlar daha erken silinebilir. Temizlik kayıt sürerken ve bir sonraki başlatmada yapılır.
 
 **Review logs** altında kapalı bir kaydı açıp **Remove this recording** seçin. Silme işlemini inceleyip onaylayın. Bir raporu silmek için rapor satırını ayrıca seçip inceleyin ve onaylayın. Günlük temizliği raporları silmez. Başka yere aldığınız kopyaları ayrıca silmelisiniz. Sohbet ve iş akışı geçmişi korunur.

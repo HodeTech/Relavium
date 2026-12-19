@@ -72,7 +72,13 @@ narrow build plugin to `./native-fs/loader.cjs`. The byte-equivalent pinned CJS
 shim has eight literal binary requires. No other chunk may acquire a loader,
 declare this edge, choose a library path or search workspace/PATH/configuration.
 Bootstrap witnesses refuse shim evaluation on meta paths. Missing native assets
-leave meta/read-only behavior available and refuse dependent writes.
+leave meta commands and ordinary reads available and refuse dependent writes.
+On macOS and Linux the open-file marker also protects [private diagnostic
+files](diagnose-mode.md). When that component cannot verify a candidate,
+file tools and attachment discovery withhold mode `0600` and multiply linked
+files, including unrelated ones in full access. Restore the matching native
+component to read them. This applies while recording is Off and on builds
+that cannot start a new recording.
 
 `dist/native-fs/` has a separate finite inventory: the shim, public
 `native-assets.json`, `THIRD_PARTY_NOTICES.txt` and one binary per required target.

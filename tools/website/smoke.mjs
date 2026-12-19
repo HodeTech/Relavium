@@ -284,7 +284,7 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
     const link = topic().querySelector('a[href="#' + slug + '"]');
     check(link, 'missing link to ' + slug);
     const changed = new Promise((resolve) =>
-      window.addEventListener('hashchange', resolve, { once: true }),
+      globalThis.addEventListener('hashchange', resolve, { once: true }),
     );
     link.click();
     await changed;
