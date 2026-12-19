@@ -127,6 +127,49 @@ export function* eligibleChatTasks(
   }
 }
 
+// Choose words from the already checked task. Keep identifiers, versions and
+// negation. Only the first retained label can seed a newly created export.
+function localTopic(prose: string, original: LocalChatName, project: Projection) {
+  const withoutPreface = prose.replace(
+    /^(?:(?:hello|hi|hey|merhaba|selam)[,!] )?(?:(?:could|can|would) you (?:please )?|please |lütfen )/iu,
+    '',
+  );
+  if (!original.clipped && withoutPreface === prose) return original;
+  // For a short launch instruction followed by a brief, keep both the
+  // requested operation and its subject. Never infer a result or a target.
+  const launch =
+    /^([^.!?]{3,24}) çalıştır[.!] (.+)$/iu.exec(withoutPreface) ??
+    /^run (?:a |the )?([^.!?]{3,24})[.!] (.+)$/iu.exec(withoutPreface);
+  const request = launch?.[2] ?? withoutPreface;
+  const clause = request.split(/[.!?](?: |$)|[,;] /u, 1)[0] ?? '';
+  let topic = clause.length >= 8 && clause.includes(' ') ? clause : request;
+  if (topic.length > COMPACT_LIMIT) {
+    const first = topic.split(/ (?:and|ve) /iu, 1)[0];
+    if (first && first.length >= 16 && first.includes(' ')) topic = first;
+  }
+  if (launch?.[1]) topic = launch[1] + ' - ' + topic;
+  else if (withoutPreface !== prose)
+    topic = topic.replace(/^[a-zçğıöşü](?=\p{Ll}+(?: |$))/u, (c) =>
+      c === 'i' && /lütfen /iu.test(prose.slice(0, prose.length - withoutPreface.length))
+        ? 'İ'
+        : c.toUpperCase(),
+    );
+  if (!topic || GREETING.test(topic)) return original;
+  const compact = compactChatName(topic, project);
+  if (!compact) return original;
+  const space = compact.value.lastIndexOf(' ');
+  const wholeWords =
+    compact.clipped && space >= 16 && topic[compact.value.length] !== ' '
+      ? chatName(compact.value.slice(0, space), project)
+      : undefined;
+  const heading = wholeWords ?? compact;
+  if (heading.value === original.value) return original;
+  return {
+    ...heading,
+    clipped: compact.clipped && !wholeWords,
+  };
+}
+
 /** Capture from a bounded submission batch before framing. No inference from an expanded message. */
 export function captureChatTitle(
   sources: readonly ChatTitleSource[],
@@ -135,7 +178,7 @@ export function captureChatTitle(
 ): LocalChatName | undefined {
   for (const prose of eligibleChatTasks(sources, mask)) {
     const name = compactChatName(prose, project);
-    if (name) return name;
+    if (name) return localTopic(prose, name, project);
   }
   return undefined;
 }

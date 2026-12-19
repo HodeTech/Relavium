@@ -124,3 +124,30 @@ describe('ADR-0243 · host evidence before framing', () => {
     ).toBe('Review <file>my literal</file>');
   });
 });
+
+it('extracts a compact local topic after checking the complete original input', () => {
+  const request = 'Dinamik iş akışı çalıştır. Projeyi incele, inceleme görevlerini dağıt.';
+  const local = compactChatName(request, literal);
+  expect(local?.value).toBe('Dinamik iş akışı - Projeyi incele');
+  expect(
+    compactChatName('Run the API review. Check pagination, then summarize the results.', literal)
+      ?.value,
+  ).toBe('API review - Check pagination');
+  expect(
+    compactChatName('Hello, could you please review the model picker? Thanks!', literal)?.value,
+  ).toBe('Review the model picker');
+  expect(
+    compactChatName('Lütfen ödeme hatalarını incele ve ayrıntılı bir değerlendirme yap', literal)
+      ?.value,
+  ).toBe('Ödeme hatalarını incele');
+  expect(compactChatName('Lütfen ilgili dosyaları incele', literal)?.value).toBe(
+    'İlgili dosyaları incele',
+  );
+  expect(compactChatName('Please do not delete the history', literal)?.value).toBe(
+    'Do not delete the history',
+  );
+  expect(compactChatName(request + ' PRIVATE-' + 'a'.repeat(25), mask)).toBeUndefined();
+  expect(
+    compactChatName('Please check payments', (s) => (s === 'Check payments' ? '' : s))?.value,
+  ).toBe('Please check payments');
+});
