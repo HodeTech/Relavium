@@ -79,3 +79,26 @@ describe('fixed project snapshot', () => {
     ).toThrow();
   });
 });
+
+it.each(['read_file', 'list_directory', 'find_files', 'search_files'] as const)(
+  'generates inspection guidance only for %s',
+  (tool) => {
+    const kind = tool === 'read_file' ? 'file' : 'directory';
+    const yaml = adaptiveJobDocument({
+      ...job,
+      assignment: {
+        ...job.assignment,
+        tools: [tool],
+        inputs: [{ id: 'item', kind, path: kind === 'file' ? 'README.md' : '.' }],
+      },
+    });
+    const parsed = detectAndParse(yaml, 'proposal', 'project.relavium.yaml');
+    if (parsed.kind !== 'workflow') throw new Error('Expected workflow');
+    const agent = parsed.definition.workflow.agents?.[0];
+    if (!agent || '$ref' in agent) throw new Error('Expected an inline assignment');
+    expect(agent.tools).toEqual([tool]);
+    for (const name of ['read_file', 'list_directory', 'find_files', 'search_files']) {
+      expect(agent.system_prompt?.includes(name)).toBe(tool === name);
+    }
+  },
+);
