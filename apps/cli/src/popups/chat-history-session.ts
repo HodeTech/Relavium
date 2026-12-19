@@ -1,3 +1,4 @@
+import { historyFailure, historyRefreshed } from './history-observer.js';
 import {
   CHAT_HISTORY_SELECTION_LIMIT,
   HistoryArchiveError,
@@ -143,6 +144,7 @@ export function openChatHistory(
   }
 
   function fail(ctx: PopupContext, cause: unknown): void {
+    if (!ctx.signal.aborted) historyFailure(cause);
     resetSelection();
     ctx.setContent(LIST, problem(cause), [reread], false);
     ctx.goToStep(LIST);
@@ -307,7 +309,7 @@ export function openChatHistory(
             review,
             count,
             port.projectRoot,
-            connectionVerified && invalidated.ok && refreshed.ok,
+            historyRefreshed(connectionVerified && invalidated.ok && refreshed.ok),
           ),
           [{ key: 'd', verb: OPEN_DELETED, firstPressOnly: true }, reread],
           false,

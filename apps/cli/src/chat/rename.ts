@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { ChatNameError, createChatNameStore, type SavedChatName, type Db } from '@relavium/db';
 import type { LiveTitles } from './title-live.js';
 import { titleDestination, reviewableTitleLine } from './title-review.js';
@@ -146,7 +147,8 @@ export async function editChatName(opts: EditName): Promise<NameResult> {
   const read = () => {
     try {
       return store.read(id, workingDir);
-    } catch {
+    } catch (cause) {
+      if (active()) classified('storage_failed', cause);
       return undefined;
     }
   };
@@ -228,6 +230,7 @@ export async function editChatName(opts: EditName): Promise<NameResult> {
       }
     } catch (cause) {
       stale = cause instanceof ChatNameError && cause.reason === 'stale';
+      if (!stale && active()) classified('persistence_failed', cause);
     }
     const after = read();
     if (!after) return { notice: 'Could not verify the saved name. Reopen Resume to check.' };

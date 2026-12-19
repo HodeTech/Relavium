@@ -1,3 +1,4 @@
+import { withRecordingCheck } from '../diagnostics/recording.test-support.js';
 import {
   existsSync,
   mkdirSync,
@@ -157,58 +158,60 @@ describe('operator Settings', () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it('keeps a failed Stop unconfirmed until a new read succeeds and allows a deliberate retry', () => {
-    let readable = true;
-    let enabled = true;
-    const change = vi.fn(() => {
-      if (change.mock.calls.length === 1) {
-        readable = false;
-        throw new Error('Operator store unavailable');
-      }
-      enabled = false;
-      return { version: 1 as const, operator: 'a'.repeat(64), generation: 'next', grant: null };
-    });
-    const test = rig('requests', {
-      titles: {
-        read: () => {
-          if (!readable) throw new Error('Permission status unavailable');
-          return {
-            operator: 'a'.repeat(64),
-            process: '00000000-0000-4000-8000-000000000000',
-            generation: 'current',
-            active: enabled,
-            enabled,
-            target: {
-              address: 'http://127.0.0.1:11434/v1',
-              connection: 'b'.repeat(64),
-              connectionId: 'test',
-              deployment: {
-                provider: 'local-chat',
-                route: 'default',
-                model: 'devstral:24b',
-                routeKey: 'c'.repeat(64),
+  it('keeps a failed Stop unconfirmed until a new read succeeds and allows a deliberate retry', async () => {
+    await withRecordingCheck(['persistence_failed'], () => {
+      let readable = true;
+      let enabled = true;
+      const change = vi.fn(() => {
+        if (change.mock.calls.length === 1) {
+          readable = false;
+          throw new Error('Operator store unavailable');
+        }
+        enabled = false;
+        return { version: 1 as const, operator: 'a'.repeat(64), generation: 'next', grant: null };
+      });
+      const test = rig('requests', {
+        titles: {
+          read: () => {
+            if (!readable) throw new Error('Permission status unavailable');
+            return {
+              operator: 'a'.repeat(64),
+              process: '00000000-0000-4000-8000-000000000000',
+              generation: 'current',
+              active: enabled,
+              enabled,
+              target: {
+                address: 'http://127.0.0.1:11434/v1',
+                connection: 'b'.repeat(64),
+                connectionId: 'test',
+                deployment: {
+                  provider: 'local-chat',
+                  route: 'default',
+                  model: 'devstral:24b',
+                  routeKey: 'c'.repeat(64),
+                },
               },
-            },
-          };
+            };
+          },
+          change,
+          matches: () => true,
         },
-        change,
-        matches: () => true,
-      },
+      });
+      const row = () => test.rows().all.find((line) => line.includes('Automatic chat titles'));
+      expect(row()).toContain('On');
+      test.key('', ENTER);
+      expect(row()).toContain('Unconfirmed');
+      expect(row()).not.toContain('Off');
+      test.key('', ENTER);
+      expect(row()).toContain('Unconfirmed');
+      readable = true;
+      test.key('', ENTER);
+      expect(change).toHaveBeenCalledTimes(1);
+      expect(row()).toContain('On');
+      test.key('', ENTER);
+      expect(change).toHaveBeenCalledTimes(2);
+      expect(row()).toContain('Off');
     });
-    const row = () => test.rows().all.find((line) => line.includes('Automatic chat titles'));
-    expect(row()).toContain('On');
-    test.key('', ENTER);
-    expect(row()).toContain('Unconfirmed');
-    expect(row()).not.toContain('Off');
-    test.key('', ENTER);
-    expect(row()).toContain('Unconfirmed');
-    readable = true;
-    test.key('', ENTER);
-    expect(change).toHaveBeenCalledTimes(1);
-    expect(row()).toContain('On');
-    test.key('', ENTER);
-    expect(change).toHaveBeenCalledTimes(2);
-    expect(row()).toContain('Off');
   });
 
   it.each(['home', 'home-chat', 'standalone-chat'] as const)(
@@ -1313,72 +1316,77 @@ describe('operator Settings', () => {
   it.each([false, true])(
     'archives and restores through Maintenance (refresh fault %s)',
     async (fault) => {
-      const client = createClient(join(home, 'fixture.db'));
-      try {
-        runMigrations(client.db);
-        const sessions = createSessionStore(client.db);
-        const time = '2026-12-03T08:00:00.000Z';
-        sessions.createSession({
-          id: 'settled-chat',
-          agentSlug: 'fixture',
-          status: 'ended',
-          context: { workingDir: cwd, fsScopeTier: 'sandboxed' },
-          createdAt: time,
-          updatedAt: time,
-          totalInputTokens: 0,
-          totalOutputTokens: 0,
-          totalCostMicrocents: 0,
-          totalConservativeMicrocents: 0,
-        });
-        const changed = vi.fn(() => {
-          if (fault) throw new Error('private read fault');
-        });
-        const history: HistoryMaintenancePort = {
-          ...createHistoryArchiveStore(client.db, cwd, {
-            uuid: () => 'fixture-archive',
-            now: () => Date.parse(time),
-            heldRuns: () => new Set(),
-          }),
-          projectRoot: cwd,
-          database: client.path,
-          changed,
-        };
-        const test = rig('maintenance', { history });
-        // The Home keeps both actions discoverable even on a platform without bulk preference restore.
-        for (let i = 0; i < 3 && test.rows().highlighted !== 'archive-history'; i++)
-          test.key('', DOWN);
-        test.key('', ENTER);
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(test.lines()).toContain('1 conversation · 0 runs');
-        test.answer();
-        expect(sessions.loadSession('settled-chat')).toBeDefined();
-        for (let i = 0; i < 3; i++) test.key('', { pageDown: true });
-        test.key('', ENTER);
-        expect(test.step().state.chordArmed).toBe(true);
-        test.answer();
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(test.lines()).toContain('Archived 1 conversation · 0 runs.');
-        if (fault) expect(test.lines()).toContain('Reopen Home to refresh the list.');
-        expect(sessions.loadSession('settled-chat')).toBeUndefined();
-        test.key('', ESC);
-        expect(test.step().spec.name).toBe('Maintenance · maintenance');
-        for (let i = 0; i < 3 && test.rows().highlighted !== 'restore-history'; i++)
-          test.key('', DOWN);
-        test.key('', ENTER);
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(test.rows().highlighted).toBe('fixture-archive');
-        test.key('', ENTER);
-        for (let i = 0; i < 3; i++) test.key('', { pageDown: true });
-        test.key('', ENTER);
-        test.answer();
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(test.lines()).toContain('Restored 1 conversation · 0 runs.');
-        if (fault) expect(test.lines()).toContain('Reopen Home to refresh the list.');
-        expect(sessions.loadSession('settled-chat')).toBeDefined();
-        expect(changed).toHaveBeenCalledTimes(2);
-      } finally {
-        client.sqlite.close();
-      }
+      await withRecordingCheck(
+        fault ? ['history_refresh_failed', 'history_refresh_failed'] : [],
+        async () => {
+          const client = createClient(join(home, 'fixture.db'));
+          try {
+            runMigrations(client.db);
+            const sessions = createSessionStore(client.db);
+            const time = '2026-12-03T08:00:00.000Z';
+            sessions.createSession({
+              id: 'settled-chat',
+              agentSlug: 'fixture',
+              status: 'ended',
+              context: { workingDir: cwd, fsScopeTier: 'sandboxed' },
+              createdAt: time,
+              updatedAt: time,
+              totalInputTokens: 0,
+              totalOutputTokens: 0,
+              totalCostMicrocents: 0,
+              totalConservativeMicrocents: 0,
+            });
+            const changed = vi.fn(() => {
+              if (fault) throw new Error('private read fault');
+            });
+            const history: HistoryMaintenancePort = {
+              ...createHistoryArchiveStore(client.db, cwd, {
+                uuid: () => 'fixture-archive',
+                now: () => Date.parse(time),
+                heldRuns: () => new Set(),
+              }),
+              projectRoot: cwd,
+              database: client.path,
+              changed,
+            };
+            const test = rig('maintenance', { history });
+            // The Home keeps both actions discoverable even on a platform without bulk preference restore.
+            for (let i = 0; i < 3 && test.rows().highlighted !== 'archive-history'; i++)
+              test.key('', DOWN);
+            test.key('', ENTER);
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            expect(test.lines()).toContain('1 conversation · 0 runs');
+            test.answer();
+            expect(sessions.loadSession('settled-chat')).toBeDefined();
+            for (let i = 0; i < 3; i++) test.key('', { pageDown: true });
+            test.key('', ENTER);
+            expect(test.step().state.chordArmed).toBe(true);
+            test.answer();
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            expect(test.lines()).toContain('Archived 1 conversation · 0 runs.');
+            if (fault) expect(test.lines()).toContain('Reopen Home to refresh the list.');
+            expect(sessions.loadSession('settled-chat')).toBeUndefined();
+            test.key('', ESC);
+            expect(test.step().spec.name).toBe('Maintenance · maintenance');
+            for (let i = 0; i < 3 && test.rows().highlighted !== 'restore-history'; i++)
+              test.key('', DOWN);
+            test.key('', ENTER);
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            expect(test.rows().highlighted).toBe('fixture-archive');
+            test.key('', ENTER);
+            for (let i = 0; i < 3; i++) test.key('', { pageDown: true });
+            test.key('', ENTER);
+            test.answer();
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            expect(test.lines()).toContain('Restored 1 conversation · 0 runs.');
+            if (fault) expect(test.lines()).toContain('Reopen Home to refresh the list.');
+            expect(sessions.loadSession('settled-chat')).toBeDefined();
+            expect(changed).toHaveBeenCalledTimes(2);
+          } finally {
+            client.sqlite.close();
+          }
+        },
+      );
     },
   );
 

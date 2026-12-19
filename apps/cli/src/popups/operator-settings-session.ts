@@ -408,6 +408,7 @@ export function openOperatorSettings(
   const titles = port.titles;
   type TitleState = ReturnType<TitleOperator['read']>;
   let titleSeen: TitleState | undefined;
+  let titleReadFailed = false;
   let titleReview: TitleState | undefined;
   let titleArmed = false;
   if (titleList !== undefined && titles) {
@@ -435,7 +436,10 @@ export function openOperatorSettings(
       ];
     try {
       titleSeen = titles.read();
-    } catch {
+      titleReadFailed = false;
+    } catch (cause) {
+      if (!titleReadFailed) classified('storage_failed', cause);
+      titleReadFailed = true;
       titleSeen = undefined;
     }
     const seen = titleSeen;
@@ -499,7 +503,12 @@ export function openOperatorSettings(
       message = enable
         ? 'On for new chats in this CLI.'
         : 'Off. Names kept. Sent requests may still count.';
-    } catch {
+    } catch (cause) {
+      if (!context.signal.aborted) {
+        classified('persistence_failed', cause);
+        // Rebuilding the same setting must not repeat the failed change.
+        titleReadFailed = true;
+      }
       message = enable
         ? 'Change unconfirmed. Review permission again.'
         : 'Stop unconfirmed. Close other CLIs and retry.';

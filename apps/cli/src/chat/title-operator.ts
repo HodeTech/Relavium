@@ -1,3 +1,4 @@
+import { propagateFailure } from '../diagnostics/source.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -7,8 +8,9 @@ import type { TitleRecipient } from '../providers/route-spending.js';
 import { titleEntry } from '../process/title-entry.js';
 
 const started = randomUUID();
-function unavailable(): never {
-  throw new Error('Automatic chat titles unavailable.');
+function unavailable(stale = false): never {
+  const error = new Error('Automatic chat titles unavailable.');
+  throw stale ? propagateFailure(error) : error;
 }
 function identity(file: string) {
   const path = resolve(file);
@@ -92,13 +94,13 @@ export function titleOperator(db: Db, path: string, recipient: () => TitleRecipi
           !now.target ||
           canonicalJson(before.target) !== canonicalJson(now.target)))
     )
-      return unavailable();
+      return unavailable(true);
     const grant: ChatTitleActivation['grant'] =
       enable && now.target
         ? { process: started, connection: now.target.connection, deployment: now.target.deployment }
         : null;
     return use((authority, operator) => {
-      if (operator !== now.operator) return unavailable();
+      if (operator !== now.operator) return unavailable(true);
       return authority.replace(before.generation, { operator, grant });
     });
   }

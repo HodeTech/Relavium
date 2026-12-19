@@ -1,3 +1,4 @@
+import { classified } from '../../diagnostics/source.js';
 import type { LegendKey } from './legend.js';
 
 /**
@@ -127,7 +128,8 @@ function toggle(label: string, act: () => 'pinned' | 'unpinned' | 'absent' | 'fu
       outcome,
       message: outcome === 'pinned' ? `Pinned ${label}.` : `Unpinned ${label}.`,
     };
-  } catch {
+  } catch (cause) {
+    classified('persistence_failed', cause);
     // A pin is a convenience mark, never a safety path: its failure is a sentence, and the typed cause is not echoed.
     return { outcome: 'failed', message: pinFailedMessage(label) };
   }

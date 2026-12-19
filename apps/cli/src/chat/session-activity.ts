@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 /**
  * The bounded, operator-facing history of a chat's delegated workers and inline workflow runs. The live
  * delegation host and inline activity store are process-local; this journal keeps only the same summary the
@@ -305,8 +306,11 @@ export interface RestoredSessionActivity {
 /** A read fault is not worth failing a chat: the live view and transcript remain authoritative. */
 export function loadSessionActivitySafe(db: Db, sessionId: string): RestoredSessionActivity {
   try {
-    return loadSessionActivity(db, sessionId);
-  } catch {
+    const result = loadSessionActivity(db, sessionId);
+    if (result.damaged) incident('history_partial');
+    return result;
+  } catch (cause) {
+    classified('storage_failed', cause);
     return {
       health: 'unavailable',
       note: 'Activity history unavailable.',
@@ -620,7 +624,8 @@ export function createActivityJournal(
       // acknowledge a write that a surrounding rollback later discards.
       check(!db.$client.inTransaction);
       operation();
-    } catch {
+    } catch (cause) {
+      classified('persistence_failed', cause);
       if (warned) return;
       warned = true;
       try {

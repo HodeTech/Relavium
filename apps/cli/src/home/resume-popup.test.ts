@@ -1,3 +1,4 @@
+import { withRecordingCheck } from '../diagnostics/recording.test-support.js';
 /**
  * `/resume` as a popup (ADR-0148 §1, §3, §6; MVP-11 unit 6, 6.4): ONE frame from the picker to the restore it leads to (the picker's own
  * begin and end nest in it, so nothing closes between the stages and the opening settle runs once), the rail `Session · Restore`, the restore's
@@ -601,109 +602,114 @@ describe('bounded resume navigation and stale selection', () => {
   it.each(['resize', 'paste', 'edit', 'stale', 'busy', 'busy-change', 'keep'] as const)(
     'reviews a visible name and rechecks ownership on %s',
     async (mode) => {
-      const client = createClient(':memory:');
-      const r = rig();
-      const { flow, ui } = r.channel;
-      try {
-        runMigrations(client.db);
-        const store = createSessionStore(client.db);
-        const id = 'item-1';
-        const cwd = r.picker.cwd;
-        seedRows(client.db, store, cwd, () => id, 1);
-        if (mode === 'keep')
-          client.sqlite
-            .prepare("UPDATE session_names SET source='local' WHERE session_id=?")
-            .run(id);
-        const names = createChatNameStore(client.db);
-        const close = vi.fn();
-        const claim = vi.fn(() => {
-          if (mode === 'busy' || mode === 'busy-change') throw new Error('fixture path');
-          return close;
-        });
-        const show = () => {
-          r.show();
-          r.advance(3000);
-        };
-        const signal = flow.begin();
-        const edit = editChatName({
-          flow,
-          db: client.db,
-          id,
-          cwd,
-          signal,
-          claim,
-          current: () => true,
-          ...(mode === 'keep' ? {} : { initial: 'Changed   name' }),
-        });
-        show();
-        r.key(ENTER);
-        r.key(ENTER);
-        expect(r.snapshot().kind).toBe('text');
-        r.key({ ...none, tab: true });
-        await until(r, (s) => s.kind === 'select');
-        expect(r.snapshot().options[0]?.label).toBe(
-          mode === 'keep' ? 'Keep this name' : 'Save name',
-        );
-        expect(claim).not.toHaveBeenCalled();
-        show();
-        if (mode === 'resize') ui.resized();
-        else if (mode === 'paste') ui.paste('save\r');
-        else if (mode === 'edit') ui.input('p', none);
-        else {
-          if (mode === 'stale') nameFixture(client.db, id, cwd, 'Other', 1);
-          r.key(ENTER);
-        }
-        if (mode === 'keep') {
-          expect((await edit).notice).toBe('Name kept');
-          expect(names.read(id, cwd)).toMatchObject({
-            revision: 2,
-            source: 'user',
-            title: 'x%_ review',
-          });
-          expect(close).toHaveBeenCalledTimes(1);
-        } else {
-          if (mode === 'stale' || mode === 'busy' || mode === 'busy-change') {
-            await until(
-              r,
-              (s) =>
-                s.kind === 'select' &&
-                s.message.startsWith(
-                  mode !== 'stale' ? 'Name not saved' : 'Name changed elsewhere',
-                ),
-            );
-            expect(claim).toHaveBeenCalledTimes(1);
-            expect(JSON.stringify(r.published)).not.toContain('fixture path');
-            if (mode === 'busy-change') nameFixture(client.db, id, cwd, 'Other', 1);
-            show();
-            r.key(DOWN);
+      await withRecordingCheck(
+        mode === 'busy' || mode === 'busy-change' ? ['persistence_failed'] : [],
+        async () => {
+          const client = createClient(':memory:');
+          const r = rig();
+          const { flow, ui } = r.channel;
+          try {
+            runMigrations(client.db);
+            const store = createSessionStore(client.db);
+            const id = 'item-1';
+            const cwd = r.picker.cwd;
+            seedRows(client.db, store, cwd, () => id, 1);
+            if (mode === 'keep')
+              client.sqlite
+                .prepare("UPDATE session_names SET source='local' WHERE session_id=?")
+                .run(id);
+            const names = createChatNameStore(client.db);
+            const close = vi.fn();
+            const claim = vi.fn(() => {
+              if (mode === 'busy' || mode === 'busy-change') throw new Error('fixture path');
+              return close;
+            });
+            const show = () => {
+              r.show();
+              r.advance(3000);
+            };
+            const signal = flow.begin();
+            const edit = editChatName({
+              flow,
+              db: client.db,
+              id,
+              cwd,
+              signal,
+              claim,
+              current: () => true,
+              ...(mode === 'keep' ? {} : { initial: 'Changed   name' }),
+            });
             show();
             r.key(ENTER);
-            if (mode === 'stale' || mode === 'busy-change') {
-              await until(r, (s) => s.message === 'Current name');
-              expect(r.snapshot().details).toContain('Other');
-              if (mode === 'busy-change') {
-                ui.resized();
-                await until(r, (s) => s.kind === 'select' && s.message === 'Current name');
-                expect(r.snapshot().details).toContain('Other');
-              }
-              show();
+            r.key(ENTER);
+            expect(r.snapshot().kind).toBe('text');
+            r.key({ ...none, tab: true });
+            await until(r, (s) => s.kind === 'select');
+            expect(r.snapshot().options[0]?.label).toBe(
+              mode === 'keep' ? 'Keep this name' : 'Save name',
+            );
+            expect(claim).not.toHaveBeenCalled();
+            show();
+            if (mode === 'resize') ui.resized();
+            else if (mode === 'paste') ui.paste('save\r');
+            else if (mode === 'edit') ui.input('p', none);
+            else {
+              if (mode === 'stale') nameFixture(client.db, id, cwd, 'Other', 1);
               r.key(ENTER);
             }
-          } else expect(claim).not.toHaveBeenCalled();
-          await until(r, (s) => s.kind === 'text');
-          expect(r.snapshot().display).toBe('Changed   name');
-          show();
-          r.key(ESC);
-          expect(await edit).toEqual({});
-          expect(names.read(id, cwd)?.title).toBe(
-            mode === 'stale' || mode === 'busy-change' ? 'Other' : 'x%_ review',
-          );
-        }
-        await flow.end();
-      } finally {
-        ui.dispose();
-        client.sqlite.close();
-      }
+            if (mode === 'keep') {
+              expect((await edit).notice).toBe('Name kept');
+              expect(names.read(id, cwd)).toMatchObject({
+                revision: 2,
+                source: 'user',
+                title: 'x%_ review',
+              });
+              expect(close).toHaveBeenCalledTimes(1);
+            } else {
+              if (mode === 'stale' || mode === 'busy' || mode === 'busy-change') {
+                await until(
+                  r,
+                  (s) =>
+                    s.kind === 'select' &&
+                    s.message.startsWith(
+                      mode !== 'stale' ? 'Name not saved' : 'Name changed elsewhere',
+                    ),
+                );
+                expect(claim).toHaveBeenCalledTimes(1);
+                expect(JSON.stringify(r.published)).not.toContain('fixture path');
+                if (mode === 'busy-change') nameFixture(client.db, id, cwd, 'Other', 1);
+                show();
+                r.key(DOWN);
+                show();
+                r.key(ENTER);
+                if (mode === 'stale' || mode === 'busy-change') {
+                  await until(r, (s) => s.message === 'Current name');
+                  expect(r.snapshot().details).toContain('Other');
+                  if (mode === 'busy-change') {
+                    ui.resized();
+                    await until(r, (s) => s.kind === 'select' && s.message === 'Current name');
+                    expect(r.snapshot().details).toContain('Other');
+                  }
+                  show();
+                  r.key(ENTER);
+                }
+              } else expect(claim).not.toHaveBeenCalled();
+              await until(r, (s) => s.kind === 'text');
+              expect(r.snapshot().display).toBe('Changed   name');
+              show();
+              r.key(ESC);
+              expect(await edit).toEqual({});
+              expect(names.read(id, cwd)?.title).toBe(
+                mode === 'stale' || mode === 'busy-change' ? 'Other' : 'x%_ review',
+              );
+            }
+            await flow.end();
+          } finally {
+            ui.dispose();
+            client.sqlite.close();
+          }
+        },
+      );
     },
   );
 

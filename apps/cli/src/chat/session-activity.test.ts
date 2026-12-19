@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import {
   createClient,
   listSessionActivity,
@@ -484,3 +485,27 @@ it('keeps the first failure when even the node names cannot fit', () => {
   expect(restored?.historyNote).toContain('1 of 2 nodes');
   expect(restored?.outputs).toEqual(run.outputs);
 });
+
+recordingCase(
+  'distinguishes skipped activity, unavailable history and each failed live settlement',
+  async () => {
+    const notify = vi.fn();
+    const journal = createActivityJournal(client.db, 's1', notify);
+    await verifyRecording(
+      ['history_partial', 'storage_failed', 'persistence_failed', 'persistence_failed'],
+      () => {
+        expect(loadSessionActivitySafe(client.db, 's1').health).toBe('empty');
+        journal.inline(run);
+        journal.inline({ ...run, id: 'run-2' });
+        expect(loadSessionActivitySafe(client.db, 's1').inline).toHaveLength(2);
+        client.db.run("UPDATE session_activity SET payload_json='PRIVATE_MALFORMED'");
+        expect(loadSessionActivitySafe(client.db, 's1').damaged).toBe(2);
+        client.db.run('DROP TABLE session_activity');
+        expect(loadSessionActivitySafe(client.db, 's1').health).toBe('unavailable');
+        journal.inline({ ...run, id: 'run-3' });
+        journal.worker(settlement());
+        expect(notify).toHaveBeenCalledOnce();
+      },
+    );
+  },
+);

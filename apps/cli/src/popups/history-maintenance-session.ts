@@ -1,3 +1,4 @@
+import { historyFailure, historyRefreshed } from './history-observer.js';
 import { tryCall } from '../process/attempt.js';
 import {
   HistoryArchiveError,
@@ -161,6 +162,7 @@ export function openHistoryMaintenance(
               admit();
               const { archive, connectionVerified } = change.publish();
               const refreshed = tryCall(() => port.changed());
+              historyRefreshed(connectionVerified && refreshed.ok);
               context.setContent(
                 done,
                 report([
@@ -183,10 +185,12 @@ export function openHistoryMaintenance(
                 ]),
               );
             } catch (cause) {
+              if (!context.signal.aborted) historyFailure(cause);
               context.setContent(done, problem(cause));
             }
           },
           (cause) => {
+            if (!context.signal.aborted) historyFailure(cause);
             context.setContent(done, problem(cause));
           },
         );
@@ -252,10 +256,12 @@ export function openHistoryMaintenance(
           'review restore',
         );
       } catch (cause) {
+        if (!context.signal.aborted) historyFailure(cause);
         context.setContent(0, problem(cause));
       }
     },
     (cause) => {
+      if (!context.signal.aborted) historyFailure(cause);
       context.setContent(0, problem(cause));
     },
   );

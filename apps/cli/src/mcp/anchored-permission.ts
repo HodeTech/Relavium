@@ -1,3 +1,4 @@
+import { classified } from '../diagnostics/source.js';
 import { randomUUID } from 'node:crypto';
 import {
   McpAuthorityDatabaseError,
@@ -105,11 +106,27 @@ export function replacePermission<T>(
   value: T | null,
   verify: () => void,
 ): string {
-  const result = withLocalMcpAuthority(home, true, (store) =>
-    store.admit(() => publish(home, store, subject, expected, value, verify)),
-  );
-  if (result === undefined) throw new McpAuthorityDatabaseError('unavailable');
-  return result;
+  // An admission refusal or a changed permission is not a failed write.
+  let refused = false;
+  const admit = () => {
+    try {
+      verify();
+    } catch (cause) {
+      refused = true;
+      throw cause;
+    }
+  };
+  try {
+    const result = withLocalMcpAuthority(home, true, (store) =>
+      store.admit(() => publish(home, store, subject, expected, value, admit)),
+    );
+    if (result === undefined) throw new McpAuthorityDatabaseError('unavailable');
+    return result;
+  } catch (cause) {
+    if (!refused && !(cause instanceof McpAuthorityDatabaseError && cause.reason === 'conflict'))
+      classified('storage_failed', cause);
+    throw cause;
+  }
 }
 
 /** Only a dependent withdrawal may use the state already locked by the

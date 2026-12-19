@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -783,3 +784,31 @@ it('ignores a page read after its popup was closed and does not re-read on navig
   expect(ui.chats.list).toHaveBeenCalledOnce();
   expect(ui.chats.prepare).not.toHaveBeenCalled();
 });
+
+recordingCase(
+  'counts a failed history read and an unverified committed move without replay',
+  async () => {
+    seed('chat');
+    const ui = rig();
+    ui.chats.list.mockImplementationOnce(() => {
+      throw new HistoryArchiveError('storage');
+    });
+    ui.chats.prepare.mockImplementationOnce(async (...args) => {
+      const real = await ui.store.prepare(...args);
+      return { ...real, publish: () => ({ ...real.publish(), connectionVerified: false }) };
+    });
+    await verifyRecording(['storage_failed', 'history_refresh_failed'], async () => {
+      await ui.open();
+      expect(ui.draw()).toContain('could not be verified');
+      ui.key('r');
+      await ui.ready();
+      ui.enter();
+      await ui.arm();
+      await ui.yes();
+      expect(ui.draw()).toContain('Moved 1 chat');
+      ui.key('r');
+      await ui.ready();
+      expect(ui.chats.prepare).toHaveBeenCalledOnce();
+    });
+  },
+);
