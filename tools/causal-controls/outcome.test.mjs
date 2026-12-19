@@ -98,10 +98,14 @@ test('complete named assertion failure certifies its specific removal', () => {
 test('the complete reader workload still requires both native and structural removal witnesses', () => {
   const control = secretsControls.find((entry) => entry.id === 'run-default-secret-reader');
   assert.ok(control);
+  // Independently pin the real run-command workload. Exactly two named
+  // witnesses must fail, even as more passing controls are added.
+  const total = 87;
+  assert.equal(control.expectedTests, total);
   const { data, child } = sample();
   data.testResults[0].name = `/graph/${control.files[0]}`;
   data.testResults[0].assertionResults = [
-    ...Array.from({ length: 83 }, (_, index) => ({
+    ...Array.from({ length: total - 2 }, (_, index) => ({
       fullName: `preserved reader workload ${index}`,
       status: 'passed',
       failureMessages: [],
@@ -115,25 +119,28 @@ test('the complete reader workload still requires both native and structural rem
       failureMessages: ['AssertionError: SECRETS_CAUSAL_RUN_DEFAULT_READER expected one read'],
     })),
   ];
-  data.numTotalTests = 85;
-  data.numPassedTests = 83;
+  data.numTotalTests = total;
+  data.numPassedTests = total - 2;
   data.numFailedTests = 2;
   const check = (candidate = data, declaration = control) =>
     checkOutcome(candidate, child, declaration, 'mutated', '/graph');
   assert.doesNotThrow(() => check());
   const missing = globalThis.structuredClone(data);
   missing.testResults[0].assertionResults.shift();
-  missing.numTotalTests = 84;
-  missing.numPassedTests = 82;
+  missing.numTotalTests = total - 1;
+  missing.numPassedTests = total - 3;
   assert.throws(() => check(missing), /Declared workload drift/);
-  assert.throws(() => check(data, { ...control, expectedTests: 84 }), /Declared workload drift/);
+  assert.throws(
+    () => check(data, { ...control, expectedTests: total - 1 }),
+    /Declared workload drift/,
+  );
   const altered = globalThis.structuredClone(data);
-  altered.testResults[0].assertionResults[84].fullName = 'unrelated failure';
+  altered.testResults[0].assertionResults[total - 1].fullName = 'unrelated failure';
   assert.throws(() => check(altered), /missing additional named assertion/);
   const passing = globalThis.structuredClone(data);
-  passing.testResults[0].assertionResults[84].status = 'passed';
-  passing.testResults[0].assertionResults[84].failureMessages = [];
-  passing.numPassedTests = 84;
+  passing.testResults[0].assertionResults[total - 1].status = 'passed';
+  passing.testResults[0].assertionResults[total - 1].failureMessages = [];
+  passing.numPassedTests = total - 1;
   passing.numFailedTests = 1;
   assert.throws(() => check(passing), /missing additional named assertion/);
 });
