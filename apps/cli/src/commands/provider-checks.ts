@@ -1,6 +1,5 @@
 import { shellTable } from '../render/shell-table.js';
 import { interactiveReport } from '../process/terminal-display.js';
-import { formatDateTime } from '../render/notation.js';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { createModelDiagnosticStore, openReadOnlyClient } from '@relavium/db';
@@ -111,9 +110,9 @@ export function providerChecksCommand(input: CommandInput, ctx: DispatchContext)
       );
     const table = interactiveReport(ctx.io)
       ? shellTable(ctx.io, [
-          ['Model', 28],
+          ['Model', 24],
           ['Check', 16],
-          ['Started', 20],
+          ['Started', 24],
           ['Binding', 8],
         ])
       : undefined;
@@ -123,7 +122,7 @@ export function providerChecksCommand(input: CommandInput, ctx: DispatchContext)
         table([
           sanitizeUntrustedInline(row.provider + '/' + row.model),
           row.operation,
-          formatDateTime(date) || 'Not recorded',
+          date,
           String(row.bindingRevision),
         ]);
         ctx.io.writeOut(

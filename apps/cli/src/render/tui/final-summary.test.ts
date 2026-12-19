@@ -204,6 +204,71 @@ describe('renderFinalSummary', () => {
     expect(out).toContain('✗ failed    a — provider_unavailable');
   });
 
+  it('clears the gate pause when a media branch advances, until a fresh pause', () => {
+    const pause = {
+      type: 'run:paused' as const,
+      runId: RUN,
+      timestamp: TS,
+      sequenceNumber: 3,
+      pendingGateCount: 1,
+      gateIds: ['g1'],
+    };
+    const events: RunEvent[] = [
+      {
+        type: 'node:started',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 1,
+        nodeId: 'media',
+        nodeType: 'agent',
+      },
+      {
+        type: 'human_gate:paused',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 2,
+        nodeId: 'gate',
+        gateId: 'g1',
+        gateType: 'approval',
+        message: '',
+      },
+      pause,
+      {
+        type: 'node:completed',
+        runId: RUN,
+        timestamp: TS,
+        sequenceNumber: 4,
+        nodeId: 'media',
+        output: null,
+        tokensUsed: { input: 0, output: 0 },
+        durationMs: 900,
+      },
+    ];
+    expect(reduceAll(events).summary).toBeUndefined();
+    const next: RunEvent = {
+      type: 'node:started',
+      runId: RUN,
+      timestamp: TS,
+      sequenceNumber: 5,
+      nodeId: 'downstream',
+      nodeType: 'transform',
+    };
+    expect(reduceAll([...events, next]).summary).toBeUndefined();
+    expect(renderFinalSummary(reduceAll([...events, next]))).not.toContain('--approve');
+    const end: RunEvent = {
+      type: 'node:completed',
+      runId: RUN,
+      timestamp: TS,
+      sequenceNumber: 6,
+      nodeId: 'downstream',
+      output: null,
+      tokensUsed: { input: 0, output: 0 },
+      durationMs: 10,
+    };
+    expect(
+      renderFinalSummary(reduceAll([...events, next, end, { ...pause, sequenceNumber: 7 }])),
+    ).toContain('--approve');
+  });
   it('summarizes a paused run with the gate ids', () => {
     const state = reduceAll([
       {

@@ -523,6 +523,51 @@ describe('statusCommand', () => {
     expect(terminal.out()).toMatch(/Human gate +paused/u);
     expect(terminal.out()).toContain('at g - "A — B · 予算"');
     expect(terminal.out()).not.toContain('running');
+    expect(terminal.out()).toContain('--input');
+    for (const runId of [undefined, 'park']) {
+      const held = view();
+      await statusCommand(
+        {
+          ...deps(held.io),
+          readTerminalOutbox: () =>
+            Promise.resolve([
+              {
+                type: 'run:cancelled',
+                runId: 'park',
+                timestamp: '2026-10-11T01:00:00.000Z',
+                sequenceNumber: 6,
+              },
+            ]),
+        },
+        runId ? { runId } : {},
+      );
+      expect(held.out()).toContain('run park - finished');
+      expect(held.out()).toContain('Recorded usage only');
+      expect(held.out()).toContain('held in the outbox');
+      expect(held.out()).not.toMatch(
+        /--input|--reject|paused|running|waiting|Not final|pending gate/u,
+      );
+    }
+    const next = createRunHistoryStore(db, {
+      uuid: () => 'park-six',
+      now: () => 0,
+      workflow: { slug: 'demo', name: 'demo', definitionJson: '{}' },
+    });
+    await next.persistEvent({
+      type: 'node:started',
+      runId: 'park',
+      timestamp: '2026-10-11T00:01:00.000Z',
+      sequenceNumber: 6,
+      nodeType: 'transform',
+      nodeId: 'downstream',
+    });
+    for (const runId of [undefined, 'park']) {
+      const resumed = view();
+      await statusCommand(deps(resumed.io), runId ? { runId } : {});
+      expect(resumed.out()).toContain('run park - gate open');
+      expect(resumed.out()).toMatch(/Human gate +waiting/u);
+      expect(resumed.out()).not.toMatch(/--input|--reject/u);
+    }
   });
 
   it('lists active/paused runs with per-node steps and surfaces the pending gate', async () => {

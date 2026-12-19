@@ -1320,6 +1320,31 @@ describe('logs --failed and --follow (ADR-0140 §7)', () => {
         '    reject: relavium gate f1 --gate g1 --reject',
       ]);
       expect(err()).toBe('');
+      // An independently committed cancellation can arrive during the
+      // last rendered line, before the human gate notice re-reads the log.
+      const live = captureIo({ TERM: 'xterm' });
+      let committed = false;
+      const terminal = {
+        ...live.io,
+        stdinIsTty: true,
+        stdoutIsTty: true,
+        writeOut: (text: string) => {
+          live.io.writeOut(text);
+          if (!committed && text.includes('[5] run:paused')) {
+            committed = true;
+            insertEvent({ type: 'run:cancelled' }, 6);
+          }
+        },
+      };
+      expect(
+        await logsFollowCommand(
+          { runId: 'f1' },
+          deps(terminal, false, { sleep: scriptedSleep([]).sleep }),
+        ),
+      ).toBe(0);
+      expect(committed).toBe(true);
+      expect(live.out()).toContain('relavium status f1');
+      expect(live.out()).not.toMatch(/is paused at a gate|--approve|--reject/u);
     });
 
     it('under --json the note is on stderr only, and stdout stays a pure NDJSON stream', async () => {

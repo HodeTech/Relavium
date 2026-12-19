@@ -561,6 +561,29 @@ describe.skipIf(process.platform === 'win32')(
         expect(review).toMatchObject({ code: 2, record: { reason: 'stdio_consent_required' } });
         const digest = /v1:[0-9a-f]{64}/u.exec(review.err)?.[0];
         if (digest === undefined) throw new Error('The test did not show the consent digest.');
+        const live = async (allowed: readonly string[]) => {
+          const screen = captureIo({ TERM: 'xterm' });
+          const code = await executeLazyCommand(
+            'mcp.test',
+            { positionals: ['local-test'], options: { allowMcpStdio: allowed } },
+            {
+              io: { ...screen.io, stdinIsTty: true, stdoutIsTty: true },
+              global: {
+                cwd: home,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          );
+          return {
+            code,
+            notices: screen.err().split('Checking tools on the local MCP server...').length - 1,
+          };
+        };
+        expect(await live([])).toEqual({ code: 2, notices: 0 });
+        expect(await live([digest])).toEqual({ code: 0, notices: 1 });
         const actual = await run([digest]);
         expect(actual, actual.err).toMatchObject({
           code: 0,

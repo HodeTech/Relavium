@@ -63,6 +63,7 @@ export function formatRunOutputs(
   runId?: string,
   leafRedactor?: (text: string) => string,
   plainGlyphs = false,
+  recording: 'unconfirmed' | 'confirmed' = 'confirmed',
 ): string[] {
   const keys = Object.keys(outputs);
   if (keys.length === 0) return [];
@@ -96,8 +97,12 @@ export function formatRunOutputs(
     truncated ||= output.truncated;
   }
   if (truncated || masked) {
+    const record =
+      recording === 'unconfirmed'
+        ? 'full record unconfirmed'
+        : 'the full record: ' + logRecordCommand(runId);
     lines.push(
-      `${indent}  (outputs ${noteCause(truncated, masked)} ${plainGlyphs ? '-' : '—'} the full record: ${logRecordCommand(runId)})`,
+      `${indent}  (outputs ${noteCause(truncated, masked)} ${plainGlyphs ? '-' : '—'} ${record})`,
     );
   }
   return lines;

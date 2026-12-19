@@ -164,7 +164,7 @@ export function renderFinalSummary(state: RunViewState, notice?: RecordingNotice
   // The workflow's outputs (MVP-A1) — bounded and sanitized by the shared formatter, last so they read as the
   // run's result rather than as one more node row.
   if (summary?.outcome === 'completed' && summary.outputs !== undefined) {
-    lines.push(...formatRunOutputs(summary.outputs, '  ', state.runId, undefined, plain));
+    lines.push(...formatRunOutputs(summary.outputs, '  ', state.runId, undefined, plain, notice));
   }
 
   // Keep the cause and next action visible even after a long list of siblings.

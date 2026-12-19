@@ -332,12 +332,14 @@ function shownStepStatus(
 
 /** Render one run's status block: a header line, its per-node steps, then any pending gates. */
 function renderRun(io: CliIo, status: ActiveRunStatus): void {
-  const separator = interactiveReport(io) ? '-' : '—';
+  const live = interactiveReport(io);
+  const held = live && status.terminalHeld;
+  const separator = live ? '-' : '—';
   // Every identifier here is read back from history.db, so each is printed one-line with controls stripped, as
   // the gate message below is (the run path writes only validated ids, but the file is the trust boundary).
   const finished = TERMINAL_STATUSES.has(status.run.status);
   io.writeOut(
-    `run ${sanitizeInline(status.run.id)} ${separator} ${sanitizeInline(interactiveReport(io) && !finished && status.park ? status.park.label : runWord(status.run.status))} (workflow ${sanitizeInline(status.run.workflowId)})\n`,
+    `run ${sanitizeInline(status.run.id)} ${separator} ${sanitizeInline(held ? 'finished - recording pending' : live && !finished && status.park ? status.park.label : runWord(status.run.status))} (workflow ${sanitizeInline(status.run.workflowId)})\n`,
   );
   if (status.usageUnavailable) {
     io.writeOut(
@@ -359,7 +361,7 @@ function renderRun(io: CliIo, status: ActiveRunStatus): void {
       '  ' +
         [
           elapsed,
-          ...(finished ? [] : ['Not final']),
+          ...(held ? ['Recorded usage only'] : finished ? [] : ['Not final']),
           ...(status.usage.summary ? [status.usage.summary.replaceAll(' · ', ' - ')] : []),
         ].join(' - ') +
         '\n',
@@ -368,7 +370,7 @@ function renderRun(io: CliIo, status: ActiveRunStatus): void {
   }
   for (const credit of status.nativeCredits)
     io.writeOut('  ' + formatNativeCreditSpending(credit) + '\n');
-  renderSteps(io, status, finished);
+  renderSteps(io, status, finished || held);
   if (status.terminalHeld) {
     // The run reads `running` because its terminal never became durable; without this line the exit-5
     // instruction ("re-check `relavium status`") has nothing to show the user on the re-check.
@@ -378,6 +380,7 @@ function renderRun(io: CliIo, status: ActiveRunStatus): void {
         '    `relavium` Home; the next one retries it.\n',
     );
   }
+  if (held) return;
   if (status.gatesUnavailable) {
     // NOT silence (#W15-15). Without this line a run whose gates were lost to a damaged `run_events` row
     // rendered identically to a paused run with nothing pending — the reader's own listing being the place

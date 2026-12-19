@@ -15,6 +15,7 @@ import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import { writeRecordLines } from '../render/records.js';
+import { sanitizeOutput } from '../render/sanitize.js';
 import { stripTerminalControls } from '../render/tui/chat-projection.js';
 
 /**
@@ -153,9 +154,12 @@ function assertProviderRefreshInvocable(
     throw new CliError(
       'invalid_invocation',
       interactive
-        ? report.providers.some((p) => p.route !== undefined)
-          ? 'No account eligible for a saved refresh. ' + shellGuidance.route
-          : 'No provider key available. ' + shellGuidance.key
+        ? (catalogResult?.status === 'failed'
+            ? 'Catalog refresh failed. Using local model data. '
+            : '') +
+            (report.providers.some((p) => p.route !== undefined)
+              ? 'No account eligible for a saved refresh. ' + shellGuidance.route
+              : 'No provider key available. ' + shellGuidance.key)
         : 'no provider key configured — store one with `relavium provider set-key <name>`, or set RELAVIUM_<PROVIDER>_API_KEY.',
     );
   }
@@ -287,8 +291,9 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
         ['Details', 20],
       ])
     : undefined;
+  const modelId = row ? sanitizeOutput : oneLine;
   for (const model of published ?? []) {
-    const facts = [`${oneLine(model.provider)}/${oneLine(model.modelId)}`, 'Published catalog'];
+    const facts = [`${oneLine(model.provider)}/${modelId(model.modelId)}`, 'Published catalog'];
     if (model.catalogRouteId !== undefined)
       facts.push('Catalog route ' + oneLine(model.catalogRouteId));
     if (model.nativeApi !== undefined) facts.push('Native API ' + oneLine(model.nativeApi));
@@ -315,7 +320,7 @@ async function runList(deps: ModelsCommandDeps): Promise<ExitCode> {
             (model.toolAttempt ? ' · Tool attempt in interactive chat and workflow agents' : '')
           : status.replaceAll('_', ' ');
     if (row) {
-      row([oneLine(model.provider) + '/' + oneLine(model.modelId), route, details]);
+      row([oneLine(model.provider) + '/' + modelId(model.modelId), route, details]);
       continue;
     }
     deps.io.writeOut(
@@ -424,7 +429,7 @@ function renderRefreshReport(io: CliIo, report: RefreshReport): void {
       io.writeOut('    ' + (routeSkip ? shellGuidance.route : shellGuidance.key) + '\n');
     if (p.status === 'skipped-unsupported') io.writeOut('    ' + shellGuidance.unsupported + '\n');
     if (p.status === 'failed' && p.reason === undefined)
-      io.writeOut('    ' + shellGuidance.connection + '\n');
+      io.writeOut('    ' + shellGuidance.listing + '\n');
   }
 }
 
@@ -470,7 +475,7 @@ function renderModelList(
   for (const m of listings) {
     if (row) {
       row([
-        oneLine(m.modelId),
+        sanitizeOutput(m.modelId),
         oneLine(providerSlug(m.providerId)),
         m.contextWindowTokens === undefined
           ? 'Unknown'

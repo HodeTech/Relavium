@@ -88,12 +88,17 @@ export function runContinuation(
 /** The persisted run row can say paused on the first gate even while
  * siblings execute. Only the aggregate park lists actionable gates. */
 export function shellPark(events: readonly RunEvent[]) {
+  let advanced = false;
   for (let index = events.length - 1; index >= 0; index--) {
     const event = events[index];
     if (!event) continue;
+    if (event.type.startsWith('node:')) advanced = true;
     switch (event.type) {
       case 'run:paused':
-        return { label: 'paused', ids: new Set(event.gateIds) };
+        // A parked media sibling may have completed and released work.
+        if (advanced)
+          return { label: event.gateIds.length ? 'gate open' : 'running', ids: new Set<string>() };
+        return { label: 'paused', ids: new Set(event.gateIds), sequence: event.sequenceNumber };
       case 'human_gate:paused':
       case 'budget:paused':
         return { label: 'gate open', ids: new Set<string>() };

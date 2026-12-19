@@ -1,4 +1,5 @@
-import { shellTable } from '../render/shell-table.js';
+import { displayWidth, wrapWords } from '../render/tui/viewport.js';
+import { reportColumns, shellTable } from '../render/shell-table.js';
 import { formatDateTime } from '../render/notation.js';
 import { safeChatTitle } from '../chat/session-title.js';
 import type { LocalDbNoticeContext } from '../db/checkpoint-notice.js';
@@ -78,15 +79,20 @@ export function chatListCommand(deps: ChatListCommandDeps): ExitCode {
             formatDateTime(session.updatedAt) || 'Not recorded',
           ]);
           const title = safeChatTitle(session.title);
-          deps.io.writeOut(
-            '    "' +
-              (title === undefined
-                ? 'Untitled'
-                : sanitizeInline(title) + (session.titleClipped ? '…' : '')) +
-              '"  ' +
-              sanitizeInline(headline) +
-              '\n',
-          );
+          const label =
+            '"' +
+            (title === undefined
+              ? 'Untitled'
+              : sanitizeInline(title) + (session.titleClipped ? '…' : '')) +
+            '"';
+          const receipt = sanitizeInline(headline);
+          const combined = label + '  ' + receipt;
+          const columns = Math.max(1, reportColumns(deps.io) - 4);
+          const details =
+            displayWidth(combined) <= columns
+              ? [combined]
+              : [...wrapWords(label, columns), ...wrapWords(receipt, columns)];
+          deps.io.writeOut(details.map((line) => '    ' + line + '\n').join(''));
         },
       });
       return EXIT_CODES.success;

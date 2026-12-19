@@ -224,7 +224,7 @@ async function followRun(
   };
   for (;;) {
     const end = followEnd(state);
-    if (end === 'gate') writeGateNotice(deps, reader, run.id);
+    if (end === 'gate') writeGateNotice(deps, reader, run.id, state.parkedAtGate);
     if (end === 'admission') writeAdmissionNotice(deps, run.id);
     if (end !== undefined) return finish();
     // A stopped owner refuses here, before another read, whatever the wait below did.
@@ -362,7 +362,7 @@ interface FollowState {
   readonly terminal: boolean;
   readonly dispatchHeld: boolean;
   /** The run's latest `run:paused` named a gate and nothing has answered it since. */
-  readonly parkedAtGate: boolean;
+  readonly parkedAtGate: Extract<RunEvent, { type: 'run:paused' }> | undefined;
   /** An event that carries a failure has been seen: the failure view has something to show besides the close. */
   readonly sawFailure: boolean;
 }
@@ -370,7 +370,7 @@ interface FollowState {
 const QUIET_RUN: FollowState = {
   terminal: false,
   dispatchHeld: false,
-  parkedAtGate: false,
+  parkedAtGate: undefined,
   sawFailure: false,
 };
 
@@ -387,15 +387,17 @@ function observeFollow(state: FollowState, event: RunEvent): FollowState {
     // The aggregate park, emitted once the run is idle with gates pending: node-boundary granularity, and never for
     // a gate a sibling branch is still running past. A park on a media job alone names no gate to answer.
     case 'run:paused':
-      return { ...state, parkedAtGate: event.gateIds.length > 0 };
+      return { ...state, parkedAtGate: event.gateIds.length > 0 ? event : undefined };
     case 'run:dispatch_blocked':
       return { ...state, dispatchHeld: true };
     case 'run:dispatch_released':
-      return { ...state, dispatchHeld: false, parkedAtGate: false };
+      return { ...state, dispatchHeld: false, parkedAtGate: undefined };
     case 'human_gate:resumed':
-      return { ...state, parkedAtGate: false };
+      return { ...state, parkedAtGate: undefined };
     case 'budget:authorization':
-      return event.authorization.state === 'decided' ? { ...state, parkedAtGate: false } : state;
+      return event.authorization.state === 'decided'
+        ? { ...state, parkedAtGate: undefined }
+        : state;
     default:
       return state;
   }
@@ -476,25 +478,51 @@ function writeAdmissionNotice(deps: LogsCommandDeps, runId: string): void {
  * allowance, then the excluded-candidate notes) and commands, and a count of the rest. Under `--json` it goes to
  * stderr, so stdout stays a pure `RunEvent` stream.
  */
-function writeGateNotice(deps: LogsCommandDeps, reader: RunHistoryReader, runId: string): void {
+function writeGateNotice(
+  deps: LogsCommandDeps,
+  reader: RunHistoryReader,
+  runId: string,
+  observed: FollowState['parkedAtGate'],
+): void {
   const id = displayRunId(runId);
-  const parked = readPerRunOrDegrade<ReturnType<typeof pendingParkDisplays> | undefined>(
-    undefined,
-    () => pendingParkDisplays(reader.loadRunEventLog(runId).events),
-  ).value;
-  // The latest read may now name an admission hold even if the follower only saw the gate park.
+  const live = !deps.global.json && interactiveReport(deps.io);
+  const snapshot = readPerRunOrDegrade(undefined, () => {
+    const { events, skipped } = reader.loadRunEventLog(runId);
+    return {
+      pending: pendingParkDisplays(events),
+      park: live && !skipped.length ? shellPark(events) : undefined,
+    };
+  }).value;
+  const parked = snapshot?.pending;
+  // The follow exit is based on the original tail. Only describe choices
+  // if another reader would still see the same aggregate and gate set.
   if (parked?.dispatchHold !== undefined) {
     writeAdmissionNotice(deps, runId);
     return;
   }
+  if (live) {
+    const park = snapshot?.park;
+    const ids = parked
+      ? [...parked.pendingGates, ...parked.pendingBudgetGates].map((g) => g.gateId)
+      : [];
+    if (
+      !observed ||
+      !park ||
+      park.sequence !== observed.sequenceNumber ||
+      park.ids.size !== observed.gateIds.length ||
+      !observed.gateIds.every((id) => park.ids.has(id)) ||
+      ids.length !== park.ids.size ||
+      new Set(ids).size !== ids.length ||
+      !ids.every((id) => park.ids.has(id))
+    ) {
+      deps.io.writeOut(
+        'Check the current run state with ' + relaviumRunCommand('status', runId) + '.\n',
+      );
+      return;
+    }
+  }
   const gates =
-    parked === undefined
-      ? []
-      : gateAnswers(
-          runId,
-          parked,
-          !deps.global.json && interactiveReport(deps.io) ? 'describe' : 'commands',
-        );
+    parked === undefined ? [] : gateAnswers(runId, parked, live ? 'describe' : 'commands');
   const [first, ...rest] = gates;
   const lines =
     first === undefined

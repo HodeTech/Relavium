@@ -77,13 +77,15 @@ describe('createInkRenderer', () => {
           pendingGateCount: 1,
           gateIds: ['gate-old'],
         });
-      } else renderer.onEvent({ ...COMPLETED, sequenceNumber: 1 });
+      } else
+        renderer.onEvent({ ...COMPLETED, outputs: { demo: 'x'.repeat(4001) }, sequenceNumber: 1 });
       await renderer.finalize?.(notice);
       expect(summaries).toHaveLength(1);
       expect(summaries[0]).toContain('relavium status run-1');
       expect(summaries[0]).toContain(
         notice === 'taken-over' ? 'another process' : 'recording unconfirmed',
       );
+      if (notice === 'unconfirmed') expect(summaries[0]).toContain('outputs shortened');
       expect(summaries[0]).not.toMatch(/gate-old|--approve|--reject|relavium logs/u);
     },
   );

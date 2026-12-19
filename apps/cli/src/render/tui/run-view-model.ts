@@ -372,6 +372,8 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
   // from its first applied event: the footer, the summary and its outputs note all name it (MVP-A2). An event newer
   // than this reducer leaves the state as it was (the `default` arm below).
   const unlatched = base;
+  // A media completion or a new node can resume a parked branch.
+  if (event.type.startsWith('node:')) base = afterPark(base);
   const eventRunId: string | undefined = event.runId;
   if (base.runId === undefined && eventRunId !== undefined) {
     base = { ...base, runId: eventRunId };
@@ -527,7 +529,7 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
         pendingBudgetNotices.length < base.pendingBudgetNotices.length ||
         pendingHumanGates.length < base.pendingHumanGates.length;
       return {
-        ...(current ? afterDecision(base) : base),
+        ...(current ? afterPark(base) : base),
         ...(answered ? withNode(base, event.nodeId, { status: 'completed' }) : {}),
         pendingBudgetNotices,
         pendingHumanGates,
@@ -564,7 +566,7 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
         base.pendingBudgetNotices.some(
           (gate) => budgetGateIdentity(gate) === budgetGateIdentity(event),
         )
-          ? afterDecision(base)
+          ? afterPark(base)
           : base),
         pendingBudgetNotices: base.pendingBudgetNotices.filter(
           (gate) => budgetGateIdentity(gate) !== budgetGateIdentity(event),
@@ -631,7 +633,7 @@ export function reduceRunEvent(state: RunViewState, event: RunEvent): RunViewSta
   }
 }
 
-function afterDecision(state: RunViewState) {
+function afterPark(state: RunViewState) {
   if (state.summary?.outcome !== 'paused' || state.summary.dispatchBlocked) return state;
   const active = { ...state };
   delete active.summary;

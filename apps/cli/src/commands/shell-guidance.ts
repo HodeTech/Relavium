@@ -7,6 +7,7 @@ export const shellGuidance = {
   key: 'Use relavium provider set-key <name> with the key on stdin.',
   route: 'Check this route with relavium provider refresh <id> --route <route>.',
   unsupported: 'Inspect published choices with relavium models.',
+  listing: 'Check the endpoint and whether this account can list models.',
   connection: 'Check this connection and review relavium provider checks.',
 } as const;
 

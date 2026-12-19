@@ -1,3 +1,4 @@
+import { displayWidth } from '../render/tui/viewport.js';
 import { nameFixture } from '../chat/name-test-support.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -98,6 +99,20 @@ describe('chatListCommand (2.O)', () => {
     for (const capture of [captureIo(), terminal()]) {
       expect(chatListCommand(deps(capture.io))).toBe(EXIT_CODES.success);
       expect(capture.out()).toContain('"' + title + '…"');
+    }
+    for (const width of [40, 80]) {
+      const live = terminal();
+      expect(
+        chatListCommand(deps({ ...live.io, env: { TERM: 'xterm', COLUMNS: String(width) } })),
+      ).toBe(0);
+      expect(
+        live
+          .out()
+          .trimEnd()
+          .split('\n')
+          .every((line) => displayWidth(line) <= width),
+      ).toBe(true);
+      expect(live.out()).toContain('usage unverified');
     }
     const machine = captureIo();
     expect(chatListCommand(deps(machine.io, true))).toBe(EXIT_CODES.success);

@@ -83,6 +83,7 @@ it('keeps uncertain deliveries visible after removal and separates checks from a
     expect(screen).toContain('example-ai/Lab/Model');
     expect(screen).toContain('May have run');
     expect(screen).toContain('Route fingerprint');
+    expect(new Set(screen.match(/1970-01-01T00:00:00\.[0-9]{3}Z/gu)).size).toBe(50);
     expect(screen).toContain('relavium provider checks --page 2');
   }
   const text = await read('1', false);
