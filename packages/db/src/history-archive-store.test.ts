@@ -1354,6 +1354,35 @@ it('keeps invalid summary bytes and refuses to prune outside a reviewed selectio
   expect(history.list('move', { limit: 40 }).rows).toHaveLength(33);
 });
 
+it('backfills only missing Activity project keys and leaves populated rows untouched on replay', () => {
+  session('owner');
+  session('other', 'ended', otherProject);
+  legacyWrite('owner', 'worker', 1);
+  legacyWrite('other', 'inline', 2, 'inline_workflow');
+  client.sqlite.exec("UPDATE session_activity SET working_dir = NULL WHERE session_id = 'other'");
+
+  // Execute the shipped statement against mixed state. Checking SQLite's
+  // write count detects even a rewrite that assigns the same value.
+  const statement = readFileSync(
+    new URL('../drizzle/0064_recoverable_run_history.sql', import.meta.url),
+    'utf8',
+  )
+    .split('--> statement-breakpoint')
+    .find((part) => part.includes('UPDATE session_activity SET working_dir'));
+  if (!statement) throw new Error('Missing 0064 Activity backfill');
+  const backfill = client.sqlite.prepare(statement);
+  expect(backfill.run().changes).toBe(1);
+  expect(
+    client.sqlite
+      .prepare('SELECT session_id, working_dir FROM session_activity ORDER BY session_id')
+      .all(),
+  ).toEqual([
+    { session_id: 'other', working_dir: otherProject },
+    { session_id: 'owner', working_dir: project },
+  ]);
+  expect(backfill.run().changes).toBe(0);
+});
+
 it('rolls back 0064 together and backfills project paging for existing activity on replay', async () => {
   session('owner');
   client.sqlite.exec(readFileSync(new URL('./fixtures/rewind-0065.sql', import.meta.url), 'utf8'));

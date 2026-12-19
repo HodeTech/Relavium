@@ -30,12 +30,14 @@ CREATE INDEX `idx_run_removals_scope` ON `run_removals` (`project_root`,"removed
 ALTER TABLE `session_activity` ADD `working_dir` text;--> statement-breakpoint
 CREATE INDEX `idx_session_activity_scope` ON `session_activity` (`working_dir`,"updated_at" desc,"id" desc);
 --> statement-breakpoint
--- Older writers know only session_activity. Preserve project paging and
--- enforce a shared identity and newest-32 retention limit across both lists.
+-- Fill missing project keys even for activity owned by a soft-deleted chat.
 UPDATE session_activity SET working_dir = (
   SELECT working_dir FROM agent_sessions WHERE id = session_activity.session_id
-);
+)
+WHERE session_activity.working_dir IS NULL;
 --> statement-breakpoint
+-- Older writers know only session_activity. Enforce a shared identity
+-- and newest-32 retention limit across both lists.
 CREATE TRIGGER session_activity_insert_guard
 BEFORE INSERT ON session_activity
 WHEN EXISTS (SELECT 1 FROM removed_session_activity WHERE id = NEW.id)
