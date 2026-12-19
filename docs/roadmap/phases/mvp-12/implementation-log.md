@@ -7087,3 +7087,41 @@ Resolve the following medium findings together.
   37,694 CLI tests passed with 84 skipped and 14,071 library tests
   passed with 13 skipped. All seven build tasks passed, six cached.
   All 574 permanent CLI cases remained in the inventory.
+
+### Step 10 · Second independent review
+
+Three new reviewers checked `26ec5f84a`, including a separate D64
+sitting. The interaction reviewer ran 240 CLI and 106 database tests,
+the completion reviewer 155 and 176, and the D64 reviewer 195 and
+110. These overlap. The original failed attempt to remove a chat
+was not reproducible. Keep the new recovery paths and address the
+following observed cases.
+
+- Two valid workflow IDs with a common eight-character prefix could
+  prevent reading or restoring a whole page. Compare full validated
+  UUIDs, show the prefix and suffix together and show the full UUID
+  on focus, review and the named confirmation entries. Cover equal
+  prefixes on one page and equal prefixes and suffixes across pages.
+- Distinguish unverified completion, invalid summaries and conflicting
+  worker links from unsettled costs. Keep the UTC time and chat
+  reference on blocked items, and show the earlier Activity time in
+  chat. Name all three lists in command help and rejected chat routes.
+- Probe each parent's writer once per phase, including across batches,
+  with a separate fresh check under the publication lock. With 2,048
+  summaries across 64 parents the reviewer counted 2,048 file probes
+  per phase. Test two parents across eight batches, external changes
+  and the independent publication check.
+- Recheck archive claims in both directions. Include the external
+  session and title writers as well as Home holds. Refuse to restore
+  held members. Exercise real writer files with an isolated home.
+  Invalidate the last-chat exit hint and Resume selection when a whole
+  archive hides a saved chat. Drive Home through a synthetic chat,
+  archive and exit on both hosts.
+- A concurrent full run on the preceding revision missed the second
+  Enter in one streaming Activity journey. The three isolated repeat
+  runs passed all 12 combinations. Require the selected assignment
+  and submitted text and flush the child before advancing its clock.
+  Keep the original final assertion and production guards.
+- The 47 database cases passed. So did the 442 focused CLI cases and
+  a separate 56-case command and help run, with overlap. The website
+  smoke and site type check passed again.
