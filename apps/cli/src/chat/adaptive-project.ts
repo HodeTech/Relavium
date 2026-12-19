@@ -351,7 +351,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     const state = this.#state.observe(this.#clock());
     return (
       state.remainingMs > 0 &&
-      (this.#state.skippedLink ||
+      (this.#state.skippedFinal ||
         !['failed', 'settling', 'interrupted', 'cancelled'].includes(state.status)) &&
       this.#routes.current(check)
     );
@@ -598,7 +598,11 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     const final = this.view.observation;
     const settledFailure =
       final.status === 'active' &&
-      final.jobs.some((job) => ['failed', 'stale', 'unknown'].includes(job.state)) &&
+      // A declined partial result after a local stop or a skipped
+      // question leaves a settled gap, not a global interruption.
+      final.jobs.some((job) =>
+        ['failed', 'stale', 'unknown', 'skipped', 'cancelled', 'blocked'].includes(job.state),
+      ) &&
       !final.jobs.some((job) => ['queued', 'question', 'running'].includes(job.state));
     this.stop(settledFailure ? 'failed' : 'interrupted');
     await Promise.allSettled([

@@ -111,6 +111,34 @@ function setup(
   return { project, live, choices, key, abort, execute, admit, release, retention };
 }
 describe('activity and recipient ownership', () => {
+  it.each(['parent', 'two'])(
+    'applies the actual reviewer requirement after a team size (%s)',
+    async (model) => {
+      const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
+      const { project, execute } = setup({
+        intent: 'review',
+        brief:
+          'Run a read-only adaptive project review with two independent reviewers. Use ' +
+          model +
+          ' for reviews.',
+        review,
+      });
+      try {
+        const reply = await project.run(start, undefined);
+        if (model === 'parent') {
+          expect(reply.status, reply.reason).toBe('ok');
+          expect(review).toHaveBeenCalledOnce();
+          await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+        } else {
+          expect(reply.status).toBe('refused');
+          expect(review).not.toHaveBeenCalled();
+          expect(execute).not.toHaveBeenCalled();
+        }
+      } finally {
+        await project.close();
+      }
+    },
+  );
   it('cancels an active follow-up when a contributing scout permission is withdrawn', async () => {
     const source = setup();
     const choices = source.choices;
@@ -1090,6 +1118,58 @@ it('attributes effective effort, unknown delivery and cost by assignment when si
   }
 });
 
+it.each(['skip', 'cancel', 'stop'])(
+  'retains delivered siblings on a declined partial join after %s, but not a global stop',
+  async (action) => {
+    const { begin, task, project, settled, send, revise, review, retain, close } =
+      scheduling('question');
+    try {
+      await begin();
+      await revise('tasks', [task('a'), task('target')]);
+      await settled('a');
+      await vi.waitFor(() => expect(project.view.observation.jobs.at(-1)?.state).toBe('question'));
+      await send({ action: 'observe', operation: 'read', after: 0, waitMs: 0 });
+      if (action === 'stop') project.stop();
+      else {
+        if (action === 'cancel') expect(project.cancel('target')).toBe(true);
+        else
+          expect(
+            (
+              await send({
+                action: 'skip',
+                operation: 'leave',
+                id: 'target',
+                attempt: 1,
+                question: 'clarify',
+              })
+            ).status,
+          ).toBe('ok');
+        review.mockResolvedValueOnce(false);
+        const calls = review.mock.calls.length;
+        const reply = await send({
+          action: 'join',
+          operation: 'finish',
+          omissions: ['job:target'],
+        });
+        expect(reply.status).toBe('refused');
+        expect(review.mock.calls.length).toBe(calls + 1);
+      }
+    } finally {
+      await close();
+    }
+    if (action === 'stop') {
+      expect(project.view.observation.status).toBe('cancelled');
+      expect(retain).not.toHaveBeenCalled();
+    } else {
+      expect(project.view.observation.status).toBe('failed');
+      const record = retain.mock.calls[0]?.[0];
+      expect(record?.contexts.map((item) => item.assignment.id)).toEqual(['a']);
+      expect(record?.results?.map((item) => item.job)).toContain('a');
+      expect(record?.results?.map((item) => item.job)).not.toContain('target');
+      expect(record?.fixed).toBeUndefined();
+    }
+  },
+);
 it.each(['question', 'report'] as const)(
   'does not spend another revision on an unavailable %s exchange',
   async (kind) => {

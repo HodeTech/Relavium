@@ -235,3 +235,30 @@ it.each([
 ])('keeps preview restrictions even with a read qualifier · %s', (text) =>
   expect(adaptiveIntent(text)).toBe('preview'),
 );
+
+it.each([
+  'two independent reviewers',
+  'independent reviewers',
+  '3 parallel workers',
+  'several specialist agents',
+  'two teams',
+])('keeps %s apart from explicit review models', (team) => {
+  const text = 'Run a read-only adaptive project review with ' + team + '.';
+  expect(requestedRecipient(text, 'review')).toBeUndefined();
+  expect(requestedRecipient(text + ' Use Savant for reviews.', 'review')).toBe('savant');
+  expect(requestedRecipient(text + ' Reviews by Two.', 'review')).toBe('two');
+});
+it('keeps scanning beyond non-recipients and preserves actual model names', () => {
+  expect(requestedRecipient('Review with the same scope. Use Grok for reviews.', 'review')).toBe(
+    'grok',
+  );
+  expect(requestedRecipient('Review with Savant and two independent reviewers.', 'review')).toBe(
+    'savant',
+  );
+  expect(
+    requestedRecipient('Inspect the project with two workers. Scout using Savant.', 'scout'),
+  ).toBe('savant');
+  expect(
+    requestedRecipient('Synthesize with two agents. Ask Grok to reconcile.', 'synthesis'),
+  ).toBe('grok');
+});

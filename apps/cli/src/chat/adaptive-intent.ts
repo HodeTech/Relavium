@@ -125,35 +125,55 @@ export function requestedRecipient(brief: string, role: 'scout' | 'synthesis' | 
           'grouped by',
         )
       : normalized;
-  const capture =
+  const pattern =
     role === 'review'
-      ? /(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:for (?:all |the )?(?:reviews|reviewers|review jobs)|to (?:perform|run|do) (?:the |all )?reviews)|\b(?:reviewers?|reviews?) (?:with|using|by) ([\w.-]+)|\b(?:reviewer model|review model)\s*[:=]?\s*([\w.-]+))/iu.exec(
-          text,
-        )
+      ? /(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:for (?:all |the )?(?:reviews|reviewers|review jobs)|to (?:perform|run|do) (?:the |all )?reviews)|\b(?:reviewers?|reviews?) (?:with|using|by) ([\w.-]+)|\b(?:reviewer model|review model)\s*[:=]?\s*([\w.-]+))/giu
       : role === 'synthesis'
-        ? /(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:to|for)\s+(?:reconcile|synthesi[sz]|combine|merge|the final)|(?:final model|synthesis by|(?:synthesi[sz]e|reconcile|combine|merge)(?: the (?:reports|evidence|results|findings))? (?:with|using))\s*[:=]?\s*([\w.-]+)|\b([\w.-]+)(?:['’][\p{L}]+)?\s+(?:ile\s+)?(?:birleştir|uzlaştır|sentez))/iu.exec(
-            text,
-          )
-        : /(?:\b(?:scout|inspect|discover)(?: the (?:project|repo))? (?:with|using)\s+([\w.-]+)|\buse\s+([\w.-]+)\s+to\s+(?:inspect|explore|review|scout|discover|survey|scan)|\b([\w.-]+)\s+ile\s+(?:projeyi\s+)?(?:incele|keşfet))/iu.exec(
-            text,
-          );
-  const hint = capture?.slice(1).find(Boolean)?.replace(/\.$/u, '').toLowerCase();
-  return hint &&
-    ![
-      'them',
-      'it',
-      'that',
-      'this',
-      'a',
-      'an',
-      'the',
-      've',
-      'sonuçları',
-      'bulguları',
-      'kanıtları',
-    ].includes(hint)
-    ? hint
-    : undefined;
+        ? /(?:\b(?:ask|use|require)\s+([\w.-]+)\s+(?:to|for)\s+(?:reconcile|synthesi[sz]|combine|merge|the final)|(?:final model|synthesis by|(?:synthesi[sz]e|reconcile|combine|merge)(?: the (?:reports|evidence|results|findings))? (?:with|using))\s*[:=]?\s*([\w.-]+)|\b([\w.-]+)(?:['’][\p{L}]+)?\s+(?:ile\s+)?(?:birleştir|uzlaştır|sentez))/giu
+        : /(?:\b(?:scout|inspect|discover)(?: the (?:project|repo))? (?:with|using)\s+([\w.-]+)|\buse\s+([\w.-]+)\s+to\s+(?:inspect|explore|review|scout|discover|survey|scan)|\b([\w.-]+)\s+ile\s+(?:projeyi\s+)?(?:incele|keşfet))/giu;
+
+  for (const match of text.matchAll(pattern)) {
+    const token = match.slice(1).find(Boolean);
+    const hint = token?.replace(/\.$/u, '').toLowerCase();
+    if (
+      !hint ||
+      [
+        'them',
+        'it',
+        'that',
+        'this',
+        'a',
+        'an',
+        'the',
+        've',
+        'sonuçları',
+        'bulguları',
+        'kanıtları',
+      ].includes(hint)
+    )
+      continue;
+    // A preposition may introduce team size and composition, without
+    // naming a recipient. Continue scanning for an actual model clause.
+    // Explicit directives like "Use Two for reviews" remain binding.
+    if (
+      (role === 'review' && match[2]) ||
+      (role === 'scout' && match[1]) ||
+      (role === 'synthesis' && match[2] && /(?:with|using|by)\s+\S+$/iu.test(match[0]))
+    ) {
+      const after = text.slice(match.index + match[0].length, match.index + match[0].length + 128);
+      if (
+        /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|multiple|several|independent|parallel|separate|speciali[sz]ed|different|dedicated|additional|concurrent|read-only)$/iu.test(
+          hint,
+        ) &&
+        /^(?:\s+(?!(?:and|or|then|but|with|using|by)\b)[\p{L}\p{N}_-]+){0,5}\s+(?:agents?|reviewers?|specialists?|workers?|reviews?|checks?|tasks?|jobs?|teams?|passes|models?)\b/iu.test(
+          after,
+        )
+      )
+        continue;
+    }
+    return hint;
+  }
+  return;
 }
 export function matchesRecipient(
   name: string | undefined,
