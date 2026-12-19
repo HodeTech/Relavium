@@ -213,7 +213,7 @@ export function builtInWiredPrompt(tools: readonly string[]): string {
   }
   if (tools.includes('author_workflow'))
     parts.push(
-      'Use author_workflow for a requested project workflow with strict generated YAML and a kebab-case slug. It requires review and cannot overwrite an existing file. Saving does not authorize a run.',
+      'Only if author_workflow appears in the current tool list, use it for a requested project workflow with strict generated YAML and a kebab-case slug. It requires review and cannot overwrite an existing file. Saving does not authorize a run.',
     );
   if (tools.includes('run_workflow'))
     parts.push(

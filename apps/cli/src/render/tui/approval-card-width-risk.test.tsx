@@ -178,7 +178,7 @@ describe.each(PATHS)('a write to a path with %s', (_name, path, token) => {
  * points from author text). The checkpoint card draws no text of a model's; the docked tool row above a sheet is the turn's row, filtered.
  */
 /**
- * What the core lets a question hold (`plainTextRefusal`: 150 bytes, at most four code points to a character): five letters with three tones
+ * What the core lets a question hold (`plainTextRefusal`: 150 bytes, the four-point default outside bounded conjuncts): five letters with three tones
  * each (5 columns to the layout, 35 on the terminal), then a word that fills the rest of the card's row as the layout measures it.
  */
 const TONED_QUESTION = `${`x${TONE.repeat(3)}`.repeat(5)} ${'a'.repeat(80)}`;

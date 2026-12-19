@@ -446,9 +446,7 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
           ? ['This CLI · ' + resultSummary(health)]
           : [
               'This CLI was not recording.',
-              ...(incomplete(health)
-                ? ['Previous recording in this CLI · ' + resultSummary(health)]
-                : []),
+              ...(incomplete(health) ? ['Previous · ' + resultSummary(health)] : []),
             ]),
         ...(health.endUnconfirmed
           ? ['The recording end is unconfirmed. Review the last saved events.']

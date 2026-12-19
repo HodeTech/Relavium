@@ -247,6 +247,7 @@ export function commandFactRows(
   columns = 76,
   compact = false,
   paths: DisplayPathRoots | undefined = facts.paths,
+  dense = false,
 ): readonly string[] {
   const label = 'Runs in: ';
   const rows: string[] = [];
@@ -276,9 +277,19 @@ export function commandFactRows(
     rows.push(
       ['Kind: verify', 'tests, lint, type checks, builds', 'runs project code'].join(separator()),
     );
-  // A hard stop's card says why in its `Asked because` row and shows its one answer in its keys: it adds no warning row (ADR-0174 §2).
-  if (facts.commandClass === 'C3' && facts.stop === undefined)
-    rows.push(`${glyph('warning')} Allow once only. This command always asks.`);
+  // A protected command can need both warnings, plus the inspection
+  // instructions. Keep the two risks and say the grant limit once.
+  const alwaysAsks = facts.commandClass === 'C3' && facts.stop === undefined;
+  if (dense && facts.protectedPath && (alwaysAsks || facts.runsCode)) {
+    const risk = facts.runsCode ? 'Runs code' : 'Always asks';
+    rows.push(
+      `${glyph('warning')} ${risk}. Names a protected path. Model sees output. Allow once only.`,
+    );
+    return rows;
+  }
+  // A hard stop needs a one-time decision (ADR-0174). Its reason row
+  // explains the stop. Keep any independent protected-path warning.
+  if (alwaysAsks) rows.push(`${glyph('warning')} Allow once only. This command always asks.`);
   else if (facts.runsCode)
     rows.push(`${glyph('warning')} Runs code: a shell, an inline script or a wrapper.`);
   if (facts.protectedPath)
@@ -319,6 +330,9 @@ export function directoryFacts(document: ReviewDocument | undefined): readonly s
  */
 export function cardWarnings(input: CardWarningInput): readonly string[] {
   const { document } = input;
+  const denseCommand =
+    input.commandFacts !== undefined &&
+    (input.shortenedTarget || (document?.required.length ?? 0) > 0 || input.denialOpen === true);
   const warnings: string[] =
     input.commandFacts === undefined
       ? []
@@ -328,8 +342,21 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
             input.columns,
             input.denialOpen === true,
             input.paths,
+            denseCommand,
           ),
         ];
+  // While editing a reason the inspection keys type text. Keep the
+  // facts without advertising those keys or implying an available grant.
+  if (input.commandFacts && input.denialOpen) {
+    const omissions: string[] = [];
+    if (input.shortenedTarget)
+      omissions.push(`Target shortened (${input.targetHiddenBytes} bytes omitted)`);
+    if (document?.masks.length) omissions.push(`${document.masks.length} masked`);
+    const hidden = input.linesNotShown ?? 0;
+    if (hidden > 0) omissions.push(`${hidden} row${hidden === 1 ? '' : 's'} not shown`);
+    if (omissions.length) warnings.push(glyph('warning') + ' ' + omissions.join(separator()));
+    return warnings.flatMap((warning) => wrapWords(warning, input.columns));
+  }
   const folders = directoryFacts(document);
   if (input.denialOpen && folders.length > 0 && document !== undefined) {
     // A reason field owns the keys. Keep the facts, drop instructions for
@@ -349,7 +376,11 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
   // The lock sentence is the instruction for getting Allow back, so it is only true until the person has
   // inspected: afterwards the key rows offer Allow, and a warning that still says "locked" would contradict them
   //. The fact itself stays — it is what the person was shown.
-  if (input.shortenedTarget && folders.length && !input.inspected) {
+  if (denseCommand && input.shortenedTarget && !input.inspected) {
+    warnings.push(
+      `${glyph('warning')} Target shortened (${input.targetHiddenBytes} bytes omitted). Allow locked. ${keyToken('v')} inspect.`,
+    );
+  } else if (input.shortenedTarget && folders.length && !input.inspected) {
     warnings.push(
       `${glyph('warning')} Target shortened${separator()}${input.targetHiddenBytes} bytes omitted. ${keyToken('v')} inspect before Allow.`,
     );
@@ -365,11 +396,13 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
     // A command's masked value can show up in two places (its quoted line and its own row), and it is not a "change".
     const values = `${count} masked value${count === 1 ? '' : 's'} in this ${input.commandFacts === undefined ? 'change' : 'command'}.`;
     warnings.push(
-      folders.length && !input.inspected
-        ? `${glyph('warning')} ${values} ${keyToken('v')} then ${keyToken('r')} inspect before Allow.`
-        : input.inspected
-          ? `${glyph('warning')} ${values}`
-          : `${glyph('warning')} ${values} Press ${keyToken('v')}, then ${keyToken('r')} to inspect ${count === 1 ? 'it' : 'them'}; Allow stays locked until you do.`,
+      denseCommand && !input.inspected
+        ? `${glyph('warning')} ${count} masked value${count === 1 ? '' : 's'}. Press ${keyToken('v')}, then ${keyToken('r')} to inspect ${count === 1 ? 'it' : 'them'}. Allow locked.`
+        : folders.length && !input.inspected
+          ? `${glyph('warning')} ${values} ${keyToken('v')} then ${keyToken('r')} inspect before Allow.`
+          : input.inspected
+            ? `${glyph('warning')} ${values}`
+            : `${glyph('warning')} ${values} Press ${keyToken('v')}, then ${keyToken('r')} to inspect ${count === 1 ? 'it' : 'them'}; Allow stays locked until you do.`,
     );
   }
   // A change the body cannot reach is the one thing the person must not approve unseen, so it is named — with the
@@ -384,11 +417,18 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
     // The same slot, the same way out as the diff warning above: the full view lists the rest, and no Allow-all is offered.
     const plural = linesNotShown === 1 ? '' : 's';
     const verb = linesNotShown === 1 ? 'is' : 'are';
-    warnings.push(
-      input.commandFacts === undefined
-        ? `${glyph('warning')} ${linesNotShown} line${plural} of this call ${verb} not shown \u2014 press ${keyToken('v')} for the full view.`
-        : `${glyph('warning')} ${linesNotShown} row${plural} of this command ${verb} not shown \u2014 press ${keyToken('v')}${commandRowsOfferNote(input.commandFacts.offers)}`,
-    );
+    const offers = input.commandFacts?.offers;
+    if (denseCommand && (offers?.session || offers?.kind)) {
+      const grant = offers.kind ? 'Kind' : 'Session';
+      warnings.push(
+        `${glyph('warning')} ${linesNotShown} row${plural} not shown. ${keyToken('v')} inspect. ${grant} requires all rows on screen.`,
+      );
+    } else
+      warnings.push(
+        input.commandFacts === undefined
+          ? `${glyph('warning')} ${linesNotShown} line${plural} of this call ${verb} not shown \u2014 press ${keyToken('v')} for the full view.`
+          : `${glyph('warning')} ${linesNotShown} row${plural} of this command ${verb} not shown \u2014 press ${keyToken('v')}${commandRowsOfferNote(input.commandFacts.offers)}`,
+      );
   }
   const diff = document?.preview.diff;
   if (diff !== undefined) {

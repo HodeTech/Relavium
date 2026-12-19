@@ -381,7 +381,18 @@ describe('the worst admissible call fits the card at 80×24 (ADR-0132 §2, the c
 
 describe('a grapheme cluster at the wrap boundary stays whole in the card (ADR-0132 §2)', () => {
   // The question rows are 76 cells wide (80 columns, two of margin, two of gutter): these put a cluster across that edge.
-  const CLUSTERS = ['👍🏽', '🇯🇵', '1\uFE0F\u20E3', 'क्ष', 'q\u0307', 'x\u0323'];
+  const CLUSTERS = [
+    '👍🏽',
+    '🇯🇵',
+    '1\uFE0F\u20E3',
+    'क्ष',
+    'स्थ्य',
+    'ष्ट्री',
+    'ষ্ট্র',
+    'ស្ត្រី',
+    'q\u0307',
+    'x\u0323',
+  ];
   const ROW_CELLS = COLUMNS - 2 - 2;
 
   function questionRowsOf(text: string): string[] {

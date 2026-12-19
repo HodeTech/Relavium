@@ -297,7 +297,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         await t.settle();
         const receipt = t.step().state.content;
         if (receipt.kind !== 'report') throw Error('missing receipt');
-        expect(receipt.lines.join(' ')).toContain('1 lost');
+        expect(receipt.lines).toContain('Previous · 0 saved · 0 pending · 1 lost');
       } finally {
         peer.close();
       }

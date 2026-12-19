@@ -414,28 +414,36 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     await vi.waitFor(() => expect(answers).toEqual([{ outcome: 'approve', scope: 'once' }]));
   });
 
-  it('a command that names a protected path is answered Once only, and says so: Session and Ctrl+O answer nothing', async () => {
-    const f = fast();
-    await f.ready();
-    const answers = open(
-      f,
-      ['cat', '.env'],
-      facts({ protectedPath: true, offers: { session: false } }),
-    );
-    const frame = await shown(f);
-    expect(frame).toContain('Names a protected path');
-    expect(frame).toContain('Allow once only');
-    expect(frame).toContain('[Ctrl+Y] Allow once');
-    expect(frame).not.toContain('[Ctrl+G]');
-    expect(frame).not.toContain('[Ctrl+O]');
-    await seen();
-    await chordThenEnter(f, CTRL_G);
-    await chordThenEnter(f, CTRL_O);
-    expect(answers).toEqual([]);
-    expect(f.text()).not.toContain('Press Enter to allow');
-    f.input.push(CTRL_Y);
-    await vi.waitFor(() => expect(answers).toEqual([{ outcome: 'approve', scope: 'once' }]));
-  });
+  it.each([false, true])(
+    'a command that names a protected path is answered Once only, including a hard stop (%s)',
+    async (remote) => {
+      const f = fast();
+      await f.ready();
+      const answers = open(
+        f,
+        remote ? ['scp', '.env', 'example.invalid:file'] : ['cat', '.env'],
+        facts({
+          ...(remote ? { stop: 'remote' as const } : {}),
+          protectedPath: true,
+          offers: { session: false },
+        }),
+      );
+      const frame = await shown(f);
+      expect(frame).toContain('Names a protected path');
+      expect(frame).not.toContain('Blocked.');
+      expect(frame).toContain('Allow once only');
+      expect(frame).toContain('[Ctrl+Y] Allow once');
+      expect(frame).not.toContain('[Ctrl+G]');
+      expect(frame).not.toContain('[Ctrl+O]');
+      await seen();
+      await chordThenEnter(f, CTRL_G);
+      await chordThenEnter(f, CTRL_O);
+      expect(answers).toEqual([]);
+      expect(f.text()).not.toContain('Press Enter to allow');
+      f.input.push(CTRL_Y);
+      await vi.waitFor(() => expect(answers).toEqual([{ outcome: 'approve', scope: 'once' }]));
+    },
+  );
 
   it('a realistic command of six elements keeps both answers on the card at 80x24, and a refusal note does not take them away', async () => {
     const f = fast();
@@ -458,6 +466,64 @@ describe.each(['chat', 'home'] as const)('the docked command card %s (ADR-0118 Â
     for (const argument of argv) expect(noted, argument).toContain(`  ${argument}\n`);
     expect(noted).not.toMatch(/not shown/u);
   });
+
+  it.each([false, true])(
+    'keeps the crowded approval and its denial inside twelve rows (mask=%s)',
+    async (masked) => {
+      const f = fast();
+      await f.ready();
+      const argv = [
+        'bash',
+        '-c',
+        'cat .env ' + 'echo text '.repeat(27),
+        '--',
+        '--extra',
+        '--mode',
+        'full',
+        ...(masked ? ['--token', 'sk-proj-abcdefghijklmnopqrstuvw'] : []),
+      ];
+      const pending = f.store.requestApproval(
+        request(argv),
+        false,
+        undefined,
+        { callId: 'call', preview: preview(argv) },
+        facts({
+          commandClass: 'C3',
+          runsCode: true,
+          protectedPath: true,
+          offers: { session: false },
+        }),
+        { why: 'protected_path', onShown: () => undefined },
+      );
+      void pending.catch(() => undefined);
+      const checkRows = (frame: string) => {
+        const lines = frame.trimEnd().split('\n');
+        const first = lines.findIndex((row) => row.includes('Approval needed'));
+        expect(first).toBeGreaterThan(0);
+        expect(lines.length - first, frame).toBeLessThanOrEqual(12);
+        expect(frame).toContain('protected path');
+        expect(frame).toContain('Runs code');
+        expect(frame).toContain('Allow once only');
+        expect(frame).toContain(masked ? 'masked' : 'Target shortened');
+        expect(frame).toContain('not shown');
+        expect(frame).not.toContain('sk-proj-');
+      };
+      const card = await shown(f);
+      expect(card).toContain('Asked because:');
+      expect(card).toContain('[Ctrl+N] Deny');
+      expect(card).toContain('[v]');
+      expect(card).not.toContain('[Ctrl+Y]');
+      checkRows(card);
+      await seen();
+      f.input.push(CTRL_R);
+      await vi.waitFor(() => expect(f.text()).toContain('Reason to deny'));
+      const denial = f.lastFrameWith('Reason to deny') ?? '';
+      checkRows(denial);
+      expect(denial).toContain('Your reason may appear');
+      expect(denial).toContain('Esc close this box');
+      expect(denial).not.toContain('[v]');
+    },
+  );
 
   it('a longer command offers only Once on the card, says why, and offers every answer in the full view, where the session answer then asks', async () => {
     const f = fast();

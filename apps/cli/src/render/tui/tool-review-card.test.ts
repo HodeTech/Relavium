@@ -530,6 +530,17 @@ describe('the command card chrome (ADR-0118 §1)', () => {
       expect(commandFactRows(facts({ commandClass: 'C3', stop })), stop).toEqual([
         'Standing: not pre-approved · Runs in: /work/project',
       ]);
+    const combined = commandFactRows(
+      facts({ commandClass: 'C3', stop: 'remote', protectedPath: true, runsCode: true }),
+      76,
+      false,
+      undefined,
+      true,
+    ).join(' ');
+    expect(combined).toContain('Runs code');
+    expect(combined).toContain('protected path');
+    expect(combined).not.toContain('Blocked.');
+    expect(combined).toContain('Allow once only');
     // A stop does not hide the other warnings: a protected path on the same card still says so.
     expect(
       commandFactRows(facts({ commandClass: 'C3', stop: 'remote', protectedPath: true }))[1],

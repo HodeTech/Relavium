@@ -447,7 +447,17 @@ describe('chat-projection', () => {
       }
     });
 
-    it('hints /compact·/trim for a context-overflow validation (the message heuristic), else no hint', () => {
+    it('checks for earlier effects after a generic validation stop without guessing a cause', () => {
+      const message = 'PRIVATE_SENTINEL';
+      const hint = errorRecoveryHint('validation', message, { toolsRan: true });
+      expect(hint).toContain('/models');
+      expect(hint).toContain('repeat an action');
+      expect(hint).not.toMatch(/PRIVATE|exceeded|resend|retry/iu);
+      expect(errorRecoveryHint('validation', undefined, { toolsRan: true })).toBe(hint);
+      expect(errorRecoveryHint('validation', message, { toolsRan: false })).toBeUndefined();
+    });
+
+    it('hints /compact·/trim for a context-overflow validation (the message heuristic), else no hint before tools', () => {
       for (const msg of [
         "This model's maximum context length is 8192 tokens", // OpenAI
         'prompt is too long: 210000 tokens > 200000 maximum', // Anthropic form 1
@@ -458,7 +468,7 @@ describe('chat-projection', () => {
         expect(hint, msg).toContain('/compact');
         expect(hint, msg).toContain('context window');
       }
-      // A generic validation error (no context markers) has no chat-side remedy ⇒ no hint (just the bare code shows).
+      // With no prior tool action a generic validation error has no chat-side remedy.
       expect(errorRecoveryHint('validation', 'field `model` is required')).toBeUndefined();
       expect(errorRecoveryHint('validation')).toBeUndefined();
     });

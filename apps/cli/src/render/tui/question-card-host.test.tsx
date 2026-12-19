@@ -156,6 +156,36 @@ describe.each(['chat', 'home'] as const)('the docked question card %s (ADR-0132)
   // A choosing key counts only after the question has been on screen QUESTION_SETTLE_MS (250 ms); settle just past it.
   const settle = (): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, 320));
 
+  it.each([true, false])(
+    'keeps conjunct labels, authority and the exact selection at 80×24 (alt=%s)',
+    async (alt) => {
+      const f = fixture(host, alt, false);
+      await f.ready();
+      f.store.setMode('auto');
+      const words = ['स्वास्थ्य', 'राष्ट्रीय', 'রাষ্ট্র', 'ស្ត្រី'];
+      const answer = f.store.requestQuestion({
+        questions: [
+          {
+            header: 'রাষ্ট্র',
+            question: 'स्वास्थ्य',
+            multiSelect: false,
+            options: words.map((label) => ({ label, description: 'ស្ត្រី' })),
+          },
+        ],
+      });
+      await vi.waitFor(() => expect(f.text()).toContain('Question from the agent'));
+      await settle();
+      const frame = f.lastFrameWith('Question from the agent') ?? '';
+      for (const word of words) expect(frame).toContain(word);
+      expect(frame).toContain('not an approval');
+      expect(frame).toContain('an answer is guidance, not a veto');
+      expect(frame).toContain('stops the turn');
+      f.input.push('2');
+      expect(await answer).toEqual({ kind: 'answered', answers: [{ selected: ['राष्ट्रीय'] }] });
+      expect(f.errors).toEqual([]);
+    },
+  );
+
   it('is drawn where the approval card is, with the conversation still on screen above it, and says it is not an approval', async () => {
     const f = fixture(host, true, false);
     await f.ready();

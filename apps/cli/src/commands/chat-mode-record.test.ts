@@ -134,6 +134,35 @@ describe('the stand-alone chat, end to end (chatCommand → createChatLineHandle
     };
   }
 
+  it('conditions authoring advice on the current offer across Plan and Ask in one session', async () => {
+    writeGlobal('plan');
+    const calls: LlmRequest[] = [];
+    const run = deps(async (ctx) => {
+      ctx.startSession();
+      await ctx.onActivated?.(() => !ctx.shouldStop());
+      await ctx.processLine('Describe a workflow.');
+      await ctx.processLine('/mode ask');
+      await ctx.processLine('Prepare that workflow.');
+      return { kind: 'exit' };
+    });
+    await chatCommand(
+      { agent: undefined },
+      {
+        ...run,
+        providers: scriptedResolver([textTurn('Plan.'), textTurn('Ask.')], 'anthropic', (request) =>
+          calls.push(request),
+        ),
+      },
+    );
+    expect(
+      calls.map((request) => request.tools?.some((tool) => tool.name === 'author_workflow')),
+    ).toEqual([false, true]);
+    for (const request of calls) {
+      expect(request.system).toContain('Only if author_workflow appears in the current tool list');
+      expect(request.tools?.some((tool) => tool.name === 'save_agent')).toBe(false);
+    }
+  });
+
   it('keeps direct Notes tool payloads and manual note text out of the persisted chat', async () => {
     const body = 'Use the field-notebook recognition sentence for this fixture.';
     const privateQuery = 'field-notebook recognition';

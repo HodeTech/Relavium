@@ -531,8 +531,10 @@ export function errorRecoveryHint(
         message === 'This model requires the Responses API for tool calls.'
       )
         return 'Open /models and select a model that supports tools on this connection. Your session and effort setting are unchanged.';
-      return looksLikeContextOverflow(message)
-        ? `The request exceeded the model context window. ${contextOverflowRemedy(context?.memoryPolicy, context?.toolsRan ?? true)}`
+      if (looksLikeContextOverflow(message))
+        return `The request exceeded the model context window. ${contextOverflowRemedy(context?.memoryPolicy, context?.toolsRan ?? true)}`;
+      return context?.toolsRan
+        ? 'Review input limits and tool support in /models. ' + check
         : undefined;
     case 'tool_failed':
       return 'The session is still active. Check the target before continuing. Repeating the request could repeat an action.';
