@@ -1,3 +1,6 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { planUndo, UndoApplyRefusal, type UndoWorkspace } from './plan.js';
+import { applyUndo } from './revert.js';
 import { undoDigest } from './files.js';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -462,3 +465,44 @@ describe('the workspace-owned undo journal', () => {
     120_000,
   );
 });
+
+recordingCase(
+  'reports an uncertain reverse write and damaged evidence but keeps stale checks quiet',
+  async () => {
+    for (const mode of ['stale', 'uncertain', 'damaged', 'missing'] as const) {
+      const { journal, before, input, folder } = await fixture();
+      try {
+        const capture = await journal.begin(input, before);
+        if ('state' in capture) throw new Error(capture.reason);
+        await capture.settle({ identity: publicationIdentity, dirs: [] });
+        const workspace: UndoWorkspace = {
+          observe: (path) =>
+            Promise.resolve({
+              kind: 'file' as const,
+              canonical: path,
+              ...input.post,
+              identity: publicationIdentity,
+            }),
+          apply: async (_effect, _image, beforePublish) => {
+            if (mode === 'stale') throw new UndoApplyRefusal('changed since');
+            await beforePublish();
+            throw new Error('PRIVATE_REVERSE');
+          },
+        };
+        const plan = await planUndo(journal.readOnlyIndex, capture.entry.u, workspace);
+        if (mode === 'damaged') await writeFile(join(folder, '1.pre'), 'bad');
+        if (mode === 'missing') await rm(join(folder, '1.pre'));
+        await verifyRecording(
+          mode === 'stale' ? [] : mode === 'uncertain' ? ['write_uncertain'] : ['storage_failed'],
+          async () => {
+            const result = await applyUndo(journal, plan, workspace);
+            expect(result.needsInspection).toBe(mode === 'uncertain');
+            expect(result.rows[0]?.status).toBe('kept');
+          },
+        );
+      } finally {
+        await journal.close();
+      }
+    }
+  },
+);

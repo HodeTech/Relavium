@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import { undoDigest } from './files.js';
 import type { UndoEntry, UndoIdentity, UndoKeptReason, UndoReverseOutcome } from './index-codec.js';
 import { UndoJournal, undoRevertAllowance } from './journal.js';
@@ -166,12 +167,18 @@ export async function applyUndo(
     if (requested.kind === 'restore' || requested.kind === 'recreate') {
       try {
         image = await journal.readImage(entry);
-      } catch {
+      } catch (error) {
+        classified('storage_failed', error);
         return { result: 'kept', why: 'copy damaged' };
       }
-      if (image === undefined) return { result: 'kept', why: 'copy missing' };
-      if (image.length !== entry.pre?.bytes || undoDigest(image) !== entry.pre.sha256)
-        return { result: 'kept', why: 'copy damaged' };
+      if (
+        image === undefined ||
+        image.length !== entry.pre?.bytes ||
+        undoDigest(image) !== entry.pre.sha256
+      ) {
+        incident('storage_failed');
+        return { result: 'kept', why: image === undefined ? 'copy missing' : 'copy damaged' };
+      }
     }
     const effect = translate(requested, lineage);
     let applying = false;
@@ -201,7 +208,10 @@ export async function applyUndo(
       if (admissionFailed) throw error;
       if (!(error instanceof UndoApplyRefusal) || error.reason === 'needs inspection') {
         needsInspection = true;
-        if (applying) markMutation();
+        if (applying) {
+          classified('write_uncertain', error, { delivery: 'unknown' });
+          markMutation();
+        } else classified('access_failed', error);
       }
       return {
         result: 'kept',

@@ -1,5 +1,5 @@
 import { observeNotesChange } from '../notes/port.js';
-import { classified, incident } from '../diagnostics/source.js';
+import { classified, incident, propagateFailure } from '../diagnostics/source.js';
 import type { NoteScope } from '@relavium/shared';
 
 import { nativeWriteFailureFacts } from '../engine/tool-host/fs-native-write.js';
@@ -352,6 +352,8 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
         if (snapshot.kind === 'unavailable') incident('storage_failed');
         else if (snapshot.kind === 'recovering') incident('write_uncertain');
         else if (
+          snapshot.global === undefined ||
+          (snapshot.projectKey !== undefined && snapshot.project === undefined) ||
           snapshot.indexFaults?.length ||
           snapshot.project?.skipped.length ||
           snapshot.global?.skipped.length
@@ -484,9 +486,28 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
               .at(0)
               .text({ message: `Markdown path (empty uses ${suggest})` });
             if (typeof typed !== 'string' || signal.aborted || turnInFlight()) return;
+            const readForExport = () => {
+              let current: NotesSnapshot;
+              try {
+                current = notes.store.read(false);
+              } catch (cause) {
+                throw classified('storage_failed', cause);
+              }
+              if (current.kind !== 'ready')
+                throw classified(
+                  current.kind === 'recovering' ? 'write_uncertain' : 'storage_failed',
+                  new Error('Notes are unavailable.'),
+                );
+              if (
+                current[scope] === undefined &&
+                (scope === 'global' || current.projectKey !== undefined)
+              )
+                throw classified('history_partial', new Error('This scope is unavailable.'));
+              return current;
+            };
             let intent;
             try {
-              const current = notes.store.read(false);
+              const current = readForExport();
               if (scope === 'project' && current.projectKey !== projectKey)
                 throw new Error('The Notes export project changed.');
               intent = prepareNotesExport(
@@ -522,8 +543,9 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
               await commitNotesExport(
                 intent,
                 () => {
-                  if (turnInFlight()) throw new Error('A chat turn is in progress.');
-                  return notes.store.read(false);
+                  if (turnInFlight())
+                    throw propagateFailure(new Error('A chat turn is in progress.'));
+                  return readForExport();
                 },
                 signal,
                 port.nativeProcesses,

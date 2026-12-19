@@ -23,7 +23,7 @@ afterEach(() => {
   for (const root of folders.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function setup() {
+function setup(initial?: 'unavailable' | 'recovering' | 'ready') {
   const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'relavium-notes-popup-'));
   folders.push(root);
   const cwd = join(root, 'project');
@@ -32,6 +32,7 @@ function setup() {
   mkdirSync(home, { mode: 0o700 });
   let now = Date.now();
   const notes = new ChatNotes(home, cwd, NOTE_DEFAULTS, false, false, () => now);
+  if (initial) vi.spyOn(notes.store, 'read').mockReturnValueOnce({ kind: initial });
   notes.ready();
   const ui = reportRig({ settleMs: 0 });
   const quote = 'Please show project decisions using short examples.';
@@ -402,3 +403,73 @@ recordingCase(
     });
   },
 );
+
+recordingCase(
+  'distinguishes a failed initial manual save and a missing scope from empty Notes',
+  async () => {
+    await verifyRecording(
+      ['persistence_failed', 'write_uncertain', 'history_partial', 'history_partial'],
+      async () => {
+        for (const kind of ['unavailable', 'recovering'] as const) {
+          const { notes } = setup(kind);
+          expect(notes.remember('project', 'PRIVATE_NOTE')).toContain('Not saved');
+        }
+        expect(setup('ready').notes.remember('project', 'PRIVATE_NOTE')).toContain('no project');
+        for (const scope of ['global', 'project', undefined] as const) {
+          const { notes, open, ui } = setup();
+          const snapshot = notes.store.read();
+          expect(snapshot.projectKey).toBeDefined();
+          if (scope)
+            vi.spyOn(notes.store, 'read').mockReturnValueOnce({ ...snapshot, [scope]: undefined });
+          open();
+          await pause();
+          ui.show();
+          ui.show();
+        }
+      },
+    );
+  },
+);
+
+recordingCase('separates failed export reads from a stale review or decline', async () => {
+  for (const mode of ['prepare', 'confirm', 'stale', 'decline'] as const) {
+    const { notes, open, ui } = setup();
+    const native = createNativePromptChannel();
+    const read = vi.spyOn(notes.store, 'read');
+    const select = vi.fn(() => Promise.resolve('close'));
+    const chord = vi.fn(() => {
+      if (mode === 'confirm') read.mockReturnValueOnce({ kind: 'unavailable' });
+      if (mode === 'stale')
+        expect(notes.remember('project', 'PRIVATE_CHANGED')).toContain('Note saved');
+      return Promise.resolve<'deny' | 'allow'>(mode === 'decline' ? 'deny' : 'allow');
+    });
+    try {
+      await verifyRecording(
+        mode === 'prepare' || mode === 'confirm' ? ['storage_failed'] : [],
+        async () => {
+          expect(notes.remember('project', 'PRIVATE_NOTE')).toContain('Note saved');
+          open({
+            flow: {
+              ...native.flow,
+              text: () => {
+                if (mode === 'prepare') read.mockReturnValueOnce({ kind: 'unavailable' });
+                return Promise.resolve('PRIVATE_export.md');
+              },
+              chord,
+              select,
+            },
+          });
+          await pause();
+          ui.show();
+          ui.clock.advance(1);
+          ui.press('x');
+          await vi.waitFor(() => expect(mode === 'decline' ? chord : select).toHaveBeenCalled());
+          await pause();
+          expect(chord).toHaveBeenCalledTimes(mode === 'prepare' ? 0 : 1);
+        },
+      );
+    } finally {
+      native.ui.dispose();
+    }
+  }
+});

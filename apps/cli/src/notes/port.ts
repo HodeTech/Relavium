@@ -297,10 +297,12 @@ export class ChatNotes implements NotesSessionPort {
     if (content.kind === 'secret') return 'Not saved · the text looks like a secret';
     if (content.kind !== 'ready') return 'Not saved · notes are not available';
     this.ready();
-    if (scope === 'project' && this.#boundProject === undefined)
-      return this.#snapshot.kind === 'ready'
-        ? 'Not saved · there is no project here · use /remember --global'
-        : 'Not saved · notes are not available';
+    if (scope === 'project' && this.#boundProject === undefined) {
+      if (this.#snapshot.kind === 'ready')
+        return 'Not saved · there is no project here · use /remember --global';
+      observeNotesChange({ kind: this.#snapshot.kind });
+      return 'Not saved · notes are not available';
+    }
     const result = this.store.save(
       scope,
       () => ({
