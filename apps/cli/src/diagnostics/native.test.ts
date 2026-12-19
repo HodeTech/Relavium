@@ -129,6 +129,8 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       linkSync(source, join(root, 'alias.txt'));
       symlinkSync(path, join(root, 'other'));
       writeFileSync(join(root, 'ordinary.txt'), 'PUBLIC');
+      writeFileSync(join(root, 'private.txt'), 'LOCAL', { mode: 0o600 });
+      linkSync(join(root, 'ordinary.txt'), join(root, 'linked.txt'));
       const fs = createNodeFsCapability({
         operatorHomeDir: root,
         tier: 'full',
@@ -146,6 +148,10 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       }
       const files = (await mentions.list('')).map((e) => e.path);
       expect(files).toContain('ordinary.txt');
+      expect(files).toContain('private.txt');
+      expect(files).toContain('linked.txt');
+      expect((await fs.readFile('private.txt', {})).content).toBe('LOCAL');
+      expect((await fs.readFile('linked.txt', {})).content).toBe('PUBLIC');
       expect(files).not.toContain('.relavium-diagnostics');
       expect(files).not.toContain('alias.txt');
       expect(await mentions.list('.relavium-diagnostics').catch(() => [])).toEqual([]);

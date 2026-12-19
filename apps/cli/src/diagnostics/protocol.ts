@@ -27,6 +27,8 @@ export const request = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('prepare'), revision: hash, change, settings: options }).strict(),
   z.object({ kind: z.literal('confirm'), ticket: id }).strict(),
   z.object({ kind: z.literal('poll'), generation: id }).strict(),
+  z.object({ kind: z.literal('retire'), generation: id }).strict(),
+  z.object({ kind: z.literal('reserve'), generation: id, recording: id }).strict(),
   z
     .object({
       kind: z.literal('save'),
@@ -67,7 +69,13 @@ const snapshot = z
   })
   .strict();
 export type Snapshot = z.infer<typeof snapshot>;
-const review = { ticket: id, until: time.nullable(), settings: options, change };
+const review = {
+  affected: count.max(MAX_PARTS).optional(),
+  ticket: id,
+  until: time.nullable(),
+  settings: options,
+  change,
+};
 const log = z
   .object({
     id,
@@ -87,6 +95,7 @@ export const answer = z.discriminatedUnion('kind', [
   z
     .object({ kind: z.literal('saved'), active: binding, count: count.min(1).max(MAX_EVENTS) })
     .strict(),
+  z.object({ kind: z.literal('reserved') }).strict(),
   z.object({ kind: z.literal('finished') }).strict(),
   z.object({ kind: z.literal('stopped') }).strict(),
   z

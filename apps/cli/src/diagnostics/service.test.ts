@@ -92,6 +92,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         lost: noLoss(),
         rows,
       } as const;
+      send({ kind: 'reserve', generation, recording }, 'reserved');
       send(save, 'saved');
       const target = { place: 0, revision: confirmed.revision };
       const items = send({ kind: 'incidents', ...target, recording, offset: 0 }, 'incidents');
@@ -141,6 +142,56 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       );
       expect(items.count).toBe(5);
       expect(items.unconfirmed).toBe(false);
+    });
+    it('cannot recreate a removed recording when the first acknowledgement was lost', () => {
+      const { save, target } = session();
+      replaceWriter();
+      const removal = send(
+        { kind: 'remove', ...target, selected: { kind: 'log', item: save.recording } },
+        'removal',
+      );
+      send({ kind: 'confirm', ticket: removal.ticket }, 'removed');
+      replaceWriter();
+      expect(send(save, 'failed').reason).toBe('uncertain');
+      expect(send({ kind: 'collection', ...target }, 'collection').logs).toHaveLength(0);
+    });
+    it('reviews the count of closed recordings and checks the same set before shortening retention', () => {
+      const { save, target } = session();
+      replaceWriter();
+      const base = service.native;
+      const clock = base.diagnoseClock();
+      const at = {
+        ...base,
+        diagnoseClock: () => ({ ...clock, wall: clock.wall + 2 * 86_400_000 }),
+      };
+      service = new DiagnosticService(at, home);
+      const view = send({ kind: 'state' }, 'view').state;
+      expect(view.active).toBeNull();
+      const proposal = send(
+        {
+          kind: 'prepare',
+          revision: view.revision,
+          settings: { ...view.settings, days: 1 },
+          change: 'preferences',
+        },
+        'review',
+      );
+      expect(proposal.affected).toBe(1);
+      const original = service;
+      service = new DiagnosticService(base, home);
+      const removal = send(
+        {
+          kind: 'remove',
+          ...target,
+          revision: view.revision,
+          selected: { kind: 'log', item: save.recording },
+        },
+        'removal',
+      );
+      send({ kind: 'confirm', ticket: removal.ticket }, 'removed');
+      service.close();
+      service = original;
+      expect(send({ kind: 'confirm', ticket: proposal.ticket }, 'failed').reason).toBe('changed');
     });
     it('keeps withdrawal available to another CLI when preferences are damaged', () => {
       const { active } = session();

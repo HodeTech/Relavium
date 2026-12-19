@@ -11,6 +11,7 @@ export type Transport = (lifetime: Lifetime) => Link;
 interface Running {
   active: Binding;
   recording: string;
+  reserved: boolean;
   queue: IncidentQueue;
   until: number;
   lastWall: number;
@@ -98,6 +99,9 @@ export class DiagnosticController {
       ...(s.lastSave === undefined ? {} : { lastSave: s.lastSave }),
     };
   }
+  revision() {
+    return this.#session?.active.revision;
+  }
   previousHealth() {
     return { ...this.#last, lost: { ...this.#last.lost } };
   }
@@ -125,6 +129,17 @@ export class DiagnosticController {
       (s.active.until !== null && wall >= s.active.until) ||
       elapsed >= s.until
     ) {
+      void this.#send({ kind: 'retire', generation: s.active.generation }).then((answer) => {
+        if (
+          answer.kind !== 'stopped' &&
+          !(answer.kind === 'failed' && answer.reason === 'withdrawn') &&
+          !this.#session &&
+          this.#last.paused === 'expired'
+        ) {
+          this.#last.paused = 'uncertain';
+          this.#notify();
+        }
+      });
       this.#deactivate(s, 'expired');
       return false;
     }
@@ -141,7 +156,7 @@ export class DiagnosticController {
     if (!s || s.sealing || !this.#valid(s)) return;
     try {
       s.queue.add(fact, s.lastWall, s.lastElapsed);
-      if (fact.site === 'process_fatal') void this.#save(s, true);
+      if (fact.site === 'process_fatal') void this.save();
       else this.#schedule(s);
       this.#notify();
     } catch {
@@ -162,6 +177,7 @@ export class DiagnosticController {
     const s: Running = {
       active,
       recording: id(),
+      reserved: false,
       previous: null,
       unconfirmed: 0,
       saved: 0,
@@ -228,6 +244,7 @@ export class DiagnosticController {
       if (!this.#valid(s) || s.sealing) return;
       if (answer.kind === 'active') {
         const changed = s.active.interval !== answer.active.interval;
+        if (s.active.revision !== answer.active.revision) this.#notify();
         s.active = answer.active;
         if (changed) this.#schedule(s);
       } else if (answer.kind === 'failed' && answer.reason !== 'busy')
@@ -237,7 +254,7 @@ export class DiagnosticController {
     }
   }
   #failed(s: Running, reason: Issue) {
-    if (reason === 'expired' || reason === 'withdrawn' || reason === 'changed') {
+    if (reason === 'expired' || reason === 'withdrawn') {
       this.#deactivate(s, reason);
       return;
     }
@@ -251,14 +268,18 @@ export class DiagnosticController {
     const flight = s.queue.begin();
     if (!flight) return Promise.resolve(true);
     const before = s.unconfirmed;
-    s.unconfirmed = flight.rows.length;
-    const job = this.#send({
-      kind: 'save',
-      generation: s.active.generation,
-      recording: s.recording,
-      previous: s.previous,
-      ...flight,
-    })
+    const send = async (): Promise<Answer> => {
+      const target = { generation: s.active.generation, recording: s.recording };
+      if (!s.reserved) {
+        const reply = await this.#send({ kind: 'reserve', ...target });
+        if (reply.kind !== 'reserved') return reply;
+        if (!this.#valid(s)) return fail('expired');
+        s.reserved = true;
+      }
+      s.unconfirmed = flight.rows.length;
+      return this.#send({ kind: 'save', ...target, previous: s.previous, ...flight });
+    };
+    const job = send()
       .then((result) => {
         if (s !== this.#session) return false;
         if (result.kind !== 'saved' || result.count !== flight.rows.length) {
@@ -503,7 +524,10 @@ export class DiagnosticController {
   #folder: string | undefined;
 }
 export type OperatorRequest =
-  | Exclude<Request, { kind: 'join' | 'save' | 'poll' | 'finish' | 'confirm' }>
+  | Exclude<
+      Request,
+      { kind: 'join' | 'reserve' | 'retire' | 'save' | 'poll' | 'finish' | 'confirm' }
+    >
   | { kind: 'confirm'; ticket: string; discard?: boolean };
 export function controller(registry: InvocationRegistry, home: string) {
   return new DiagnosticController((lifetime) => new DiagnosticChannel(registry, home, lifetime));

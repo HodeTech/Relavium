@@ -102,8 +102,23 @@ export class Transaction {
     const current = this.consent?.data;
     check(current?.active && current.generation === generation, 'withdrawn');
     check(current.destination.path === current.settings.folder);
-    this.#limit = fence(this.clock(), current);
+    try {
+      this.#limit = fence(this.clock(), current);
+    } catch (error) {
+      if (failure(error) !== 'expired') throw error;
+      // Clock correction or a fresh process must never revive an authority
+      // that this home has already treated as expired.
+      this.retire(generation);
+      throw error;
+    }
     return current;
+  }
+  retire(generation: string) {
+    const current = this.consent;
+    check(current?.data.active && current.data.generation === generation, 'withdrawn');
+    const off = { version: 1, owner: this.owner, active: false, revision: nonce() } as const;
+    this.control(AUTHORITY, current.id, off, consent);
+    this.#limit = undefined;
   }
   clock() {
     return this.native.diagnoseClock();
@@ -185,6 +200,7 @@ export class Transaction {
   ) {
     const target = name === 'inventory.json';
     const body = encoded(shape.parse(value));
+    if (name === AUTHORITY && grant === undefined) check(!consent.parse(value).active);
     check(body.length <= 512 * 1024, 'quota');
     const item = this.stage(target);
     try {
@@ -194,7 +210,17 @@ export class Transaction {
         prior,
         item,
         body,
-        grant === undefined ? undefined : fence(this.clock(), grant),
+        grant !== undefined
+          ? fence(this.clock(), grant)
+          : name === AUTHORITY
+            ? // Revocation writes only the inactive marker, even on a clock
+              // step. It cannot extend or create a grant.
+              {
+                earliest: 1,
+                deadline: Number.MAX_SAFE_INTEGER,
+                elapsedLimit: Number.MAX_SAFE_INTEGER,
+              }
+            : undefined,
       );
     } catch (error) {
       try {

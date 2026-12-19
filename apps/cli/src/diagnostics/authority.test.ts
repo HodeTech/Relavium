@@ -112,6 +112,20 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       expect(run((tx) => apply(tx, home, proposal))).toBeNull();
       expect(view().grant).toBeNull();
     });
+    it.each([5, 20])(
+      'measures a new finite limit from the persistent start %i minutes ago',
+      (minutes) => {
+        const initial = review('start', { ...defaults(home), minutes: null });
+        const started = { ...initial.started, wall: initial.started.wall - minutes * 60000 };
+        const grant = run((tx) => apply(tx, home, { ...initial, started }));
+        if (!grant) throw new Error('not active');
+        const proposal = review('change', { ...grant.settings, minutes: 15 });
+        expect(proposal.until).toBe(started.wall + 900000);
+        const changed = run((tx) => apply(tx, home, proposal));
+        expect(changed?.until ?? null).toBe(minutes > 15 ? null : proposal.until);
+        expect(view().grant).toEqual(changed);
+      },
+    );
     it('withdraws under the home lock even after losing access to the old folder', () => {
       const grant = activate();
       renameSync(grant.settings.folder, grant.settings.folder + '-moved');
@@ -133,12 +147,65 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       expect(() => run((tx) => apply(tx, home, first), at(121000))).toThrow('changed');
       const grant = run((tx) => apply(tx, home, first));
       if (!grant) throw new Error('not active');
-      for (const host of [at(1800000), at(-1), at(4, 1200000)]) {
-        expect(() => run((tx) => tx.grant(grant.generation), host)).toThrow('expired');
-      }
       const delayed = review('change', { ...grant.settings, minutes: 60 });
       expect(() => run((tx) => apply(tx, home, delayed), at(5000))).toThrow('uncertain');
       expect(view().grant).toEqual(grant);
     });
+    it.each(['state', 'save'] as const)(
+      'retires expired consent at %s across clock correction and restart',
+      (read) => {
+        for (const [wall, elapsed] of [
+          [1860000, 60000],
+          [-1, 1],
+          [5, 1200000],
+        ] as const) {
+          const grant = activate();
+          const host = {
+            ...native,
+            diagnoseClock: () => ({
+              wall: grant.started + wall,
+              elapsed: grant.elapsed + elapsed,
+            }),
+          };
+          if (read === 'state') expect(run((tx) => state(tx, home), host).grant).toBeNull();
+          else expect(() => run((tx) => tx.grant(grant.generation), host)).toThrow('expired');
+          expect(view().grant).toBeNull();
+          expect(() => run((tx) => tx.grant(grant.generation))).toThrow('withdrawn');
+        }
+      },
+    );
+    it.each([
+      ['wall', 905000, 895500],
+      ['elapsed', 899900, 900100],
+    ] as const)(
+      'retires at confirmation when the shortened deadline passes on the %s clock',
+      (_, wall, elapsed) => {
+        const grant = activate();
+        const at = (w: number, e: number): DiagnosticNative => ({
+          ...native,
+          diagnoseClock: () => ({
+            wall: grant.started + w,
+            elapsed: grant.elapsed + e,
+          }),
+          // The real native clock still verifies actual publication. Only
+          // settings written after withdrawal use the fixture's real wall.
+          diagnoseCommit: (guard, operation) =>
+            native.diagnoseCommit(
+              guard,
+              operation.name === 'settings.json'
+                ? { ...operation, earliest: native.diagnoseClock().wall }
+                : operation,
+            ),
+        });
+        const revision = view().revision;
+        const proposal = run(
+          (tx) => prepare(tx, home, 'change', revision, { ...grant.settings, minutes: 15 }),
+          at(895000, 895000),
+        );
+        expect(run((tx) => apply(tx, home, proposal), at(wall, elapsed))).toBeNull();
+        expect(view().grant).toBeNull();
+        expect(view().settings.minutes).toBe(15);
+      },
+    );
   },
 );

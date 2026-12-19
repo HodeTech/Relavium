@@ -117,18 +117,31 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
     it('reserves room before opening the next recording at the file count limit', () => {
       use((lib) => {
         lib.append(current, batch(1), 7);
+        const evicted = nonce();
         for (let i = 1; i <= 128; i++) {
           const next = lib.acquire(
-            { recording: nonce(), generation: grant.generation, previous: null, rows: [line(1)] },
+            {
+              recording: i === 1 ? evicted : nonce(),
+              generation: grant.generation,
+              previous: null,
+            },
             7,
           );
           try {
             lib.append(next, batch(1), 7);
-            lib.close(next, noLoss());
+            if (i > 1) lib.close(next, noLoss());
           } finally {
             release(api, next);
           }
         }
+        expect(() =>
+          lib.acquire({
+            recording: evicted,
+            generation: grant.generation,
+            previous: null,
+            rows: [line(1)],
+          }),
+        ).toThrow('uncertain');
         expect(lib.data.recordings.length).toBe(128);
         expect(lib.recording(current.recording).closed).toBe(false);
       });

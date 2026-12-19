@@ -13,7 +13,7 @@ function fixture() {
     until: null,
   };
   const controls: {
-    fail?: 'quota' | 'uncertain' | 'unavailable';
+    fail?: 'changed' | 'quota' | 'uncertain' | 'unavailable';
     withdrawn?: boolean;
     offline?: boolean;
     external?: Binding;
@@ -53,6 +53,10 @@ function fixture() {
             return controls.withdrawn
               ? { kind: 'failed', reason: 'withdrawn' }
               : { kind: 'active', active: { ...active } };
+          case 'reserve':
+            return { kind: 'reserved' };
+          case 'retire':
+            return { kind: 'stopped' };
           case 'save':
             await controls.hold;
             if (controls.fail) return { kind: 'failed', reason: controls.fail };
@@ -131,6 +135,33 @@ describe('per-invocation admission and drain', () => {
     expect(f.batches()).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(0);
     expect(f.controller.health().saved).toBe(193);
+  });
+  it('sends a queued fatal immediately after an older in-flight save settles', async () => {
+    await f.join();
+    let ack = () => {};
+    f.controls.hold = new Promise<void>((resolve) => {
+      ack = resolve;
+    });
+    for (let i = 0; i < 192; i++) f.controller.observe({ site: 'runtime_warning' });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(f.batches()).toHaveLength(1);
+    f.controller.observe({ site: 'process_fatal' });
+    await vi.advanceTimersByTimeAsync(50);
+    ack();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.batches()).toHaveLength(2);
+    expect(f.rows().at(-1)?.site).toBe('process_fatal');
+    expect(f.sent.filter((r) => r.kind === 'reserve')).toHaveLength(1);
+  });
+  it('preserves pending rows after a storage identity change and retries without a new reservation', async () => {
+    await f.join();
+    f.controls.fail = 'changed';
+    f.controller.observe({ site: 'worker_failed' });
+    expect(await f.controller.save()).toBe(false);
+    expect(f.controller.health()).toMatchObject({ active: true, pending: 1, paused: 'changed' });
+    delete f.controls.fail;
+    expect(await f.controller.save()).toBe(true);
+    expect(f.sent.filter((r) => r.kind === 'reserve')).toHaveLength(1);
   });
   it('retains the failed prefix and retries storage alone', async () => {
     f.controls.fail = 'quota';
@@ -218,6 +249,7 @@ describe('per-invocation admission and drain', () => {
     expect(f.batches()).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(500);
     expect(f.controller.health().active).toBe(false);
+    expect(f.sent).toContainEqual({ kind: 'retire', generation: f.active.generation });
     vi.setSystemTime(Date.now() - 3000);
     f.controller.observe({ site: 'worker_failed' });
     expect(f.controller.queue).toBeUndefined();

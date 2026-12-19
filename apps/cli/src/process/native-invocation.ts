@@ -123,16 +123,8 @@ export function installNativeInvocation(
     if (hasExited() || disposed) return;
     void registry.terminate({ kind: 'infrastructure', code });
   };
-  const finalize = async (): Promise<void> => {
-    const termination = registry.termination;
-    if (termination === undefined || hasExited() || disposed) return;
-    const result = await termination;
-    if (hasExited() || disposed) return;
-    registry.sampleWorkflowHealth();
-    if (result.kind === 'deadline' || registry.budget.remainingMs() === 0) {
-      exitNow();
-      return;
-    }
+  const reportFailure = async (): Promise<void> => {
+    if (hasExited() || disposed || registry.budget.remainingMs() === 0) return;
     if (registry.observations.hasInfrastructureFailure() && stderrUsable && !diagnosticStarted) {
       diagnosticStarted = true;
       const code = registry.observations.infrastructureCode() ?? 'cli_internal';
@@ -143,6 +135,24 @@ export function installNativeInvocation(
         fail('output_unavailable');
       }
     }
+  };
+  const finalize = async (): Promise<void> => {
+    const termination = registry.termination;
+    if (termination === undefined || hasExited() || disposed) return;
+    // Report after terminal restoration. A best-effort writer may still
+    // be draining or waiting for native exit under the same deadline.
+    await Promise.race([registry.beforeDiagnosticDrain(), termination]);
+    if (hasExited() || disposed) return;
+    registry.sampleWorkflowHealth();
+    await reportFailure();
+    const result = await termination;
+    if (hasExited() || disposed) return;
+    registry.sampleWorkflowHealth();
+    if (result.kind === 'deadline' || registry.budget.remainingMs() === 0) {
+      exitNow();
+      return;
+    }
+    await reportFailure();
     if (hasExited() || disposed) return;
     registry.sampleWorkflowHealth();
     if (

@@ -293,14 +293,16 @@ export class Library {
       previous: string | null;
       rows?: readonly string[];
     },
-    days: number,
+    reserveDays?: number,
   ) {
     this.reconcile();
     const { recording, generation, previous } = input;
     const record = this.data.recordings.find((r) => r.id === recording);
     if (!record) {
-      check(previous === null && input.rows, 'uncertain');
-      this.cleanup(days, 0, true);
+      // A reservation is acknowledged before the first delivery. A save,
+      // even with a null prefix, can never allocate a new recording.
+      check(reserveDays !== undefined && previous === null && !input.rows, 'uncertain');
+      this.cleanup(reserveDays, 0, true);
       return this.start(recording, generation);
     }
     check(record.owner === digest(generation + recording) && !record.closed, 'closed');

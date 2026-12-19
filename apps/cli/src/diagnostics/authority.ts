@@ -27,8 +27,7 @@ export function live(tx: Transaction) {
   const grant = tx.consent?.data;
   if (grant?.active) {
     try {
-      fence(tx.clock(), grant);
-      return grant;
+      return tx.grant(grant.generation);
     } catch (error) {
       if (failure(error) !== 'expired') throw error;
     }
@@ -63,6 +62,7 @@ export interface Proposal {
   readonly started: ClockSample;
   readonly until: number | null;
   readonly reviewed: ClockSample;
+  readonly retention?: { affected: number; stamp: string };
 }
 function reviewTarget(tx: Transaction, home: string, path: string) {
   check(path === defaults(home).folder || path.endsWith('/.relavium-diagnostics'), 'unsafe');
@@ -74,6 +74,17 @@ function reviewTarget(tx: Transaction, home: string, path: string) {
     if (failure(error) === 'busy') throw error;
     throw new DiagnosticIssue('unsafe');
   }
+}
+function retentionImpact(lib: Library, days: number) {
+  const cut = lib.tx.clock().wall - days * 86_400_000;
+  check(!lib.data.pending && !lib.data.removing, 'uncertain');
+  const closed = lib.data.recordings.filter(
+    (r) => r.parts.length && r.last <= cut && lib.isClosed(r),
+  );
+  return {
+    affected: closed.length,
+    stamp: digest(JSON.stringify(closed.map((r) => [r.id, r.last, r.batch]))),
+  };
 }
 export function prepare(
   tx: Transaction,
@@ -99,14 +110,26 @@ export function prepare(
     previous &&
     (settings.minutes === previous.settings.minutes ||
       (settings.minutes !== null &&
-        previous.settings.minutes !== null &&
-        settings.minutes < previous.settings.minutes));
+        (previous.settings.minutes === null || settings.minutes < previous.settings.minutes)));
   const started = preserve ? { wall: previous.started, elapsed: previous.elapsed } : reviewed;
   const until =
     change === 'preferences' || settings.minutes === null
       ? null
       : started.wall + settings.minutes * 60_000;
-  return { revision, change, settings, destination, reviewed, started, until };
+  const retention =
+    settings.days < current.settings.days && old
+      ? retentionImpact(new Library(tx, tx.attach(destination)), settings.days)
+      : undefined;
+  return {
+    revision,
+    change,
+    settings,
+    destination,
+    reviewed,
+    started,
+    until,
+    ...(retention ? { retention } : {}),
+  };
 }
 export function fresh(tx: Transaction, reviewed: ClockSample) {
   const now = tx.clock();
@@ -133,6 +156,11 @@ export function apply(tx: Transaction, home: string, proposal: Proposal) {
       actual.parent === destination.parent,
     'changed',
   );
+  const checkedNames = proposal.retention ? tx.attach(destination) : undefined;
+  if (checkedNames) {
+    const impact = retentionImpact(new Library(tx, checkedNames), settings.days);
+    check(impact.stamp === proposal.retention?.stamp, 'changed');
+  }
   const selected: Preferences = {
     version: 1,
     owner: tx.owner,
@@ -140,9 +168,14 @@ export function apply(tx: Transaction, home: string, proposal: Proposal) {
     settings,
     places: current.places,
   };
-  const elapsed = until !== null && until <= proposal.reviewed.wall;
-  if (change === 'change' && current.grant && elapsed) {
+  const retireIfDue = () => {
+    if (change !== 'change' || !current.grant || until === null) return false;
+    const now = tx.clock();
+    if (now.wall < until && now.elapsed - started.elapsed < until - started.wall) return false;
     stop(tx, current.grant.generation, current.grant.revision);
+    return true;
+  };
+  if (retireIfDue()) {
     tx.control(SETTINGS, current.settingsId, selected, preferences);
     return null;
   }
@@ -154,7 +187,7 @@ export function apply(tx: Transaction, home: string, proposal: Proposal) {
     selected.places.length < 48 || selected.places.some((p) => p.path === actual.path),
     'quota',
   );
-  const names = tx.attach(destination, !destination.folder);
+  const names = checkedNames ?? tx.attach(destination, !destination.folder);
   const previous = current.grant;
   const same =
     previous && previous.destination.folder === tx.target.folder && previous.until === until;
@@ -170,7 +203,7 @@ export function apply(tx: Transaction, home: string, proposal: Proposal) {
     elapsed: started.elapsed,
     until,
   };
-  fence(tx.clock(), grant);
+  if (!current.grant) fence(tx.clock(), grant);
   tx.probe();
   const library = new Library(tx, names, true);
   library.reconcile();
@@ -178,7 +211,14 @@ export function apply(tx: Transaction, home: string, proposal: Proposal) {
   // update leaves the previous authority (including its settings) in effect.
   selected.places = [tx.target, ...selected.places.filter((p) => p.path !== tx.target.path)];
   tx.control(SETTINGS, current.settingsId, selected, preferences);
-  tx.control(CONSENT, tx.consent?.id ?? '', grant, consent, grant);
+  try {
+    tx.control(CONSENT, tx.consent?.id ?? '', grant, consent, grant);
+  } catch (error) {
+    // An edit can cross the shorter deadline during publication itself.
+    // CAS against the prior authority, never a later activation.
+    if (retireIfDue()) return null;
+    throw error;
+  }
   return grant;
 }
 
@@ -191,8 +231,7 @@ export function stop(tx: Transaction, generation: string, revision: string) {
     'changed',
   );
   // No target access, inventory read or preference repair on withdrawal.
-  const off = { version: 1, owner: tx.owner, active: false, revision: nonce() } as const;
-  tx.control(CONSENT, current.id, off, consent);
+  tx.retire(generation);
 }
 export function participate(tx: Transaction, candidate: string) {
   const current = tx.consent;

@@ -63,10 +63,20 @@ export const active = z
   })
   .strict();
 export type Grant = z.infer<typeof active>;
-export const consent = z.discriminatedUnion('active', [
-  active,
-  z.object({ ...control, active: z.literal(false) }).strict(),
-]);
+export const consent = z
+  .discriminatedUnion('active', [
+    active,
+    z.object({ ...control, active: z.literal(false) }).strict(),
+  ])
+  .refine(
+    (value) =>
+      !value.active ||
+      (value.settings.folder === value.destination.path &&
+        value.until ===
+          (value.settings.minutes === null
+            ? null
+            : value.started + value.settings.minutes * 60_000)),
+  );
 export type Consent = z.infer<typeof consent>;
 
 export const losses = z

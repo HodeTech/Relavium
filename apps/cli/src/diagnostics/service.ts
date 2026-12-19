@@ -144,6 +144,7 @@ export class DiagnosticService {
         });
         return {
           kind: 'review',
+          ...(proposal.retention ? { affected: proposal.retention.affected } : {}),
           change: input.change,
           settings: input.settings,
           until: proposal.until,
@@ -166,11 +167,28 @@ export class DiagnosticService {
         }
         return { kind: 'active', active: binding(grant) };
       }
+      case 'retire':
+        tx.retire(input.generation);
+        this.#release();
+        return { kind: 'stopped' };
+      case 'reserve': {
+        const grant = tx.grant(input.generation);
+        if (!this.#claim) {
+          const lib = new Library(tx, tx.attach(grant.destination));
+          this.#claim = lib.acquire({ ...input, previous: null }, grant.settings.days);
+          this.#generation = grant.generation;
+        }
+        check(
+          this.#generation === grant.generation && this.#claim.recording === input.recording,
+          'withdrawn',
+        );
+        return { kind: 'reserved' };
+      }
       case 'save': {
         const grant = tx.grant(input.generation);
         const lib = new Library(tx, tx.attach(grant.destination));
         if (!this.#claim) {
-          this.#claim = lib.acquire(input, grant.settings.days);
+          this.#claim = lib.acquire(input);
           this.#generation = grant.generation;
         } else {
           lib.reconcile();
@@ -191,7 +209,7 @@ export class DiagnosticService {
         const grant = tx.grant(input.generation);
         const lib = new Library(tx, tx.attach(grant.destination));
         if (!this.#claim) {
-          this.#claim = lib.acquire(input, grant.settings.days);
+          this.#claim = lib.acquire(input);
           this.#generation = grant.generation;
         }
         check(
