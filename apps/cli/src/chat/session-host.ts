@@ -1,3 +1,4 @@
+import { observeTurn } from '../diagnostics/source.js';
 import { LiveEvidence } from './live-evidence.js';
 import { ToolChoice } from './tool-choice.js';
 import { EvidenceTools } from './evidence-tools.js';
@@ -1828,6 +1829,7 @@ function buildSessionRuntime(
     (note) => onListenerError?.(note),
   );
   const deps: SessionDeps = {
+    ...observeTurn(),
     liveEvidence,
     ...(toolChoice ? { describeCommand: toolChoice.describeCommand } : {}),
     onToolsOffered: (offered) => {

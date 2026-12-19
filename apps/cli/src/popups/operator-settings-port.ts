@@ -12,7 +12,10 @@ import { ConfigError } from '../config/errors.js';
 import type { BudgetKey } from '../config/resolve.js';
 import type { LoadedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
-import { catalogPublicBase } from '../engine/signed-catalog/catalog-profile.js';
+import {
+  catalogChannelProfile,
+  catalogPublicBase,
+} from '../engine/signed-catalog/catalog-profile.js';
 import type { CatalogOperationAccess, runCatalogOperation } from '../commands/signed-catalog.js';
 import type { OperatorAutoRisksPort } from './auto-risks-settings.js';
 import type { SettingValue, SettingsSection } from '../config/operator-settings.js';
@@ -550,10 +553,7 @@ export function createOperatorSettingsPort(
         }),
     catalogBase: () => catalogPublicBase(runtime.read(cwd).globalConfig?.catalog?.mirror_url),
     catalog: async (action, value, signal, reviewedBase) => {
-      const [{ runCatalogOperation }, { catalogChannelProfile }] = await Promise.all([
-        import('../commands/signed-catalog.js'),
-        import('../engine/signed-catalog/catalog-profile.js'),
-      ]);
+      const { runCatalogOperation } = await import('../commands/signed-catalog.js');
       signal.throwIfAborted();
       assertAdmitting();
       const profile = catalogChannelProfile(

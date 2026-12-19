@@ -1,3 +1,4 @@
+import { observeTurn } from '../diagnostics/source.js';
 import type { NativeProcessController } from '../process/native-process-owner.js';
 import {
   type AdaptiveAttemptGuard,
@@ -214,6 +215,7 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
   // `MediaStore.resolveForEgress` signature matches `ChainCapabilities['resolveForEgress']` exactly.
   const mediaStore = host.mediaStore;
   const agent: AgentRunnerDeps = {
+    ...observeTurn(),
     ...(options.adaptive ? { adaptiveAttempt: options.adaptive.attempts } : {}),
     resolveProvider: providers.resolveProvider,
     ...(providers.bindMediaJobStatus === undefined

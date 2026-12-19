@@ -12,10 +12,14 @@ import { buildPermissionsRevokeArgs } from './permissions-input.js';
 import type { DispatchCommand } from './input.js';
 import { CliError } from '../process/cli-error.js';
 import { EXIT_CODES } from '../process/exit-codes.js';
+import { eligible } from '../diagnostics/entry.js';
 import { admitScreen } from '../process/terminal-display.js';
 
 /** Fixed module edges only; command/model/user strings never become import paths. */
 const loadRuntime = () => import('./dispatch.js');
+export async function runDiagnosticWorker() {
+  return (await import('../diagnostics/runtime.js')).runDiagnosticWorker();
+}
 export async function runTitleAccountant() {
   return (await loadRuntime()).runTitleAccountant();
 }
@@ -62,7 +66,13 @@ for (const id of RUNTIME_IDS) {
       throw new CliError('cli_internal', '', { cause });
     }
     if (ctx.invocation?.registry.termination !== undefined) return 0;
-    return runtime.executeCommand(id, input, ctx);
+    const execute = () =>
+      ctx.invocation?.registry.termination === undefined
+        ? runtime.executeCommand(id, input, ctx)
+        : Promise.resolve(EXIT_CODES.success);
+    // Pricing must seed before this import. For unpriced commands even
+    // the diagnostic presence check follows successful runtime admission.
+    return !PRICED_IDS.has(id) && ctx.invocation ? eligible(ctx.invocation, execute) : execute();
   });
 }
 routes.set('media.prune-temporaries', async (_id, input, ctx) => {
@@ -217,8 +227,13 @@ export const executeLazyCommand: DispatchCommand = async (id, input, ctx) => {
     if (global === undefined) return EXIT_CODES.invalidInvocation;
     ctx = { ...ctx, global };
   }
-  if (PRICED_IDS.has(id) && !(id === 'agent.run' && typeof input.options['fixture'] === 'string'))
-    await ctx.invocation?.seedFileCatalogOnce();
-  if (ctx.invocation?.registry.termination !== undefined) return 0;
-  return route(id, input, ctx);
+  const execute = async () => {
+    if (PRICED_IDS.has(id) && !(id === 'agent.run' && typeof input.options['fixture'] === 'string'))
+      await ctx.invocation?.seedFileCatalogOnce();
+    if (ctx.invocation?.registry.termination !== undefined) return EXIT_CODES.success;
+    return route(id, input, ctx);
+  };
+  return ctx.invocation && (PRICED_IDS.has(id) || !RUNTIME_IDS.includes(id))
+    ? eligible(ctx.invocation, execute)
+    : execute();
 };

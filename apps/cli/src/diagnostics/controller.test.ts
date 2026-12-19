@@ -1,0 +1,203 @@
+import { it, describe, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readDiagnosticLine } from '@relavium/shared';
+import { DiagnosticController } from './controller.js';
+import { duringCommand, observeTurn, incident, stamped } from './source.js';
+import type { Request, Binding, Answer } from './protocol.js';
+
+function fixture() {
+  const sent: Request[] = [];
+  const active: Binding = {
+    interval: 10,
+    generation: 'a'.repeat(32),
+    revision: 'b'.repeat(32),
+    until: null,
+  };
+  const controls: {
+    fail?: 'quota' | 'uncertain' | 'unavailable';
+    withdrawn?: boolean;
+    hold?: Promise<void>;
+  } = {};
+  let clients = 0;
+  const controller = new DiagnosticController(() => {
+    clients++;
+    return {
+      close: () => Promise.resolve(),
+      send: async (input: Request): Promise<Answer> => {
+        sent.push(input);
+        switch (input.kind) {
+          case 'join':
+            return { kind: 'active', active: { ...active } };
+          case 'poll':
+            return controls.withdrawn
+              ? { kind: 'failed', reason: 'withdrawn' }
+              : { kind: 'active', active: { ...active } };
+          case 'save':
+            await controls.hold;
+            if (controls.fail) return { kind: 'failed', reason: controls.fail };
+            return { kind: 'saved', active: { ...active }, count: input.rows.length };
+          case 'finish':
+            return { kind: 'finished' };
+          case 'stop':
+            return { kind: 'stopped' };
+          default:
+            return { kind: 'failed', reason: 'unavailable' };
+        }
+      },
+    };
+  });
+  const batches = () => sent.filter((c) => c.kind === 'save');
+  const rows = () => batches().flatMap((b) => b.rows.map(readDiagnosticLine));
+  return {
+    active,
+    controls,
+    controller,
+    batches,
+    rows,
+    sent,
+    clients: () => clients,
+    join: () => controller.join('1.2.3'),
+  };
+}
+
+describe('per-invocation admission and drain', () => {
+  let initial = 0;
+  let f: ReturnType<typeof fixture>;
+  beforeEach(() => {
+    initial = process.listenerCount('warning');
+    vi.useFakeTimers({
+      toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date', 'performance'],
+    });
+    f = fixture();
+  });
+  afterEach(async () => {
+    await f.controller.drain();
+    expect(process.listenerCount('warning')).toBe(initial);
+    vi.useRealTimers();
+  });
+  it('has no timer, observer, queue or writer before enrollment, and no idle writes', async () => {
+    f.controller.observe({ site: 'turn_failed' });
+    expect(f.clients()).toBe(0);
+    expect(f.controller.queue).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(process.listenerCount('warning')).toBe(initial);
+    await f.join();
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(f.batches()).toHaveLength(0);
+    f.controller.observe({ site: 'tool_failed' });
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(f.batches()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.rows().map((r) => r?.site)).toEqual(['tool_failed']);
+  });
+  it('applies a shorter interval to the oldest pending event once, without sampling', async () => {
+    await f.join();
+    f.controller.observe({ site: 'node_failed' });
+    await vi.advanceTimersByTimeAsync(5000);
+    f.controller.observe({ site: 'node_failed' });
+    f.active.interval = 1;
+    await vi.advanceTimersByTimeAsync(1002);
+    expect(f.rows().map((r) => r?.order)).toEqual([1, 2]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(f.batches()).toHaveLength(1);
+  });
+  it('drains at pressure and immediately on process fatal', async () => {
+    await f.join();
+    for (let i = 0; i < 192; i++) f.controller.observe({ site: 'runtime_warning' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.batches()[0]?.rows).toHaveLength(192);
+    f.controller.observe({ site: 'process_fatal' });
+    expect(f.batches()).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.controller.health().saved).toBe(193);
+  });
+  it('retains the failed prefix and retries storage alone', async () => {
+    f.controls.fail = 'quota';
+    await f.join();
+    f.controller.observe({ site: 'node_failed' });
+    expect(await f.controller.save()).toBe(false);
+    f.controller.observe({ site: 'worker_failed' });
+    expect(f.controller.health()).toMatchObject({ pending: 2, paused: 'quota' });
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(f.batches()).toHaveLength(1);
+    delete f.controls.fail;
+    expect(await f.controller.save()).toBe(true);
+    expect(f.batches()[0]?.rows).toEqual(f.batches()[1]?.rows);
+    expect(f.rows().at(-1)?.site).toBe('worker_failed');
+    expect(f.controller.health()).toMatchObject({ pending: 0, saved: 2 });
+  });
+  it('reports uncertain saves separately from withdrawal and cannot resume an old generation', async () => {
+    f.controls.fail = 'uncertain';
+    await f.join();
+    f.controller.observe({ site: 'worker_failed' });
+    const answer = await f.controller.request({
+      kind: 'stop',
+      generation: f.active.generation,
+      revision: f.active.revision,
+    });
+    expect(answer.kind).toBe('stopped');
+    expect(f.controller.health()).toMatchObject({ active: false, uncertain: 1, discarded: 0 });
+    f.controller.observe({ site: 'worker_failed' });
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(f.batches()).toHaveLength(1);
+  });
+  it('discards stale unpublished rows promptly after another process stops', async () => {
+    await f.join();
+    f.controller.observe({ site: 'worker_failed' });
+    f.controls.withdrawn = true;
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(f.controller.health()).toMatchObject({ active: false, discarded: 1 });
+    expect(f.batches()).toHaveLength(0);
+  });
+  it('attempts one final save before expiry and cannot extend it on a clock change', async () => {
+    f.active.until = Date.now() + 3000;
+    await f.join();
+    f.controller.observe({ site: 'worker_failed' });
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(f.batches()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(f.controller.health().active).toBe(false);
+    vi.setSystemTime(Date.now() - 3000);
+    f.controller.observe({ site: 'worker_failed' });
+    expect(f.controller.queue).toBeUndefined();
+  });
+  it('never joins a recovery from before consent or another invocation', async () => {
+    const slot = { current: f.controller };
+    const onTurnFailure = duringCommand(slot, () => observeTurn().onTurnFailure);
+    if (!onTurnFailure) throw new Error('observer missing');
+    const event = {
+      kind: 'provider',
+      operation: Symbol(),
+      occurrence: 1,
+      attempt: 1,
+      reason: 'rate_limit',
+      delivery: 'refused',
+    } as const;
+    onTurnFailure(event);
+    await f.join();
+    onTurnFailure({ ...event, reason: 'recovered' });
+    const key = Symbol();
+    onTurnFailure({ ...event, operation: key });
+    onTurnFailure({
+      ...event,
+      operation: key,
+      occurrence: 2,
+      reason: 'recovered',
+      delivery: 'received',
+    });
+    onTurnFailure({ kind: 'tool', reason: 'effect_unrecorded', delivery: 'unknown' });
+    incident('runtime_warning');
+    duringCommand(slot, () => {
+      incident('runtime_warning');
+      stamped({}, 0, 'run:failed', 'run_failed');
+    });
+    await f.controller.drain();
+    expect(f.rows().map((r) => r?.site)).toEqual([
+      'provider_limited',
+      'provider_recovered',
+      'effect_unrecorded',
+      'runtime_warning',
+      'run_failed',
+    ]);
+    expect(f.rows().map((r) => r?.operation)).toEqual([1, 1, undefined, undefined, undefined]);
+  });
+});

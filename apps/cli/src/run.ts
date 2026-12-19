@@ -1,4 +1,5 @@
-export { runTitleAccountant } from './commands/lazy-dispatch.js';
+import { eligible } from './diagnostics/entry.js';
+export { runDiagnosticWorker, runTitleAccountant } from './commands/lazy-dispatch.js';
 import { CommanderError } from 'commander';
 
 import { executeLazyCommand } from './commands/lazy-dispatch.js';
@@ -75,14 +76,18 @@ export async function run(
         return executeLazyCommand(id, input, { ...ctx, global: admitted });
       },
     });
-    // Both routes into the interactive Home admit the invocation's directories, seed the offline catalog and enter the lazy runtime the same way.
+    // Both Home paths preserve grant admission before diagnostic eligibility and catalog seeding.
     const enterHome = async (extra: Pick<HomeDeps, 'openPermissions'> = {}): Promise<ExitCode> => {
       const screen = admitScreen(io, global);
       if (screen === undefined) return EXIT_CODES.invalidInvocation;
       const admitted = await admitGlobal(screen, assertPreparing);
-      await invocation.seedFileCatalogOnce();
       assertPreparing();
-      return await openHome({ io, global: admitted, invocation, ...extra });
+      return eligible(invocation, async () => {
+        assertPreparing();
+        await invocation.seedFileCatalogOnce();
+        assertPreparing();
+        return await openHome({ io, global: admitted, invocation, ...extra });
+      });
     };
     const interactive = shouldOpenHome({
       stdoutIsTty: io.stdoutIsTty,
@@ -114,7 +119,7 @@ export async function run(
         );
       return err.exitCode === 0 ? EXIT_CODES.success : EXIT_CODES.invalidInvocation;
     }
-    return renderFailure(err, renderCtx, io, native);
+    return renderFailure(err, renderCtx, io, native, invocation);
   }
 }
 
@@ -155,9 +160,25 @@ function renderFailure(
   opts: { json: boolean; verbose: boolean },
   io: CliIo,
   native?: Pick<NativeInvocation, 'fail'>,
+  invocation?: CliInvocation,
 ): ExitCode {
   const facing = projectCliError(value) ?? projectCliError(new CliError('cli_internal', ''));
   if (facing === undefined) return EXIT_CODES.infrastructureFailed;
+  invocation?.diagnostics?.current?.observe({
+    site: (
+      {
+        config_error: 'configuration_invalid',
+        config_write_refused: 'access_failed',
+        storage_unavailable: 'storage_failed',
+        invalid_invocation: 'invocation_refused',
+        not_implemented: 'invocation_refused',
+        run_owned_elsewhere: 'recovery_failed',
+        output_unavailable: 'output_failed',
+        cli_internal: 'unknown_failure',
+        internal: 'command_failed',
+      } as const
+    )[facing.code],
+  });
   if (facing.code === 'cli_internal' || facing.code === 'output_unavailable') {
     if (native !== undefined) {
       native.fail(facing.code); // Observe before joins; the native owner presents after terminal restoration.

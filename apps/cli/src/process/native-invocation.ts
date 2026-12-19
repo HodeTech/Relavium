@@ -193,10 +193,12 @@ export function installNativeInvocation(
       ? registry.observeTermination(changed)
       : sharedExit.handoff(registry, changed);
   const stdoutFailed = (): void => {
+    if (stdoutUsable) registry.incident('output_failed');
     stdoutUsable = false;
     fail('output_unavailable');
   };
   const stderrFailed = (): void => {
+    if (stderrUsable) registry.incident('output_failed');
     stderrUsable = false;
     fail('output_unavailable');
   };
@@ -215,8 +217,14 @@ export function installNativeInvocation(
     },
     outputFailed: stderrFailed,
   });
-  const removeFatal = ports.onFatal(() => fail('cli_internal'));
-  const removeBackground = ports.onBackground(background.observe);
+  const removeFatal = ports.onFatal(() => {
+    registry.incident('process_fatal');
+    fail('cli_internal');
+  });
+  const removeBackground = ports.onBackground((reason) => {
+    registry.incident('background_failed');
+    background.observe(reason);
+  });
   if (!stdoutUsable) stdoutFailed();
   if (!stderrUsable) stderrFailed();
   return Object.freeze({

@@ -1,0 +1,471 @@
+import { randomBytes } from 'node:crypto';
+import type { DiagnosticFact } from '@relavium/shared';
+import type { InvocationRegistry, RemainingBudget } from '../process/invocation-registry.js';
+import { DiagnosticChannel, type Link, type Lifetime } from './channel.js';
+import { IncidentQueue } from './queue.js';
+import type { Answer, Binding, Reply, Request } from './protocol.js';
+import { type Issue, hasLoss, noLoss } from './schema.js';
+
+export type Transport = (lifetime: Lifetime) => Link;
+interface Running {
+  active: Binding;
+  recording: string;
+  queue: IncidentQueue;
+  until: number;
+  lastWall: number;
+  lastElapsed: number;
+  paused?: Issue;
+  saving?: Promise<boolean>;
+  saved: number;
+  lastSave?: number;
+  sealing: boolean;
+}
+interface Confirmation {
+  review: Reply<'review'>;
+  previous: Binding | null;
+}
+export interface Health {
+  pending: number;
+  saved: number;
+  lastSave?: number;
+  active: boolean;
+  paused?: Issue;
+  lost: ReturnType<typeof noLoss>;
+  discarded: number;
+  uncertain: number;
+}
+const empty = (): Health => ({
+  active: false,
+  pending: 0,
+  saved: 0,
+  lost: noLoss(),
+  discarded: 0,
+  uncertain: 0,
+});
+const fail = (reason: Issue): Answer => ({ kind: 'failed', reason });
+const now = () => performance.now();
+const id = () => randomBytes(16).toString('hex');
+
+export class DiagnosticController {
+  #link: Link | undefined;
+  #session: Running | undefined;
+  #last = empty();
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #idle: ReturnType<typeof setTimeout> | undefined;
+  #poll: ReturnType<typeof setInterval> | undefined;
+  #checking = false;
+  #ending = false;
+  #pending: Confirmation | undefined;
+  #warning = () => this.observe({ site: 'runtime_warning' });
+  #listeners = new Set<() => void>();
+  #changed = false;
+  #operator: Binding | null = null;
+  #copyOrRemoval: string | undefined;
+  #disconnect: Promise<void> | undefined;
+  constructor(readonly connect: Transport) {}
+  subscribe(change: () => void) {
+    this.#listeners.add(change);
+    return () => {
+      this.#listeners.delete(change);
+    };
+  }
+  #notify() {
+    if (this.#changed || !this.#listeners.size) return;
+    this.#changed = true;
+    queueMicrotask(() => {
+      this.#changed = false;
+      for (const listener of this.#listeners)
+        try {
+          listener();
+        } catch {
+          /* Observer only. */
+        }
+    });
+  }
+  health(): Health {
+    const s = this.#session;
+    if (!s) return { ...this.#last, lost: { ...this.#last.lost } };
+    return {
+      ...empty(),
+      active: true,
+      pending: s.queue.length,
+      saved: s.saved,
+      lost: { ...s.queue.lost },
+      ...(s.paused ? { paused: s.paused } : {}),
+      ...(s.lastSave === undefined ? {} : { lastSave: s.lastSave }),
+    };
+  }
+  status() {
+    const h = this.health();
+    if (!h.active) return h.uncertain || h.discarded ? 'Diagnostics · incomplete' : undefined;
+    return (
+      'Diagnose · ' +
+      (h.paused
+        ? 'paused'
+        : hasLoss(h.lost)
+          ? 'partial'
+          : h.pending
+            ? String(h.pending) + ' pending'
+            : h.saved
+              ? 'saved'
+              : 'on')
+    );
+  }
+  #valid(s: Running) {
+    if (s !== this.#session) return false;
+    const wall = Date.now(),
+      elapsed = now();
+    if (
+      wall < s.lastWall ||
+      elapsed < s.lastElapsed ||
+      (s.active.until !== null && wall >= s.active.until) ||
+      elapsed >= s.until
+    ) {
+      this.#deactivate(s, 'expired');
+      return false;
+    }
+    s.lastWall = wall;
+    s.lastElapsed = elapsed;
+    return true;
+  }
+  get queue() {
+    const s = this.#session;
+    return s && !s.sealing && this.#valid(s) ? s.queue : undefined;
+  }
+  observe(fact: DiagnosticFact) {
+    const s = this.#session;
+    if (!s || s.sealing || !this.#valid(s)) return;
+    try {
+      s.queue.add(fact, s.lastWall, s.lastElapsed);
+      if (fact.site === 'process_fatal') void this.#save(s, true);
+      else this.#schedule(s);
+      this.#notify();
+    } catch {
+      s.queue.lost.rejected++;
+    }
+  }
+  #activate(active: Binding) {
+    const current = this.#session;
+    if (current?.active.generation === active.generation) {
+      current.active = active;
+      this.#schedule(current);
+      return;
+    }
+    if (current) this.#deactivate(current, 'withdrawn');
+    if (this.#ending) return;
+    const wall = Date.now(),
+      elapsed = now();
+    const s: Running = {
+      active,
+      recording: id(),
+      saved: 0,
+      queue: new IncidentQueue(),
+      lastWall: wall,
+      lastElapsed: elapsed,
+      until: active.until === null ? Infinity : elapsed + active.until - wall,
+      sealing: false,
+    };
+    this.#session = s;
+    if (!this.#valid(s)) return;
+    clearTimeout(this.#idle);
+    this.#last = empty();
+    process.on('warning', this.#warning);
+    this.#poll = setInterval(() => void this.#check(s), 1000);
+    this.#poll.unref();
+    this.#schedule(s);
+    this.#notify();
+    void this.#check(s);
+  }
+  #deactivate(s: Running, issue?: Issue) {
+    if (this.#session !== s) return;
+    clearTimeout(this.#timer);
+    clearInterval(this.#poll);
+    process.off('warning', this.#warning);
+    const uncertain = s.saving !== undefined || s.paused === 'uncertain' || s.paused === 'timeout';
+    this.#last = {
+      ...this.health(),
+      pending: 0,
+      active: false,
+      discarded: uncertain ? 0 : s.queue.length,
+      uncertain: uncertain ? s.queue.length : 0,
+      ...(issue ? { paused: issue } : {}),
+    };
+    this.#session = undefined;
+    this.#notify();
+    if (!this.#ending) this.#idleClose();
+  }
+  #schedule(s: Running) {
+    if (this.#session !== s || s.sealing || this.#ending) return;
+    clearTimeout(this.#timer);
+    const first = s.queue.oldest;
+    let due = s.until;
+    if (first !== undefined && !s.saving && !s.paused) {
+      due = Math.min(due - 500, s.queue.pressure ? now() : first + s.active.interval * 1000);
+    }
+    if (!Number.isFinite(due)) return;
+    if (due <= now() && first !== undefined && !s.saving && !s.paused) {
+      void this.#save(s, false);
+      return;
+    }
+    this.#timer = setTimeout(
+      () => {
+        if (this.#valid(s) && s.queue.length && !s.paused) void this.#save(s, false);
+      },
+      Math.max(1, due - now()),
+    );
+    this.#timer.unref();
+  }
+  async #check(s: Running) {
+    if (this.#checking || s.sealing || this.#ending || !this.#valid(s)) return;
+    this.#checking = true;
+    try {
+      const answer = await this.#send({ kind: 'poll', generation: s.active.generation });
+      if (!this.#valid(s) || s.sealing) return;
+      if (answer.kind === 'active') {
+        const changed = s.active.interval !== answer.active.interval;
+        s.active = answer.active;
+        if (changed) this.#schedule(s);
+      } else if (answer.kind === 'failed' && answer.reason !== 'busy')
+        this.#failed(s, answer.reason);
+    } finally {
+      this.#checking = false;
+    }
+  }
+  #failed(s: Running, reason: Issue) {
+    if (reason === 'expired' || reason === 'withdrawn' || reason === 'changed') {
+      this.#deactivate(s, reason);
+      return;
+    }
+    s.paused = reason;
+    this.#schedule(s);
+    this.#notify();
+  }
+  #save(s: Running, explicit: boolean): Promise<boolean> {
+    if (s.saving) return s.saving;
+    if (!this.#valid(s) || (!explicit && s.paused)) return Promise.resolve(false);
+    const flight = s.queue.begin();
+    if (!flight) return Promise.resolve(true);
+    const job = this.#send({
+      kind: 'save',
+      generation: s.active.generation,
+      recording: s.recording,
+      ...flight,
+    })
+      .then((result) => {
+        if (s !== this.#session) return false;
+        if (result.kind !== 'saved' || result.count !== flight.rows.length) {
+          this.#failed(s, result.kind === 'failed' ? result.reason : 'uncertain');
+          return false;
+        }
+        s.queue.accept(flight);
+        s.saved += result.count;
+        s.lastSave = Date.now();
+        s.active = result.active;
+        delete s.paused;
+        return true;
+      })
+      .finally(() => {
+        delete s.saving;
+        this.#schedule(s);
+        this.#notify();
+      });
+    s.saving = job;
+    return job;
+  }
+  async save() {
+    const s = this.#session;
+    if (!s) return false;
+    const prefix = s.queue.length;
+    const expected = s.saved + prefix;
+    if (!(await this.#save(s, true))) return false;
+    if (s.saved < expected && s.queue.length) return this.#save(s, true);
+    return true;
+  }
+  async #finish(s: Running) {
+    s.sealing = true;
+    clearTimeout(this.#timer);
+    if (s.queue.length && !(await this.save())) return false;
+    if (!s.saved) return true;
+    const result = await this.#send({
+      kind: 'finish',
+      generation: s.active.generation,
+      recording: s.recording,
+      lost: s.queue.lost,
+    });
+    if (result.kind === 'finished') return true;
+    this.#failed(s, result.kind === 'failed' ? result.reason : 'uncertain');
+    return false;
+  }
+  #idleClose() {
+    clearTimeout(this.#idle);
+    if (this.#session || this.#ending) return;
+    this.#idle = setTimeout(() => void this.#close(), this.#pending ? 125000 : 15000);
+    this.#idle.unref();
+  }
+  async #close() {
+    const link = this.#link;
+    if (!link) return this.#disconnect;
+    this.#link = undefined;
+    clearTimeout(this.#idle);
+    this.#pending = undefined;
+    this.#copyOrRemoval = undefined;
+    this.#disconnect = link.close().catch(() => undefined);
+    await this.#disconnect;
+  }
+  #open() {
+    if (this.#link) return this.#link;
+    if (this.#ending) return;
+    const link = this.connect({
+      stop: (budget) => {
+        if (this.#link !== link) return;
+        this.#ending = true;
+        clearTimeout(this.#timer);
+        clearTimeout(this.#idle);
+        clearInterval(this.#poll);
+        if (
+          budget.deadline() !== undefined &&
+          budget.remainingMs() !== 0 &&
+          this.#session?.queue.length
+        )
+          void this.#save(this.#session, true);
+      },
+      drain: async (budget) => {
+        if (this.#link !== link) return;
+        await this.drain(budget);
+      },
+      lost: () => {
+        if (this.#link !== link) return;
+        if (this.#session) this.#failed(this.#session, 'uncertain');
+        void this.#close();
+      },
+    });
+    this.#link = link;
+    return link;
+  }
+  async #send(input: Request): Promise<Answer> {
+    try {
+      if (!this.#link && this.#disconnect) await this.#disconnect;
+      const link = this.#open();
+      if (!link) return fail('unavailable');
+      clearTimeout(this.#idle);
+      const result = await link.send(input);
+      if (result.kind !== 'failed' || result.reason !== 'busy') return result;
+      // Nonblocking locks. A short bounded retry is only for contention,
+      // never for a business operation or an uncertain write.
+      for (const ms of [12, 32, 64, 110]) {
+        if (this.#link !== link) return fail('uncertain');
+        await new Promise<void>((resolve) => setTimeout(resolve, ms));
+        const retried = await link.send(input);
+        if (retried.kind !== 'failed' || retried.reason !== 'busy') return retried;
+      }
+      return result;
+    } catch {
+      return fail('unavailable');
+    } finally {
+      this.#idleClose();
+    }
+  }
+  async join(candidate: string) {
+    const result = await this.#send({ kind: 'join', candidate });
+    if (result.kind === 'active') this.#activate(result.active);
+    else {
+      if (result.kind === 'failed' && result.reason !== 'expired' && result.reason !== 'withdrawn')
+        this.#last.paused = result.reason;
+      await this.#close();
+    }
+  }
+  async drain(budget?: RemainingBudget) {
+    this.#ending = true;
+    const s = this.#session;
+    try {
+      if (s && budget?.remainingMs() !== 0) await this.#finish(s);
+    } finally {
+      if (s) this.#deactivate(s);
+      await this.#close();
+    }
+  }
+  async request(input: OperatorRequest): Promise<Answer> {
+    if (this.#ending) return fail('closed');
+    if (input.kind !== 'confirm') {
+      this.#pending = undefined;
+      this.#copyOrRemoval = undefined;
+    }
+    if (input.kind === 'stop') {
+      const current = this.#session;
+      if (current && current.active.generation !== input.generation) return fail('changed');
+      if (current) {
+        try {
+          await this.#finish(current);
+        } finally {
+          this.#deactivate(current);
+        }
+      }
+      const stopped = await this.#send(input);
+      if (stopped.kind === 'stopped') this.#operator = null;
+      if (stopped.kind === 'stopped') await this.#close();
+      return stopped;
+    }
+    if (input.kind === 'confirm' && this.#pending?.review.ticket === input.ticket) {
+      const { review, previous } = this.#pending;
+      this.#pending = undefined;
+      const current = this.#session;
+      const switching =
+        current &&
+        previous?.generation === current.active.generation &&
+        (previous.until !== review.until || this.#folder !== review.settings.folder);
+      if (switching) {
+        const saved = await this.#finish(current);
+        if (!saved && !input.discard) {
+          current.sealing = false;
+          this.#schedule(current);
+          return fail('incomplete');
+        }
+      }
+      const answer = await this.#send({ kind: 'confirm', ticket: input.ticket });
+      if (answer.kind === 'view') {
+        if (switching) this.#deactivate(current);
+        this.#operator = answer.state.active;
+        this.#folder = answer.state.settings.folder;
+        if (answer.state.active && (review.change === 'start' || current))
+          this.#activate(answer.state.active);
+      } else if (switching) {
+        // A sealed recording cannot be reopened. Only a fresh view of the
+        // same authority can permit a new local queue after a rejected edit.
+        this.#deactivate(current, 'uncertain');
+      }
+      return answer;
+    }
+    if (input.kind === 'confirm') {
+      if (input.ticket !== this.#copyOrRemoval) return fail('changed');
+      this.#copyOrRemoval = undefined;
+    }
+    const result = await this.#send(
+      input.kind === 'confirm' ? { kind: 'confirm', ticket: input.ticket } : input,
+    );
+    if (result.kind === 'view') {
+      this.#operator = result.state.active;
+      this.#folder = result.state.settings.folder;
+    }
+    if (result.kind === 'review') {
+      this.#pending = { review: result, previous: this.#operator };
+      this.#idleClose();
+    }
+    if (result.kind === 'preview' || result.kind === 'removal') {
+      this.#copyOrRemoval = result.ticket;
+      this.#pending = undefined;
+      clearTimeout(this.#idle);
+      if (!this.#session) {
+        this.#idle = setTimeout(() => void this.#close(), 125000);
+        this.#idle.unref();
+      }
+    }
+    return result;
+  }
+  #folder: string | undefined;
+}
+export type OperatorRequest =
+  | Exclude<Request, { kind: 'join' | 'save' | 'poll' | 'finish' | 'confirm' }>
+  | { kind: 'confirm'; ticket: string; discard?: boolean };
+export function controller(registry: InvocationRegistry, home: string) {
+  return new DiagnosticController((lifetime) => new DiagnosticChannel(registry, home, lifetime));
+}
