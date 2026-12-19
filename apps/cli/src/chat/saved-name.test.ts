@@ -28,7 +28,14 @@ describe('ADR-0243 · local names from editor evidence', () => {
   });
 
   it('distinguishes punctuated Turkish greetings from the task for display and requests', () => {
-    for (const greeting of ['Merhaba,', 'Merhaba ekip,', 'Selam!', 'İyi günler.']) {
+    for (const greeting of [
+      'Merhaba,',
+      'Merhaba ekip,',
+      'Selam!',
+      'İyi günler.',
+      'MERHABA EKİP,',
+      'İYİ GÜNLER.',
+    ]) {
       const source = { text: greeting + ' ilgili metni incele.' };
       expect(authoredChatName([source])?.value).toBe('İlgili metni incele');
       expect(authoredTitleExcerpt([source])).toBe(source.text);
