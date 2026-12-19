@@ -62,6 +62,18 @@ export const DIAGNOSTIC_SITES = {
   ],
   sandbox_failed: ['error', 'Commands', 'Start', 'Command execution could not be established.'],
   mcp_failed: ['error', 'MCP', 'Connect', 'The MCP connection failed.'],
+  mcp_consent_unreadable: [
+    'warn',
+    'MCP',
+    'Read approvals',
+    'Local program approvals could not be read.',
+  ],
+  mcp_consent_unconfirmed: [
+    'error',
+    'MCP',
+    'Save approval change',
+    'The change to local program approval could not be confirmed.',
+  ],
   mcp_partial: ['warn', 'MCP', 'Discover', 'Only part of the tool inventory was available.'],
   network_failed: ['error', 'Web', 'Request', 'The requested resource could not be read.'],
   credential_failed: ['error', 'Keychain', 'Access', 'The credential could not be verified.'],
