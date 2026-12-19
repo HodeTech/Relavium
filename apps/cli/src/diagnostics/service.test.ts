@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, it, expect } from 'vitest';
 import { tmpdir } from 'node:os';
 import {
   mkdtempSync,
+  mkdirSync,
+  existsSync,
   realpathSync,
   readdirSync,
   readFileSync,
@@ -112,6 +114,81 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       service.close();
       service = new DiagnosticService(service.native, home);
     }
+    it('checks the destination owner before reviewing a change or sealing the current log', async () => {
+      const current = controller();
+      const other = join(home, 'other');
+      mkdirSync(other, { mode: 0o700 });
+      const folder = join(other, '.relavium-diagnostics');
+      const peer = new DiagnosticService(service.native, other);
+      try {
+        const state = await start(current);
+        const before = peer.run({ kind: 'state' });
+        if (before.kind !== 'view') throw Error('missing state');
+        const proposed = peer.run({
+          kind: 'prepare',
+          change: 'start',
+          revision: before.state.revision,
+          settings: { ...before.state.settings, folder },
+        });
+        if (proposed.kind !== 'review') throw Error('no review');
+        expect(peer.run({ kind: 'confirm', ticket: proposed.ticket }).kind).toBe('view');
+        const result = await current.request({
+          kind: 'prepare',
+          change: 'change',
+          revision: state.revision,
+          settings: { ...state.settings, folder },
+        });
+        expect(result).toEqual({ kind: 'failed', reason: 'unsafe' });
+        current.observe({ site: 'storage_failed' });
+        expect(await current.save()).toBe(true);
+        expect(current.health()).toMatchObject({ active: true, saved: 1 });
+      } finally {
+        peer.close();
+        await current.drain();
+      }
+    });
+    it('refuses a second spelling of a remembered folder on a case-insensitive volume', ({
+      skip,
+    }) => {
+      const parent = join(home, 'CustomFolder');
+      mkdirSync(parent, { mode: 0o700 });
+      const alias = join(home, 'customfolder');
+      if (!existsSync(alias)) return skip();
+      const first = send({ kind: 'state' }, 'view').state;
+      const original = send(
+        {
+          kind: 'prepare',
+          change: 'start',
+          revision: first.revision,
+          settings: { ...first.settings, folder: join(parent, '.relavium-diagnostics') },
+        },
+        'review',
+      );
+      const active = send({ kind: 'confirm', ticket: original.ticket }, 'view').state;
+      const candidate = {
+        ...active.settings,
+        folder: join(alias, '.relavium-diagnostics'),
+        days: 1,
+      } as const;
+      expect(
+        send(
+          { kind: 'prepare', change: 'change', revision: active.revision, settings: candidate },
+          'failed',
+        ).reason,
+      ).toBe('changed');
+      const change = send(
+        { kind: 'prepare', change: 'change', revision: active.revision, settings: defaults(home) },
+        'review',
+      );
+      const next = send({ kind: 'confirm', ticket: change.ticket }, 'view').state;
+      expect(
+        send(
+          { kind: 'prepare', change: 'change', revision: next.revision, settings: candidate },
+          'failed',
+        ).reason,
+      ).toBe('changed');
+      expect(send({ kind: 'state' }, 'view').state.places).toHaveLength(2);
+    });
     it('keeps an acknowledged empty reservation through a replacement poll and retry', () => {
       const { save, target } = session();
       replaceWriter();

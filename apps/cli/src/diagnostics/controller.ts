@@ -10,6 +10,7 @@ import { type Issue, hasLoss, noLoss } from './schema.js';
 export type Transport = (lifetime: Lifetime) => Link;
 type End = Extract<Request, { kind: 'finish' }>;
 interface Running {
+  unverified?: true;
   end?: End;
   resolvingEnd?: Promise<boolean>;
   priorLoss: ReturnType<typeof noLoss>;
@@ -43,6 +44,7 @@ export interface Health {
   discarded: number;
   uncertain: number;
   endUnconfirmed?: true;
+  intakeSuspended?: true;
 }
 const empty = (): Health => ({
   active: false,
@@ -65,6 +67,7 @@ export class DiagnosticController {
   #poll: ReturnType<typeof setInterval> | undefined;
   #checking = false;
   #ending = false;
+  #budget: RemainingBudget | undefined;
   #resumeGeneration: string | undefined;
   #pending: Confirmation | undefined;
   #warning = () => this.observe({ site: 'runtime_warning' });
@@ -107,6 +110,7 @@ export class DiagnosticController {
         fatal: s.priorLoss.fatal + s.queue.lost.fatal,
         rejected: s.priorLoss.rejected + s.queue.lost.rejected,
       },
+      ...(s.unverified ? { intakeSuspended: true } : {}),
       ...(s.end ? { endUnconfirmed: true } : {}),
       ...(s.paused ? { paused: s.paused } : {}),
       ...(s.lastSave === undefined ? {} : { lastSave: s.lastSave }),
@@ -162,11 +166,16 @@ export class DiagnosticController {
   }
   get queue() {
     const s = this.#session;
-    return s && !s.sealing && this.#valid(s) ? s.queue : undefined;
+    return s && !s.unverified && !s.sealing && this.#valid(s) ? s.queue : undefined;
   }
   observe(fact: DiagnosticFact) {
     const s = this.#session;
-    if (!s || !this.#valid(s) || (s.sealing && diagnosticFact(fact)?.site !== 'process_fatal'))
+    if (
+      !s ||
+      s.unverified ||
+      !this.#valid(s) ||
+      (s.sealing && diagnosticFact(fact)?.site !== 'process_fatal')
+    )
       return;
     if (s.finishing) {
       // The close transaction is already on the wire.
@@ -431,6 +440,7 @@ export class DiagnosticController {
       stop: (budget) => {
         if (this.#link !== link) return;
         this.#ending = true;
+        this.#budget = budget;
         clearTimeout(this.#timer);
         clearTimeout(this.#idle);
         clearInterval(this.#poll);
@@ -447,7 +457,10 @@ export class DiagnosticController {
       },
       lost: () => {
         if (this.#link !== link) return;
-        if (this.#session) this.#failed(this.#session, 'uncertain');
+        if (this.#session) {
+          this.#session.unverified = true;
+          this.#failed(this.#session, 'uncertain');
+        }
         void this.#close();
       },
     });
@@ -463,6 +476,18 @@ export class DiagnosticController {
       const send = async () => {
         const participant = this.#session;
         const reply = await link.send(input);
+        // Only a current writer proving the same live generation can
+        // reopen intake. A late reply from a disconnected writer cannot.
+        if (this.#link !== link) return fail('uncertain');
+        if (
+          participant?.unverified &&
+          participant === this.#session &&
+          (reply.kind === 'active' || reply.kind === 'saved') &&
+          reply.active.generation === participant.active.generation
+        ) {
+          delete participant.unverified;
+          this.#notify();
+        }
         if (reply.kind === 'failed' && reply.reason === 'authority') {
           this.#resumeGeneration = undefined;
           if (participant) this.#deactivate(participant, 'authority');
@@ -473,9 +498,21 @@ export class DiagnosticController {
       if (result.kind !== 'failed' || result.reason !== 'busy') return result;
       // Nonblocking locks. A short bounded retry is only for contention,
       // never for a business operation or an uncertain write.
-      for (const ms of [12, 32, 64, 110]) {
+      // Simultaneous short commands each take several durable locks.
+      // Give their participants room to finish. Polls and interactive
+      // reviews must remain responsive. Never extend a termination budget.
+      const delivery =
+        input.kind === 'join' ||
+        input.kind === 'reserve' ||
+        input.kind === 'save' ||
+        input.kind === 'finish';
+      const delays = delivery ? [12, 32, 64, 110, 155, 188, 212, 237] : [12, 32, 64, 110];
+      for (const ms of delays) {
         if (this.#link !== link) return fail('uncertain');
+        const remaining = this.#budget?.remainingMs();
+        if (remaining !== undefined && remaining <= ms) return result;
         await new Promise<void>((resolve) => setTimeout(resolve, ms));
+        if (this.#link !== link || this.#budget?.remainingMs() === 0) return result;
         const retried = await send();
         if (retried.kind !== 'failed' || retried.reason !== 'busy') return retried;
       }
@@ -497,6 +534,7 @@ export class DiagnosticController {
   }
   async drain(budget?: RemainingBudget) {
     this.#ending = true;
+    this.#budget ??= budget;
     const s = this.#session;
     try {
       if (s && budget?.remainingMs() !== 0) await this.#finish(s);
@@ -566,7 +604,7 @@ export class DiagnosticController {
         if (
           this.#session === current &&
           answer.kind === 'failed' &&
-          answer.reason === 'changed' &&
+          ['changed', 'busy', 'unsafe', 'quota'].includes(answer.reason) &&
           !current.end &&
           !current.queue.length
         )

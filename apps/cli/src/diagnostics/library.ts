@@ -267,7 +267,12 @@ export class Library {
   }
   cleanup(days: number, additional = 0, opening = false) {
     this.reconcile();
-    const cut = this.tx.clock().wall - days * 86_400_000;
+    // A short-lived CLI polls before its first batch. Age-based work
+    // belongs only to polls, and must yield both locks between slices.
+    const sweep = !opening && additional === 0;
+    const started = this.tx.clock();
+    const cut = started.wall - days * 86_400_000;
+    let removed = 0;
     let { bytes, logs } = this.#reservation();
     const full = () =>
       bytes + additional > MAX_STORE ||
@@ -277,13 +282,24 @@ export class Library {
     for (const r of oldest) {
       // Even an empty reservation can already have been acknowledged to
       // a live parent. A replacement child must be able to resume it.
-      if (!full() && r.last > cut) break;
+      if (!full() && (!sweep || r.last > cut)) break;
       if (!this.#free(r)) continue;
+      // Every removal commits its own recoverable intent and result.
+      // Never abandon an intent mid-removal to meet a time target.
+      if (
+        removed &&
+        ((sweep && removed >= 2) || this.tx.clock().elapsed - started.elapsed >= 250)
+      ) {
+        check(!full(), 'quota');
+        return false;
+      }
       this.remove({ kind: 'log', item: r.id });
+      removed++;
       logs -= r.parts.length;
       bytes -= r.parts.reduce((sum, p) => sum + p.bytes, 0);
     }
     check(!full(), 'quota');
+    return true;
   }
   // A new child may resume only the exact recording under this grant.
   // The ordered digest distinguishes a lost acknowledgement from the

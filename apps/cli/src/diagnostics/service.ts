@@ -162,8 +162,8 @@ export class DiagnosticService {
         const now = tx.clock().wall;
         const names = tx.attach(grant.destination);
         if (now >= this.#sweep) {
-          new Library(tx, names).cleanup(grant.settings.days);
-          this.#sweep = now + 60_000;
+          const complete = new Library(tx, names).cleanup(grant.settings.days);
+          this.#sweep = complete ? now + 60_000 : 0;
         }
         return { kind: 'active', active: binding(grant) };
       }

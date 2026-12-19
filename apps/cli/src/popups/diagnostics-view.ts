@@ -168,19 +168,21 @@ export function overview(state: Snapshot, h: Health): PopupContent {
     );
   const lead = state.degraded
     ? 'Preferences unreadable. You can still stop recording.'
-    : h.paused && active
-      ? message(h.paused) + ' ' + String(h.pending) + ' pending.'
-      : active
-        ? end +
-          ' · ' +
-          (h.active
-            ? h.saved || h.pending || countLost(h.lost)
-              ? resultSummary(h)
-              : 'Ready · No warnings or errors yet'
-            : 'This CLI is not recording.')
-        : h.discarded || h.uncertain || h.saved
-          ? resultSummary(h)
-          : 'Local only · Nothing is sent to support.';
+    : h.intakeSuspended && active
+      ? 'Recording paused until consent is verified. ' + String(h.pending) + ' pending.'
+      : h.paused && active
+        ? message(h.paused) + ' ' + String(h.pending) + ' pending.'
+        : active
+          ? end +
+            ' · ' +
+            (h.active
+              ? h.saved || h.pending || countLost(h.lost)
+                ? resultSummary(h)
+                : 'Ready · No warnings or errors yet'
+              : 'This CLI is not recording.')
+          : h.discarded || h.uncertain || h.saved
+            ? resultSummary(h)
+            : 'Local only · Nothing is sent to support.';
   return { kind: 'list', safetyNotice: warning, lead, rows, preserveChoice: true };
 }
 

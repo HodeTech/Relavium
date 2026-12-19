@@ -144,6 +144,24 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         ).toThrow('uncertain');
         expect(lib.data.recordings.length).toBe(128);
         expect(lib.recording(current.recording).closed).toBe(false);
+        // A full backlog must yield the lock to a foreground writer.
+        expect(lib.cleanup(0)).toBe(false);
+        const before = lib.data.recordings.length;
+        expect(before).toBeGreaterThanOrEqual(126);
+        expect(before).toBeLessThan(128);
+        const live = lib.acquire(
+          { recording: nonce(), generation: grant.generation, previous: null },
+          0,
+        );
+        try {
+          lib.append(live, batch(1), 0);
+          expect(lib.data.recordings).toHaveLength(before + 1);
+          expect(lib.recording(live.recording).order).toBe(1);
+        } finally {
+          release(api, live);
+        }
+        expect(lib.cleanup(0)).toBe(false);
+        expect(lib.data.recordings.length).toBeLessThan(before + 1);
       });
     }, 60000);
     it('recognizes an exact commit when the acknowledgement was lost', () => {

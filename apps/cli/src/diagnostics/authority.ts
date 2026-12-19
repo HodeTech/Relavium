@@ -104,6 +104,19 @@ export function prepare(
     !old || (old.folder === destination.folder && old.parent === destination.parent),
     'changed',
   );
+  // Path spelling alone cannot identify a folder on all supported
+  // volumes. An alias must never skip retention review or seal the
+  // current log. Review the saved spelling instead.
+  check(
+    !destination.folder ||
+      !current.places.some((d) => d.folder === destination.folder && d.path !== destination.path),
+    'changed',
+  );
+  check(old || current.places.length < 48, 'quota');
+  // A destination may be managed by a different operator home. Verify
+  // existing inventory before offering the change, without creating one.
+  const names = destination.folder ? tx.attach(destination) : [];
+  const existing = old || names.length ? new Library(tx, names) : undefined;
   const reviewed = tx.clock();
   const previous = current.grant;
   const preserve =
@@ -117,8 +130,9 @@ export function prepare(
       ? null
       : started.wall + settings.minutes * 60_000;
   const retention =
-    old && (settings.days < current.settings.days || settings.folder !== current.settings.folder)
-      ? retentionImpact(new Library(tx, tx.attach(destination)), settings.days)
+    existing &&
+    (!old || settings.days < current.settings.days || settings.folder !== current.settings.folder)
+      ? retentionImpact(existing, settings.days)
       : undefined;
   return {
     revision,
@@ -204,8 +218,9 @@ export function apply(tx: Transaction, home: string, proposal: Proposal) {
     until,
   };
   if (!current.grant) fence(tx.clock(), grant);
+  const existing = names.length ? new Library(tx, names) : undefined;
   tx.probe();
-  const library = new Library(tx, names, true);
+  const library = existing ?? new Library(tx, names, true);
   library.reconcile();
   // Preferences alone never activate recording. An interrupted two-file
   // update leaves the previous authority (including its settings) in effect.

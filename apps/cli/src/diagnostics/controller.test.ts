@@ -13,6 +13,7 @@ function fixture() {
     until: null,
   };
   const controls: {
+    contention?: number;
     fail?: 'changed' | 'quota' | 'uncertain' | 'unavailable';
     withdrawn?: boolean;
     offline?: boolean;
@@ -20,12 +21,18 @@ function fixture() {
     hold?: Promise<void>;
   } = {};
   let clients = 0;
-  const controller = new DiagnosticController(() => {
+  let disconnect = () => {};
+  const controller = new DiagnosticController((lifetime) => {
+    disconnect = lifetime.lost;
     clients++;
     return {
       close: () => Promise.resolve(),
       send: async (input: Request): Promise<Answer> => {
         sent.push(input);
+        if (input.kind === 'reserve' && controls.contention) {
+          controls.contention--;
+          return { kind: 'failed', reason: 'busy' };
+        }
         switch (input.kind) {
           case 'state':
           case 'confirm':
@@ -81,6 +88,7 @@ function fixture() {
     rows,
     sent,
     clients: () => clients,
+    disconnect: () => disconnect(),
     join: () => controller.join('1.2.3'),
   };
 }
@@ -114,6 +122,43 @@ describe('per-invocation admission and drain', () => {
     expect(f.batches()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(f.rows().map((r) => r?.site)).toEqual(['tool_failed']);
+  });
+  it('refuses new intake after connection loss until the same generation is verified', async () => {
+    await f.join();
+    await vi.advanceTimersByTimeAsync(1);
+    f.controller.observe({ site: 'turn_failed' });
+    f.controls.offline = true;
+    f.disconnect();
+    f.controller.observe({ site: 'runtime_warning' });
+    await vi.advanceTimersByTimeAsync(2100);
+    f.controller.observe({ site: 'node_failed' });
+    expect(f.controller.health().pending).toBe(1);
+    expect(f.controller.queue).toBeUndefined();
+    f.controls.offline = false;
+    await vi.advanceTimersByTimeAsync(1000);
+    f.controller.observe({ site: 'worker_failed' });
+    expect(await f.controller.save()).toBe(true);
+    expect(f.rows().map((row) => row?.site)).toEqual(['turn_failed', 'worker_failed']);
+  });
+  it('waits for a contended reservation without repeating a published batch', async () => {
+    await f.join();
+    f.controller.observe({ site: 'node_failed' });
+    f.controls.contention = 6;
+    const result = f.controller.save();
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(await result).toBe(true);
+    expect(f.batches()).toHaveLength(1);
+    expect(f.rows().map((row) => row?.site)).toEqual(['node_failed']);
+  });
+  it('does not start another wait when a final drain has too little time', async () => {
+    await f.join();
+    f.controller.observe({ site: 'node_failed' });
+    f.controls.contention = 1;
+    const drain = f.controller.drain({ deadline: () => 5, remainingMs: () => 5 });
+    await vi.advanceTimersByTimeAsync(1000);
+    await drain;
+    expect(f.batches()).toHaveLength(0);
+    expect(f.controller.health().discarded).toBe(1);
   });
   it('applies a shorter interval to the oldest pending event once, without sampling', async () => {
     await f.join();
