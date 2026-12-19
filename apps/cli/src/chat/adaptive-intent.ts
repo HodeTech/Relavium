@@ -7,11 +7,6 @@ import {
 /** Only the interactive input owner can grant execution. A classifier
  * can lower uncertainty to a preview, never promote a derived origin. */
 export type ProjectIntent = 'preview' | 'run' | 'review';
-// Keep production gated until the independent generated-execution review.
-export function adaptiveEnabled() {
-  return false;
-}
-
 export function adaptiveIntent(raw: string): ProjectIntent | undefined {
   if (directDraftSample(raw) !== undefined || explicitlyReplacesDraft(raw)) return;
   const text = raw.normalize('NFKC').toLowerCase().replaceAll('i\u0307', 'i').trim();

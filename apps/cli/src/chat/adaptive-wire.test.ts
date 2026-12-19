@@ -20,7 +20,6 @@ import {
   INLINE_TRANSCRIPT_BOUND,
 } from '../render/tui/session-view-model.js';
 import { captureIo } from '../test-support.js';
-import * as planning from './adaptive-intent.js';
 import { createSessionPersister } from './persister.js';
 import { buildChatSession } from './session-host.js';
 import { createStartingModeRuntime } from './starting-mode.js';
@@ -239,7 +238,6 @@ it.each(
           requestContext: 'chat',
           outputStoreFactory: () => Promise.resolve(undefined),
         });
-        const gate = vi.spyOn(planning, 'adaptiveEnabled').mockReturnValue(true);
         const store = createSessionStore(opened.db);
         const persister = createSessionPersister({
           store,
@@ -463,7 +461,6 @@ it.each(
           clearTimeout(resume);
           connect.mockRestore();
           resolve.mockRestore();
-          gate.mockRestore();
           unsubscribe();
           await handler.closeDelegations();
           persister.close();

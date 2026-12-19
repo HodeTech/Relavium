@@ -46,7 +46,6 @@ import {
   INLINE_TRANSCRIPT_BOUND,
 } from '../render/tui/session-view-model.js';
 import { captureIo } from '../test-support.js';
-import * as planning from '../chat/adaptive-intent.js';
 import { projectFixture } from '../chat/adaptive-fixture.test-support.js';
 import { createChatLineHandler } from './chat.js';
 
@@ -840,7 +839,6 @@ it.each(
       { inline, adaptive: true, rootTools, children: providers },
       true,
     );
-    const gate = vi.spyOn(planning, 'adaptiveEnabled').mockReturnValue(true);
     try {
       persister.start();
       built.session.start();
@@ -858,7 +856,6 @@ it.each(
       expect(requests[2]?.tools?.map((tool) => tool.name) ?? []).toEqual(rootTools);
       expect(built.inlineWorkflows?.list() ?? []).toEqual([]);
     } finally {
-      gate.mockRestore();
       await close();
     }
   },
@@ -884,7 +881,6 @@ it.each([true, false])(
       { inline, adaptive: true, children: providers },
       true,
     );
-    const gate = vi.spyOn(planning, 'adaptiveEnabled').mockReturnValue(true);
     try {
       persister.start();
       built.session.start();
@@ -909,7 +905,6 @@ it.each([true, false])(
       ).toContain('yaml');
       expect(built.inlineWorkflows?.list()).toEqual([]);
     } finally {
-      gate.mockRestore();
       await close();
     }
   },
@@ -952,7 +947,6 @@ it.each([true, false])(
       },
       true,
     );
-    const gate = vi.spyOn(planning, 'adaptiveEnabled').mockReturnValue(true);
     try {
       persister.start();
       built.session.start();
@@ -984,7 +978,6 @@ it.each([true, false])(
       expect(results).toHaveLength(10);
       expect(JSON.stringify(results)).toContain('refused');
     } finally {
-      gate.mockRestore();
       await close();
     }
   },
@@ -2345,7 +2338,6 @@ it.each(
 )(
   'coordinates a real project workflow ($count reviews, standalone $inline, $scenario, prior $earlier)',
   async ({ inline, count, scenario, earlier }) => {
-    const gate = vi.spyOn(planning, 'adaptiveEnabled').mockReturnValue(true);
     const folder = scenario === 'changed' ? join(cwd, 'nested') : cwd;
     if (scenario === 'changed') mkdirSync(folder);
     const change = vi.fn(() => writeFileSync(join(folder, 'area0.txt'), 'other'));
@@ -2789,7 +2781,6 @@ it.each(
         }
       }
     } finally {
-      gate.mockRestore();
       await close();
     }
   },

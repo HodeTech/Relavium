@@ -260,7 +260,7 @@ import {
 } from '../delegation/host.js';
 import { ProjectMemory } from '../chat/adaptive-memory.js';
 import { AdaptiveProject } from '../chat/adaptive-project.js';
-import { adaptiveEnabled, adaptiveIntent } from '../chat/adaptive-intent.js';
+import { adaptiveIntent } from '../chat/adaptive-intent.js';
 import { WorkerChoices, choiceRequiresPricing } from '../delegation/worker-choices.js';
 import { delegationLimits } from '../delegation/driver-limits.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
@@ -3631,7 +3631,7 @@ export function createChatLineHandler(
           ...(built.workOwner === undefined ? {} : { signal: built.workOwner.signal }),
         });
   const projects =
-    interactive && delegationHost && adaptiveEnabled()
+    interactive && delegationHost
       ? new ProjectMemory(delegationHost.workflowSlots.retention)
       : undefined;
   if (projects) built.inlineWorkflows?.bindProjects?.(projects);
@@ -4469,7 +4469,7 @@ export function createChatLineHandler(
     }
     const projectIntent = follow
       ? 'review'
-      : interactive && adaptiveEnabled() && !skillName && !reportTurn && !attempt
+      : interactive && !skillName && !reportTurn && !attempt
         ? adaptiveIntent(line)
         : undefined;
     const deliveryGuard = kind === 'delegated' || reportTurn !== undefined || !!projectIntent;
@@ -5213,7 +5213,7 @@ export function createChatLineHandler(
     }
     if (
       !(
-        adaptiveEnabled() &&
+        interactive &&
         (adaptiveIntent(line) ||
           /^(?:follow up|devam|new reviewer|yeni incelemeci)\s*:/iu.test(line))
       ) &&
@@ -5589,7 +5589,7 @@ export function createChatLineHandler(
               return budget;
             },
             authoringRequest: (text) =>
-              !(adaptiveEnabled() && adaptiveIntent(text)) &&
+              !(interactive && adaptiveIntent(text)) &&
               authoring !== undefined &&
               ((authoring.current() !== undefined && reviewCurrentDraftRequest(text)) ||
                 directDraftSample(text) !== undefined ||
