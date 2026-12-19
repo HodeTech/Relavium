@@ -181,7 +181,40 @@ workflow:
       join(cwd, 'invalid.agent.yaml'),
       'id: invalid_agent\nprovider: anthropic\nmodel: fixture-model\nsystem_prompt: Check\n',
     );
+    // No agent node will run. The declared program still requires a decision.
+    const gated = 'local-program.relavium.yaml';
+    writeFileSync(
+      join(cwd, gated),
+      `schema_version: '1.0'
+workflow:
+  id: local-program
+  inputs:
+    - { name: n, type: number }
+  agents:
+    - id: worker
+      model: claude-sonnet-4-6
+      provider: anthropic
+      system_prompt: synthetic
+      tools: []
+      mcp_servers:
+        - { id: local, transport: stdio, command: ${JSON.stringify(process.execPath)} }
+  nodes:
+    - { id: start, type: input }
+    - { id: out, type: output }
+  edges:
+    - { from: start, to: out }
+`,
+    );
     const cases = [
+      ...[false, true].map((brokenConsent) => ({
+        args: ['--json', 'run', gated, '--input', 'n=3'],
+        code: 2,
+        checks: true,
+        healthyHistory: true,
+        stdio: process.execPath,
+        brokenConsent,
+        site: brokenConsent ? 'mcp_consent_unreadable' : null,
+      })),
       {
         args: [
           '--json',
@@ -399,6 +432,7 @@ workflow:
       // Test resolution with a healthy authority store. No executable is approved.
       // Keep the unusable database for the network case, before any connection.
       if (sample.stdio) renameSync(authority, authority + '.broken');
+      if (sample.healthyHistory) renameSync(database, database + '.directory');
       const input = sample.stdio
         ? `[[mcp_servers]]\nname="sample"\ntransport="stdio"\ncommand=` +
           JSON.stringify(sample.stdio) +
@@ -415,6 +449,11 @@ workflow:
       } finally {
         rmSync(config);
         if (sample.brokenConsent) rmSync(consent);
+        if (sample.healthyHistory) {
+          for (const suffix of ['', '-wal', '-shm', '-journal'])
+            rmSync(database + suffix, { force: true });
+          renameSync(database + '.directory', database);
+        }
         if (sample.stdio) {
           for (const suffix of ['', '-wal', '-shm', '-journal'])
             rmSync(authority + suffix, { force: true });
