@@ -54,3 +54,9 @@ actually ran them. Alone they do not certify tarball content, dependency install
 Node's minimum floor, other platforms, complete Step 7, native owner integration
 or archival custody. Step 7b's package consumer independently supplies the
 tarball/install binding and records each actual platform execution.
+
+The workspace entry also checks the isolated title and diagnostic child
+guards. On the qualified macOS ARM64 host the smoke compares command output
+with recording off and on and inspects the private incidents. Other targets
+must refuse enrollment without creating a recording. These checks are
+separate from the bootstrap import inventory.

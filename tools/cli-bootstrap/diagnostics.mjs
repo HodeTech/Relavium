@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import {
   existsSync,
@@ -37,6 +37,8 @@ function writer(home, entry) {
     async request(payload, kind) {
       const message = JSON.stringify({ version: 1, channel, sequence: ++sequence, payload });
       const reply = once(child, 'message', { signal: AbortSignal.timeout(10000) });
+      // A synchronous IPC refusal must not abandon the pending reply.
+      void reply.catch(() => undefined);
       child.send(message);
       const [data] = await reply;
       assert.equal(typeof data, 'string');
@@ -54,7 +56,7 @@ function writer(home, entry) {
         assert.deepEqual(await exited, [0, null]);
         assert.equal(noise, false);
       } finally {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+        await killAndJoin(child);
       }
     },
   };
@@ -63,15 +65,58 @@ function writer(home, entry) {
 // This requires the compiled CLI and matching native component. Run it
 // with the compiled smoke suite. CI also runs the tooling unit tests
 // in several clean checkouts prior to building.
+async function killAndJoin(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const ended = exitWithin(child, 5000);
+  child.kill('SIGKILL');
+  await ended;
+}
+
+async function verifyTitleGuard(entry, home) {
+  for (const [channel, code] of [
+    ['-'.repeat(36), 2],
+    [randomUUID(), 1],
+  ]) {
+    const child = fork(entry, ['--internal-title-accountant-v1'], {
+      cwd: home,
+      execArgv: [],
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      env: { RELAVIUM_TITLE_PARENT: String(process.pid), RELAVIUM_TITLE_CHANNEL: channel },
+    });
+    let noise = false;
+    for (const stream of [child.stdout, child.stderr])
+      stream.on('data', () => {
+        noise = true;
+      });
+    try {
+      // Invalid frames end an admitted worker before opening any store.
+      const ended = exitWithin(child, 10000);
+      child.send({}, () => {});
+      assert.deepEqual(await ended, [code, null]);
+      assert.equal(noise, false);
+    } finally {
+      await killAndJoin(child);
+    }
+  }
+}
+
 export async function verifyDiagnostics(entry) {
-  if (process.platform !== 'darwin' && process.platform !== 'linux') return;
   const home = mkdtempSync(join(realpathSync(tmpdir()), 'relavium-incident-'));
   const cwd = join(home, 'work');
   mkdirSync(cwd);
   const options = { cwd, env: { HOME: home, TMPDIR: home, PATH: '/usr/bin:/bin', TERM: 'dumb' } };
   const cli = (args) => spawnBounded([entry, ...args], options, { timeoutMs: 12000 });
-  const support = writer(home, entry);
+  let support;
+  let failed = false;
+  const cleanup = [];
+  function checkCleanup() {
+    if (cleanup.length && !failed)
+      throw new AggregateError(cleanup, 'Diagnostic smoke cleanup failed');
+    if (cleanup.length) console.error('Diagnostic smoke cleanup also failed.');
+  }
   try {
+    await verifyTitleGuard(entry, home);
+    support = writer(home, entry);
     const invalid = await cli([route]);
     assert.equal(invalid.code, 2);
     assert.equal(invalid.stdout + invalid.stderr, '');
@@ -232,8 +277,8 @@ workflow:
       },
       ...['operator', 'project'].map((scope) => ({
         args: ['--json', 'mcp', 'attach', 'sample', '--scope', scope],
-        code: 9,
-        checks: true,
+        code: 2,
+        reason: 'stdio_unavailable',
         stdio: './missing-fixture-program',
         site: 'mcp_failed',
       })),
@@ -461,6 +506,10 @@ workflow:
         }
       }
     };
+    assert.ok(
+      logs.length + variants.length <= 128,
+      'diagnostic fixtures exceed the recording bound',
+    );
     const controls = [];
     for (const sample of variants) {
       const result = await runCase(sample);
@@ -507,11 +556,20 @@ workflow:
       { kind: 'stop', generation: again.active.generation, revision: again.active.revision },
       'stopped',
     );
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
     try {
-      await support.end();
-    } finally {
-      rmSync(home, { recursive: true, force: true });
+      await support?.end();
+    } catch (error) {
+      cleanup.push(error);
     }
+    try {
+      rmSync(home, { recursive: true, force: true });
+    } catch (error) {
+      cleanup.push(error);
+    }
+    checkCleanup();
   }
 }

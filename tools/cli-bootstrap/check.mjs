@@ -9,7 +9,8 @@ import { metaCases, grammarCases, controlName, BOOTSTRAP_CONTROL_COUNT } from '.
 import { assertWitness, importFailureCanary } from './policy.mjs';
 
 const repository = fileURLToPath(new URL('../../', import.meta.url));
-export async function runBootstrap(packageRoot = join(repository, 'apps/cli')) {
+const workspaceCli = join(repository, 'apps/cli');
+export async function runBootstrap(packageRoot = workspaceCli) {
   const dist = join(packageRoot, 'dist');
   const entry = join(dist, 'index.js');
   function artifactInventory() {
@@ -194,6 +195,6 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   assert.equal(process.argv.length, 2, 'use the exported tooling runner for installed artifacts');
   const bootstrap = await runBootstrap();
   const { verifyDiagnostics } = await import('./diagnostics.mjs');
-  await verifyDiagnostics(join(repository, 'apps/cli/dist/index.js'));
+  await verifyDiagnostics(join(workspaceCli, 'dist', 'index.js'));
   console.log(JSON.stringify(bootstrap));
 }

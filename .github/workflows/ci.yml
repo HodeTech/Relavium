@@ -838,6 +838,9 @@ jobs:
           pnpm --filter relavium exec vitest run
           src/engine/tool-host/fs-macos-metadata.test.ts
           src/config/recovery-macos.test.ts
+      - name: Compiled private recording and title bootstrap
+        if: ${{ !cancelled() && steps.macos-build.outcome == 'success' }}
+        run: pnpm smoke:cli-bootstrap
 
   # Required exact-artifact controls are independent of the cached workspace build above.
   pack-cli:

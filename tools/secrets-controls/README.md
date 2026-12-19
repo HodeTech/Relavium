@@ -25,8 +25,8 @@ discard success; the real final-gate fixture observes preparation and discard.
 
 Two further MVP-3 controls remove the owned reader from live export/workflow
 discovery and from the shared doctor configuration probe. The complete standalone
-file contains 23 cases. Doctor also keeps all 14 Home cases, for
-37 combined cases. Eight named removal witnesses require narrower and invalid
+file contains 28 cases. Doctor also keeps all 14 Home cases, for
+42 combined cases. Eight named removal witnesses require narrower and invalid
 observations to revoke retained configured-auto authority across these routes,
 including both actual Home doctor cases. Unchanged auto reads and explicit
 current-mode choices remain positive controls. Model fallback uses provenance
