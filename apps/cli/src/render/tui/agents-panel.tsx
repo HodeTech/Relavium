@@ -113,6 +113,7 @@ export function useWorkerDock(port: HostedActivityPort | undefined): WorkerPage 
   useEffect(() => {
     if (!expiry) return;
     const timeout = setTimeout(() => wake((value) => value + 1), Math.max(0, expiry - Date.now()));
+    timeout.unref();
     return () => clearTimeout(timeout);
   }, [expiry]);
   return page;

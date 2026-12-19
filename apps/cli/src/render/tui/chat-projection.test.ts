@@ -20,10 +20,13 @@ import {
   reasoningLabelActive,
   sanitizeApprovalReason,
   transcriptDocument,
+  transcriptAnchor,
+  reflowTranscriptOffset,
   streamingAbortHint,
   wrapTranscript,
 } from './chat-projection.js';
 import { sanitizeInline, stripTerminalControls } from '../sanitize.js';
+import { displayWidth } from './viewport.js';
 import { formatTokens } from './format.js';
 import { formatDuration } from '../notation.js';
 import {
@@ -33,6 +36,29 @@ import {
 } from './session-view-model.js';
 
 describe('chat-projection', () => {
+  it('anchors a mixed-width reading position in display columns across resizes', () => {
+    const entries: TranscriptEntry[] = [{ role: 'user', text: '東京🧑‍💻ab休e\u0301'.repeat(36) }];
+    const before = wrapTranscript(entries, 41);
+    const anchor = transcriptAnchor(before, 3);
+    if (!anchor) throw new Error('No anchor');
+    const prefix = before
+      .slice(0, 3)
+      .map((row) => row.text)
+      .join('');
+    expect(anchor.position).toBe(displayWidth(prefix));
+    for (const width of [18, 84, 41]) {
+      const rows = wrapTranscript(entries, width);
+      const offset = reflowTranscriptOffset(rows, anchor);
+      if (offset === undefined) throw new Error('No mapped row');
+      const shown = rows
+        .slice(0, offset)
+        .map((row) => row.text)
+        .join('');
+      expect(prefix.startsWith(shown)).toBe(true);
+      expect((shown + rows[offset]?.text).startsWith(prefix)).toBe(true);
+      if (width === 41) expect(offset).toBe(3);
+    }
+  });
   it.each([20, 32, 78, 80])(
     'preserves the complete denial privacy disclosure at %s columns',
     (columns) => {

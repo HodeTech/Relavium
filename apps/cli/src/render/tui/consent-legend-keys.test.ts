@@ -246,6 +246,7 @@ const FULL_EFFECTS: Readonly<Record<string, (at: Reviewed) => void>> = {
     Object.entries(CARD_EFFECTS).filter(([item]) => item !== 'Esc stops the turn'),
   ),
   '[Ctrl+C] stops the turn': (at) => expect(press(at, 'c', CTRL)).toEqual({ kind: 'abort' }),
+  '[b] back to card': (at) => expect(nextState(press(at, 'b', {})).screen).toBe('card'),
   'Esc back': (at) => expect(nextState(press(at, '', { escape: true })).screen).toBe('card'),
 };
 
@@ -263,6 +264,7 @@ describe('the full view of an approval: every key its answer rows name does what
     ]);
     expect(everyKeyDoesWhatItSays(refusals, at, FULL_EFFECTS)).toEqual([
       '[Ctrl+N] Deny',
+      '[b] back to card',
       '[Ctrl+C] stops the turn',
       'Esc back',
     ]);

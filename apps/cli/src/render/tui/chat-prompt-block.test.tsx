@@ -231,7 +231,7 @@ describe.each(HOSTS)('the prompt block, in the %s host', (host) => {
       await m.until(() => m.text().includes('Working'));
       m.key(CTRL_C);
       await m.until(() => m.text().includes('Interrupting'));
-      expect(m.text()).toContain(`Interrupting · [Ctrl+C] ${LEAVES[host].again}`);
+      expect(m.text()).toContain(`Interrupting | [Ctrl+C] ${LEAVES[host].again}`);
       expect(m.frame().at(-1)).toBe(indent(80, `[Ctrl+C] ${LEAVES[host].again}`));
     } finally {
       m.unmount();

@@ -292,7 +292,7 @@ import {
   keyHint,
   legendItems,
   legend,
-  LEGEND_SEPARATOR,
+  legendSeparator,
   type LegendItem,
   type LegendRender,
   type LegendExit,
@@ -1220,7 +1220,7 @@ function hintFor(
       const compact = hasQueue ? stop : { keys: 'Ctrl+C', verb: 'stop & arm' };
       const exitHint = exitRow([compact], shortExit);
       const space =
-        props.grid.content - displayWidth(exitHint.text) - displayWidth(LEGEND_SEPARATOR);
+        props.grid.content - displayWidth(exitHint.text) - displayWidth(legendSeparator(plain));
       const notice =
         props.notification === MODE_CHANGE_RUNNING_NOTICE
           ? 'Mode changes apply between turns'
@@ -1238,7 +1238,7 @@ function hintFor(
       { keys: 'Enter', verb: props.running ? 'queue' : empty ? 'send waiting' : 'send draft' },
       ...(props.running ? [stop] : []),
     ];
-    if (displayWidth(legend(required, exit)) > props.grid.content) return exitRow([], exit);
+    if (displayWidth(legend(required, exit, plain)) > props.grid.content) return exitRow([], exit);
     const optional: OptionalItem[] =
       empty && props.canTakeBack ? [{ item: { keys: '↑', verb: 'take back' }, priority: 1 }] : [];
     if (props.queueActions && !props.running)
@@ -1602,7 +1602,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
         node: (
           <ContentColumn grid={chromeGrid} budget="content">
             <Text wrap="truncate-end">
-              {spinner} {hideLiveStopHint ? 'Working' + dots : legend([], STOP_THE_TURN)}
+              {spinner} {hideLiveStopHint ? 'Working' + dots : legend([], STOP_THE_TURN, plain)}
             </Text>
           </ContentColumn>
         ),
@@ -1644,7 +1644,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
       // The prompt repeats the stop action. Keep the omission disclosure intact
       // when the live footer cannot hold the whole action beside it.
       const omission = props.markdown.elided ? dots + ' earlier text omitted' : '';
-      const stop = hideLiveStopHint ? '' : legend([], STOP_THE_TURN);
+      const stop = hideLiveStopHint ? '' : legend([], STOP_THE_TURN, plain);
       const footer = [omission, stop].filter(Boolean).join(plain ? ' | ' : ' · ');
       const fitted =
         displayWidth(spinner + ' ' + footer) <= chromeGrid.content ? footer : omission || stop;
@@ -2089,7 +2089,7 @@ function LiveTurn(
       {props.interruptArmed && (
         <ContentColumn grid={props.grid} budget="content">
           <Text {...dimProps(color)} wrap="truncate-end">
-            {legend([{ text: 'Interrupting' }], leavesAgain(props.host))}
+            {legend([{ text: 'Interrupting' }], leavesAgain(props.host), plain)}
           </Text>
         </ContentColumn>
       )}
@@ -2206,14 +2206,15 @@ function DockedTurn(
   const calls = running
     ? state.liveToolCalls.filter((call) => state.liveObserver !== true || !call.resolved)
     : [];
-  const rows = withGlyphForm(usePlainGlyphs(props.color), () =>
+  const plain = usePlainGlyphs(props.color);
+  const rows = withGlyphForm(plain, () =>
     dockedTurnRows({
       warnings: state.warnings,
       toolLines: calls.map((call) => describeCall(call, props.toolDisplays?.get(call.id))),
       reasoning: running ? props.reasoning : undefined,
       interrupt:
         running && props.interruptArmed
-          ? legend([{ text: 'Interrupting' }], leavesAgain(props.host))
+          ? legend([{ text: 'Interrupting' }], leavesAgain(props.host), plain)
           : undefined,
       columns: props.grid.content,
       maxRows: sheetTranscriptRows(terminalRows ?? DOCKED_FALLBACK_ROWS),

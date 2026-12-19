@@ -1355,7 +1355,7 @@ describe('fullNavLegend — the card’s `[key] words` style, two groups, only t
 // rows on the wrong flag; return one row; reword the second row; give the locked row the card's wording.
 // ---------------------------------------------------------------------------------------------------------------------
 describe('fullAnswerRows — the card’s two rows, without the keys only the card has', () => {
-  const DENY_ROW = '[Ctrl+N] Deny · [Ctrl+C] stops the turn · Esc back';
+  const DENY_ROW = '[Ctrl+N] Deny · [b] back to card · [Ctrl+C] stops the turn · Esc back';
   const scopes = [
     'file writes',
     'file edits',

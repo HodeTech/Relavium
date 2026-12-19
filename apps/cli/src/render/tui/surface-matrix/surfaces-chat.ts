@@ -821,9 +821,17 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
       recordBaseline(m);
       const channel = recordChatPrompt(m);
       const flow = liveRenamePopup(channel.flow);
+      let failure: Error | undefined;
+      m.defer(() => {
+        if (failure) throw failure;
+      });
       m.store.bindRenameChat(() => {
         flow.begin();
-        void requestChatName(flow, 'matrix-session', 'Review the home page').finally(flow.end);
+        void requestChatName(flow, 'matrix-session', 'Review the home page')
+          .finally(flow.end)
+          .catch((cause: unknown) => {
+            failure = new Error('Rename prompt failed', { cause });
+          });
       });
       m.key('\x18');
       m.key('r');
@@ -926,7 +934,7 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
     exitKey: 'Esc',
     landmark: 'Review · tool edit_file',
     plain: () => ({ landmark: 'Review | tool edit_file' }),
-    legendRow: '[Ctrl+N] Deny · [Ctrl+C] stops the turn · Esc back',
+    legendRow: '[Ctrl+N] Deny · [b] back to card · [Ctrl+C] stops the turn · Esc back',
     open: async (m) => {
       askFileEdit(m);
       await m.until(() => m.text().includes('[v]'));

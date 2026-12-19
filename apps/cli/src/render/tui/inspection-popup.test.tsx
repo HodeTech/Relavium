@@ -251,7 +251,9 @@ describe('the popup on the grid', () => {
       // The screen it frames, its answers and its way back: the sheet's own keys, in the popup.
       const text = frame.join('\n');
       expect(text).toContain('[Ctrl+Y] Allow');
-      expect(text).toContain('[Ctrl+N] Deny | [Ctrl+C] stops the turn | Esc back');
+      expect(text).toContain(
+        '[Ctrl+N] Deny | [b] back to card | [Ctrl+C] stops the turn | Esc back',
+      );
     },
   );
 

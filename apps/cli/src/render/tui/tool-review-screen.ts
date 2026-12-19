@@ -319,7 +319,11 @@ export const FULL_CONFIRM_ENTER_ROW = FULL_CONFIRM_ENTER_LEGEND.text;
  */
 const denyLegend = (): LegendRender =>
   exitRow(
-    [{ keys: 'Ctrl+N', verb: 'Deny', role: 'danger' }, STOP_KEY],
+    [
+      { keys: 'Ctrl+N', verb: 'Deny', role: 'danger' },
+      { keys: 'b', verb: 'back to card' },
+      STOP_KEY,
+    ],
     exitKey.step(),
     plainFormInForce(),
   );

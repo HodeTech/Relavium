@@ -40,7 +40,12 @@ describe('keyTone — a legend stretch, coloured by its role', () => {
       '[v]=undefined',
       '[Ctrl+C] / Esc=yellow',
     ]);
-    expect(colours(FULL_DENY_LEGEND)).toEqual(['[Ctrl+N]=red', '[Ctrl+C]=yellow', 'Esc=undefined']);
+    expect(colours(FULL_DENY_LEGEND)).toEqual([
+      '[Ctrl+N]=red',
+      '[b]=undefined',
+      '[Ctrl+C]=yellow',
+      'Esc=undefined',
+    ]);
   });
 });
 

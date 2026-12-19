@@ -68,7 +68,7 @@ const CTRL_G = '\x07'; // ask for the session-wide grant (ENTER confirms)
 const CTRL_N = '\x0e'; // deny
 const CTRL_R = '\x12'; // deny with a reason (opens the reason box on the card)
 /** The full view's refusals row (ADR-0134): the card's refusals minus the card-only keys, plus the way back. */
-const FULL_DENY_ROW = '[Ctrl+N] Deny | [Ctrl+C] stops the turn | Esc back';
+const FULL_DENY_ROW = '[Ctrl+N] Deny | [b] back to card | [Ctrl+C] stops the turn | Esc back';
 
 /**
  * The suite drives the approval card with keys pressed right after a frame, as fast as the harness can. The product's

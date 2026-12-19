@@ -1151,7 +1151,8 @@ function rowUnits(
   group: SourceGroup | undefined,
 ): number {
   const prefix = index === group?.start ? group.first : group?.rest;
-  return Math.max(1, rows[index]?.text.slice(prefix ?? 0).replace(/\s/gu, '').length ?? 0);
+  const content = rows[index]?.text.slice(prefix ?? 0).replace(/\s/gu, '') ?? '';
+  return Math.max(1, displayWidth(content));
 }
 
 export function transcriptAnchor(

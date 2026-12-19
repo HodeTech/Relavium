@@ -179,7 +179,7 @@ describe('Ctrl+C while a turn runs', () => {
     await until(() => m.frame().length > 0);
     m.store.apply(turnStarted);
     await press(m, CTRL_C);
-    await until(() => m.frame().includes('Interrupting · [Ctrl+C] end the session (again)'));
+    await until(() => m.frame().includes('Interrupting | [Ctrl+C] end the session (again)'));
     expect(m.onAbort).toHaveBeenCalledTimes(1);
     const calm = mount();
     await until(() => calm.frame().length > 0);
