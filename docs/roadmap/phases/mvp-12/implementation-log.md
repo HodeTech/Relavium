@@ -4850,3 +4850,21 @@ CLI passed 37,186 with 84 skips in 1,442 files. Core passed 6,855
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Fifteenth cumulative D64 review
+
+The defensive sitting cleared `a6a79a5dc..719de1604`. The general
+review held one medium issue. The word "only" in "read-only" or a
+trailing scope restriction forced explicit execution requests into
+preview. Distinguish these restrictions for an initial imperative.
+Require a scope decision even for the exact read-only form. Keep
+negations, quotations, conditions and previews ahead of this route.
+The original wording still reaches both the planner and the operator.
+All 17 targeted classifier and live host checks passed, including
+refusal before any assignment on both surfaces.
+
+All 28 integrated checks (24 cached) and seven builds passed.
+CLI passed 37,199 with 84 skips in 1,442 files. Core passed 6,855
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
