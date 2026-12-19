@@ -11,6 +11,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -99,10 +100,11 @@ export async function verifyDiagnostics(entry) {
       (await support.request({ kind: 'collection', ...scope }, 'collection')).logs.length,
       0,
     );
-    for (const result of await Promise.all([cli(args), cli(args)]))
+    const concurrent = 4;
+    for (const result of await Promise.all(Array.from({ length: concurrent }, () => cli(args))))
       assert.deepEqual(result, before);
     const { logs } = await support.request({ kind: 'collection', ...scope }, 'collection');
-    assert.equal(logs.length, 2);
+    assert.equal(logs.length, concurrent);
     for (const log of logs) {
       assert.ok(log.closed && !log.unconfirmed);
       const items = await support.request(
@@ -117,7 +119,7 @@ export async function verifyDiagnostics(entry) {
     }
     const folder = state.settings.folder;
     const files = readdirSync(folder);
-    assert.equal(files.filter((name) => name.endsWith('.jsonl')).length, 2);
+    assert.equal(files.filter((name) => name.endsWith('.jsonl')).length, concurrent);
     for (const name of files) {
       assert.equal(name.includes(canary) || name.endsWith('.tmp'), false);
       assert.equal(readFileSync(join(folder, name)).includes(canary), false);
@@ -138,15 +140,66 @@ export async function verifyDiagnostics(entry) {
     const database = join(home, '.relavium', 'history.db');
     if (existsSync(database)) renameSync(database, database + '.fixture');
     mkdirSync(database);
+    writeFileSync(join(home, '.relavium', 'mcp-authority.db'), 'not a database'.repeat(45), {
+      mode: 0o600,
+    });
     const cases = [
+      {
+        args: [
+          '--json',
+          'models',
+          'add',
+          'example-ai/demo',
+          '--context-tokens',
+          '4096',
+          '--max-output-tokens',
+          '256',
+        ],
+        code: 1,
+        reason: 'storage_unavailable',
+      },
+      ...['enable', 'disable'].map((action) => ({
+        args: [
+          '--json',
+          'provider',
+          action,
+          'example-ai',
+          ...(action === 'disable' ? ['--force'] : []),
+        ],
+        code: 1,
+        reason: 'unavailable',
+      })),
+      ...['attach', 'detach'].map((action) => ({
+        args: ['--json', 'mcp', action, 'example-ai', '--scope', 'operator'],
+        code: 1,
+        reason: 'authority_unavailable',
+      })),
+      {
+        args: ['--json', 'models', 'favorite', 'example-ai/demo'],
+        code: 2,
+        reason: 'config_error',
+        config: true,
+      },
       { args: ['--json', 'models', 'explain', 'example-ai/demo'], code: 1 },
       { args: ['--json', 'provider', 'probe', 'example-ai', '--model', 'demo'], code: 2 },
     ];
+    const variants = cases.flatMap((sample) => [sample, { ...sample, args: sample.args.slice(1) }]);
+    const config = join(home, '.relavium', 'config.toml');
+    const runCase = async (sample) => {
+      if (!sample.config) return cli(sample.args);
+      writeFileSync(config, '[unterminated\n', { mode: 0o600, flag: 'wx' });
+      try {
+        return await cli(sample.args);
+      } finally {
+        rmSync(config);
+      }
+    };
     const controls = [];
-    for (const sample of cases) {
-      const result = await cli(sample.args);
-      assert.equal(result.code, sample.code);
-      assert.equal(JSON.parse(result.stdout).reason, 'registry_unavailable');
+    for (const sample of variants) {
+      const result = await runCase(sample);
+      assert.equal(result.code, sample.code, sample.args.join(' '));
+      if (sample.args[0] === '--json')
+        assert.equal(JSON.parse(result.stdout).reason, sample.reason ?? 'registry_unavailable');
       controls.push(result);
     }
     const { state: off } = await support.request({ kind: 'state' }, 'view');
@@ -159,11 +212,11 @@ export async function verifyDiagnostics(entry) {
       'view',
     );
     const selection = { revision: again.revision, place: 0 };
-    for (const [i, sample] of cases.entries()) {
-      assert.deepEqual(await cli(sample.args), controls[i]);
+    for (const [i, sample] of variants.entries()) {
+      assert.deepEqual(await runCase(sample), controls[i]);
       const inventory = await support.request({ kind: 'collection', ...selection }, 'collection');
       const created = inventory.logs.filter((item) => !logs.some((old) => old.id === item.id));
-      assert.equal(created.length, 1);
+      assert.equal(created.length, 1, sample.args.join(' '));
       const item = created[0];
       assert.ok(item.closed && !item.unconfirmed);
       const details = await support.request(
@@ -172,7 +225,7 @@ export async function verifyDiagnostics(entry) {
       );
       assert.deepEqual(
         details.lines.map((text) => JSON.parse(text).site),
-        ['storage_failed'],
+        [sample.config ? 'configuration_invalid' : 'storage_failed'],
       );
       logs.push(item);
     }
