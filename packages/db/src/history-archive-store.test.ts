@@ -1536,3 +1536,34 @@ it('rechecks newly held and released archive members in both directions and only
   }
   expect(archive.restore(saved).archive).toEqual(saved);
 });
+
+it('restores no archive member while a run lease is live again after a clock correction', async () => {
+  let clock = now;
+  run('leased');
+  session('sibling');
+  client.db
+    .insert(runLeases)
+    .values({
+      runId: 'leased',
+      ownerId: 'previous',
+      generation: 1,
+      expiresAt: now,
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+  const archive = createHistoryArchiveStore(client.db, project, {
+    uuid: randomUUID,
+    now: () => clock,
+    heldRuns: () => new Set(),
+  });
+  const saved = (await archive.prepare()).publish().archive;
+  expect(saved).toMatchObject({ runCount: 1, sessionCount: 1 });
+  clock--;
+  expect(() => archive.restore(saved)).toThrow(HistoryArchiveError);
+  expect(archive.list()).toEqual([saved]);
+  expect(createSessionStore(client.db).loadSession('sibling')).toBeUndefined();
+  expect(createRunHistoryReader(client.db).loadRun('leased')).toBeUndefined();
+  clock++;
+  expect(archive.restore(saved).archive).toEqual(saved);
+});

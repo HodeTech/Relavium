@@ -542,7 +542,17 @@ export function createHistoryArchiveStore(
           .map(({ id: sessionId }) => sessionId);
         const heldChats = deps.heldSessions?.();
         const heldRuns = deps.heldRuns();
+        // A prior writer can renew a lease, or the clock can move back
+        // across expiry. Restore the reviewed batch only when all are free.
+        const restoredAt = deps.now();
+        const leased = db
+          .select({ id: runs.id })
+          .from(runs)
+          .innerJoin(runLeases, eq(runLeases.runId, runs.id))
+          .where(and(runScope, gt(runLeases.expiresAt, restoredAt)))
+          .get();
         if (
+          leased !== undefined ||
           sessionIds.some((session) => sessionHeld(heldChats, session)) ||
           (heldRuns.size &&
             db
@@ -569,10 +579,7 @@ export function createHistoryArchiveStore(
             restoredRuns.changes !== archive.runCount
           )
             throw new HistoryArchiveError('changed');
-          tx.update(historyArchives)
-            .set({ restoredAt: deps.now() })
-            .where(eq(historyArchives.id, id))
-            .run();
+          tx.update(historyArchives).set({ restoredAt }).where(eq(historyArchives.id, id)).run();
           assertDatabase();
           return {
             id: archive.id,
