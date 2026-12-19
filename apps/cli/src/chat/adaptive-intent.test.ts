@@ -473,6 +473,9 @@ it.each([
   'Never add a synthesis step.',
   "Don't include a separate final agent.",
   'Son model kullanma.',
+  'Son ajan olmasın.',
+  'Nihai ajan olmasın.',
+  'Son ajanı kullanma.',
   'Sentez yapma.',
   'Sonuçları birleştirme.',
 ])('lets a negated step win over a synthesis request · %s', (clause) => {
@@ -482,6 +485,13 @@ it.each([
 it.each([
   'Do not use Grok for synthesis.',
   'Do not use the Grok model for synthesis.',
+  'Do not use Grok as the final agent.',
+  'No Grok for synthesis.',
+  'Grok modelini sentezde kullanma.',
+  'Son model Grok olmasın.',
+  'Sentez için Grok olmasın.',
+  'Grok’la sentezleme.',
+  'Sentezde Grok kullanma.',
   'Do not synthesize with Grok.',
   "Grok'u son model olarak kullanma.",
   'Avoid using Grok for the final answer.',
@@ -500,6 +510,12 @@ it.each([
   expect(requestedRecipient(brief + ' Use Savant for synthesis.', 'synthesis')).toBe('savant');
   expect(recipientAllowed('Use Grok for synthesis. ' + brief, 'synthesis', grok)).toBe(false);
   expect(recipientAllowed('Use Grok for synthesis. ' + brief, 'synthesis', other)).toBe(true);
+  expect(
+    requestedRecipient(
+      'Use Grok for synthesis. ' + brief + ' Use Savant for synthesis.',
+      'synthesis',
+    ),
+  ).toBe('savant');
 });
 it.each(['Do not use Grok for reviews.', 'İncelemeler için Grok kullanma.'])(
   'keeps a negative reviewer constraint on its role · %s',
@@ -510,8 +526,11 @@ it.each(['Do not use Grok for reviews.', 'İncelemeler için Grok kullanma.'])(
     expect(recipientAllowed(brief, 'scout', grok)).toBe(true);
   },
 );
-it('applies each coordinated exclusion, leaving other roles available', () => {
-  const brief = 'Do not use Grok for reviews or synthesis.';
+it.each([
+  'Do not use Grok for reviews or synthesis.',
+  'Do not use Grok for reviews or final synthesis.',
+  'No Grok for reviews and the final step.',
+])('applies each coordinated exclusion, leaving other roles available %s', (brief) => {
   const route = { provider: 'xai', model: 'grok-4.7' };
   expect(recipientAllowed(brief, 'review', route)).toBe(false);
   expect(recipientAllowed(brief, 'synthesis', route)).toBe(false);

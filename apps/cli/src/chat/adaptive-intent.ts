@@ -129,6 +129,29 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
 
 type Role = 'scout' | 'synthesis' | 'review';
 
+// The same duty vocabulary applies to each member of a coordinated
+// exclusion. Only these closed patterns (never user input) form the regex.
+const dutyNoun =
+  /scout(?:ing)?|discovery|inspect|explore|synthesis|synthesi[sz]e|final (?:model|agent|step|synthesis|answer)|combine|merge|reconcile|review jobs|reviews?|reviewers?/u
+    .source;
+const nextDuty = /(?:,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)(?:(?:for|as|to)\s+)?(?:the\s+)?/u
+  .source;
+const duties = [
+  String.raw`\s+(?:for|as|to)\s+(?:(?:the|all|a)\s+)?(${dutyNoun})\b`,
+  ...Array.from({ length: 2 }, () => String.raw`(?:${nextDuty}(${dutyNoun})\b)?`),
+].join('');
+const excludedModel =
+  /(?:(?:the|an?)\s+)?(?!(?:using|use|including|a|the|any|final|synthesis|synthesi[sz]e|reconcile|combine|merge|separate|an)\b)([\w.-]+)(?:\s+(?:model|agent|provider)\b)?/u
+    .source;
+const negativeCommand =
+  /\b(?:(?:not|never|don['’]t|avoid|skip|without)\s+(?:use|using|include|including|choose|choosing|assign|assigning|require|requiring|ask|asking)|exclude|omit|avoid|skip)\s+/u
+    .source;
+const excludeRecipient = new RegExp(
+  String.raw`${negativeCommand}${excludedModel}(?:${duties})?`,
+  'giu',
+);
+const excludeFromRole = new RegExp(String.raw`\bno\s+${excludedModel}${duties}`, 'giu');
+
 /** Remove only explicit negative directives, preserving the rest of the
  * sentence for positive assignment. Excluding a recipient does not
  * exclude the entire role. An unqualified exclusion applies to all roles. */
@@ -147,31 +170,33 @@ function recipientConstraints(brief: string, role: Role) {
     if (!duty || applies(duty) || applies(second) || applies(third)) excluded.add(model);
     return ' ';
   };
+  const excludeNamed = (_: string, name: string, first?: string, second?: string, third?: string) =>
+    exclude(name, first, second, third);
   const positive = brief
     .normalize('NFKC')
     .replaceAll('İ', 'i')
-    .replace(
-      /\b(?:(?:not|never|don['’]t|avoid|skip|without)\s+(?:use|using|include|including|choose|choosing|assign|assigning|require|requiring|ask|asking)|exclude|omit|avoid|skip)\s+(?:(?:the|an?)\s+)?(?!using\b|use\b|including\b|a\b|the\b|any\b|final\b|synthesis\b|synthesi[sz]e\b|reconcile\b|combine\b|merge\b|separate\b|an\b)([\w.-]+)(?:\s+(?:model|agent|provider)\b)?(?:\s+(?:for|as|to)\s+(?:(?:the|all|a)\s+)?(scout(?:ing)?|discovery|inspect|explore|synthesis|synthesi[sz]e|final (?:model|synthesis|answer)|combine|merge|reconcile|reviews?|reviewers?|review jobs)\b(?:(?:,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)(?:for\s+)?(?:the\s+)?(reviews?|reviewers?|scout(?:ing)?|discovery|synthesis|final (?:model|answer))\b)?(?:,?\s+(?:and|or)\s+(?:for\s+)?(?:the\s+)?(reviews?|reviewers?|scout(?:ing)?|discovery|synthesis|final (?:model|answer))\b)?)?/giu,
-      (_: string, name: string, duty?: string, second?: string, third?: string) =>
-        exclude(name, duty, second, third),
-    )
+    .replace(excludeRecipient, excludeNamed)
+    .replace(excludeFromRole, excludeNamed)
     .replace(
       /\b(?:not|never|don['’]t|avoid|skip|without)\s+(synthesi[sz](?:e|ing)|reconcil(?:e|ing)|combin(?:e|ing)|merg(?:e|ing)|reviews?|scout|inspect)(?:\s+the\s+(?:results|findings|reports|evidence))?\s+(?:with|using|by)\s+(?:(?:the|an?)\s+)?([\w.-]+)(?:\s+(?:model|agent))?/giu,
       (_: string, duty: string, name: string) => exclude(name, duty),
     )
     .replace(
-      /(?<![\p{L}\p{M}\p{N}_.-])(?:(sentez|birleştirme|inceleme\p{L}*|keşif|son (?:model|yanıt))\s+için\s+)?([\p{L}\p{M}\p{N}_.-]+)(?:['’][ıiuü]|['’]y[ıiuü]| modelini)?(?:\s+(sentez|birleştirme|inceleme\p{L}*|keşif|son (?:model|yanıt))\s+(?:için|olarak))?\s+(?:kullanma|seçme|atama|istemi(?:yorum|yoruz))(?!\p{L})/giu,
+      /(?<![\p{L}\p{M}\p{N}_.-])((?:son|nihai|final) (?:model|ajan|yanıt)|sentez(?:de| için)|incelemelerde|keşifte)\s+([\p{L}\p{M}\p{N}_.-]+)(?: modeli)?\s+olmasın(?!\p{L})/giu,
+      (_: string, duty: string, name: string) => exclude(name, duty),
+    )
+    .replace(
+      /(?<![\p{L}\p{M}\p{N}_.-])(?:(sentezde|incelemelerde|keşifte|(?:sentez|birleştirme|inceleme\p{L}*|keşif|son (?:model|ajan|yanıt))\s+için)\s+)?([\p{L}\p{M}\p{N}_.-]+)(?:['’][ıiuü]|['’]y[ıiuü]| modelini)?(?:\s+(sentezde|incelemelerde|keşifte|(?:sentez|birleştirme|inceleme\p{L}*|keşif|(?:son|nihai|final) (?:model|ajan|yanıt))\s+(?:için|olarak)))?\s+(?:kullanma|seçme|atama|olmasın|istemi(?:yorum|yoruz))(?!\p{L})/giu,
       (phrase: string, prefix: string | undefined, name: string, suffix?: string) =>
-        /^(?:model|modeli|sentez|birleştirme)$/iu.test(name)
+        /^(?:model|modeli|ajan|ajanı|sentez|birleştirme)$/iu.test(name)
           ? phrase
           : exclude(name, prefix ?? suffix),
     )
     .replace(
-      /(?<![\p{L}\p{M}\p{N}_.-])([\p{L}\p{M}\p{N}_.-]+)(?:['’]y?l[ae]|\s+(?:ile|ajanıyla|modeliyle))\s+(?:projeyi\s+)?(incele|keşfet|birleştir|uzlaştır|sentez yap)m[ae](?!\p{L})/giu,
+      /(?<![\p{L}\p{M}\p{N}_.-])([\p{L}\p{M}\p{N}_.-]+)(?:['’]y?l[ae]|\s+(?:ile|ajanıyla|modeliyle))\s+(?:projeyi\s+)?(incele|keşfet|birleştir|uzlaştır|sentez yap|sentezle)m[ae](?!\p{L})/giu,
       (_: string, name: string, duty: string) => exclude(name, duty),
     );
-  const named = positiveRecipient(positive, role);
-  const requested = named && !excluded.has(named) ? named : undefined;
+  const requested = positiveRecipient(positive, role, excluded);
   return { positive, excluded, requested };
 }
 
@@ -248,7 +273,7 @@ export function recipientAllowed(
   );
 }
 
-function positiveRecipient(normalized: string, role: Role) {
+function positiveRecipient(normalized: string, role: Role, excluded: ReadonlySet<string>) {
   // Resolve named assignments before generic phrases. In "review with
   // A for discovery and B for synthesis", neither name binds reviewers.
   const assignments =
@@ -263,7 +288,7 @@ function positiveRecipient(normalized: string, role: Role) {
         : /^review/iu.test(duty)
           ? 'review'
           : 'synthesis';
-      if (target === role) required ??= model.toLowerCase();
+      if (target === role && !excluded.has(model.toLowerCase())) required ??= model.toLowerCase();
       return ' ';
     },
   );
@@ -284,7 +309,12 @@ function positiveRecipient(normalized: string, role: Role) {
     const receiver =
       /(?<![\p{L}\p{M}\p{N}_.-])([\p{L}\p{M}\p{N}_.-]+)(?:['’]y?l[ae]|\s+(?:ile|ajanıyla|modeliyle|(?:ajanı|modeli)\s+ile))\s+(?:projeyi\s+)?(incele|keşfet|birleştir|uzlaştır|sentez)/giu;
     for (const [, name, verb] of text.matchAll(receiver)) {
-      if (!name || !verb || /^(?:bir|aynı|başka|ajan|ajanı|model|modeli|ve|o|bu|şu)$/iu.test(name))
+      if (
+        !name ||
+        !verb ||
+        excluded.has(name.toLowerCase()) ||
+        /^(?:bir|aynı|başka|ajan|ajanı|model|modeli|ve|o|bu|şu)$/iu.test(name)
+      )
         continue;
       if ((role === 'scout') === /^(?:incele|keşfet)$/iu.test(verb)) return name.toLowerCase();
     }
@@ -301,6 +331,7 @@ function positiveRecipient(normalized: string, role: Role) {
     const hint = token?.replace(/\.$/u, '').toLowerCase();
     if (
       !hint ||
+      excluded.has(hint) ||
       [
         'them',
         'it',
