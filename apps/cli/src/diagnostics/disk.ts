@@ -1,0 +1,224 @@
+import { createHash, randomBytes } from 'node:crypto';
+import type { z } from 'zod';
+import type { ClockSample, DiagnosticNative, Guard, ManagedEntry } from './native.js';
+import {
+  check,
+  consent,
+  DiagnosticIssue,
+  failure,
+  type Grant,
+  type Consent,
+  type Destination,
+} from './schema.js';
+
+export function nonce() {
+  return randomBytes(16).toString('hex');
+}
+export function digest(bytes: Buffer | string) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+export function encoded(value: unknown) {
+  return Buffer.from(JSON.stringify(value) + '\n');
+}
+export function decoded<T>(file: ManagedEntry, shape: z.ZodType<T>): T {
+  check(file.bytes <= 512 * 1024 && file.bytes === file.body.length);
+  try {
+    const value = shape.parse(JSON.parse(file.body.toString('utf8')));
+    check(encoded(value).equals(file.body));
+    return value;
+  } catch {
+    throw new DiagnosticIssue('corrupt');
+  }
+}
+
+export interface Fence {
+  earliest: number;
+  deadline: number;
+  elapsedLimit: number;
+}
+export function fence(clock: ClockSample, grant?: Grant): Fence {
+  const deadline = grant?.until ?? Number.MAX_SAFE_INTEGER;
+  const available = deadline - clock.wall;
+  check(available > 0 && clock.wall > 0 && clock.elapsed >= 0, 'expired');
+  if (grant === undefined)
+    return { earliest: clock.wall, deadline, elapsedLimit: Number.MAX_SAFE_INTEGER };
+  check(
+    grant.started <= clock.wall &&
+      (grant.until === null || grant.until <= grant.started + 60 * 60_000),
+    'expired',
+  );
+  // Preserve the original absolute limit even over a restart. On the same
+  // boot a backwards adjustment cannot add time. A clock ambiguity stops
+  // a timed grant. A persistent grant has no rolling deadline.
+  const age = clock.elapsed - grant.elapsed;
+  const elapsedLimit =
+    grant.until === null ? Number.MAX_SAFE_INTEGER : grant.elapsed + grant.until - grant.started;
+  check(
+    grant.until === null ||
+      (age >= 0 && age <= clock.wall - grant.started + 1000 && clock.elapsed < elapsedLimit),
+    'expired',
+  );
+  return {
+    earliest: clock.wall,
+    deadline,
+    elapsedLimit: Math.min(elapsedLimit, clock.elapsed + available),
+  };
+}
+
+export interface Stage {
+  stage: string;
+  identity: string;
+}
+export interface Document<T> {
+  data: T;
+  id: string;
+}
+const AUTHORITY = 'consent.json';
+
+/** One synchronous critical section in the isolated writer. The kernel
+ * claim survives a parent timeout. No transaction can cross a JS await. */
+export class Transaction {
+  readonly owner: string;
+  #consent: Document<Consent> | undefined;
+  get consent() {
+    return this.#consent;
+  }
+  #grant: string;
+  #limit: Fence | undefined;
+  #target: Destination | undefined;
+  constructor(
+    readonly native: DiagnosticNative,
+    readonly lock: Guard,
+  ) {
+    this.owner = native.diagnoseInspect(lock, false).id;
+    this.#consent = this.document(false, AUTHORITY, consent);
+    check(!this.consent || this.consent.data.owner === this.owner, 'withdrawn');
+    this.#grant = this.consent?.id ?? '';
+  }
+  grant(generation: string): Grant {
+    const current = this.consent?.data;
+    check(current?.active && current.generation === generation, 'withdrawn');
+    check(current.destination.path === current.settings.folder);
+    this.#limit = fence(this.clock(), current);
+    return current;
+  }
+  clock() {
+    return this.native.diagnoseClock();
+  }
+  read(target: boolean, name: string, contents = true) {
+    return this.native.diagnoseRead(this.lock, target, name, contents);
+  }
+  document<T>(target: boolean, name: string, shape: z.ZodType<T>): Document<T> | undefined {
+    const file = this.read(target, name);
+    return file === null ? undefined : { id: file.id, data: decoded(file, shape) };
+  }
+  get target() {
+    check(this.#target, 'unsafe');
+    return this.#target;
+  }
+  attach(where: Destination, init = false) {
+    this.native.diagnoseAttach(this.lock, where.path, where.parent, init);
+    const view = this.native.diagnoseInspect(this.lock, true);
+    check(where.folder === view.id || (init && !where.folder && !view.names.length), 'changed');
+    this.#target = { ...where, folder: view.id };
+    return view.names;
+  }
+  stage(target: boolean): Stage {
+    const stage = '.stage-' + nonce() + '.tmp';
+    return { stage, identity: this.native.diagnoseReserve(this.lock, target, stage) };
+  }
+  probe() {
+    const item = this.stage(true);
+    try {
+      this.native.diagnoseProbe(this.lock, item.stage, item.identity);
+    } finally {
+      this.remove(item.stage, item.identity);
+    }
+  }
+  remove(name: string, id: string) {
+    this.native.diagnoseRemove(this.lock, true, name, id);
+  }
+  confirm(target: boolean, name: string, id: string) {
+    this.native.diagnoseConfirm(this.lock, target, name, id);
+  }
+  publish(target: boolean, name: string, prior: string, item: Stage, body: Buffer, limit?: Fence) {
+    const operation = {
+      target,
+      name,
+      prior,
+      ...item,
+      body,
+      grant: this.#grant,
+      ...(limit ?? fence(this.clock())),
+    };
+    try {
+      this.native.diagnoseCommit(this.lock, operation);
+    } catch (error) {
+      // Accept an ambiguous reply only with proof of this exact durable object.
+      try {
+        const actual = this.read(target, name);
+        check(actual?.id === item.identity && actual.body.equals(body), 'uncertain');
+        this.confirm(target, name, item.identity);
+      } catch {
+        if (failure(error) === 'busy') throw error;
+        throw new DiagnosticIssue('uncertain');
+      }
+    }
+    if (!target && name === AUTHORITY) {
+      this.#grant = item.identity;
+      this.#consent = {
+        id: item.identity,
+        data: decoded({ id: item.identity, body, bytes: body.length }, consent),
+      };
+    }
+    return item.identity;
+  }
+  control<T>(
+    name: 'settings.json' | 'consent.json' | 'inventory.json',
+    prior: string,
+    value: T,
+    shape: z.ZodType<T>,
+    grant?: Grant,
+  ) {
+    const target = name === 'inventory.json';
+    const body = encoded(shape.parse(value));
+    check(body.length <= 512 * 1024, 'quota');
+    const item = this.stage(target);
+    try {
+      return this.publish(
+        target,
+        name,
+        prior,
+        item,
+        body,
+        grant === undefined ? undefined : fence(this.clock(), grant),
+      );
+    } catch (error) {
+      try {
+        if (this.read(target, item.stage, false)?.id === item.identity)
+          this.native.diagnoseRemove(this.lock, target, item.stage, item.identity);
+      } catch {
+        /* Left in private custody. A later inventory accounts for it. */
+      }
+      throw error;
+    }
+  }
+  log(name: string, prior: string, item: Stage, body: Buffer) {
+    check(this.#limit, 'withdrawn');
+    this.publish(true, name, prior, item, body, this.#limit);
+  }
+}
+
+export function locked<T>(
+  native: DiagnosticNative,
+  path: string,
+  create: boolean,
+  action: (tx: Transaction) => T,
+): T {
+  const token = native.diagnoseBegin(path, create);
+  try {
+    return action(new Transaction(native, token));
+  } finally {
+    native.diagnoseEnd(token);
+  }
+}

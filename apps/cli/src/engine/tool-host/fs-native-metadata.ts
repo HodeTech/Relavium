@@ -67,6 +67,7 @@ export async function captureNativeRuntimeWriteFloor(): Promise<NativeRuntimeWri
 
 /** The fixed first-party protocol identifies the loaded native component. */
 interface NativeMetadataProtocol {
+  diagnoseMarked?(fd: number): boolean;
   protocolVersion(): unknown;
   linuxOverlayEntryHasNoAttributes?: (fd: number) => unknown;
   linuxOverlayBookkeepingAttributesSupported?: (fd: number, role: number) => unknown;
@@ -238,6 +239,22 @@ async function verifyLoader(): Promise<void> {
       throw new HostDeniedError('filesystem metadata protection is unavailable');
   } finally {
     await file.close();
+  }
+}
+
+let marker: Promise<NativeMetadataProtocol['diagnoseMarked']> | undefined;
+
+/** A denial-only fact on the already open inode. Retain this check when
+ * recording is Off, including aliases in the otherwise unjailed tier. */
+export async function diagnosticObject(fd: number, privateOrAliased: boolean): Promise<boolean> {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return false;
+  try {
+    marker ??= loadNativeMetadataProtocol().then((addon) => addon.diagnoseMarked?.bind(addon));
+    const check = await marker;
+    if (check === undefined) return privateOrAliased;
+    return check(fd) !== false;
+  } catch {
+    return privateOrAliased;
   }
 }
 

@@ -43,6 +43,7 @@ import {
 } from '../../undo/plan.js';
 import {
   captureNativeRuntimeWriteFloor,
+  diagnosticObject,
   loadNativeMetadataWriteAdapter,
   readNativeUndoMetadataProfile,
   supportsStructuralChanges,
@@ -826,6 +827,8 @@ export async function readJailedFile(
     // with a name outside the jail, so a jailed tier refuses it here — race-free on the OPENED fd, before any
     // byte is read. `full` (unjailed) passes `rejectAliased: false` so a benign in-scope hard link still reads.
     if (rejectAliased && st.nlink > 1) return { kind: 'aliased' };
+    if (await diagnosticObject(handle.fd, st.nlink > 1 || (st.mode & 0o777) === 0o600))
+      return { kind: 'aliased' };
     const probe = Buffer.allocUnsafe(Math.min(BINARY_PROBE_BYTES, st.size));
     const probed = probe.length > 0 ? await readChunk(probe, 0, probe.length, 0) : 0;
     if (probe.subarray(0, probed).includes(0)) return { kind: 'binary', fullReadBytes: 0 };
@@ -985,6 +988,7 @@ export function isFsStagePath(path: string): boolean {
 }
 const PROTECTED_DIR_SEGMENTS: ReadonlySet<string> = new Set([
   '.git',
+  '.relavium-diagnostics',
   '.relavium',
   '.ssh',
   FS_STAGE_DIRECTORY,
@@ -1125,6 +1129,7 @@ function assertLexicalPathNotProtected(
  */
 const SENSITIVE_READ_DIR_SEGMENTS: ReadonlySet<string> = new Set([
   '.ssh',
+  '.relavium-diagnostics',
   '.relavium',
   FS_STAGE_DIRECTORY,
   FS_PRIVATE_INDEX_PARENT,
@@ -1313,6 +1318,30 @@ interface PreparedSnapshot {
   readonly text: string;
 }
 
+// Discovery does not read file contents. Check a private or multiply linked
+// candidate through its own handle before admitting its name or metadata.
+async function hiddenDiagnosticEntry(path: string, identity: BigIntStats): Promise<boolean> {
+  if (!identity.isFile() || (identity.nlink === 1n && (identity.mode & 0o777n) !== 0o600n))
+    return false;
+  if (process.platform !== 'darwin' && process.platform !== 'linux') return false;
+  try {
+    const handle = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const current = await handle.stat({ bigint: true });
+      if (!current.isFile() || current.dev !== identity.dev || current.ino !== identity.ino)
+        return true;
+      return await diagnosticObject(handle.fd, true);
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return true;
+  }
+}
+
 async function openFileSnapshot(
   target: string,
   maxBytes: number,
@@ -1337,6 +1366,8 @@ async function openFileSnapshot(
     if (info.isDirectory()) throw new FsCapabilityError('the target is a directory');
     if (!info.isFile() || info.nlink !== 1n)
       throw new FsScopeDeniedError('refusing a non-regular or hard-linked file');
+    if (await diagnosticObject(handle.fd, (info.mode & 0o777n) === 0o600n))
+      throw new FsScopeDeniedError('refusing a private diagnostic file');
     if (info.size > BigInt(maxBytes)) {
       if (allowLarge) return { info, bytes: undefined };
       throw new ToolPreparationError('diff_limit');
@@ -2933,6 +2964,7 @@ async function listOne(
       const linkIdentity = await identityIfPresent(lstat(real, { bigint: true }));
       if (linkIdentity === undefined) return true;
       stage.assertIdentity(linkIdentity);
+      if (await hiddenDiagnosticEntry(real, linkIdentity)) return true;
       if (entries.length >= cap) {
         truncated = true;
         return false;
@@ -3390,6 +3422,7 @@ async function discover(
           return 'next';
         }
         stage.assertIdentity(identity);
+        if (await hiddenDiagnosticEntry(candidate, identity)) return 'next';
         function queueDirectory(): 'next' | 'stop' {
           if (depth >= SCAN_DEPTH) {
             stop('depth');
@@ -3979,6 +4012,7 @@ async function collectGlobFiles(
       const matchIdentity = await identityIfPresent(stat(realResolved, { bigint: true }));
       if (matchIdentity === undefined) return true; // vanished after the stat above: skipped, never fatal
       stage.assertIdentity(matchIdentity);
+      if (await hiddenDiagnosticEntry(realResolved, matchIdentity)) return true;
       if (out.length >= maxMatches) {
         matchCap = true;
         return false;

@@ -1,0 +1,199 @@
+import { apply, controlPath, fresh, participate, prepare, state, stop } from './authority.js';
+import { locked, nonce, type Transaction } from './disk.js';
+import { Library, release, type WriterClaim } from './library.js';
+import type { DiagnosticNative } from './native.js';
+import type { Answer, Binding, Request, Snapshot } from './protocol.js';
+import { collection, incidents, preview, removal } from './review.js';
+import { check, failure, type Grant } from './schema.js';
+
+function binding(grant: Grant): Binding {
+  return {
+    generation: grant.generation,
+    revision: grant.revision,
+    until: grant.until,
+    interval: grant.settings.interval,
+  };
+}
+type Target = Extract<Request, { place: number }>;
+interface PendingReview {
+  ticket: string;
+  apply: (tx: Transaction) => Answer;
+}
+
+/** One service per authenticated child. A confirmation consumes only this
+ * child's exact review. A request cannot supply report text or a new path
+ * at publication time. */
+export class DiagnosticService {
+  #pending: PendingReview | undefined;
+  #claim: WriterClaim | undefined;
+  #generation: string | undefined;
+  #sweep = 0;
+
+  constructor(
+    readonly native: DiagnosticNative,
+    readonly home: string,
+  ) {}
+  close() {
+    this.#pending = undefined;
+    this.#release();
+  }
+  #release() {
+    const value = this.#claim;
+    this.#claim = undefined;
+    this.#generation = undefined;
+    release(this.native, value);
+  }
+  #state(tx: Transaction): Snapshot {
+    const current = state(tx, this.home);
+    return {
+      settings: current.settings,
+      active: current.grant ? binding(current.grant) : null,
+      revision: current.revision,
+      places: current.places.map((p) => p.path),
+    };
+  }
+  #review(tx: Transaction, apply: (tx: Transaction) => Answer) {
+    const ticket = nonce();
+    const now = tx.clock();
+    this.#pending = {
+      ticket,
+      apply: (next) => {
+        fresh(next, now);
+        return apply(next);
+      },
+    };
+    return ticket;
+  }
+  #library(tx: Transaction, input: Target) {
+    const current = state(tx, this.home);
+    const target = current.places[input.place];
+    check(current.revision === input.revision && target, 'changed');
+    const names = tx.attach(target);
+    return new Library(tx, names);
+  }
+  #selection(tx: Transaction, input: Target): Answer {
+    const lib = this.#library(tx, input);
+    switch (input.kind) {
+      case 'collection':
+        return { kind: 'collection', ...collection(lib) };
+      case 'incidents':
+        return { kind: 'incidents', ...incidents(lib, input.recording, input.offset) };
+      case 'preview': {
+        const view = preview(lib, input.selected, input.stamp);
+        const ticket = this.#review(tx, (next) => {
+          const target = this.#library(next, input);
+          const current = preview(target, input.selected, input.stamp, view.name);
+          check(current.text === view.text && current.path === view.path, 'changed');
+          target.copy(view.name, Buffer.from(view.text));
+          return { kind: 'copied', path: view.path, bytes: view.bytes };
+        });
+        return { kind: 'preview', ticket, path: view.path, bytes: view.bytes, output: view.output };
+      }
+      case 'remove': {
+        const view = removal(lib, input.selected);
+        const ticket = this.#review(tx, (next) => {
+          const target = this.#library(next, input);
+          check(removal(target, input.selected).stamp === view.stamp, 'changed');
+          target.remove(input.selected);
+          return { kind: 'removed' };
+        });
+        return {
+          kind: 'removal',
+          ticket,
+          path: view.path,
+          at: view.at,
+          bytes: view.bytes,
+          selected: input.selected,
+        };
+      }
+    }
+  }
+  #work(tx: Transaction, input: Request): Answer {
+    switch (input.kind) {
+      case 'join':
+        return { kind: 'active', active: binding(participate(tx, input.candidate)) };
+      case 'state':
+        return { kind: 'view', state: this.#state(tx) };
+      case 'prepare': {
+        const proposal = prepare(tx, this.home, input.change, input.revision, input.settings);
+        const ticket = this.#review(tx, (next) => {
+          const grant = apply(next, this.home, proposal);
+          if (grant?.generation !== this.#generation) this.#release();
+          this.#sweep = 0;
+          return { kind: 'view', state: this.#state(next) };
+        });
+        return {
+          kind: 'review',
+          change: input.change,
+          settings: input.settings,
+          until: proposal.until,
+          ticket,
+        };
+      }
+      case 'confirm': {
+        const pending = this.#pending;
+        this.#pending = undefined;
+        check(pending?.ticket === input.ticket, 'changed');
+        return pending.apply(tx);
+      }
+      case 'poll': {
+        const grant = tx.grant(input.generation);
+        const now = tx.clock().wall;
+        const names = tx.attach(grant.destination);
+        if (now >= this.#sweep) {
+          new Library(tx, names).cleanup(grant.settings.days);
+          this.#sweep = now + 60_000;
+        }
+        return { kind: 'active', active: binding(grant) };
+      }
+      case 'save': {
+        const grant = tx.grant(input.generation);
+        const lib = new Library(tx, tx.attach(grant.destination));
+        if (!this.#claim) {
+          lib.reconcile();
+          // A replacement child cannot silently resume an old lifetime lease.
+          check(!lib.data.recordings.some((r) => r.id === input.recording), 'uncertain');
+          lib.cleanup(grant.settings.days);
+          this.#claim = lib.start(input.recording);
+          this.#generation = grant.generation;
+        }
+        check(
+          this.#generation === grant.generation && this.#claim.recording === input.recording,
+          'withdrawn',
+        );
+        lib.append(this.#claim, input, grant.settings.days);
+        return { kind: 'saved', active: binding(grant), count: input.rows.length };
+      }
+      case 'finish': {
+        if (this.#claim) {
+          check(
+            this.#claim.recording === input.recording && this.#generation === input.generation,
+            'changed',
+          );
+          const grant = tx.grant(input.generation);
+          const lib = new Library(tx, tx.attach(grant.destination));
+          lib.close(this.#claim, input.lost);
+          this.#release();
+        }
+        return { kind: 'finished' };
+      }
+      case 'stop': {
+        this.#pending = undefined;
+        stop(tx, input.generation, input.revision);
+        this.#release();
+        return { kind: 'stopped' };
+      }
+      default:
+        return this.#selection(tx, input);
+    }
+  }
+  run(input: Request): Answer {
+    try {
+      return locked(this.native, controlPath(this.home), input.kind === 'state', (tx) =>
+        this.#work(tx, input),
+      );
+    } catch (error) {
+      return { kind: 'failed', reason: failure(error) };
+    }
+  }
+}

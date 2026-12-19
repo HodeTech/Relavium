@@ -1,0 +1,211 @@
+import { afterEach, beforeEach, describe, it, expect } from 'vitest';
+import { tmpdir } from 'node:os';
+import {
+  mkdtempSync,
+  realpathSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { diagnosticLine } from '@relavium/shared';
+import { defaults } from './authority.js';
+import { DiagnosticService } from './service.js';
+import { diagnosticNative } from './native.js';
+import { evidence, reportText } from './report.js';
+import { nonce } from './disk.js';
+import { noLoss } from './schema.js';
+import { frame, incoming, outgoing, readFrame, type Answer, type Request } from './protocol.js';
+
+function matches<K extends Answer['kind']>(
+  reply: Answer,
+  expected: K,
+): reply is Extract<Answer, { kind: K }> {
+  return reply.kind === expected;
+}
+function line(order: number, op?: number, recovered = false) {
+  const row = diagnosticLine({
+    version: 1,
+    product: '0.1.1',
+    utc: '2026-12-19T01:00:0' + String(order) + 'Z',
+    platform: 'darwin',
+    node: 22,
+    order,
+    delivery: 'unknown',
+    ...(op
+      ? {
+          operation: op,
+          occurrence: recovered ? 2 : 1,
+          attempt: recovered ? 2 : 1,
+          site: recovered ? 'provider_recovered' : 'provider_limited',
+        }
+      : { site: 'tool_failed' }),
+    ...(recovered ? { recovery: 'continued' } : {}),
+  });
+  if (!row) throw new Error('bad fixture');
+  return row;
+}
+describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
+  'one-recording support',
+  () => {
+    let home: string;
+    let service: DiagnosticService;
+    const channel = nonce();
+    let seq = 0;
+    function send<K extends Answer['kind']>(input: Request, expected: K) {
+      seq++;
+      const encoded = frame(incoming, channel, seq, input);
+      const next = readFrame(incoming, channel, seq, encoded);
+      if (!next || next.kind === 'open') throw new Error('invalid request');
+      const response = service.run(next);
+      const reply = readFrame(outgoing, channel, seq, frame(outgoing, channel, seq, response));
+      if (!reply || reply.kind === 'ready' || !matches(reply, expected))
+        throw new Error(reply?.kind === 'failed' ? reply.reason : 'unexpected reply');
+      return reply;
+    }
+    beforeEach(async () => {
+      home = mkdtempSync(join(realpathSync(tmpdir()), 'support-'));
+      service = new DiagnosticService(await diagnosticNative(), home);
+    });
+    afterEach(() => {
+      service.close();
+      rmSync(home, { recursive: true, force: true });
+    });
+    function session() {
+      const initial = send({ kind: 'state' }, 'view').state;
+      const proposal = send(
+        { kind: 'prepare', change: 'start', settings: defaults(home), revision: initial.revision },
+        'review',
+      );
+      const confirmed = send({ kind: 'confirm', ticket: proposal.ticket }, 'view').state;
+      const active = confirmed.active;
+      if (!active) throw new Error('inactive');
+      const recording = nonce();
+      const { generation } = active;
+      const rows = [line(1, 230), line(2), line(3, 230, true), line(4, 91)];
+      const save = { kind: 'save', generation, recording, lost: noLoss(), rows } as const;
+      send(save, 'saved');
+      const target = { place: 0, revision: confirmed.revision };
+      const items = send({ kind: 'incidents', ...target, recording, offset: 0 }, 'incidents');
+      expect(items.latest === rows[3]).toBe(true);
+      const selected = {
+        recording,
+        order: 1,
+        operation: 230,
+        scope: 'operation',
+        environment: false,
+      } as const;
+      const pick = { kind: 'preview', ...target, stamp: items.stamp, selected } as const;
+      return { save, pick, active, target };
+    }
+    it('saves exactly the reviewed bytes, preserving order and excluding neighbors and identifiers', () => {
+      const { save, pick, active } = session();
+      const view = send(pick, 'preview');
+      const text = reportText(view.output);
+      expect(view.output.lines).toHaveLength(2);
+      expect(text).toContain('Operation 1');
+      expect(text).toContain('Delivery unknown');
+      expect(text).toContain('+2 s');
+      expect(
+        [
+          home,
+          '2026-',
+          '0.1.1',
+          'darwin',
+          '230',
+          'tool_failed',
+          save.recording,
+          active.generation,
+        ].some((s) => text.includes(s)),
+      ).toBe(false);
+      const result = send({ kind: 'confirm', ticket: view.ticket }, 'copied');
+      expect(readFileSync(result.path).equals(Buffer.from(text))).toBe(true);
+      expect(result.bytes).toBe(Buffer.byteLength(text));
+      expect(send({ kind: 'confirm', ticket: view.ticket }, 'failed').reason).toBe('changed');
+      send(
+        { kind: 'finish', generation: save.generation, recording: save.recording, lost: noLoss() },
+        'finished',
+      );
+      send({ kind: 'stop', generation: save.generation, revision: active.revision }, 'stopped');
+      const state = send({ kind: 'state' }, 'view').state;
+      const target = { revision: state.revision, place: 0 };
+      expect(state.active).toBeNull();
+      const record = send({ kind: 'collection', ...target }, 'collection');
+      expect(record.reports).toHaveLength(1);
+      const viewLog = send(
+        { kind: 'remove', ...target, selected: { kind: 'log', item: save.recording } },
+        'removal',
+      );
+      send({ kind: 'confirm', ticket: viewLog.ticket }, 'removed');
+      expect(readFileSync(result.path).equals(Buffer.from(text))).toBe(true);
+      const name = record.reports[0]?.name;
+      if (!name) throw new Error('missing report');
+      const copy = send(
+        { kind: 'remove', ...target, selected: { kind: 'report', item: name.slice(8, -4) } },
+        'removal',
+      );
+      send({ kind: 'confirm', ticket: copy.ticket }, 'removed');
+      expect(send({ kind: 'collection', ...target }, 'collection').reports).toEqual([]);
+    });
+    it('binds the selected bytes and folder and rejects stale and repeated confirmations', () => {
+      const { save, pick } = session();
+      const view = send(
+        { ...pick, selected: { ...pick.selected, scope: 'window', environment: true } },
+        'preview',
+      );
+      expect(view.output.lines).toHaveLength(4);
+      expect(reportText(view.output)).toContain('Node 22');
+      send({ ...save, rows: [line(5)] }, 'saved');
+      expect(send({ kind: 'confirm', ticket: view.ticket }, 'failed').reason).toBe('changed');
+      expect(send(pick, 'failed').reason).toBe('changed');
+      expect(readdirSync(defaults(home).folder).some((s) => s.endsWith('.txt'))).toBe(false);
+    });
+    it('counts untrusted and truncated rows as gaps without returning any of their bytes', () => {
+      const { save, target } = session();
+      const folder = defaults(home).folder;
+      const name = readdirSync(folder).find((s) => s.endsWith('.jsonl'));
+      if (!name) throw new Error('missing log');
+      writeFileSync(join(folder, name), [line(1), 'PRIVATE', line(3), line(4)].join('\n'));
+      const results = send(
+        { kind: 'incidents', ...target, recording: save.recording, offset: 0 },
+        'incidents',
+      );
+      expect(results.gaps).toBe(true);
+      expect(results.count).toBe(2);
+      expect(JSON.stringify(results).includes('PRIVATE')).toBe(false);
+      const selected = {
+        order: 1,
+        scope: 'incident',
+        recording: save.recording,
+        environment: true,
+      } as const;
+      const view = send({ kind: 'preview', ...target, selected, stamp: results.stamp }, 'preview');
+      expect(reportText(view.output)).toContain('Gaps detected');
+    });
+    it('refuses changed channels, unknown fields, duplicate keys, oversized messages and private text', () => {
+      const value = frame(incoming, channel, 1, { kind: 'state' });
+      for (const raw of [
+        null,
+        {},
+        'a'.repeat(540000),
+        value + ' ',
+        value.replace('{', '{"version":1,'),
+        value.replace('"state"', '"state","user":"PRIVATE"'),
+      ]) {
+        expect(readFrame(incoming, channel, 1, raw)).toBeUndefined();
+      }
+      expect(readFrame(incoming, channel, 2, value)).toBeUndefined();
+      expect(readFrame(incoming, nonce(), 1, value)).toBeUndefined();
+      expect(
+        evidence.safeParse({
+          lines: ['PRIVATE'],
+          environment: false,
+          unconfirmed: false,
+          gaps: false,
+          omitted: 0,
+        }).success,
+      ).toBe(false);
+    });
+  },
+);

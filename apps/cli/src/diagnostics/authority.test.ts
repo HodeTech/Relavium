@@ -1,0 +1,125 @@
+import { it, describe, expect, afterEach, beforeEach } from 'vitest';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import {
+  realpathSync,
+  statSync,
+  renameSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  existsSync,
+  readdirSync,
+} from 'node:fs';
+import { apply, prepare, controlPath, participate, stop, state, defaults } from './authority.js';
+import { locked, type Transaction } from './disk.js';
+import { diagnosticNative, type DiagnosticNative } from './native.js';
+import type { Options } from './schema.js';
+
+describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
+  'diagnostic consent',
+  () => {
+    let home: string;
+    let native: DiagnosticNative;
+    function run<T>(action: (tx: Transaction) => T, api = native) {
+      return locked(api, controlPath(home), true, action);
+    }
+    const view = () => run((tx) => state(tx, home));
+    function review(
+      change: 'start' | 'change' | 'preferences',
+      settings: Options = defaults(home),
+    ) {
+      return run((tx) => prepare(tx, home, change, state(tx, home).revision, settings));
+    }
+    function activate() {
+      const proposal = review('start');
+      const grant = run((tx) => apply(tx, home, proposal));
+      if (!grant) throw new Error('no activation');
+      return grant;
+    }
+    beforeEach(async () => {
+      home = mkdtempSync(join(realpathSync(tmpdir()), 'consent-'));
+      native = await diagnosticNative();
+    });
+    afterEach(() => rmSync(home, { recursive: true, force: true }));
+    it('keeps preferences inactive and validates the exact initial authority for new commands', () => {
+      const path = join(controlPath(home), 'consent.json');
+      const proposal = review('preferences', { ...defaults(home), interval: 1 });
+      expect(run((tx) => apply(tx, home, proposal))).toBeNull();
+      expect(existsSync(path)).toBe(false);
+      expect(existsSync(defaults(home).folder)).toBe(false);
+      expect(view().settings.interval).toBe(1);
+      const grant = activate();
+      const file = statSync(path, { bigint: true });
+      const candidate = [file.dev, file.ino, file.birthtimeNs].map((v) => v.toString(16)).join('.');
+      expect(run((tx) => participate(tx, candidate))).toEqual(grant);
+      expect(file.size).toBeGreaterThan(256n);
+      expect(readdirSync(grant.settings.folder).sort()).toEqual([
+        '.diagnose.lock',
+        'inventory.json',
+      ]);
+      run((tx) => stop(tx, grant.generation, grant.revision));
+      expect(statSync(path).size).toBeLessThan(256);
+      expect(view().grant).toBeNull();
+      const next = activate();
+      expect(next.generation).not.toBe(grant.generation);
+      expect(() => run((tx) => participate(tx, candidate))).toThrow('withdrawn');
+      expect(() => run((tx) => tx.grant(grant.generation))).toThrow('withdrawn');
+    });
+    it('checks reviewed state after another CLI edits settings without changing the deadline', () => {
+      const grant = activate();
+      const first = review('change', { ...grant.settings, interval: 2 });
+      const other = review('change', { ...grant.settings, interval: 5 });
+      const updated = run((tx) => apply(tx, home, other));
+      expect(updated?.generation).toBe(grant.generation);
+      expect(updated?.until).toBe(grant.until);
+      expect(() => run((tx) => apply(tx, home, first))).toThrow('changed');
+      expect(() => run((tx) => stop(tx, grant.generation, grant.revision))).toThrow('changed');
+      expect(view().settings.interval).toBe(5);
+    });
+    it('requires the reviewed parent and keeps the original expiry on a destination switch', () => {
+      const first = activate();
+      const custom = join(home, 'chosen');
+      mkdirSync(custom, { mode: 0o700 });
+      const settings = { ...first.settings, folder: join(custom, '.relavium-diagnostics') };
+      const draft = review('change', settings);
+      renameSync(custom, custom + '-old');
+      mkdirSync(custom, { mode: 0o700 });
+      expect(() => run((tx) => apply(tx, home, draft))).toThrow('changed');
+      const fresh = review('change', settings);
+      const changed = run((tx) => apply(tx, home, fresh));
+      expect(changed?.generation).not.toBe(first.generation);
+      expect(changed?.until).toBe(first.until);
+      expect(view().places.map((p) => p.path)).toEqual([settings.folder, first.settings.folder]);
+      expect(() => run((tx) => tx.grant(first.generation))).toThrow('withdrawn');
+    });
+    it('withdraws under the home lock even after losing access to the old folder', () => {
+      const grant = activate();
+      renameSync(grant.settings.folder, grant.settings.folder + '-moved');
+      run((tx) => stop(tx, grant.generation, grant.revision));
+      expect(view().grant).toBeNull();
+      expect(() => run((tx) => tx.grant(grant.generation))).toThrow('withdrawn');
+    });
+    it('rejects expiry, time reversal, delayed review and a clock step during publication', () => {
+      const first = review('start');
+      function at(delta: number, elapsed = delta) {
+        return {
+          ...native,
+          diagnoseClock: () => ({
+            wall: first.reviewed.wall + delta,
+            elapsed: first.reviewed.elapsed + elapsed,
+          }),
+        };
+      }
+      expect(() => run((tx) => apply(tx, home, first), at(121000))).toThrow('changed');
+      const grant = run((tx) => apply(tx, home, first));
+      if (!grant) throw new Error('not active');
+      for (const host of [at(1800000), at(-1), at(4, 1200000)]) {
+        expect(() => run((tx) => tx.grant(grant.generation), host)).toThrow('expired');
+      }
+      const delayed = review('change', { ...grant.settings, minutes: 60 });
+      expect(() => run((tx) => apply(tx, home, delayed), at(5000))).toThrow('uncertain');
+      expect(view().grant).toEqual(grant);
+    });
+  },
+);
