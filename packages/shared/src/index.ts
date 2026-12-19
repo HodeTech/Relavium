@@ -20,6 +20,7 @@
 
 export * from './relavium-error.js';
 export * from './bytes.js';
+export * from './diagnostic-incident.js';
 export * from './canonical.js';
 export * from './auto-mode.js';
 export * from './reviewer.js';
