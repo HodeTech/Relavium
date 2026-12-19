@@ -68,6 +68,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   client.sqlite.close();
   for (const [key, value] of saved) {
     if (value === undefined) delete process.env[key];
@@ -326,6 +327,7 @@ describe('delegated result delivery into the parent chat', () => {
           return release.promise;
         });
       }
+      if (racing || uncertain) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const first = racing ? handler.processLine('first') : undefined;
       if (racing) await waiting.promise;
       const launch = await delegation.delegates.delegateTask({
@@ -351,7 +353,7 @@ describe('delegated result delivery into the parent chat', () => {
           { timeout: 2000 },
         );
         // The delivery timer fires while the user holds the serial slot before sendMessage.
-        await new Promise((resolve) => setTimeout(resolve, 150));
+        await vi.advanceTimersByTimeAsync(150);
         expect(deliveryState()).toBe('Ready for main agent');
         if (scenario === 'consumed') {
           await delegation.delegates.delegationStatus([launch.worker.id], 0);
@@ -395,7 +397,7 @@ describe('delegated result delivery into the parent chat', () => {
       }
       if (uncertain) {
         await vi.waitFor(() => expect(send).toHaveBeenCalledOnce(), { timeout: 2000 });
-        await new Promise((resolve) => setTimeout(resolve, 1100));
+        await vi.advanceTimersByTimeAsync(1100);
         expect(send).toHaveBeenCalledOnce();
         expect(requests).toHaveLength(4);
         expect(deliveryState()).toContain('Delivery unknown');

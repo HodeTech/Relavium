@@ -6,6 +6,7 @@
  * pinned byte for byte, and the popup's sentence is the same words.
  */
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -129,6 +130,21 @@ afterEach(() => {
   rmSync(homeDir, { recursive: true, force: true });
 });
 
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'reports an unreadable catalog instead of repeatedly requesting export review',
+  () => {
+    // Only POSIX non-root fixtures can enforce an unreadable directory with chmod.
+    const agents = join(cwd, '.relavium', 'agents');
+    mkdirSync(agents, { mode: 0 });
+    try {
+      expect(() => prepareSessionExport(options())).toThrow(
+        'Could not read the workflows or agents catalog',
+      );
+    } finally {
+      chmodSync(agents, 0o700);
+    }
+  },
+);
 describe('only the export shown to the user may be committed', () => {
   for (const rewrite of [false, true]) {
     for (const change of ['ancestor', 'alias', 'directory']) {

@@ -1469,6 +1469,10 @@ function unpricedQuote(
           expiresAt,
           claimedAt,
           ownerScopeSha256: owner === undefined ? null : spendOwnerSha256(owner),
+          parentSessionScopeSha256:
+            owner?.inlineSessionId === undefined
+              ? null
+              : spendOwnerSha256({ kind: 'session', id: owner.inlineSessionId }),
           runNodeId: owner?.runNodeId ?? null,
           maxInputTokens: inputLimit,
           maxOutputTokens: outputLimit,

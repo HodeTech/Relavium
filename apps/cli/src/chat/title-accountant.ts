@@ -78,6 +78,13 @@ class TitleAccountant {
       this.#opened = msg;
       try {
         this.#release = claimTitleWriter(checkFiles(msg.path), msg.sessionId);
+        // If the original parent exited between its probe and the child
+        // claim, another host may now own the primary lock. Never open
+        // history on its authority. A later takeover sees our child lock.
+        if (!process.connected || process.env['RELAVIUM_TITLE_PARENT'] !== String(process.ppid)) {
+          this.done = true;
+          return { ...header, kind: 'skip' };
+        }
         this.#client = openTitleDatabase(msg);
         return { ...header, kind: 'ready', challenge: this.challenge };
       } catch {

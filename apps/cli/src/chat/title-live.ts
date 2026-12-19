@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { randomUUID } from 'node:crypto';
 import { setImmediate as yieldToInput } from 'node:timers/promises';
 import { createChatNameStore, openTitleDatabase, titleDatabase, type Db } from '@relavium/db';
@@ -31,6 +32,7 @@ interface Options {
   idle: (purpose: ChatTitlePurpose) => boolean;
   limits: () => TitleClaim['limits'];
   refresh: () => void;
+  warn?: () => void;
 }
 export type LiveTitles = ReturnType<typeof liveTitles>;
 export type SuggestionReview = Extract<ReturnType<LiveTitles['review']>, { kind: 'ready' }>;
@@ -58,6 +60,10 @@ export function liveTitles(options: Options) {
     },
     { once: true },
   );
+  function failed() {
+    incident('storage_failed');
+    if (!workOwner?.signal.aborted) options.warn?.();
+  }
   function revision() {
     return createChatNameStore(db).read(sessionId, workingDir)?.revision;
   }
@@ -212,6 +218,10 @@ export function liveTitles(options: Options) {
             await owner.close();
           }
         } catch {
+          if (!combined.aborted) {
+            notice = 'Chat name unavailable. Check /cost. Draft kept.';
+            failed();
+          }
           return undefined;
         } finally {
           release();
@@ -222,7 +232,10 @@ export function liveTitles(options: Options) {
       if (purpose === 'automatic') return attempt();
       let job: Promise<string | undefined>;
       try {
-        job = workOwner.enter(attempt);
+        job = workOwner.enter(attempt).catch(() => {
+          failed();
+          return undefined;
+        });
       } catch {
         release();
         return;
@@ -251,7 +264,7 @@ export function liveTitles(options: Options) {
       const next = offer('suggestion', excerpt, expectedRevision, editor);
       if (next) return next;
     } catch {
-      /* A failed review must leave local editing available. */
+      incident('storage_failed');
     }
     return {
       kind: 'unavailable' as const,
@@ -283,10 +296,10 @@ export function liveTitles(options: Options) {
               const plan = offer('automatic', excerpt, expected, () => at === epoch);
               await plan?.run(workOwner.signal);
             } catch {
-              /* An optional name never replaces a foreground error. */
+              failed();
             }
           })
-          .catch(() => {});
+          .catch(failed);
       } catch {
         /* A closing owner admits no new title. */
       }

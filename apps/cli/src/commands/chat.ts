@@ -1933,6 +1933,7 @@ async function chatResumeCommandBody(
       let historyBound = transcriptBoundFor(chatAltActive(deps, config.altScreen));
       const restore = () =>
         prepareRestoredHistory({
+          record: loaded.session,
           messages: loaded.messages,
           memory: savedAgent.memory,
           transcriptBound: historyBound,
@@ -3303,6 +3304,7 @@ export function createChatLineHandler(
           operator: titleControl,
           built,
           generation: persister.titleGeneration,
+          warn: () => announce('Chat name could not be verified. Check /cost and /rename.'),
           refresh: () => {
             const current = refreshName();
             if (deps.inlineTitleNotices && current?.source === 'model')
@@ -3316,6 +3318,8 @@ export function createChatLineHandler(
               !reservedTurns &&
               !workflowLaunchRunning &&
               !delegatedDeliveryRunning &&
+              !inbox.size &&
+              delegatedDeliveryTimer === undefined &&
               !deliveryPaused &&
               !stop &&
               !cancelled &&
@@ -3378,7 +3382,12 @@ export function createChatLineHandler(
       if (renameOpen) return;
       // Choose the batch only after earlier turns have settled. A waiting turn
       // may have read a worker result, answered its question or paused delivery.
-      void withTurnSlot(flushDelegatedResults);
+      void withTurnSlot(flushDelegatedResults).catch(() => {
+        deliveryPaused = true;
+        incident('worker_failed');
+        if (!stop && !cancelled)
+          announce('Worker delivery paused. Review /activity before continuing.');
+      });
     }, delayMs);
     delegatedDeliveryTimer.unref?.();
   }
@@ -4784,6 +4793,7 @@ export function createChatLineHandler(
             }
             const project = new AdaptiveProject({
               intent,
+              authoringHome: readLiveConfig().homeDir,
               brief: line,
               ...(follow ? { selected: follow } : {}),
               retain: (record) => projects?.add(activityId, record),

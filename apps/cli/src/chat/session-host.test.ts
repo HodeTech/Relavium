@@ -2806,6 +2806,80 @@ describe('buildResumedChatSession (2.N)', () => {
     expect(built.resumeState.turnCount).toBe(0);
   });
 
+  it('offers workflow names on a V10 resume only after the owner selects them', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'relavium-v10-resume-'));
+    try {
+      const legacy = RECOGNISED_BUILT_IN_DEFINITIONS.find(
+        ({ tools }) => tools.includes('run_workflow') && !tools.includes('list_workflows'),
+      );
+      if (!legacy) throw new Error('Missing frozen workflow grant');
+      const requests: LlmRequest[] = [];
+      const built = await buildResumedChatSession({
+        record: record({
+          context: { workingDir: base, fsScopeTier: 'project' },
+          agentSnapshot: {
+            ...RESUME_AGENT,
+            system_prompt: legacy.systemPrompt,
+            tools: [...legacy.tools],
+          },
+        }),
+        messages: [],
+        operatorHomeDir: base,
+        ...workflowRoot(base),
+        instructions: noInstructions,
+        chat: EMPTY_CHAT,
+        now: () => Date.parse(ISO),
+        providers: scriptedResolver(
+          [textTurn('before'), textTurn('after')],
+          'anthropic',
+          (request) => requests.push(request),
+        ),
+        delegation: createDelegationPort().delegates,
+      });
+      try {
+        expect(built.agent.tools).not.toContain('list_workflows');
+        const workflows = built.workflows;
+        if (!workflows?.mayList) throw new Error('Missing list grant');
+        const path = { path: base, dev: '0', ino: '1' };
+        workflows.sharing.bind({
+          destination: 'Chat',
+          list: workflows.mayList,
+          launch: true,
+          current: () => true,
+          changed: () => {},
+          read: () =>
+            Promise.resolve(
+              new Map([
+                [
+                  'alpha',
+                  {
+                    digest: 'a',
+                    expectedSourceDigest: 'a',
+                    reviewedReferences: null,
+                    expectedArtifactIdentity: { artifact: path, workspace: path, project: path },
+                  },
+                ],
+              ]),
+            ),
+        });
+        await built.session.sendMessage('hello');
+        const page = await workflows.sharing.review();
+        if (!page) throw new Error('Missing review');
+        expect(await workflows.sharing.apply(page, ['alpha'], new AbortController().signal)).toBe(
+          true,
+        );
+        await built.session.sendMessage('what workflows are shared?');
+        expect(
+          requests.map((r) => r.tools?.some((t) => t.name === 'list_workflows') ?? false),
+        ).toEqual([false, true]);
+      } finally {
+        built.session.cancel();
+        await built.recordedEvents;
+      }
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
   it('keeps separate inline workflow activity identities across repeated resumes', async () => {
     const base = mkdtempSync(join(tmpdir(), 'relavium-inline-resume-'));
     const yaml = `schema_version: '1.0'

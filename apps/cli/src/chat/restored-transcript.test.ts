@@ -67,6 +67,7 @@ function restore(
   memory?: Readonly<Memory>,
 ) {
   return restoreSessionTranscript({
+    record,
     messages,
     memory,
     transcriptBound: FULLSCREEN_TRANSCRIPT_BOUND,

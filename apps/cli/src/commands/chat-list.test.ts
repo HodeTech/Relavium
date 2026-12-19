@@ -74,7 +74,7 @@ describe('chatListCommand (2.O)', () => {
     expect(out()).toBe('No agent sessions yet.\n');
   });
 
-  it('sanitizes a crafted session title (no ANSI/control injection, no row break)', () => {
+  it('hides an unverified legacy title', () => {
     // A persisted title with an OSC/CSI escape + a newline must not break the one-row layout or inject a
     // terminal control sequence. No verified origin exists for this legacy title.
     opened.store.createSession(makeSession({ id: 'sess-x', title: '\x1b]0;pwn\x07evil\nrow2' }));
@@ -87,6 +87,17 @@ describe('chatListCommand (2.O)', () => {
     expect(text.trimEnd().split('\n')).toHaveLength(2); // heading + ONE session row (no smuggled extra line)
   });
 
+  it('sanitizes even a malformed title supplied by the store', () => {
+    const { io, out } = captureIo();
+    const d = deps(io);
+    const corrupted = makeSession({ id: 'crafted', title: 'Safe\x1b[2J\nextra\x07' });
+    const overrides = { ...opened, store: { ...opened.store, listSessions: () => [corrupted] } };
+    expect(chatListCommand({ ...d, openSessionStore: () => overrides })).toBe(EXIT_CODES.success);
+    expect(out()).toContain('crafted');
+    expect(out()).not.toContain('\x1b');
+    expect(out()).not.toContain('\x07');
+    expect(out().trimEnd().split('\n')).toHaveLength(2);
+  });
   it('marks a clipped label only on the human line and preserves a typed ellipsis', () => {
     const title = 'x'.repeat(38) + '…';
     opened.store.createSession(makeSession({ id: 'clip' }));

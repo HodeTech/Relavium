@@ -27,6 +27,11 @@ function stamp({ dev, ino, size, ctimeNs, mtimeNs }: BigIntStats) {
 // changed by our own placement. Follow a linked entry only inside the root.
 function inventory(root: string) {
   const files = new Map<string, unknown>();
+  const unreadable = () =>
+    new CliError(
+      'invalid_invocation',
+      'Could not read the workflows or agents catalog. Check directory access and the entry limit.',
+    );
   try {
     for (const kind of kinds) {
       const path = join(root, kind);
@@ -34,13 +39,13 @@ function inventory(root: string) {
       // discoverCatalog owns the invocation diagnostic for a non-directory.
       if (!catalog || (!catalog.isDirectory() && !catalog.isSymbolicLink())) continue;
       const dir = canonicalProjectPath(path);
-      if (!dir || !isWithinFsRoot(root, dir)) throw changedExport();
+      if (!dir || !isWithinFsRoot(root, dir)) throw unreadable();
       const stream = opendirSync(dir);
       try {
         for (let i = 0; ; i++) {
           const entry = stream.readSync();
           if (!entry) break;
-          if (i >= MAX_CATALOG_DIRECTORY_ENTRIES) throw changedExport();
+          if (i >= MAX_CATALOG_DIRECTORY_ENTRIES) throw unreadable();
           if (!/\.ya?ml$/iu.test(entry.name)) continue;
           if (entry.name.includes('\ufffd')) throw changedExport();
           const file = join(dir, entry.name);
@@ -62,8 +67,10 @@ function inventory(root: string) {
       }
     }
     return files;
-  } catch {
-    throw changedExport();
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') throw changedExport();
+    throw unreadable();
   }
 }
 

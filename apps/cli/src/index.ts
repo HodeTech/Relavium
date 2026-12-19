@@ -29,7 +29,9 @@ if (process.argv[2] === DIAGNOSTIC_CHILD) {
     process.send &&
     process.execArgv.length === 0 &&
     process.env['RELAVIUM_TITLE_PARENT'] === String(process.ppid) &&
-    /^[0-9a-f-]{36}$/u.test(process.env['RELAVIUM_TITLE_CHANNEL'] ?? '')
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
+      process.env['RELAVIUM_TITLE_CHANNEL'] ?? '',
+    )
   ) {
     try {
       process.exitCode = await (await import('./run.js')).runTitleAccountant();

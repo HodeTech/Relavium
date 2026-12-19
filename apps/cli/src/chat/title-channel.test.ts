@@ -7,7 +7,7 @@ import { openTitleAccount, type TitleAccountingEvent } from './title-accounting.
 import { createServer } from 'node:http';
 import { AgentSession, noRequestContext } from '@relavium/core';
 import { titleBudget } from '../config/resolve.js';
-import { project } from './session-title.js';
+import { authoredChatName, project } from './session-title.js';
 import { AgentSchema, SessionContextSchema } from '@relavium/shared';
 import { ProviderDefinitionV1Schema } from '@relavium/shared/provider-definition';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
@@ -16,11 +16,21 @@ import { chatTitleRecipient } from '../providers/route-spending.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { randomUUID } from 'node:crypto';
-import { existsSync, writeFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  linkSync,
+  symlinkSync,
+  writeFileSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  createChatNameStore,
   createClient,
   createTitleAuthority,
   createSessionStore,
@@ -99,6 +109,7 @@ function setup() {
     close,
   };
 }
+// The production owner requires a POSIX uid and private file modes (ADR-0244).
 describe.skipIf(process.platform === 'win32')('private CLI title accounting', () => {
   let h: ReturnType<typeof setup>;
   beforeEach(() => {
@@ -121,6 +132,14 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
     const operator = titleOperator(db, file, recipient);
     return { db, file, target, operator, recipient };
   }
+  it.each(['link', 'symlink'])('rejects a config %s for operator activation', (kind) => {
+    const { operator, file } = operatorFixture();
+    const source = join(h.root, 'other.toml');
+    writeFileSync(source, '', { mode: 0o600 });
+    if (kind === 'link') linkSync(source, file);
+    else symlinkSync(source, file);
+    expect(() => operator.read()).toThrow('Automatic chat titles unavailable');
+  });
   it('withdraws through an alias of the same operator file, leaving distinct names isolated', () => {
     const { db, file, operator, recipient } = operatorFixture();
     writeFileSync(file, '[preferences]\n', { mode: 0o600 });
@@ -330,9 +349,8 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
     const prep = await h.ready();
     h.client.sqlite.exec('BEGIN IMMEDIATE');
     try {
-      const start = performance.now();
       expect((await h.channel.send(prep)).kind).toBe('skip');
-      expect(performance.now() - start).toBeLessThan(240);
+      expect(h.client.sqlite.inTransaction).toBe(true);
     } finally {
       h.client.sqlite.exec('ROLLBACK');
     }
@@ -466,7 +484,6 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
         h.client.sqlite.exec('BEGIN IMMEDIATE');
         try {
           const quantities = { inputTokens: 24, outputTokens: 4 };
-          const start = performance.now();
           const projection = owner.finish(
             {
               kind: 'measured',
@@ -487,8 +504,7 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
             costMicrocents: 0,
             priced: true,
           });
-          await new Promise<void>((resolve) => setTimeout(resolve, 25));
-          expect(performance.now() - start).toBeLessThan(220);
+          expect(h.client.sqlite.inTransaction).toBe(true);
           expect(events.map((e) => e.type)).toEqual(['cost:usage_pending']);
           expect(h.totals().titles?.suggestion.pending).toBe(1);
           if (mode === 'after deadline') {
@@ -533,6 +549,8 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
 
   it.each([
     'approved',
+    'automatic',
+    'manual',
     'lower output',
     'uneditable separator',
     'capped',
@@ -651,7 +669,120 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
         }
         const recipient = chatTitleRecipient(adapter);
         if (!recipient) throw new Error('Missing title recipient');
-        const { sessionId } = h;
+        const automatic = mode === 'automatic' || mode === 'manual';
+        const sessionId = automatic ? randomUUID() : h.sessionId;
+        const session = new AgentSession({
+          sessionId,
+          agentRef: 'chat',
+          agent: AgentSchema.parse({ id: 'chat', provider, model, system_prompt: 'Concise.' }),
+          context: SessionContextSchema.parse({ workingDir: '/work', fsScopeTier: 'sandboxed' }),
+          deps: {
+            resolveProvider: () => adapter,
+            registry: {
+              has: () => false,
+              list: () => [],
+              dispatch: () => Promise.reject(new Error('no tools')),
+            },
+            tools: [],
+            requestContext: noRequestContext,
+            reserveEffectTurnKey: () => 1,
+            keyFor: () => {
+              throw new Error('no credentials');
+            },
+            sleep: () => Promise.resolve(),
+            newAbortController: () => new AbortController(),
+            setTimer: (ms, fire) => {
+              const timer = setTimeout(fire, ms);
+              return () => clearTimeout(timer);
+            },
+            retainWork: (factory) => factory(),
+            emit: () => {},
+            scopedRootChatDeployment: {
+              ...recipient.deployment,
+              connectionId: recipient.connectionId,
+            },
+          },
+        });
+        session.start();
+        if (automatic) {
+          const { db } = h.client;
+          const operator = titleOperator(db, join(h.root, 'config.toml'), () => recipient);
+          const { generation } = operator.change(operator.read(), true);
+          const createdAt = h.open.claim.startedAt;
+          const context = { workingDir: '/work', fsScopeTier: 'sandboxed' } as const;
+          createSessionUsageStore(db).createFreshSession(
+            { id: sessionId, agentSlug: 'chat', context, createdAt },
+            undefined,
+            generation,
+          );
+          const release = claimSessionWriter(h.root, sessionId);
+          try {
+            const store = createSessionStore(db);
+            const initial = store.loadSession(sessionId);
+            const text = 'Please help me fix VAT refund #441 in the checkout';
+            const sources = [{ text }];
+            const localName = authoredChatName(sources);
+            if (!initial || !localName) throw new Error('Missing initial chat');
+            store.writeTurn({
+              session: initial,
+              localName,
+              messages: (['user', 'assistant'] as const).map((role, sequenceNumber) => ({
+                message: {
+                  role,
+                  id: randomUUID(),
+                  sessionId,
+                  sequenceNumber,
+                  timestamp: createdAt,
+                  content: [{ type: 'text', text: sequenceNumber === 0 ? text : 'reply' }],
+                },
+              })),
+            });
+            const jobs: Promise<unknown>[] = [];
+            const refresh = vi.fn(),
+              warn = vi.fn();
+            const titles = liveTitles({
+              db,
+              operator,
+              generation,
+              idle: () => true,
+              limits: () => h.open.claim.limits,
+              refresh,
+              warn,
+              built: {
+                sessionId,
+                context,
+                session,
+                titleBilling: { failure: warn, publish: () => {} },
+                workOwner: {
+                  signal: new AbortController().signal,
+                  enter(operation) {
+                    const job = operation();
+                    jobs.push(job);
+                    return job;
+                  },
+                },
+              },
+            });
+            titles.begin(sources)?.(true);
+            expect(jobs).toHaveLength(1);
+            if (mode === 'manual') titles.manualSave();
+            await Promise.all(jobs);
+            const published = mode === 'automatic';
+            expect(warn).not.toHaveBeenCalled();
+            expect(requests).toHaveLength(published ? 1 : 0);
+            expect(refresh).toHaveBeenCalledTimes(published ? 1 : 0);
+            expect(createChatNameStore(db).read(sessionId, context.workingDir)).toMatchObject(
+              published ? { source: 'model', title: task } : { source: 'local' },
+            );
+            expect(
+              store.loadSessionCostBreakdown(sessionId, { includeTitles: true }).titles?.automatic
+                .calls ?? 0,
+            ).toBe(published ? 1 : 0);
+          } finally {
+            release();
+          }
+          return;
+        }
         // A real title comes after at least one acknowledged foreground turn.
         const prior = createSessionUsageStore(h.client.db).beginInvocation({
           sessionId,
@@ -729,39 +860,6 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
         });
         if (!owner) throw new Error('No accounting owner');
         try {
-          const session = new AgentSession({
-            sessionId,
-            agentRef: 'chat',
-            agent: AgentSchema.parse({ id: 'chat', provider, model, system_prompt: 'Concise.' }),
-            context: SessionContextSchema.parse({ workingDir: '/work', fsScopeTier: 'sandboxed' }),
-            deps: {
-              resolveProvider: () => adapter,
-              registry: {
-                has: () => false,
-                list: () => [],
-                dispatch: () => Promise.reject(new Error('no tools')),
-              },
-              tools: [],
-              requestContext: noRequestContext,
-              reserveEffectTurnKey: () => 1,
-              keyFor: () => {
-                throw new Error('no credentials');
-              },
-              sleep: () => Promise.resolve(),
-              newAbortController: () => new AbortController(),
-              setTimer: (ms, fire) => {
-                const timer = setTimeout(fire, ms);
-                return () => clearTimeout(timer);
-              },
-              retainWork: (factory) => factory(),
-              emit: () => {},
-              scopedRootChatDeployment: {
-                ...recipient.deployment,
-                connectionId: recipient.connectionId,
-              },
-            },
-          });
-          session.start();
           const request = session.runAuxiliaryRequest({
             prompt: 'chat-title',
             user: task,

@@ -65,7 +65,7 @@ export interface EditName {
 
 const refused =
   'Use 1–80 characters on one line, up to 512 bytes. Avoid secrets, controls and menu symbols.';
-const unavailable = { notice: 'Chat unavailable. Reopen it from Resume.' };
+const unavailable = { notice: 'Chat unavailable. Refresh Resume and try again.' };
 const invalid = (value: string) => (!editableChatName(value) ? refused : undefined);
 
 export function requestChatName(

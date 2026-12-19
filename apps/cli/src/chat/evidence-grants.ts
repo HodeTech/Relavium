@@ -1,3 +1,4 @@
+import { byCodeUnit } from '@relavium/shared';
 import { randomBytes } from 'node:crypto';
 import type { SessionEvidenceScope } from '@relavium/shared';
 
@@ -101,7 +102,7 @@ export class EvidenceGrants {
       entries.map((entry) => [JSON.stringify([entry.id, entry.revision, entry.source]), entry]),
     );
     if (!unique.size) return this.base;
-    const keys = [...unique.keys()].sort();
+    const keys = [...unique.keys()].sort(byCodeUnit);
     const key = JSON.stringify(keys);
     const old = this.#keys.get(key);
     if (old) return { ...this.base, audience: old };

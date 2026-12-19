@@ -3299,6 +3299,7 @@ function withBuiltInChatGrants(
         'delegation_control',
         // The workflow tools are dropped by `narrowToWired` on a host without the workflow delegates.
         'author_workflow',
+        'list_workflows',
         'run_workflow',
       ]),
     ],

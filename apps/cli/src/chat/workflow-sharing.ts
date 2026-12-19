@@ -1,3 +1,4 @@
+import { byCodeUnit } from '@relavium/shared';
 import type { AbortSignalLike } from '@relavium/shared';
 import type { SavedDraft } from '../authoring/draft.js';
 import type { WorkflowRunRequest } from '../authoring/workflow-tool.js';
@@ -181,7 +182,7 @@ export class WorkflowSharing implements WorkflowNamesPort {
       if (!pending.catalog) return false;
       const now = await this.#read(owner);
       if (!now) return false;
-      for (const name of names.sort()) {
+      for (const name of names.sort(byCodeUnit)) {
         const digest = pending.catalog.get(name)?.digest;
         const item = now.get(name);
         if (!digest || item?.digest !== digest) return false;

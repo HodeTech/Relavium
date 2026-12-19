@@ -1,9 +1,10 @@
-import { interruptionPhrase } from '@relavium/core';
+import { interruptionPhrase, reconstructSessionState } from '@relavium/core';
 import {
   projectSessionHistory,
   resemblesLegacyDelivery,
   SESSION_ASK_TOOL_NAME,
   type Memory,
+  type AgentSessionRecord,
   type SessionAskRecord,
   type SessionInterruption,
   type SessionMessage,
@@ -117,19 +118,22 @@ function ambiguous(message: SessionMessage) {
 
 /** Presentation projection only. Canonical user text is never used as a display fallback. */
 export function restoreSessionTranscript(options: {
+  readonly record?: AgentSessionRecord;
   readonly messages: readonly SessionMessage[];
   readonly memory: Readonly<Memory> | undefined;
   readonly transcriptBound: TranscriptBound;
   readonly readDisplay: (sequences: readonly number[]) => ReadonlyMap<number, string>;
 }): readonly TranscriptEntry[] {
   const projection = projectSessionHistory(options.messages, false);
-  const withheld = options.messages.some(
-    (row) =>
-      ambiguous(row) ||
-      row.content.some(
-        (part) => part.type === 'session_evidence' || part.type === 'session_derivative',
-      ),
-  );
+  const withheld = options.record
+    ? reconstructSessionState(options.record, options.messages).evidenceWithheld === true
+    : options.messages.some(
+        (row) =>
+          ambiguous(row) ||
+          row.content.some(
+            (part) => part.type === 'session_evidence' || part.type === 'session_derivative',
+          ),
+      );
   const units: Unit[] = projection.turns.flatMap((turn) => [
     ...turn.legacyUserPrefix.map((user) => ({ user })),
     {
