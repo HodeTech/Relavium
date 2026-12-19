@@ -296,7 +296,8 @@ export async function applyUndo(
       await journal.recordRevert({ t: 'retired', v: 1, id, n: entry.n });
       try {
         await journal.reclaim(entry);
-      } catch {
+      } catch (cause) {
+        classified('cleanup_failed', cause, { stage: 'cleanup' });
         // The result is already durable. The owned-session sweep may reclaim a retained image.
       }
     } else {

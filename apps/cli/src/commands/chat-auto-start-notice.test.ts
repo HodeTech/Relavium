@@ -107,7 +107,8 @@ function chatDeps(drive: ChatDriver, turns: number) {
     global: { cwd, json: false, color: false, configPath: undefined, verbosity: 'normal' },
     providers: scriptedResolver(Array.from({ length: turns }, () => textTurn('ok'))),
     openSessionStore: () => ({ store: sessions, db: client.db, close: () => undefined }),
-    uuid: () => `auto-start-${String(id++)}`,
+    // The real Undo store validates the session identity even on a read.
+    uuid: () => `00000000-0000-4000-8000-${String(id++).padStart(12, '0')}`,
     drive,
     buildSession: async (options) => {
       const built = await buildChatSession(options);

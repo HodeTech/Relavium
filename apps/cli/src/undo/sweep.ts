@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, opendirSync, readSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -75,7 +76,7 @@ function checkEnded(root: InstructionStateDirectory, id: string) {
   };
 }
 
-type NameBudget = { names: number };
+type NameBudget = { names: number; failed: boolean };
 type OwnedFile = { path: string; stat: ReturnType<typeof assertStateFilePath> };
 type SweepCandidate = { id: string; at: number };
 
@@ -124,6 +125,7 @@ function scanSessions(
             if (ended !== undefined) candidates.push({ id, at: ended.at });
           } catch {
             // Unknown directory, owner or path evidence is retained.
+            budget.failed = true;
           }
         }
         return { visited, slots };
@@ -241,10 +243,10 @@ export async function sweepEndedUndo(
   const deadline = performance.now() + 100;
   // Leave room to persist progress even when checking local session folders is slow.
   const scanDeadline = deadline - 50;
+  const budget = { names: 512, failed: false };
   try {
     const root = openUndoRoot(home, false);
     if (root === undefined) return 'complete';
-    const budget = { names: 512 };
     const candidates: SweepCandidate[] = [];
     let scanned = 0;
     let slots = Infinity;
@@ -294,12 +296,17 @@ export async function sweepEndedUndo(
         );
         if (!removed) unfinished = true;
       } catch {
+        budget.failed = true;
         unfinished = true;
       }
     }
     return !unfinished && performance.now() < deadline ? 'complete' : 'incomplete';
   } catch {
+    budget.failed = true;
     return 'incomplete';
+  } finally {
+    // One warning per pass. Reaching the time or name budget is routine.
+    if (budget.failed) incident('cleanup_failed', { stage: 'cleanup' });
   }
 }
 

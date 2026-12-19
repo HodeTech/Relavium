@@ -522,3 +522,169 @@ recordingCase(
     }
   },
 );
+
+recordingCase(
+  'distinguishes a failed background sweep from a skipped or bounded pass',
+  async () => {
+    const { options } = await fixture();
+
+    await verifyRecording([], async () => {
+      expect(await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('complete');
+      const clock = vi.spyOn(performance, 'now');
+      try {
+        await mkdir(join(options.home, '.relavium', 'undo-v1'), { recursive: true, mode: 0o700 });
+        clock.mockReturnValueOnce(0).mockReturnValue(200);
+        expect(await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('incomplete');
+      } finally {
+        clock.mockRestore();
+      }
+    });
+    const broken = await fixture();
+    await mkdir(join(broken.options.home, '.relavium'), { mode: 0o700 });
+    await writeFile(join(broken.options.home, '.relavium', 'undo-v1'), 'PRIVATE_UNDO', {
+      mode: 0o600,
+    });
+    const session = new ChatUndo(broken.options);
+    const [warning] = await verifyRecording(['cleanup_failed'], async () => {
+      session.startSweep();
+      await vi.waitFor(() => expect(session.describe().cleanupIncomplete).toBe(true));
+      session.startSweep();
+      await yieldToLoop();
+    });
+    expect(warning?.stage).toBe('cleanup');
+  },
+);
+
+recordingCase(
+  'reports a retained undo image without revoking a successful restoration',
+  async () => {
+    const { journal, before, input } = await fixture();
+    try {
+      const capture = await journal.begin(input, before);
+      if ('state' in capture) throw new Error(capture.reason);
+      await capture.settle({ identity: publicationIdentity, dirs: [] });
+      const workspace: UndoWorkspace = {
+        observe: (path) =>
+          Promise.resolve({
+            kind: 'file' as const,
+            canonical: path,
+            ...input.post,
+            identity: publicationIdentity,
+          }),
+        apply: async (_effect, _image, beforePublish) => {
+          await beforePublish();
+          return publicationIdentity;
+        },
+      };
+      const plan = await planUndo(journal.readOnlyIndex, capture.entry.u, workspace);
+      vi.spyOn(journal, 'reclaim').mockRejectedValueOnce(new Error('PRIVATE_IMAGE'));
+      await verifyRecording(['cleanup_failed'], async () => {
+        expect(await applyUndo(journal, plan, workspace)).toMatchObject({
+          restored: 1,
+          needsInspection: false,
+        });
+        expect(journal.readOnlyIndex.retired.has(capture.entry.n)).toBe(true);
+      });
+    } finally {
+      await journal.close();
+    }
+  },
+);
+
+recordingCase(
+  'records failed Undo storage once across load, capture, settlement and notice callbacks',
+  async () => {
+    await verifyRecording(
+      [
+        'storage_failed',
+        'storage_failed',
+        'persistence_failed',
+        'persistence_failed',
+        'persistence_failed',
+        'persistence_failed',
+      ],
+      async () => {
+        for (const mode of [
+          'read',
+          'create',
+          'capture',
+          'settle',
+          'notice',
+          'delivered',
+        ] as const) {
+          const { options, folder, input, before } = await fixture();
+          const undo = new ChatUndo(options);
+          const { journal } = undo;
+          try {
+            if (mode === 'read' || mode === 'create') {
+              await mkdir(join(options.home, '.relavium'), { mode: 0o700 });
+              await writeFile(join(options.home, '.relavium', 'undo-v1'), 'PRIVATE_INDEX', {
+                mode: 0o600,
+              });
+              if (mode === 'read') await expect(undo.list()).rejects.toThrow();
+              else
+                expect(await journal.begin(input, before)).toMatchObject({
+                  reason: 'store_unavailable',
+                });
+              expect(journal.unavailable).toBe(true);
+              continue;
+            }
+            const capture = await journal.begin(input, before);
+            if ('state' in capture) throw new Error(capture.reason);
+            const settle = () => capture.settle({ identity: publicationIdentity, dirs: [] });
+            if (mode !== 'settle') await settle();
+            if (mode === 'delivered')
+              await journal.recordRevert({ t: 'revert', v: 1, id: 1, from: 1, at: Date.now() });
+            await appendFile(join(folder, 'index.ndjson'), 'x');
+            if (mode === 'capture')
+              expect(await journal.begin(input, before)).toMatchObject({
+                reason: 'store_unavailable',
+              });
+            else if (mode === 'settle') await expect(settle()).rejects.toThrow();
+            else if (mode === 'notice') await expect(undo.firstTeachingNotice()).rejects.toThrow();
+            else await expect(undo.noteDelivered([1])).rejects.toThrow();
+            expect(journal.unavailable).toBe(true);
+          } finally {
+            await journal.close();
+          }
+        }
+      },
+    );
+  },
+);
+
+recordingCase(
+  'observes failed release accounting but not an ordinary release or an excluded size',
+  async () => {
+    for (const mode of ['normal', 'void', 'reclaim'] as const) {
+      const { journal, before, input, folder } = await fixture();
+      try {
+        await verifyRecording(mode === 'normal' ? [] : ['cleanup_failed'], async () => {
+          expect(journal.coverageFor(9 * 1024 * 1024)).toMatchObject({
+            state: 'uncovered',
+            reason: 'file_over_8_mib',
+          });
+          const capture = await journal.begin(input, before);
+          if ('state' in capture) throw new Error(capture.reason);
+          if (mode !== 'normal') await rm(join(folder, '..', '.capacity.json'));
+          if (mode === 'reclaim') {
+            await capture.settle({ identity: publicationIdentity, dirs: [] });
+            await journal.recordRevert({ t: 'revert', v: 1, id: 1, from: 1, at: Date.now() });
+            await journal.recordRevert({
+              t: 'undone',
+              v: 1,
+              id: 1,
+              n: 1,
+              step: 0,
+              result: 'already_restored',
+            });
+            await journal.recordRevert({ t: 'retired', v: 1, id: 1, n: 1 });
+            await journal.reclaim(capture.entry);
+          } else await capture.voidBeforeEffect();
+        });
+      } finally {
+        await journal.close();
+      }
+    }
+  },
+);
