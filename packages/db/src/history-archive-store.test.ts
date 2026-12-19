@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 
 import { RunEventSchema, type SessionStatus } from '@relavium/shared';
 import { eq } from 'drizzle-orm';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { createActiveContextStore, SessionActiveContextError } from './active-context.js';
 import { createClient, runMigrations, type DbClient } from './client.js';
@@ -1062,6 +1062,7 @@ function activityHistory(held = new Set<string>(), writers = new Set<string>()) 
     now: () => now,
     heldSessions: () => held,
     writerHeld: (id) => writers.has(id),
+    consistentWorkers: () => true,
     inspect: (r) => (r.payloadJson === '{}' ? r.refId : undefined),
   });
 }
@@ -1296,7 +1297,14 @@ it('requires the exact realized USD ledger event even at zero before removal or 
       'move',
       store.list('move').rows.filter((r) => r.id === 'mismatch'),
     ),
-  ).rejects.toMatchObject({ code: 'unsettled' });
+  ).rejects.toMatchObject({ code: 'unsettled', unsettledPositions: [0] });
+  const selection = store
+    .list('move')
+    .rows.filter((r) => ['missing', 'match', 'mismatch'].includes(r.id));
+  await expect(store.prepare('move', selection)).rejects.toMatchObject({
+    code: 'unsettled',
+    unsettledPositions: selection.flatMap((row, i) => (row.id === 'match' ? [] : [i])),
+  });
   expect((await store.prepare('move', 'all')).rows.map((r) => r.id)).toEqual(['match']);
   expect(await maintenance().prepare()).toMatchObject({ runCount: 1, excluded: 4 });
 });
@@ -1310,6 +1318,7 @@ it('keeps invalid summary bytes and refuses to prune outside a reviewed selectio
     uuid: randomUUID,
     heldSessions: () => new Set(),
     writerHeld: () => false,
+    consistentWorkers: () => true,
     inspect: () => 'name',
   });
   expect(history.list('move').rows[0]?.blocked).toBe('unsettled');
@@ -1356,4 +1365,106 @@ it('rolls back 0064 together and backfills project paging for existing activity 
   expect(activityHistory().list('move').rows[0]?.id).toBe('owner-original');
   expect((await activityHistory().prepare('move', 'all')).publish().count).toBe(1);
   expect(client.sqlite.pragma('foreign_key_check')).toEqual([]);
+});
+
+it('expires folder-wide reviews when a terminal lease lapses without a database write', async () => {
+  let clock = now;
+  run('leased');
+  run('ready');
+  client.db
+    .insert(runLeases)
+    .values({
+      runId: 'leased',
+      ownerId: 'other',
+      generation: 1,
+      expiresAt: now + 1,
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    .run();
+  const deps = { uuid: randomUUID, now: () => clock, heldRuns: () => new Set<string>() };
+  const store = createWorkflowHistoryStore(client.db, project, deps);
+  const explicit = await store.prepare(
+    'move',
+    store.list('move').rows.filter((row) => row.id === 'ready'),
+  );
+  const folder = await store.prepare('move', 'all');
+  const archive = await createHistoryArchiveStore(client.db, project, deps).prepare();
+  expect(folder.excluded.inUse).toBe(1);
+  clock++;
+  expect((await store.prepare('move', 'all')).rows).toHaveLength(2);
+  expect(() => archive.publish()).toThrow(HistoryArchiveError);
+  expect(() => folder.publish()).toThrow(HistoryArchiveError);
+  expect(explicit.publish().count).toBe(1);
+  expect(store.list('move').rows[0]?.id).toBe('leased');
+});
+
+it('does not read the terminal outbox once per workflow or event page', async () => {
+  for (let n = 0; n < 15; n++) run('item-' + n);
+  const heldRuns = vi.fn(() => new Set<string>());
+  const store = createWorkflowHistoryStore(client.db, project, {
+    uuid: randomUUID,
+    now: () => now,
+    heldRuns,
+  });
+  expect((await store.prepare('move', 'all')).publish().count).toBe(15);
+  expect(heldRuns.mock.calls.length).toBeLessThanOrEqual(6);
+});
+
+it('uses primary keys when rechecking and moving selected runs or summaries in either direction', async () => {
+  run('one');
+  session('owner');
+  legacyWrite('owner', 'w', 1);
+  for (const store of [workflowHistory(), activityHistory()]) {
+    for (const action of ['move', 'restore'] as const) {
+      const selection = store.list(action).rows;
+      const spy = vi.spyOn(client.sqlite, 'prepare');
+      const review = await store.prepare(action, selection);
+      expect(review.publish().count).toBe(1);
+      const queries = spy.mock.calls
+        .map(([q]) => q)
+        .filter(
+          (q) =>
+            /^(select|delete|update)/i.test(q) &&
+            /\b(runs|session_activity|removed_session_activity|run_removals)\b/.test(q) &&
+            /\bin\s*\(\?/i.test(q),
+        );
+      spy.mockRestore();
+      expect(queries.length).toBeGreaterThanOrEqual(3);
+      for (const q of queries) {
+        const details = client.sqlite
+          .prepare<unknown[], { detail: string }>('EXPLAIN QUERY PLAN ' + q)
+          .all(...Array.from(q.matchAll(/\?/g), () => null))
+          .map((row) => row.detail);
+        expect(details.join(' '), q).not.toMatch(
+          /(?:SCAN (?:runs|session_activity|removed_session_activity|run_removals)\b|idx_(?:runs_project|session_activity_scope|removed_session_activity_scope|run_removals_scope))/i,
+        );
+      }
+    }
+  }
+});
+
+it('reads worker lineage once per parent and reviewed revision, including across batches', async () => {
+  session('owner');
+  for (let i = 0; i < 32; i++) legacyWrite('owner', String(i), i + 1);
+  let checks = 0;
+  const store = createActivityHistoryStore(client.db, project, {
+    now: () => now,
+    uuid: randomUUID,
+    heldSessions: () => new Set(),
+    writerHeld: () => false,
+    inspect: (r) => r.refId,
+    consistentWorkers: (workers) => {
+      checks++;
+      return Array.from(workers).length === 32;
+    },
+  });
+  const stale = await store.prepare('move', 'all');
+  expect(checks).toBe(1);
+  session('other');
+  expect(() => stale.publish()).toThrow(HistoryArchiveError);
+  expect((await store.prepare('move', 'all')).publish().count).toBe(32);
+  expect(checks).toBe(2);
+  expect((await store.prepare('restore', 'all')).publish().count).toBe(32);
+  expect(checks).toBe(3);
 });

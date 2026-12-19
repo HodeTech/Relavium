@@ -10,6 +10,7 @@ import {
   type ChatHistoryPage,
   type ChatHistoryRow,
   type HistoryControls,
+  type HistoryPageReader,
   type SelectionSource,
 } from './chat-history-store.js';
 import {
@@ -118,15 +119,7 @@ function revision(record: RecordKey) {
   return createHash('sha256').update(JSON.stringify(record)).digest('hex');
 }
 
-const workflowPage: SelectionSource['page'] = (
-  on,
-  project,
-  action,
-  options,
-  held,
-  deps,
-  selected,
-) => {
+const workflowPage: HistoryPageReader = (on, project, action, options, held, deps, selected) => {
   const { limit, restore, cursor, after } = windowFor(project, action, options);
   const time = restore ? runRemovals.removedAt : runs.createdAt;
   const identity = restore ? runRemovals.runId : runs.id;
@@ -134,6 +127,8 @@ const workflowPage: SelectionSource['page'] = (
     .select({
       id: runs.id,
       updatedAt: runs.updatedAt,
+      createdAt: runs.createdAt,
+      startedAt: runs.startedAt,
       sortTime: sql<number>`${time}`,
       status: runs.status,
       workflow: runs.workflowId,
@@ -150,10 +145,16 @@ const workflowPage: SelectionSource['page'] = (
     .leftJoin(runRemovals, eq(runRemovals.runId, runs.id))
     .where(
       and(
-        eq(runs.projectRoot, project),
+        // Preserve the project check while forcing selected lookups by
+        // primary key, even before SQLite has planner statistics.
+        selected ? eq(sql<string>`+${runs.projectRoot}`, project) : eq(runs.projectRoot, project),
         isNull(runs.historyArchiveId),
         restore ? isNotNull(runs.deletedAt) : isNull(runs.deletedAt),
-        restore ? eq(runRemovals.projectRoot, project) : undefined,
+        restore
+          ? selected
+            ? eq(sql<string>`+${runRemovals.projectRoot}`, project)
+            : eq(runRemovals.projectRoot, project)
+          : undefined,
         selected ? inArray(runs.id, [...selected]) : undefined,
         cursor ? sql`(${time},${identity})<(${after},${cursor.id})` : undefined,
       ),
@@ -165,10 +166,9 @@ const workflowPage: SelectionSource['page'] = (
   const rows = members.map((record): ChatHistoryRow => {
     if (restore && (record.removed !== record.sortTime || record.removedFrom !== project)) refuse();
     if (!RunStatusSchema.safeParse(record.status).success) refuse();
+    const leased = record.lease !== null && record.lease > deps.now();
     const inUse =
-      held.has(record.id) ||
-      !ARCHIVABLE_RUNS.some((status) => status === record.status) ||
-      (record.lease !== null && record.lease > deps.now());
+      held.has(record.id) || !ARCHIVABLE_RUNS.some((status) => status === record.status) || leased;
     const blocked = inUse
       ? 'inUse'
       : !record.terminal ||
@@ -185,6 +185,10 @@ const workflowPage: SelectionSource['page'] = (
       kind: 'workflow',
       agentSlug: 'Workflow',
       status: record.status,
+      ...(leased && record.lease !== null && ARCHIVABLE_RUNS.some((s) => s === record.status)
+        ? { leaseUntil: record.lease }
+        : {}),
+      startedAt: record.startedAt ?? record.createdAt,
       updatedAt: record.updatedAt,
       revision: revision(record),
       clipped: false,
@@ -207,7 +211,9 @@ const changeRuns: SelectionSource['apply'] = (tx, project, action, ids, operatio
   } else if (
     tx
       .delete(runRemovals)
-      .where(and(inArray(runRemovals.runId, ids), eq(runRemovals.projectRoot, project)))
+      .where(
+        and(inArray(runRemovals.runId, ids), eq(sql<string>`+${runRemovals.projectRoot}`, project)),
+      )
       .run().changes !== ids.length
   )
     refuse();
@@ -218,7 +224,7 @@ const changeRuns: SelectionSource['apply'] = (tx, project, action, ids, operatio
       .where(
         and(
           inArray(runs.id, ids),
-          eq(runs.projectRoot, project),
+          eq(sql<string>`+${runs.projectRoot}`, project),
           isNull(runs.historyArchiveId),
           inArray(runs.status, ARCHIVABLE_RUNS),
           action === 'move' ? isNull(runs.deletedAt) : isNotNull(runs.deletedAt),
@@ -241,7 +247,7 @@ export function createWorkflowHistoryStore(
     project,
     { ...controls, heldSessions: controls.heldRuns, writerHeld: () => false },
     {
-      page: workflowPage,
+      startRead: () => workflowPage,
       apply: changeRuns,
       owner: () => undefined,
       checkUsage: blockedRunUsage,
@@ -253,7 +259,37 @@ export function createWorkflowHistoryStore(
 // returns a checked label or refuses a damaged or unfinished summary.
 type InspectActivity = (record: SessionActivityRecord) => string | undefined;
 
-function activityPage(inspect: InspectActivity): SelectionSource['page'] {
+type ConsistentWorkers = (workers: Iterable<SessionActivityRecord>) => boolean;
+
+// Inspect both sides of the recovery boundary. Moving a parent must never
+// rehabilitate a contradictory descendant. Keep only bounded lineage facts
+// across windows, without materializing an entire folder of worker reports.
+function* retainedWorkers(on: Parameters<HistoryPageReader>[0], session: string) {
+  let count = 0;
+  for (const table of [sessionActivity, removedSessionActivity]) {
+    for (let offset = 0; ; offset += 8) {
+      const rows = on.all<SessionActivityRecord>(sql`
+        SELECT id,session_id AS sessionId,kind,ref_id AS refId,status,
+          created_at AS createdAt, updated_at AS updatedAt,
+          CASE WHEN length(CAST(payload_json AS blob)) <= ${MAX_ACTIVITY_BYTES} THEN payload_json ELSE '' END AS payloadJson
+        FROM ${table} WHERE session_id=${session} AND kind='worker'
+        ORDER BY ref_id LIMIT 8 OFFSET ${offset}`);
+      for (const row of rows) {
+        if (++count > SESSION_ACTIVITY_LIMIT) refuse();
+        yield row;
+      }
+      if (rows.length < 8) break;
+    }
+  }
+}
+
+function activityPage(
+  inspect: InspectActivity,
+  consistentWorkers: ConsistentWorkers,
+): HistoryPageReader {
+  // One boolean per parent within this database revision only. Publication
+  // verifies the revision under exclusive access before re-reading members.
+  const consistent = new Map<string, boolean>();
   return (on, project, action, options, held, deps, selected) => {
     const { limit, restore, cursor, after } = windowFor(project, action, options);
     const a = restore ? removedSessionActivity : sessionActivity;
@@ -281,8 +317,8 @@ function activityPage(inspect: InspectActivity): SelectionSource['page'] {
       .innerJoin(sessions, eq(sessions.id, a.sessionId))
       .where(
         and(
-          eq(a.workingDir, project),
-          eq(sessions.workingDir, project),
+          selected ? eq(sql<string>`+${a.workingDir}`, project) : eq(a.workingDir, project),
+          eq(sql<string>`+${sessions.workingDir}`, project),
           isNull(sessions.deletedAt),
           isNull(sessions.historyArchiveId),
           sql`NOT EXISTS (SELECT 1 FROM ${chatRemovals} WHERE ${chatRemovals.sessionId}=${sessions.id})`,
@@ -309,11 +345,14 @@ function activityPage(inspect: InspectActivity): SelectionSource['page'] {
         !['ended', 'exported'].includes(record.parentStatus) ||
         deps.writerHeld(record.sessionId);
       const label = record.payloadJson ? inspect(record) : undefined;
+      if (label && record.kind === 'worker' && !consistent.has(record.sessionId))
+        consistent.set(record.sessionId, consistentWorkers(retainedWorkers(on, record.sessionId)));
       const pending =
         record.usage !== record.ack ||
         record.pending !== 0 ||
         record.conservative !== 0 ||
         parents.has(record.sessionId) ||
+        (record.kind === 'worker' && consistent.get(record.sessionId) === false) ||
         !label;
       const blocked = inUse ? 'inUse' : pending ? 'unsettled' : undefined;
       const title =
@@ -323,7 +362,8 @@ function activityPage(inspect: InspectActivity): SelectionSource['page'] {
         kind: record.kind,
         agentSlug: record.kind === 'worker' ? 'Agent' : 'Inline workflow',
         parentId: record.sessionId,
-        ...(label ? { status: record.status } : {}),
+        startedAt: record.createdAt,
+        ...(label ? { status: record.status, activityId: record.refId } : {}),
         updatedAt: record.updatedAt,
         revision: revision(record),
         clipped: false,
@@ -346,7 +386,7 @@ const changeActivity: SelectionSource['apply'] = (tx, project, action, ids, oper
     refuse();
   const records = tx
     .delete(source)
-    .where(and(eq(source.workingDir, project), inArray(source.id, ids)))
+    .where(and(eq(sql<string>`+${source.workingDir}`, project), inArray(source.id, ids)))
     .returning({
       id: source.id,
       sessionId: source.sessionId,
@@ -379,10 +419,10 @@ const changeActivity: SelectionSource['apply'] = (tx, project, action, ids, oper
 export function createActivityHistoryStore(
   db: Db,
   project: string,
-  controls: HistoryControls & { inspect: InspectActivity },
+  controls: HistoryControls & { inspect: InspectActivity; consistentWorkers: ConsistentWorkers },
 ) {
   return createHistorySelection(db, project, controls, {
-    page: activityPage(controls.inspect),
+    startRead: () => activityPage(controls.inspect, controls.consistentWorkers),
     apply: changeActivity,
     owner: (row) => row.parentId ?? refuse(),
     batchSize: 8,

@@ -26,6 +26,8 @@ export class HistoryArchiveError extends RelaviumError {
   constructor(
     readonly code: 'busy' | 'changed' | 'storage' | 'limit' | 'unsettled',
     options?: ErrorOptions,
+    /** Positions in an explicit selection. Never carry operator identifiers in errors. */
+    readonly unsettledPositions: readonly number[] = [],
   ) {
     super('Local history maintenance was refused.', options);
     this.name = 'HistoryArchiveError';
@@ -373,6 +375,14 @@ export function createHistoryArchiveStore(
     return {
       sessions,
       workflowRuns,
+      // Expiry changes eligibility without writing to SQLite.
+      leaseDeadline: savedRuns.reduce(
+        (deadline, row) =>
+          row.expiresAt !== null && ARCHIVABLE_RUNS.some((s) => s === row.status)
+            ? Math.min(deadline, row.expiresAt)
+            : deadline,
+        Infinity,
+      ),
       excluded: savedSessions.length + savedRuns.length - sessions.length - workflowRuns.length,
     };
   }
@@ -421,6 +431,7 @@ export function createHistoryArchiveStore(
             const heldSessions = deps.heldSessions?.();
             const currentTime = deps.now();
             if (
+              currentTime >= plan.leaseDeadline ||
               runIds.some((id) => held.has(id)) ||
               sessionIds.some((id) => heldSessions?.has(id) === true)
             )

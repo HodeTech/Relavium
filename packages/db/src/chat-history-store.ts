@@ -34,6 +34,10 @@ export interface ChatHistoryRow {
   readonly agentSlug: string;
   /** Only activity summaries have a parent chat. */
   readonly parentId?: string;
+  /** Stable identity within an earlier Activity list, never worker output. */
+  readonly activityId?: string;
+  readonly startedAt?: number;
+  readonly leaseUntil?: number;
   readonly kind?: 'workflow' | 'worker' | 'inline_workflow';
   readonly status?: string;
   readonly updatedAt: number;
@@ -283,14 +287,15 @@ function changeChats(
 
 export function createChatHistoryStore(db: Db, project: string, deps: HistoryControls) {
   return createHistorySelection(db, project, deps, {
-    page,
+    startRead: () => page,
     apply: changeChats,
     owner: (row) => row.id,
   });
 }
 
+export type HistoryPageReader = typeof page;
 export interface SelectionSource {
-  readonly page: typeof page;
+  readonly startRead: () => HistoryPageReader;
   readonly apply: typeof changeChats;
   readonly owner: (row: ChatHistoryRow) => string | undefined;
   readonly checkUsage?: (
@@ -326,7 +331,7 @@ export function createHistorySelection(
     list(action: ChatHistoryAction, options: ChatHistoryOptions = {}): ChatHistoryPage {
       verify();
       return db.transaction((tx) =>
-        source.page(tx, project, action, options, deps.heldSessions(), deps),
+        source.startRead()(tx, project, action, options, deps.heldSessions(), deps),
       );
     },
     async prepare(
@@ -336,12 +341,17 @@ export function createHistorySelection(
     ): Promise<ChatHistoryReview> {
       writable();
       const revision = databaseRevision(db);
+      const read = source.startRead();
       const held = new Set(deps.heldSessions());
+      let leaseDeadline = Infinity;
       const checkHolders = () => {
+        if (leaseDeadline !== Infinity && deps.now() >= leaseDeadline) refuse();
         if (signal?.aborted || !isDeepStrictEqual(held, new Set(deps.heldSessions()))) refuse();
       };
       const check = () => {
-        checkHolders();
+        // The hosted outbox can be large. Take full snapshots at the review
+        // boundaries and under lock, without reparsing it for each event page.
+        if (signal?.aborted) refuse();
         if (db.$client.inTransaction || !isDeepStrictEqual(revision, databaseRevision(db)))
           refuse();
       };
@@ -362,6 +372,7 @@ export function createHistorySelection(
       let cursor: ChatHistoryCursor | undefined;
       let scanned = 0;
       const blockedWriters = new Set<string>();
+      const unsettledPositions: number[] = [];
       const observe: HistoryControls = {
         ...deps,
         writerHeld(id) {
@@ -373,7 +384,7 @@ export function createHistorySelection(
       do {
         await yieldToLoop();
         check();
-        const current: ChatHistoryPage = source.page(
+        const current: ChatHistoryPage = read(
           db,
           project,
           action,
@@ -394,8 +405,10 @@ export function createHistorySelection(
         );
         for (const row of current.rows) {
           if (++scanned > 20000 && !wanted) throw new HistoryArchiveError('limit');
+          if (!wanted && row.leaseUntil !== undefined)
+            leaseDeadline = Math.min(leaseDeadline, row.leaseUntil);
           if (row.blocked || blockedByUsage?.has(row.id)) {
-            if (wanted && blockedByUsage?.has(row.id)) throw new HistoryArchiveError('unsettled');
+            if (wanted && blockedByUsage?.has(row.id)) unsettledPositions.push(scanned - 1);
             excluded[row.blocked ?? 'unsettled']++;
             continue;
           }
@@ -405,6 +418,10 @@ export function createHistorySelection(
         }
         cursor = current.next;
       } while (selectedIds ? scanned < selectedIds.length : cursor);
+      checkHolders();
+      check();
+      if (unsettledPositions.length)
+        throw new HistoryArchiveError('unsettled', undefined, unsettledPositions);
       if (!rows.length && excluded.unsettled && !wanted) throw new HistoryArchiveError('unsettled');
       if ((wanted && wanted.size !== rows.length) || !rows.length) refuse();
       writable();
@@ -420,6 +437,7 @@ export function createHistorySelection(
           writable();
           const ids = rows.map((row) => row.id);
           const result = exclusive(db, () => {
+            checkHolders();
             check();
             if (
               selection === 'all' &&
@@ -433,7 +451,7 @@ export function createHistorySelection(
               // external writer claims, before the first visibility change.
               for (let i = 0; i < rows.length; i += batchSize) {
                 const batch = rows.slice(i, i + batchSize);
-                const current = source.page(
+                const current = read(
                   tx,
                   project,
                   action,
