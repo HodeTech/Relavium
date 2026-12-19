@@ -100,9 +100,18 @@ export async function verifyDiagnostics(entry) {
       (await support.request({ kind: 'collection', ...scope }, 'collection')).logs.length,
       0,
     );
-    const concurrent = 4;
-    for (const result of await Promise.all(Array.from({ length: concurrent }, () => cli(args))))
-      assert.deepEqual(result, before);
+    const homes = [home, home + '/', home + '//', home];
+    const concurrent = homes.length;
+    const results = await Promise.all(
+      homes.map((HOME) =>
+        spawnBounded(
+          [entry, ...args],
+          { ...options, env: { ...options.env, HOME } },
+          { timeoutMs: 12000 },
+        ),
+      ),
+    );
+    for (const result of results) assert.deepEqual(result, before);
     const { logs } = await support.request({ kind: 'collection', ...scope }, 'collection');
     assert.equal(logs.length, concurrent);
     for (const log of logs) {
@@ -180,14 +189,43 @@ export async function verifyDiagnostics(entry) {
         reason: 'config_error',
         config: true,
       },
+      {
+        args: [
+          '--json',
+          'models',
+          'pricing',
+          'example/chat-v1',
+          '--provider',
+          'example-ai',
+          '--clear',
+          '--dry-run',
+        ],
+        code: 2,
+      },
+      ...[['list'], ['disable', 'example-ai', '--dry-run']].map((args) => ({
+        args: ['--json', 'mcp', ...args],
+        code: 2,
+        reason: 'invalid_registration',
+        config: true,
+      })),
+      {
+        args: ['--json', 'mcp', 'test', 'sample'],
+        code: 1,
+        reason: 'custody_unavailable',
+        networkRegistration: true,
+      },
       { args: ['--json', 'models', 'explain', 'example-ai/demo'], code: 1 },
       { args: ['--json', 'provider', 'probe', 'example-ai', '--model', 'demo'], code: 2 },
     ];
     const variants = cases.flatMap((sample) => [sample, { ...sample, args: sample.args.slice(1) }]);
     const config = join(home, '.relavium', 'config.toml');
     const runCase = async (sample) => {
-      if (!sample.config) return cli(sample.args);
-      writeFileSync(config, '[unterminated\n', { mode: 0o600, flag: 'wx' });
+      if (!sample.config && !sample.networkRegistration) return cli(sample.args);
+      // The unusable authority database stops admission before any connection.
+      const input = sample.networkRegistration
+        ? '[[mcp_servers]]\nname="sample"\ntransport="http"\nurl="https://docs.example/mcp"\nauth={mode="bearer",secret="fake"}\n'
+        : '[unterminated\n';
+      writeFileSync(config, input, { mode: 0o600, flag: 'wx' });
       try {
         return await cli(sample.args);
       } finally {
