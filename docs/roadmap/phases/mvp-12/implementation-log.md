@@ -4923,3 +4923,33 @@ CLI passed 37,217 with 84 skips in 1,442 files. Core passed 6,856
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Eighteenth cumulative D64 review
+
+The defensive review of `a6a79a5dc..95ba2a452` found no material
+deviation. General review held three medium findings.
+
+- Q21. Match project nouns as words and retain Turkish inflections.
+  A request for independent workers to review reports, projections or
+  deposit records must not switch tools because of a partial word.
+  Both interactive hosts keep the direct delegation offer.
+- Q20–21. Resolve explicit assignments such as “Savant for the scout
+  and Grok for synthesis” before the surrounding review wording. Keep
+  an effort qualifier, team description or focus separate from a
+  recipient. Test proposal admission and refusal for mismatched roles.
+- Q27 and Q29. A new file read by a linked worker can change while its
+  question waits, even when an earlier directory listing remains valid.
+  Close that assignment with a reason in Activity and release the
+  original selection without consuming it. Do not reset the planner
+  into a lookup and repair sequence it cannot use. Offer only fields
+  and correction hints for the selected follow-up.
+
+The focused checks covered 243 intent, scheduling and delivery cases,
+then 27 cases including changed evidence before planner preparation or
+an answer, and the follow-up tool definition on both interactive hosts.
+
+All 28 integrated checks (12 cached) and seven builds passed.
+CLI passed 37,230 with 84 skips in 1,442 files. Core passed 6,856
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
