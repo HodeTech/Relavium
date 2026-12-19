@@ -417,6 +417,33 @@ describe('Web access in /permissions', () => {
         ui.host.dispose();
       }
     });
+    it('distinguishes already saved domains from expired search results after refreshing', async () => {
+      const ui = await controlled('home-chat');
+      try {
+        ui.sources.search(
+          'sample',
+          'Results',
+          ['first', 'second'].map((s) => ({
+            id: ui.sources.identifier(),
+            title: 'Guide',
+            url: 'https://' + s + '.example/',
+            snippet: null,
+          })),
+          false,
+        );
+        ui.key('r');
+        ui.choose('recent');
+        ui.key(' ');
+        ui.key('', { downArrow: true });
+        ui.key(' ');
+        ui.sources.clear();
+        writeFileSync(file, original.replace('["old.example"]', '["old.example","first.example"]'));
+        ui.key('r');
+        expect(ui.content()).toMatchObject({ lead: '1 expired · 1 already saved. Nothing added.' });
+      } finally {
+        ui.host.dispose();
+      }
+    });
     it('reports only one durability outcome after saving recent results', async () => {
       const ui = await controlled('home-chat', 'unconfirmed');
       try {

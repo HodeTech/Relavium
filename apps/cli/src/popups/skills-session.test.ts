@@ -917,13 +917,14 @@ describe('Skills popup on the real host', () => {
     manifest('Review the prepared checklist.');
     const rig = reportRig();
     const withdraw = vi.fn(() => true);
+    const turnInFlight = vi.fn(() => false);
     const stop = vi.fn(() => 'Stopped.');
     const use = vi.fn(() => ({ used: true, text: 'Active.' }));
     const read = vi.fn(inventory);
     openSkillsPopup({
       host: rig.host,
       origin: 'chat',
-      turnInFlight: () => false,
+      turnInFlight,
       skills: {
         read,
         use,
@@ -946,17 +947,26 @@ describe('Skills popup on the real host', () => {
     rig.press('', { return: true });
     await vi.waitFor(() => expect(rig.controls()).toContain('t'));
     expect(rig.controls()).toContain('d');
-    for (const action of ['escape', 'typed', 'expired', 'early', 'confirm']) {
+    for (const action of ['escape', 'typed', 'expired', 'early', 'busy', 'confirm']) {
       rig.show();
       rig.clock.advance(2100);
       rig.press('t');
       expect(rig.words()).toContain('SKILL.md');
       expect(rig.words()).toContain('next turn');
-      if (action === 'confirm') {
+      if (action === 'confirm' || action === 'busy') {
         rig.show();
         rig.clock.advance(2100);
       }
-      if (action === 'typed') {
+      if (action === 'busy') {
+        turnInFlight.mockReturnValue(true);
+        rig.press('', { return: true });
+        expect(rig.host.getSnapshot().notice).toContain('Nothing withdrawn');
+        turnInFlight.mockReturnValue(false);
+        rig.show();
+        rig.clock.advance(2100);
+        rig.press('', { return: true });
+        await vi.waitFor(() => expect(rig.controls()).toContain('t'));
+      } else if (action === 'typed') {
         rig.press('x');
         rig.show();
         rig.clock.advance(2100);

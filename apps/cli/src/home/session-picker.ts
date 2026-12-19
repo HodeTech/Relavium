@@ -233,9 +233,11 @@ export function createSessionPickerSource(deps: SessionPickerDeps): NativePicker
                     ? ' Results changed. Use arrows to choose again.'
                     : ' No matches. Edit the filter.')
                 : changed
-                  ? sessions.some((row) => row.id === target.row.id)
-                    ? 'Chat changed. Use arrows to choose again.'
-                    : 'This chat is no longer listed. Use arrows to choose again.'
+                  ? !sessions.length
+                    ? 'This chat is no longer listed. No matches remain.'
+                    : sessions.some((row) => row.id === target.row.id)
+                      ? 'Chat changed. Use arrows to choose again.'
+                      : 'This chat is no longer listed. Use arrows to choose again.'
                   : stale
                     ? 'No more chats there. Results refreshed.'
                     : restoredNotice;

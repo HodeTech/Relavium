@@ -547,6 +547,29 @@ describe('bounded resume navigation and stale selection', () => {
     expect(await result).toBe('s2');
     r.channel.ui.dispose();
   });
+  it('does not suggest navigating an empty result after losing the last match', async () => {
+    const r = rig();
+    const listSessionPage = vi
+      .fn<() => SessionPage>()
+      .mockReturnValueOnce({ sessions: ROWS.slice(0, 1) })
+      .mockReturnValue({ sessions: [] });
+    const result = runSessionPicker({
+      ...r.picker,
+      flow: r.channel.flow,
+      store: { listSessionPage },
+    });
+    await until(r, loaded);
+    r.show();
+    r.advance(APPROVAL_LOCKOUT_MS);
+    r.key(ENTER);
+    await until(r, loaded);
+    expect(r.snapshot().note).toContain('No matches remain.');
+    expect(r.snapshot().note).not.toContain('arrows');
+    expect(r.snapshot().selected).toBe(-1);
+    r.key(ESC);
+    expect(await result).toBeUndefined();
+    r.channel.ui.dispose();
+  });
   it('allows a scope change and selection immediately after a retry returns no rows', async () => {
     const r = rig();
     const pages = vi
