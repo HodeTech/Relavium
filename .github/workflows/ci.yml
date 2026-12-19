@@ -76,10 +76,10 @@ jobs:
     needs: native-fs-assets
     name: workspace checks (lint · typecheck · test · build · smokes)
     runs-on: ubuntu-latest
-    # Run 47054043234 spent nearly 42 minutes on lint, typecheck and serialized tests.
-    # The 45-minute job deadline expired during the final offline budget replay.
-    # Allow for runner variance across the full job. The replay workers each have a 45s bound.
-    timeout-minutes: 55
+    # Run 50549800498 reached formatting at 54m35s after all workspace tests passed.
+    # Allow for runner variance and the remaining checks through offline budget replay.
+    # Only this job's deadline changes. Test and worker timeouts stay unchanged.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
