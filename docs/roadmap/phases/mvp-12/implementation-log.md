@@ -5084,3 +5084,31 @@ CLI passed 37,282 with 84 skips in 1,442 files. Core passed 6,859
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Twenty-fourth cumulative D64 review
+
+The separate defensive sitting including 2.6.O cleared
+`a6a79a5dc..1d14bfa33`. General review found two medium issues.
+
+1. A quantified team request such as “at most two independent
+   reviewers” could turn `at` into a required recipient and hide a
+   later “Reviews by Savant.” Recognize the bounded team phrase
+   through its noun, preserving standalone names and explicit roles.
+   Sixteen assertions failed before the change. Test limits and
+   ranges with absent, matching and conflicting model choices.
+2. “No synthesis” inverted the final role into a requirement. With
+   the production predicate, all four negative controls failed. The
+   project now computes one preference for the prompt, opening schema
+   and host. Reject a plan with an excluded final role before scope
+   review or dispatch. Preserve positive and optional forms, including
+   an unrelated file restriction.
+
+The [operator guide](../../../reference/cli/chat-session.md#adaptive-project-reviews)
+covers the syntax and limits of these requests. The five focused
+suites passed all 340 tests. Type checking and changed-file lint passed.
+
+All 28 integrated checks (24 cached) and seven builds passed.
+CLI passed 37,311 with 84 skips in 1,442 files. Core passed 6,859
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.

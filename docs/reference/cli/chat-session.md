@@ -1732,6 +1732,14 @@ review. Inspect the repository, split the reviews by topic and combine
 the findings.” Ask for a preview to inspect a proposal without starting
 tasks. Planning itself can use the model and incur charges. Check which
 models receive the brief, project reads and other reviewers' evidence.
+
+Give a model and its role together, for example “Use Savant for reviews.”
+Write a team size separately. Check the proposed assignments before you
+accept. A requested head count guides the planner. It does not set a
+hard spending limit. Say “No synthesis” to exclude a separate final
+model call. Planning and review calls can still incur charges. If the
+proposal misses a constraint, decline it and restate the request.
+
 A plan can ask you to confirm its read scope before discovery. Check
 the effort, the account for each role and the difference between a fresh
 assignment and one that carries prior instructions and answers. An
