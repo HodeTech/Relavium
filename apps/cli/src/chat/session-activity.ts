@@ -9,6 +9,7 @@ import {
   listSessionActivity,
   SESSION_ACTIVITY_LIMIT,
   recordSessionActivity,
+  withActivityWrite,
   type Db,
   type SessionActivityRecord,
 } from '@relavium/db';
@@ -691,32 +692,30 @@ export function createActivityJournal(
     record: () => void,
   ) =>
     write(() => {
-      const rows = db.$client
-        .transaction(() => {
-          const existing = listSessionActivity(db, sessionId).find(
-            (row) => row.kind === kind && row.refId === id,
+      const rows = withActivityWrite(db, () => {
+        const existing = listSessionActivity(db, sessionId).find(
+          (row) => row.kind === kind && row.refId === id,
+        );
+        if (existing) {
+          // A second handler cannot claim an old worker, even at the same revision.
+          check(activity !== undefined && matches(existing));
+          const prior = workerPayload(existing);
+          if (
+            !prior.summary ||
+            prior.summary.revision >= activity.revision ||
+            existing.status !== 'completed'
+          )
+            return undefined;
+          check(
+            prior.worker.startedAt === activity.startedAt &&
+              prior.summary.rootId === activity.rootId &&
+              prior.summary.parentId === activity.parentId &&
+              prior.summary.depth === activity.depth,
           );
-          if (existing) {
-            // A second handler cannot claim an old worker, even at the same revision.
-            check(activity !== undefined && matches(existing));
-            const prior = workerPayload(existing);
-            if (
-              !prior.summary ||
-              prior.summary.revision >= activity.revision ||
-              existing.status !== 'completed'
-            )
-              return undefined;
-            check(
-              prior.worker.startedAt === activity.startedAt &&
-                prior.summary.rootId === activity.rootId &&
-                prior.summary.parentId === activity.parentId &&
-                prior.summary.depth === activity.depth,
-            );
-          }
-          record();
-          return listSessionActivity(db, sessionId);
-        })
-        .immediate();
+        }
+        record();
+        return listSessionActivity(db, sessionId);
+      });
       if (!rows) return;
       for (const key of owned.keys())
         if (!rows.some((row) => row.kind === 'worker' && row.refId === key && matches(row)))
@@ -761,16 +760,14 @@ export function createActivityJournal(
           updatedAt: Date.now(),
           payloadJson: JSON.stringify({ ...payload, summary: { ...summary, delivery } }),
         };
-        const changed = db.$client
-          .transaction(() => {
-            const current = listSessionActivity(db, sessionId).find(
-              (row) => row.kind === 'worker' && row.refId === update.id,
-            );
-            if (!current || !matches(current)) return false;
-            recordSessionActivity(db, next);
-            return true;
-          })
-          .immediate();
+        const changed = withActivityWrite(db, () => {
+          const current = listSessionActivity(db, sessionId).find(
+            (row) => row.kind === 'worker' && row.refId === update.id,
+          );
+          if (!current || !matches(current)) return false;
+          recordSessionActivity(db, next);
+          return true;
+        });
         if (changed) owned.set(update.id, next);
         else owned.delete(update.id);
       }),

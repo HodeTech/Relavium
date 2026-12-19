@@ -130,6 +130,7 @@ export {
 export {
   listSessionActivity,
   recordSessionActivity,
+  withActivityWrite,
   SESSION_ACTIVITY_LIMIT,
   type SessionActivityRecord,
 } from './session-activity.js';

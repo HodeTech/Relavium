@@ -50,7 +50,11 @@ export interface InlineWorkflowInput {
   readonly onListenerError?: ((note: string) => void) | undefined;
   readonly signal?: AbortSignalLike | undefined;
   /** Called on run:started, after the engine has admitted the supplied inputs. */
-  readonly onStart?: (workflowId: string, definition: InlineWorkflowDefinition) => void;
+  readonly onStart?: (
+    workflowId: string,
+    definition: InlineWorkflowDefinition,
+    runId: string,
+  ) => void;
   readonly onNode?: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
   /** Each billed egress of the inline run, in order, for the parent session's durable ledger. */
   readonly onCost?: (cost: InlineWorkflowCost) => void | Promise<void>;
@@ -321,7 +325,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       receipts.observe(event);
       switch (event.type) {
         case 'run:started':
-          input.onStart?.(workflow.workflow.id, inlineDefinition(workflow));
+          input.onStart?.(workflow.workflow.id, inlineDefinition(workflow), handle.runId);
           break;
         case 'node:completed':
           input.onNode?.(event.nodeId, 'completed');

@@ -33,6 +33,13 @@ export interface SessionActivityRecord {
 export const SESSION_ACTIVITY_LIMIT = 32;
 export const MAX_ACTIVITY_BYTES = 256 * 1024;
 
+/** Retry the complete synchronous journal operation, including the
+ * ownership comparison. Never replay part of an enclosing transaction. */
+export function withActivityWrite<T>(db: Db, update: () => T): T {
+  if (db.$client.inTransaction) return update();
+  return withBusyRetry(() => db.transaction(() => update(), { behavior: 'immediate' }));
+}
+
 /**
  * Upsert one activity summary and keep the session's journal bounded. `createdAt` is preserved across an
  * update; `updatedAt` is the write time the caller supplies. A damaged payload never reaches this layer.
@@ -44,7 +51,7 @@ export function recordSessionActivity(
 ): void {
   if (Buffer.byteLength(record.payloadJson) > MAX_ACTIVITY_BYTES)
     throw new RangeError('Activity summary exceeds its storage limit.');
-  withBusyRetry(() =>
+  const write = () =>
     db.transaction(
       (tx) => {
         requireVisibleSession(tx, record.sessionId);
@@ -86,8 +93,9 @@ export function recordSessionActivity(
           .run();
       },
       { behavior: 'immediate' },
-    ),
-  );
+    );
+  if (db.$client.inTransaction) write();
+  else withBusyRetry(write);
 }
 
 /** Newest-first activity summaries for one session. */

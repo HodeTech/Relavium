@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import {
   createClient,
@@ -67,6 +70,42 @@ const run: InlineWorkflowSnapshot = {
 };
 
 describe('the session activity journal', () => {
+  it('retries a contended outer settlement before reading or claiming an Activity row', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relavium-journal-'));
+    const path = join(dir, 'history.db');
+    const writer = createClient(path);
+    const other = createClient(path);
+    try {
+      runMigrations(writer.db);
+      writer.db.run(
+        "INSERT INTO agent_sessions (id, agent_slug, context_json, created_at, updated_at) VALUES ('s1', 'chatter', '{}', 0, 0)",
+      );
+      writer.sqlite.pragma('busy_timeout = 0');
+      other.sqlite.exec('BEGIN IMMEDIATE');
+      const begin = writer.db.transaction.bind(writer.db);
+      let contended = false;
+      vi.spyOn(writer.db, 'transaction').mockImplementation((body, opts) => {
+        try {
+          return begin(body, opts);
+        } catch (cause) {
+          if (other.sqlite.inTransaction) {
+            contended = true;
+            other.sqlite.exec('COMMIT');
+          }
+          throw cause;
+        }
+      });
+      const warn = vi.fn();
+      createActivityJournal(writer.db, 's1', warn).inline(run);
+      expect(contended).toBe(true);
+      expect(warn).not.toHaveBeenCalled();
+      expect(loadSessionActivity(other.db, 's1').inline).toEqual([run]);
+    } finally {
+      writer.sqlite.close();
+      other.sqlite.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it('preserves incomplete worker costs across resume', () => {
     const unpriced = { ...worker, costMicrocents: 0, costComplete: false };
     recordWorkerActivity(client.db, 's1', { worker: unpriced, result: 'done' });

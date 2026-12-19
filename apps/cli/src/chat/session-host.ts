@@ -6,7 +6,6 @@ import { EvidenceTools } from './evidence-tools.js';
 import { extractChatHttpAuthority } from '@relavium/shared';
 import { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
 export { ABORTED_EFFECT_ATTENTION_NOTICE } from './terminal-state.js';
-import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { createNodeEgressCapability } from '../engine/tool-host/egress.js';
 import { authoredHttp, chatWebRecipients } from './http-review.js';
@@ -2619,7 +2618,11 @@ function workflowRuntime(
     },
     signal: AbortSignalLike | undefined,
     hooks: {
-      readonly onStart: (workflowId: string, definition: InlineWorkflowDefinition) => void;
+      readonly onStart: (
+        workflowId: string,
+        definition: InlineWorkflowDefinition,
+        runId: string,
+      ) => void;
       readonly onNode: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
     },
   ) => Promise<import('@relavium/core').RunWorkflowResult>,
@@ -2659,18 +2662,16 @@ function workflowRuntime(
       ),
       requestRun: async (request, signal) => {
         if (!('yaml' in request)) return queue.request(request, signal);
-        // Activity survives a resumed host. A host-local counter would replace
-        // the previous run under the journal's (session, kind, refId) key.
-        const id = randomUUID();
+        // Use the engine identity shared by effect and spend receipts.
+        let id: string | undefined;
         const controller = new AbortController();
         const onAbort = (): void => controller.abort();
         if (signal?.aborted === true) controller.abort();
         else signal?.addEventListener('abort', onAbort);
-        let started = false;
         try {
           const result = await inline(request, controller.signal, {
-            onStart: (workflowId, definition) => {
-              started = true;
+            onStart: (workflowId, definition, runId) => {
+              id = runId;
               inlineActivity.start({
                 id,
                 workflowId,
@@ -2679,12 +2680,14 @@ function workflowRuntime(
                 stop: () => controller.abort(),
               });
             },
-            onNode: (nodeId, status) => inlineActivity.node(id, nodeId, status),
+            onNode: (nodeId, status) => {
+              if (id) inlineActivity.node(id, nodeId, status);
+            },
           });
-          if (started) inlineActivity.finish(id, result);
+          if (id) inlineActivity.finish(id, result);
           return result;
         } catch (cause) {
-          if (started)
+          if (id)
             inlineActivity.finish(id, { status: 'failed', reason: 'The inline workflow failed.' });
           throw cause;
         } finally {
@@ -2818,7 +2821,11 @@ export async function buildChatSession(input: BuildChatSessionOptions): Promise<
     },
     signal: AbortSignalLike | undefined,
     hooks: {
-      readonly onStart: (workflowId: string, definition: InlineWorkflowDefinition) => void;
+      readonly onStart: (
+        workflowId: string,
+        definition: InlineWorkflowDefinition,
+        runId: string,
+      ) => void;
       readonly onNode: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
     },
   ) => {
@@ -3696,7 +3703,11 @@ export async function buildResumedChatSession(
     },
     signal: AbortSignalLike | undefined,
     hooks: {
-      readonly onStart: (workflowId: string, definition: InlineWorkflowDefinition) => void;
+      readonly onStart: (
+        workflowId: string,
+        definition: InlineWorkflowDefinition,
+        runId: string,
+      ) => void;
       readonly onNode: (nodeId: string, status: 'completed' | 'failed' | 'skipped') => void;
     },
   ) => {

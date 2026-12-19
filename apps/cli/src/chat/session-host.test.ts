@@ -2893,6 +2893,8 @@ workflow:
 `;
     const saved = record({ context: { workingDir: base, fsScopeTier: 'project' } });
     const ids = new Set<string>();
+    const { WorkflowEngine } = await import('@relavium/core');
+    const launches = vi.spyOn(WorkflowEngine.prototype, 'start');
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         const built = await buildResumedChatSession({
@@ -2924,6 +2926,7 @@ workflow:
             status: 'completed',
             costComplete: true,
           });
+          expect(launches.mock.results.at(-1)?.value).toMatchObject({ runId: run?.id });
           if (run) ids.add(run.id);
         } finally {
           built.session.cancel();
@@ -2932,6 +2935,7 @@ workflow:
       }
       expect(ids.size).toBe(2);
     } finally {
+      launches.mockRestore();
       rmSync(base, { recursive: true, force: true });
     }
   });
