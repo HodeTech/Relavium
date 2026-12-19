@@ -4824,3 +4824,29 @@ CLI passed 37,186 with 84 skips in 1,442 files. Core passed 6,850
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Fourteenth cumulative D64 review
+
+The independent defensive review cleared `a6a79a5dc..f67fa8d25`.
+The general review held one medium mismatch between directory
+instructions and granted tools.
+
+Select fixed, authored instructions for the actual file, listing,
+find and text search grants. The planner gets only four booleans from
+the session's grant set for this instruction. The generated specialist
+sees guidance for its own subset. Neither assignment text nor tool
+descriptions supply system text. If the root has no project reads,
+explain the limitation. No change to admission or dispatch authority.
+
+All 16 prompt and seven adaptive document tests passed. Narrow the
+test's parsed inline agent before reading the fields after the first
+type check identified the reference variant. The complete authoring
+suite passed 59 tests. The earlier local planning observations predate
+the grant-specific instructions. They establish no success rate for
+the new wording.
+
+All 28 integrated checks (18 cached) and seven builds passed.
+CLI passed 37,186 with 84 skips in 1,442 files. Core passed 6,855
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
