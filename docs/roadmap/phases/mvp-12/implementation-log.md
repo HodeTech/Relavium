@@ -7361,3 +7361,33 @@ skipped. CLI types, lint, build and the 247-module closure passed. The
 compiled entry passed 177 bootstrap controls on both Node versions.
 Tool lint and types passed. The acceptance-tool suite passed 1,233 tests.
 These focused checks overlap the earlier local runs.
+
+### Activity backfill and SonarCloud
+
+On `eb649b099`, the only failed SonarCloud metric was new-code reliability.
+The [Activity backfill](../../../../packages/db/drizzle/0064_recoverable_run_history.sql)
+updated every row. Commit `0fb9aac46` scopes it to missing project keys.
+The new column starts null even for a hidden chat. The [regression test](../../../../packages/db/src/history-archive-store.test.ts)
+ran the actual statement on one missing and one populated key. It counted
+two writes before the change, one afterward and zero on repeat.
+
+At review time `main` ended at 0061. No release tag contained 0064.
+Following the [pre-release precedent](../../../decisions/0119-an-interrupted-turn-stays-as-a-content-free-marker.md),
+the draft SQL changed without changing its journal entry, snapshot or
+schema. The file hash differs. Earlier development databases retain
+their recorded hash. Drizzle uses the journal timestamp to decide which
+migrations to run.
+
+For a local compatibility check, use the migrations from `eb649b099`
+through 0063, 0064 and 0065 in three temporary databases. Add a worker
+and an inline workflow under two separate projects at 0063, with one
+soft-deleted parent. Reopen each database with the new migrator twice.
+An update trigger observed two Activity writes for the 0063 database
+and zero for both later databases. All three finished with the same
+schema and project keys, 66 journal rows, the expected migration hashes,
+clean foreign keys and a passing SQLite integrity check.
+
+All 1,599 database tests passed in 109 files. Database lint, types,
+formatting, migration sync, the CLI build, its migration copy and
+the 247-module bundle check passed. The remote analysis on `eb649b099`
+predates the SQL correction.

@@ -1226,11 +1226,13 @@ enters a model request. The CLI upserts one row per `(session, kind, ref_id)`, k
 session, and skips a row whose stored JSON no longer validates. A resumed `/activity` reads it under **Earlier in
 this session** as a read-only summary.
 
-Migration 0064 fills the new project paging key for every existing
-summary, including those of hidden parents. Removing a parent physically
-cascades through its Activity rows. The Activity writer acquires the
-immediate transaction before checking visibility and retries the whole
-operation on lock contention. An ignored upsert fails before pruning.
+Migration 0064 fills a missing project paging key from the parent chat
+only where `session_activity.working_dir IS NULL`. Every existing summary
+starts with a null key when the column is added, including summaries of
+hidden parents. A populated key is left untouched. Deleting a parent
+physically also removes its Activity rows. The Activity writer acquires
+the immediate transaction before checking visibility and retries the
+whole operation on lock contention. An ignored upsert fails before pruning.
 
 The [journal reader and writer](../../../apps/cli/src/chat/session-activity.ts)
 accept earlier worker summaries and version 2. The latter can link a

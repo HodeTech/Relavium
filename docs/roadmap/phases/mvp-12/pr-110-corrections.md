@@ -43,19 +43,18 @@ The analysis on `9a3d7796b` reported three bugs, 950 code smells
 and no vulnerabilities. Two bugs pointed to the distinction between
 refused entry and rejected title jobs. A failing regression test showed
 that a rejected job could block the next suggestion. The [title follow-up](implementation-log.md#compiled-recording-and-title-follow-up)
-covers the correction. A new analysis must confirm resolution.
-The smell count is a separate metric.
+covers the correction. The analysis on `eb649b099` cleared all ten
+TypeScript findings. It reported one bug, 950 code smells and no
+vulnerabilities. Only the new reliability rating failed the gate.
 
-The remaining finding, `plsql:DeleteOrUpdateWithoutWhereCheck`, is an
-intentional all-row backfill in [0064](../../../../packages/db/drizzle/0064_recoverable_run_history.sql).
-Every existing row needs the lookup. The [0064 replay test](../../../../packages/db/src/history-archive-store.test.ts)
-checks that active and soft-deleted owners retain their scope, that
-physical deletion cascades and that rollback is atomic. The separate
-[0065 upgrade test](../../../../packages/db/src/migration-0065-upgrade.test.ts)
-covers older writers and the new guards. Keep the applied migration immutable. The recommendation
-is to accept the finding as intentional in the analysis service. No
-finding was suppressed or waived here. A passing check on the revision
-to merge is required.
+The remaining rule, `plsql:DeleteOrUpdateWithoutWhereCheck`, flagged the
+unconditional update in [0064](../../../../packages/db/drizzle/0064_recoverable_run_history.sql).
+The [pre-release correction](implementation-log.md#activity-backfill-and-sonarcloud)
+limits the update to missing project keys. The [0064 tests](../../../../packages/db/src/history-archive-store.test.ts)
+check the write count, visible and soft-deleted owners, physical deletion
+and atomic rollback. The [0065 upgrade test](../../../../packages/db/src/migration-0065-upgrade.test.ts)
+covers older writers and the new guards. No finding was suppressed or
+waived. A new analysis of the corrected revision must confirm the gate.
 
 ## Engine and delegated work
 

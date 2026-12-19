@@ -380,8 +380,12 @@ weight. The cases above support only the stated conclusions.
   The [macOS diagnostic probe](https://github.com/HodeTech/Relavium/actions/runs/50548325641/job/155972347727)
   failed. SonarCloud reported three bugs. See the [follow-up](implementation-log.md#compiled-recording-and-title-follow-up)
   and [current revision checks](https://github.com/HodeTech/Relavium/pull/110/checks).
-  A passing run on the revision to merge and a disposition of the migration
-  warning remain necessary.
+  On [`eb649b099`](https://github.com/HodeTech/Relavium/actions/runs/50549800498)
+  the [expanded macOS probe](https://github.com/HodeTech/Relavium/actions/runs/50549800498/job/155977279128)
+  passed. SonarCloud cleared the TypeScript findings and still flagged
+  the unconditional SQL update. The [backfill correction](implementation-log.md#activity-backfill-and-sonarcloud)
+  needs its own analysis. A passing run on the revision to merge remains
+  necessary.
 
 - **Terminal and usability.** The development inventory covers
   98 Home states, 60 hosted chat states, 59 standalone chat states
