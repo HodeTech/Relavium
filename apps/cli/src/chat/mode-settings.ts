@@ -1,3 +1,4 @@
+import { configurationFailure } from '../config/publication-observer.js';
 import { AUTO_RISKS_VERSION, type ChatMode } from '@relavium/shared';
 
 import {
@@ -66,6 +67,7 @@ export async function runModeSettings(options: ModeSettingsOptions): Promise<voi
   let signal: AbortSignal | undefined;
   let narrowed = false;
   let published = false;
+  let phase: 'prepare' | 'publish' = 'prepare';
   let publishedMode: ChatMode | undefined;
   let publishedAutoAdmitted = false;
   try {
@@ -138,6 +140,7 @@ export async function runModeSettings(options: ModeSettingsOptions): Promise<voi
             observer,
             options.runtime.configWriteDirectories(options.cwd),
           ));
+    phase = 'publish';
     const result = await options.publish(prepared, assertAdmitting);
     published = true;
     publishedMode = mode;
@@ -152,7 +155,8 @@ export async function runModeSettings(options: ModeSettingsOptions): Promise<voi
     options.notice(
       `Global startup default saved: ${mode}.${override}${result.durability === 'unconfirmed' ? ' Published, but durability could not be confirmed.' : ''}${mode === 'auto' && !publishedAutoAdmitted ? ' Startup auto was not re-admitted for this invocation.' : ''}`,
     );
-  } catch {
+  } catch (cause) {
+    if (!published && signal && !signal.aborted) configurationFailure(cause, phase);
     options.notice(
       modeSettingsFailure(published, publishedMode, publishedAutoAdmitted, narrowed, signal),
     );

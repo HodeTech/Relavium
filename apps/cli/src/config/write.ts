@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -775,6 +776,19 @@ function readWriteTarget(target: string): ConfigRevision | undefined {
   return readConfigRevision(target, false, true);
 }
 
+function readForEdit(target: string) {
+  try {
+    const revision = readWriteTarget(target);
+    const existing: GlobalConfig =
+      revision === undefined ? {} : parseConfigRevision(target, GlobalConfigSchema, revision);
+    return { revision, existing };
+  } catch (cause) {
+    throw classified(
+      cause instanceof ConfigWriteRefusedError ? 'access_failed' : 'configuration_invalid',
+      cause,
+    );
+  }
+}
 function sameRevision(a: ConfigRevision | undefined, b: ConfigRevision | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
   return (
@@ -1157,9 +1171,7 @@ function prepareWrite(
   let revision: ConfigRevision | undefined;
   let existing: GlobalConfig;
   try {
-    revision = readWriteTarget(target);
-    existing =
-      revision === undefined ? {} : parseConfigRevision(target, GlobalConfigSchema, revision);
+    ({ revision, existing } = readForEdit(target));
   } catch (cause) {
     if (!(cause instanceof ConfigWriteRefusedError)) observer?.failed();
     throw cause;
@@ -1171,7 +1183,10 @@ function prepareWrite(
       current = readWriteTarget(target);
     } catch (cause) {
       if (!(cause instanceof ConfigWriteRefusedError)) observer?.failed();
-      throw cause;
+      throw classified(
+        cause instanceof ConfigWriteRefusedError ? 'access_failed' : 'configuration_invalid',
+        cause,
+      );
     }
     if (sameRevision(revision, current)) return;
     if (observer !== undefined) {
@@ -1218,10 +1233,11 @@ function prepareWrite(
         try {
           ensureGlobalConfigDir(home);
         } catch (err) {
-          throw new ConfigError(
-            target,
-            'could not be written — its directory could not be created.',
-            { cause: err },
+          throw classified(
+            'configuration_unsaved',
+            new ConfigError(target, 'could not be written — its directory could not be created.', {
+              cause: err,
+            }),
           );
         }
       }
@@ -1365,10 +1381,13 @@ export function writeFileAtomic(
         unlinkSync(tmp);
       } catch {
         // The target was already created and owns the same complete bytes.
+        incident('configuration_uncertain');
         return { durability: 'unconfirmed' };
       }
     } else renameSync(tmp, target);
-    return { durability: fsyncDir(dir) ? 'confirmed' : 'unconfirmed' };
+    const confirmed = fsyncDir(dir);
+    if (!confirmed) incident('configuration_uncertain');
+    return { durability: confirmed ? 'confirmed' : 'unconfirmed' };
   } catch (err) {
     if (fd !== undefined) {
       try {
@@ -1386,7 +1405,10 @@ export function writeFileAtomic(
     }
     if (admissionFailed || err instanceof ConfigWriteRefusedError || err instanceof ConfigError)
       throw err;
-    throw new ConfigError(target, 'could not be written', { cause: err });
+    throw classified(
+      'configuration_unsaved',
+      new ConfigError(target, 'could not be written', { cause: err }),
+    );
   }
 }
 

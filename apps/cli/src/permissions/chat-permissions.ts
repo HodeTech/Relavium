@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import { scrubbedCommandDisplay } from '@relavium/core';
 import { scrubSecrets } from '@relavium/llm/scrub-secrets';
 import type { ApprovalDecisionRecord } from '@relavium/shared';
@@ -174,10 +175,12 @@ export function readPermissions(deps: PermissionsDeps): PermissionsSnapshot {
   const decisions = (() => {
     try {
       const recent = deps.decisions?.recent();
+      if (recent?.unavailable) incident('approvals_unreadable');
       return recent && !recent.unavailable
         ? { ...recent, dropped: deps.decisions?.dropped ?? 0 }
         : undefined;
-    } catch {
+    } catch (cause) {
+      classified('approvals_unreadable', cause);
       // Decision history and in-memory authority have independent lifetimes.
       return undefined;
     }
@@ -222,7 +225,8 @@ function readAllowlist(read: () => RepoAllowlistSource): RepoAllowlist {
         Math.max(0, commands.length - MAX_ALLOWLIST_ENTRIES) +
         Math.max(0, globs.length - MAX_ALLOWLIST_ENTRIES),
     };
-  } catch {
+  } catch (cause) {
+    classified('configuration_invalid', cause);
     return { ok: false, text: ALLOWLIST_UNREADABLE };
   }
 }

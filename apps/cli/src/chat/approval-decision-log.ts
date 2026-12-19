@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import { MAX_APPROVAL_DECISION_BATCH, type ApprovalDecisionStore } from '@relavium/db';
 import type { ApprovalDecisionRecord } from '@relavium/shared';
 
@@ -30,14 +31,16 @@ export function batchApprovalDecisions(
       pruneAtStart = false;
       try {
         store.prune();
-      } catch {
+      } catch (cause) {
+        classified('cleanup_failed', cause);
         // The next appending transaction can prune again.
       }
     }
     if (batch.length === 0) return;
     try {
       store.append(sessionId, batch);
-    } catch {
+    } catch (cause) {
+      classified('persistence_failed', cause);
       dropped += batch.length;
     }
   };
@@ -49,6 +52,7 @@ export function batchApprovalDecisions(
     turnIndex,
     enqueue: (record) => {
       if (closed || queue.length >= MAX_APPROVAL_DECISION_BATCH) {
+        incident('persistence_failed');
         dropped += 1;
         return;
       }

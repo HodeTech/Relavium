@@ -1,3 +1,5 @@
+import { configurationFailure } from '../config/publication-observer.js';
+import { classified } from '../diagnostics/source.js';
 /**
  * Saving the default model of new chats from the `/models` popup ([ADR-0063](../../../../docs/decisions/0063-cli-config-write-contract.md)
  * §1, [ADR-0066](../../../../docs/decisions/0066-normalized-reasoning-effort-control.md) §6, [ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
@@ -86,6 +88,7 @@ export async function saveDefaultModel(
     if (options.closing()) return { kind: 'refused', reason: 'closing' };
     // A card that could not be shown published nothing: the save is refused, and the session goes on (it is no fault of the terminal).
     if (cause instanceof ModelChoiceChangedError) return { kind: 'refused', reason: 'changed' };
+    if (!isDefaultModelCancelled(cause)) configurationFailure(cause, 'publish');
     if (!(cause instanceof NativeHostUnavailableError)) options.failure?.(cause);
     return { kind: 'refused', reason: refusalOf(cause) };
   }
@@ -100,7 +103,8 @@ export async function saveDefaultModel(
     deployment = options.readEffectiveDeployment?.();
     provider = options.readEffectiveProvider?.();
     effort = options.readEffectiveEffort?.();
-  } catch {
+  } catch (error) {
+    classified('configuration_invalid', error);
     // The write was published: a read that fails afterwards does not make it unsaved, only unconfirmed here.
     return { kind: 'saved', durability, effect: 'unknown' };
   }

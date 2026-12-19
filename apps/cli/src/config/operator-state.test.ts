@@ -1,3 +1,6 @@
+import { acceptAutoRisks, withdrawAutoRisks } from '../chat/auto-risks-store.js';
+import { createStartingModeRuntime } from '../chat/starting-mode.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import {
   existsSync,
   lstatSync,
@@ -65,6 +68,38 @@ describe('operator config publication', () => {
     rmSync(home, { recursive: true, force: true });
   });
 
+  recordingCase(
+    'separates failed Auto publication from uncertain sync and keeps ordinary edits quiet',
+    async () => {
+      const cwd = join(home, 'workspace');
+      mkdirSync(cwd);
+      const runtime = createStartingModeRuntime(loadResolvedConfig({ home, cwd }), true);
+      const live = runtime.authority.acceptance;
+      await verifyRecording(
+        ['configuration_unsaved', 'configuration_uncertain', 'configuration_uncertain'],
+        () => {
+          try {
+            faults.stage = 'rename';
+            expect(acceptAutoRisks(runtime, cwd).kind).toBe('refused');
+            expect(live.accepted()).toBe(false);
+            faults.stage = 'dir-fsync';
+            expect(acceptAutoRisks(runtime, cwd)).toEqual({
+              kind: 'saved',
+              durability: 'unconfirmed',
+            });
+            expect(live.accepted()).toBe(true);
+            prepareStandardEnvKeyConsent('anthropic', home).publish();
+          } finally {
+            faults.stage = '';
+          }
+          expect(withdrawAutoRisks(runtime, cwd).kind).toBe('saved');
+          const stale = prepareFirstRunSetupSkipped(home);
+          prepareKeychainUnavailableAcknowledged(true, home).publish();
+          expect(() => stale.publish()).toThrow();
+        },
+      );
+    },
+  );
   it('round trips the closed settings while preserving unrelated values', () => {
     const prepared = prepareStandardEnvKeyConsent('gemini', home);
     expect(prepared.rewriteNeeded).toBe(true);

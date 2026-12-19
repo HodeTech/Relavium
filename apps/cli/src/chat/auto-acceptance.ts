@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { AUTO_RISKS_VERSION, isAutoRisksAccepted } from '@relavium/shared';
 
 /**
@@ -61,6 +62,7 @@ export function createAutoAcceptance(options: AutoAcceptanceOptions): AutoAccept
       try {
         follow(options.read());
       } catch {
+        if (!failed) incident('auto_consent_unreadable');
         follow(undefined);
         failed = true;
       }

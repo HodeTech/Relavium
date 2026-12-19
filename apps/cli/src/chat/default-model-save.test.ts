@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 /**
  * Saving the default model of new chats from the `/models` popup ([ADR-0063](../../../../docs/decisions/0063-cli-config-write-contract.md) §1,
  * [ADR-0066](../../../../docs/decisions/0066-normalized-reasoning-effort-control.md) §6, [ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
@@ -412,5 +413,21 @@ describe('a stand-alone chat’s writer (the Home’s path and consent)', () => 
     f.show();
     await f.write('gpt-5', 'openai');
     expect(f.runtime.authority.revocationRevision).toBeGreaterThan(before);
+  });
+});
+
+recordingCase('separates failed default publication from a failed read after save', async () => {
+  const fail = () => {
+    throw Error('PRIVATE_DEFAULT');
+  };
+  const base = { closing: () => false, readEffective: fail };
+  await verifyRecording(['configuration_unsaved', 'configuration_invalid'], async () => {
+    expect((await saveDefaultModel({ ...base, write: fail }, CHOICE)).kind).toBe('refused');
+    expect((await saveDefaultModel({ ...base, write: () => undefined }, CHOICE)).kind).toBe(
+      'saved',
+    );
+    expect(
+      (await saveDefaultModel({ ...base, write: fail, closing: () => true }, CHOICE)).kind,
+    ).toBe('refused');
   });
 });

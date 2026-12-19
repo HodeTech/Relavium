@@ -1,3 +1,4 @@
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 /**
  * The closed setters of the acceptance of `auto`'s risks over real files in a temporary home ([ADR-0174](../../../../docs/decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
  * §3): the live value moves only after the write is published, a file that changed under the writer is refused with its own words, a `--config`
@@ -396,3 +397,37 @@ describe("the `/mode` popup's view of the acceptance", () => {
     expect(member.accepted()).toBe(true);
   });
 });
+
+recordingCase(
+  'records failed changes separately from a continuous Auto authority read failure',
+  async () => {
+    const { home, cwd, configPath } = layout('[preferences]\n');
+    const runtime = createStartingModeRuntime(loadResolvedConfig({ cwd, home }), true);
+    const live = runtime.authority.acceptance;
+    await verifyRecording(
+      [
+        'configuration_invalid',
+        'auto_consent_unreadable',
+        'configuration_invalid',
+        'auto_consent_unreadable',
+      ],
+      () => {
+        expect(live.reread()).toBe(false);
+        expect(acceptAutoRisks(runtime, cwd).kind).toBe('saved');
+        writeFileSync(configPath, 'PRIVATE_BROKEN = [');
+        expect(withdrawAutoRisks(runtime, cwd).kind).toBe('refused');
+        expect(live.reread()).toBe(false);
+        expect(live.reread()).toBe(false);
+        expect(live.readFailed()).toBe(true);
+        expect(acceptAutoRisks(runtime, cwd).kind).toBe('refused');
+        writeFileSync(configPath, '[preferences]\n');
+        expect(live.reread()).toBe(false);
+        expect(live.readFailed()).toBe(false);
+        writeFileSync(configPath, 'PRIVATE_BROKEN = [');
+        expect(live.reread()).toBe(false);
+        writeFileSync(configPath, '[preferences]\n');
+        expect(withdrawAutoRisks(runtime, cwd).kind).toBe('saved');
+      },
+    );
+  },
+);

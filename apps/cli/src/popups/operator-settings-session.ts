@@ -1,3 +1,5 @@
+import { configurationFailure } from '../config/publication-observer.js';
+import { classified } from '../diagnostics/source.js';
 import { openDiagnostics } from './diagnostics-session.js';
 import { workerPermissions } from './worker-permissions.js';
 import { openAccess, type SettingsAnchor } from './access-navigation.js';
@@ -219,7 +221,9 @@ function explainUnavailableSetting(row: PopupListRow): PopupListRow {
   };
 }
 
-function saveError(cause: unknown): string {
+function saveError(cause: unknown, phase: 'prepare' | 'publish' = 'prepare'): string {
+  if (!(cause instanceof CliError && cause.code === 'invalid_invocation'))
+    configurationFailure(cause, phase);
   if (cause instanceof ConfigRecoveryError) return cause.message;
   if (cause instanceof ConfigRevisionChangedError)
     return 'File changed. Review the current value and retry.';
@@ -1140,7 +1144,8 @@ export function openOperatorSettings(
     try {
       loaded = port.load();
       port.onChatTokenCap?.(loaded.config.chat.maxTotalTokens);
-    } catch {
+    } catch (cause) {
+      classified('configuration_invalid', cause);
       loaded = undefined;
       port.onChatTokenCap?.('unverified');
       const error =
@@ -1428,11 +1433,11 @@ export function openOperatorSettings(
       const lines =
         cause instanceof RetainedConfigRecoveryError
           ? [
-              saveError(cause.failure),
+              saveError(cause.failure, 'publish'),
               'Original file · recovery copy',
               ...pathLines(cause.recoveryPath),
             ]
-          : [saveError(cause)];
+          : [saveError(cause, 'publish')];
       if (cause instanceof ConfigRecoveryError && cause.unconfirmedCopyPath !== undefined)
         lines.push(
           'An unconfirmed recovery file may remain at',
@@ -1511,7 +1516,7 @@ export function openOperatorSettings(
           ? `Saved ${current.row.label} to ${fileLabel}. ${timing(current.row)}`
           : `Saved ${current.row.label} to ${fileLabel}. Directory sync could not be confirmed.`;
     } catch (cause) {
-      fail(context, current, saveError(cause));
+      fail(context, current, saveError(cause, 'publish'));
       return;
     }
     read(context, result);

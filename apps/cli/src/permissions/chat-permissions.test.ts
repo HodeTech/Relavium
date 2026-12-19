@@ -1,3 +1,5 @@
+import { batchApprovalDecisions } from '../chat/approval-decision-log.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApprovalCache } from '../chat/chat-mode.js';
@@ -343,3 +345,43 @@ it('never withdraws replacement approvals under stale rows or hides them on a hi
   expect(cache.isAlways(tool.toolId)).toBe(true);
   expect(cache.isAlwaysCommand(command.argv)).toBe(true);
 });
+
+recordingCase(
+  'keeps decision history loss independent of authority and allowlist errors',
+  async () => {
+    const fail = () => {
+      throw Error('PRIVATE_DENIAL');
+    };
+    await verifyRecording(
+      ['approvals_unreadable', 'configuration_invalid', 'cleanup_failed', 'persistence_failed'],
+      () => {
+        const decisions = batchApprovalDecisions(
+          { prune: fail, append: fail, recent: fail },
+          'PRIVATE_SESSION',
+          () => 0,
+        );
+        try {
+          const result = readPermissions({ session: undefined, decisions, allowlist: fail });
+          expect(result.decisions).toBeUndefined();
+          expect(result.allowlist?.ok).toBe(false);
+          decisions.enqueue({
+            turnIndex: 0,
+            createdAt: 1,
+            actionClass: 'fs_write',
+            toolLabel: 'PRIVATE_NAME',
+            mode: 'ask',
+            commandClass: null,
+            scope: 'once',
+            answer: 'reject',
+            denialClass: 'user',
+            latencyMs: 10,
+          });
+        } finally {
+          decisions.close();
+        }
+        expect(decisions.dropped).toBe(1);
+        readPermissions({ session: undefined });
+      },
+    );
+  },
+);
