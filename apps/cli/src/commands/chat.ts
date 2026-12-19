@@ -260,7 +260,7 @@ import {
 } from '../delegation/host.js';
 import { ProjectMemory } from '../chat/adaptive-memory.js';
 import { AdaptiveProject } from '../chat/adaptive-project.js';
-import { adaptiveEnabled, adaptiveIntent, requestedSynthesis } from '../chat/adaptive-intent.js';
+import { adaptiveEnabled, adaptiveIntent } from '../chat/adaptive-intent.js';
 import { WorkerChoices, choiceRequiresPricing } from '../delegation/worker-choices.js';
 import { delegationLimits } from '../delegation/driver-limits.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
@@ -4777,7 +4777,6 @@ export function createChatLineHandler(
                 if (activeProject === project) built.session.abort();
               },
               execute: built.runAssignment,
-              requiresSynthesis: requestedSynthesis(line),
               current: (check) =>
                 !cancelled() &&
                 !store.isSealed() &&

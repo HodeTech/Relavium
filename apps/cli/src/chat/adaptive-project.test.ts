@@ -152,6 +152,9 @@ describe('activity and recipient ownership', () => {
   it.each([
     { scope: 'two independent reviewers', model: 'parent' },
     { scope: 'two independent reviewers', model: 'two' },
+    ...['at most two independent reviewers', 'exactly two reviewers', 'up to 2 agents'].flatMap(
+      (scope) => [undefined, 'parent', 'two'].map((model) => ({ scope, model })),
+    ),
     { scope: 'no file changes', model: 'parent' },
     { scope: 'no file changes', model: 'two' },
     { scope: 'no writes', model: undefined },
@@ -184,6 +187,44 @@ describe('activity and recipient ownership', () => {
       }
     } finally {
       await project.close();
+    }
+  });
+  it.each([
+    ['with no synthesis', 'excluded'],
+    ['with no final model', 'excluded'],
+    ['Skip the final synthesis', 'excluded'],
+    ['without a separate synthesis', 'excluded'],
+    ['No file changes. Reconcile the reports', 'required'],
+    ['with no changes before synthesis', 'required'],
+    ['Use two for synthesis', 'required'],
+    ['with no file changes', 'optional'],
+    ['with exactly two agents', 'optional'],
+  ])('applies the requested final step at admission · %s', async (clause, policy) => {
+    for (const include of [false, true]) {
+      const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
+      const { project, execute, key } = setup({
+        intent: 'review',
+        brief: 'Run an adaptive project review. ' + clause + '.',
+        review,
+      });
+      try {
+        expect(project.requiresSynthesis).toBe(policy === 'required');
+        const request = include
+          ? { ...start, plan: { ...plan, synthesis: await key('synthesis', 'two') } }
+          : start;
+        const result = await project.run(request, undefined);
+        if ((include && policy === 'excluded') || (!include && policy === 'required')) {
+          expect(result.status).toBe('refused');
+          expect(review).not.toHaveBeenCalled();
+          expect(execute).not.toHaveBeenCalled();
+        } else {
+          expect(result.status, result.reason).toBe('ok');
+          expect(review).toHaveBeenCalledOnce();
+          await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+        }
+      } finally {
+        await project.close();
+      }
     }
   });
   it('cancels an active follow-up when a contributing scout permission is withdrawn', async () => {

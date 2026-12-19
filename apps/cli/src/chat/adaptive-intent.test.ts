@@ -346,6 +346,17 @@ it.each([
   'two independent reviewers',
   'independent reviewers',
   '3 parallel workers',
+  'at most two independent reviewers',
+  'exactly two reviewers',
+  'up to two parallel agents',
+  'at least one specialist',
+  'a maximum of three reviewers',
+  'between 2 and 4 specialists',
+  'roughly five workers',
+  'one or two independent agents',
+  'three to five jobs',
+  'fewer than 5 reviewers',
+  'more than four independent reviewers',
   'several specialist agents',
   'two teams',
 ])('keeps %s apart from explicit review models', (team) => {
@@ -405,6 +416,18 @@ it.each([
 it('preserves an isolated name even when the next sentence changes scope', () => {
   expect(requestedRecipient('Reviews by Zero. Limit access to docs.', 'review')).toBe('zero');
   expect(requestedRecipient('Review with Zero and combine the findings.', 'review')).toBe('zero');
+  for (const name of ['Exactly', 'Up', 'At', 'Between']) {
+    expect(requestedRecipient('Reviews by ' + name + '.', 'review')).toBe(name.toLowerCase());
+    expect(requestedRecipient('Review with ' + name + ' and two reviewers.', 'review')).toBe(
+      name.toLowerCase(),
+    );
+  }
+  expect(
+    requestedRecipient('Inspect the project with up to two scouts. Scout using Savant.', 'scout'),
+  ).toBe('savant');
+  expect(
+    requestedRecipient('Synthesize with exactly 2 agents. Ask Grok to reconcile.', 'synthesis'),
+  ).toBe('grok');
 });
 
 it('assigns named roles before interpreting the general request', () => {

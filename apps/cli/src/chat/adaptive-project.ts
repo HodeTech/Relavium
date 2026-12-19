@@ -29,6 +29,7 @@ import type { WorkerRoute } from '../delegation/worker-choices.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { AdaptiveEvidence, feasibleRead, type ListedKind } from './adaptive-evidence.js';
 import { assessAssignment, assignmentPacket, type AcceptedReport } from './adaptive-report.js';
+import { synthesisPreference } from './adaptive-intent.js';
 import { AdaptiveRoutes, documentFor, type ChoiceHost } from './adaptive-routes.js';
 import type { RunAssignment } from './session-host.js';
 import type { LiveEvidence } from './live-evidence.js';
@@ -87,7 +88,6 @@ export interface ProjectOptions {
   readonly update: (view: ProjectView) => void;
   readonly now?: () => number;
   readonly durationMs?: number;
-  readonly requiresSynthesis?: boolean;
 }
 const refused = (reason: string): AdaptiveReply => ({ status: 'refused', reason });
 
@@ -300,7 +300,9 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   #started = false;
   #prepared = false;
   #pumpTimer: ReturnType<typeof setTimeout> | undefined;
+  readonly #synthesisPreference: ReturnType<typeof synthesisPreference>;
   constructor(readonly options: ProjectOptions) {
+    this.#synthesisPreference = synthesisPreference(options.brief);
     this.#clock = options.now ?? (() => performance.now());
     const durationMs = options.durationMs ?? cap.defaultMs;
     this.deadline = new Date(Date.now() + durationMs).toISOString();
@@ -317,7 +319,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     this.#timer.unref();
   }
   get requiresSynthesis() {
-    return this.options.requiresSynthesis === true;
+    return this.#synthesisPreference === 'required';
   }
   get started() {
     return this.#started;
@@ -954,7 +956,9 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       if (jobs) {
         if ('plan' in op) {
           issue = this.#routes.resolve(op.plan, this.options.brief);
-          if (this.options.requiresSynthesis && !op.plan.synthesis)
+          if (this.#synthesisPreference === 'excluded' && op.plan.synthesis)
+            issue = 'The brief excludes a final model. Omit synthesis from the plan.';
+          if (this.requiresSynthesis && !op.plan.synthesis)
             issue = 'Select a permitted final model before starting.';
         }
         if (!issue) {

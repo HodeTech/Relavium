@@ -125,9 +125,52 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
     return 'run';
   return 'review';
 }
-export function requestedSynthesis(brief: string) {
-  return /(?:reconcile|synthesi[sz]|synthesis|final model|combine the|merge the|birleştir|sentez|uzlaştır)/iu.test(
-    brief,
+
+/** Derive the planner constraint and the admission check from one choice.
+ * A file restriction in a different clause does not negate synthesis. */
+export function synthesisPreference(brief: string) {
+  const text = brief
+    .normalize('NFKC')
+    .toLowerCase()
+    .replaceAll('i\u0307', 'i')
+    .replace(/\s+/gu, ' ');
+  if (
+    /\b(?:no|without|skip|omit|exclude|avoid|never|not|don't|don’t) (?:(?:a|the|any|separate|additional|extra|dedicated|new|final) ){0,4}(?:synthesi[sz]\w*|reconcil\w*|final model|final agent|final step|final call|combining|combine|merge)\b|(?:sentez|birleştirme) (?:olmasın|istemiyorum|yapma|yok)|(?:sonuçları|bulguları) (?:birleştirme|uzlaştırma)(?!\p{L})/u.test(
+      text,
+    )
+  )
+    return 'excluded';
+  return /(?:reconcile|synthesi[sz]|synthesis|final model|combine the|merge the|birleştir|sentez|uzlaştır)/u.test(
+    text,
+  )
+    ? 'required'
+    : 'optional';
+}
+
+// Recognize a bounded noun phrase. A quantifier needs a count and
+// a team noun in this clause. A lone name stays a recipient.
+function teamDescription(phrase: string) {
+  const words = phrase
+    .toLowerCase()
+    .replace(/\s+/gu, ' ')
+    .replace(
+      /^(?:at (?:most|least)|up to|(?:more|less|fewer) than|(?:a )?(?:minimum|maximum) of|between|from|about|roughly|around|approximately|exactly) /u,
+      '',
+    );
+  const count = /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) /u;
+  let rest = words.replace(count, '');
+  if (rest !== words) {
+    const range = rest.replace(/^(?:and|or|to) /u, '');
+    if (range !== rest && count.test(range)) rest = range.replace(count, '');
+  } else {
+    rest = words.replace(
+      /^(?:multiple|several|independent|parallel|separate|speciali[sz]ed|different|dedicated|additional|concurrent|read-only) /u,
+      '',
+    );
+    if (rest === words) return false;
+  }
+  return /^(?:(?!(?:and|or|then|but|with|using|by|for|as)\b)[\p{L}\p{N}_-]+ ){0,5}(?:agents?|reviewers?|specialists?|workers?|reviews?|checks?|tasks?|jobs?|teams?|passes|models?|scouts?)\b/u.test(
+    rest,
   );
 }
 
@@ -235,15 +278,7 @@ export function requestedRecipient(brief: string, role: 'scout' | 'synthesis' | 
           ))
       )
         continue;
-      if (
-        /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|multiple|several|independent|parallel|separate|speciali[sz]ed|different|dedicated|additional|concurrent|read-only)$/iu.test(
-          hint,
-        ) &&
-        /^(?:\s+(?!(?:and|or|then|but|with|using|by)\b)[\p{L}\p{N}_-]+){0,5}\s+(?:agents?|reviewers?|specialists?|workers?|reviews?|checks?|tasks?|jobs?|teams?|passes|models?)\b/iu.test(
-          after,
-        )
-      )
-        continue;
+      if (token && teamDescription(token + after)) continue;
     }
     return hint;
   }
