@@ -4776,3 +4776,31 @@ CLI passed 37,177 with 84 skips in 1,442 files. Core passed 6,850
 with one skip. Startup passed 177 controls. Closure passed with 252
 outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
 all 23 usage and 141 secrets anchors matched.
+
+### Step 7b · Twelfth cumulative D64 review
+
+The general review held `a6a79a5dc..cdf1792ce` on two medium
+findings. The independent defensive review held one medium item.
+
+- Multiple agents can describe an authored graph or an existing
+  workflow. Preserve the literal preparation and saved launch paths,
+  including their tool offers. Ask for review of an unspecified
+  multi-agent workflow before inferring interactive execution.
+- A model that paused work gets an opportunity to resume. After an
+  unchanged observation, keep the planner waiting without more
+  provider calls. A local wake timer cannot count as evidence of
+  progress. Resume, new operator direction or cancellation wakes
+  the wait. Check the reservation boundary as well.
+- Subscribe an active follow-up to the permissions behind its
+  evidence. Withdrawing a previous scout's permission interrupts the
+  pending request and releases the slot after settlement. Withdrawing
+  an unrelated permission leaves the reviewer running.
+
+All 201 focused CLI cases passed. Type the new wait spy explicitly
+after the first lint pass and check all 42 project cases again.
+
+All 28 integrated checks (24 cached) and seven builds passed.
+CLI passed 37,181 with 84 skips in 1,442 files. Core passed 6,850
+with one skip. Startup passed 177 controls. Closure passed with 252
+outputs, 1,191 inputs and 18 externals. The 571 CLI controls and
+all 23 usage and 141 secrets anchors matched.
