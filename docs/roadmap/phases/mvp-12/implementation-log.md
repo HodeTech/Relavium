@@ -6331,3 +6331,55 @@ All 28 workspace tasks passed uncached. CLI passed 37,540 and
 skipped 84. Seven builds passed, six cached. All 177 bootstrap
 controls passed, including both `run` configurations. The closure
 check passed with 256 outputs, 1,218 inputs and 18 dependencies.
+
+### Step 8b · Tenth cumulative D64 review
+
+The independent general review passed 360 cases in 21 files on
+`8803e9917`. The separate defensive review passed 387 in 20 files and
+the compiled comparisons. Both required changes. Five medium findings
+concerned missing outcomes and incomplete disclosure.
+
+- A delayed save refused a recording change. The suspended warning was
+  absent and the old log said it had no gaps. Retain interruption on
+  resumed intake without transferring an event to a new generation.
+  After a simulated quota refusal, keep the old recording, retry and
+  stop. The file has two real events and both the log and preview
+  disclose the gap. The first test used the settings revision on Stop.
+  The corrected test uses the active grant revision.
+- Under pressure, 260 warnings left 255 saved and five lost. With the
+  old destination inaccessible the second review claimed every event
+  was saved. Show the actual previous result before and after changing
+  the recording, with or without pending events. Recheck that result
+  before applying the decision.
+- A malformed config made an Auto withdrawal fail silently in the
+  recording. Separate a failed edit from unavailable live authority
+  and from unconfirmed sync. Exercise repair, ordinary withdrawal,
+  rename failure and an actual publication with failed directory sync.
+- A paused submission could emit nothing. Distinguish policy failure,
+  unverified usage and an exhausted cap. A cost display or Check again
+  cannot create an extra blocked submission. Keep Auto narrowing and
+  the printed command's exit.
+- A handled `/workflows` or `/export` failure never reached exit
+  classification. Check both commands after a config change, and the
+  catalog limit separately. Keep no project quiet. Apply the same
+  boundary to cost, doctor and compaction failures handled in place.
+
+Self-review extended the checks to operator settings, default model,
+permissions, failed decision batches and the catalog. See the
+[source register](diagnose-sources.md). The first test series reproduced
+the missing rows and misleading review. An early catalog test reused
+a consumed session. Run the quiet control and oversized scan in one
+live session. Leave mutation targets and their expected counts intact.
+The five focused settings and decision files passed 158 tests and the
+final chat host file passed 13. Tool typecheck and lint passed.
+
+The compiled terminal replay at `8803e9917` also exercised Save now,
+an unavailable folder, one pending event, Stop, restoration and a
+support preview. The old receipt was gone, the original bytes stayed
+intact and the draft survived. The support copy contained the one
+chosen warning, disclosed incomplete coverage and excluded the peer
+command. See Q18 and Q19 in the final results.
+All 28 workspace tasks passed uncached. CLI passed 37,549 and
+skipped 84, the six libraries passed 14,055 and skipped 13. All seven
+builds passed, six cached. The 177 bootstrap controls and the closure
+check passed with 256 outputs, 1,219 inputs and 18 dependencies.

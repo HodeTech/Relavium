@@ -242,10 +242,51 @@ The [service tests](../../../../apps/cli/src/diagnostics/service.test.ts)
 exercise an interruption with and without a subsequent event. A break
 in coverage persists independently of numeric losses.
 
+### Admitted user actions and interrupted changes
+
+- The [chat host](../../../../apps/cli/src/commands/chat.ts) projects
+  handled command errors using the same closed mapping as command exit.
+  Two separately requested reads can each fail. One failure rethrown
+  after projection counts once. A missing project, an ordinary decision
+  and an inactive host stay quiet. The
+  [chat cases](../../../../apps/cli/src/commands/chat-auto-start-notice.test.ts)
+  exercise `/workflows` and `/export`, an over-limit catalog and
+  the budget checks. Count `budget_unverified` for a failed policy
+  read, `budget_usage_unverified` for an unresolved usage check and
+  `budget_exhausted` for a reached cap at submission. A composer can
+  refuse before the serialized check. Cost display and a manual recheck
+  are probes. Do not add an invocation error for the printed refusal.
+- A live [Auto acceptance](../../../../apps/cli/src/chat/auto-acceptance.ts)
+  read emits `auto_consent_unreadable` (W) once until a healthy read or
+  publication. This is independent of requests to accept or withdraw.
+  A healthy absence and an ordinary withdrawal are controls. See the
+  [consent cases](../../../../apps/cli/src/chat/auto-risks-store.test.ts).
+- Operator writes, startup mode, Auto and defaults share
+  [config publication](../../../../apps/cli/src/config/write.ts).
+  Distinguish `configuration_invalid`, `access_failed` and
+  `configuration_unsaved` from `configuration_uncertain` (W) after
+  publication. Keep stale comparisons and cancelled changes quiet.
+  The [file cases](../../../../apps/cli/src/config/operator-state.test.ts)
+  include failed rename and unconfirmed directory sync. A separate
+  [model default case](../../../../apps/cli/src/chat/default-model-save.test.ts)
+  covers failure to read the effective choice after saving.
+- The [permissions cases](../../../../apps/cli/src/permissions/chat-permissions.test.ts)
+  separate `approvals_unreadable` (W) from a failed allowlist read.
+  Pruning and appending the decision batch can fail independently
+  (`cleanup_failed` (W), `persistence_failed`). History loss does
+  not change the current decision. The agent catalog surfaces a
+  refused explicit read through `invocation_refused`.
+- A settings change can suspend intake. Keep a coverage gap if the
+  same recording continues after an interrupted switch. Do not replay
+  incidents into a different recording. The
+  [review and receipt](../../../../apps/cli/src/popups/diagnostics-session.test.ts)
+  keep losses separate from the number of pending events, including
+  when that number is zero.
+
 ### Change scan and limits
 
 The TypeScript syntax scan of the seven source roots went from 1,332 to
-1,357 files, 2,039 to 2,084 catch clauses (907 to 936 without a binding)
+1,358 files, 2,039 to 2,085 catch clauses (907 to 929 without a binding)
 and 332 to 335 property calls to `catch`. Both scans saw 101 `writeErr`
 calls and zero direct console calls. Exclude test, spec and declaration
 suffixes, test and fixture directories and `test-support.ts`. Count
