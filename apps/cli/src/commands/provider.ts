@@ -1,4 +1,4 @@
-import { propagateFailure } from '../diagnostics/source.js';
+import { classified, propagateFailure } from '../diagnostics/source.js';
 import { shellGuidance } from './shell-guidance.js';
 import { shellTable } from '../render/shell-table.js';
 import { interactiveReport, shellProgress } from '../process/terminal-display.js';
@@ -626,7 +626,8 @@ export async function runProviderCommand(
   } catch (err) {
     // An unavailable keychain (locked / no Secret Service) is an environment fault → a clean exit-2 message.
     if (err instanceof KeychainUnavailableError) {
-      throw new CliError('invalid_invocation', err.message, { cause: err });
+      classified('credential_failed', err);
+      throw propagateFailure(new CliError('invalid_invocation', err.message, { cause: err }));
     }
     throw err;
   }

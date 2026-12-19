@@ -38,7 +38,6 @@ function report(
   const terminal = status === 'fail' ? 'failed' : 'refused';
   if (reason === 'registry_unavailable' || reason === 'accounting_unavailable')
     incident('storage_failed');
-  if (reason === 'keychain_unavailable') incident('credential_failed');
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
       {

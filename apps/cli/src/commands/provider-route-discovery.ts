@@ -71,11 +71,7 @@ function refused(
   exit: ExitCode,
   identity?: { readonly provider: string; readonly route: string },
 ): ExitCode {
-  if (
-    reason === 'registry_unavailable' ||
-    reason === 'cache_unavailable' ||
-    reason === 'keychain_unavailable'
-  )
+  if (reason === 'registry_unavailable' || reason === 'cache_unavailable')
     incident('storage_failed');
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [

@@ -1,3 +1,4 @@
+import { classified, incident } from '../diagnostics/source.js';
 import { routeEnvironmentName } from './route-credential.js';
 import { createHmac, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
@@ -299,7 +300,10 @@ export function admitProviderRoute(
   if (source === 'none' ? !route.loopback || route.authMode !== 'none' : route.authMode === 'none')
     fail('route_not_approved');
   const binding = snapshot.keyBinding;
-  if (source === 'keychain' && !hasSupportedKeyStorage(directory)) fail('keychain_unavailable');
+  if (source === 'keychain' && !hasSupportedKeyStorage(directory)) {
+    incident('credential_failed');
+    fail('keychain_unavailable');
+  }
   if (source === 'keychain' && binding === undefined) fail('credential_missing');
   assertPolicy(input, approval, now);
   const authority = canonicalJson(approval.authority);
@@ -388,7 +392,10 @@ export function admitProviderRoute(
       }
     } catch (error) {
       void started?.catch(() => undefined);
-      if (error instanceof KeychainUnavailableError) fail('keychain_unavailable');
+      if (error instanceof KeychainUnavailableError) {
+        classified('credential_failed', error);
+        fail('keychain_unavailable');
+      }
       if (error instanceof ProviderDraftStorageError || isOwnedStorageFailure(error))
         fail('registry_unavailable');
       throw error;
@@ -409,7 +416,10 @@ export function admitProviderRoute(
         makeKeychain(`relavium-provider-${scope}`).get(keychainAccount(input.provider, binding.id));
       return checkedCredential();
     } catch (error) {
-      if (error instanceof KeychainUnavailableError) fail('keychain_unavailable');
+      if (error instanceof KeychainUnavailableError) {
+        classified('credential_failed', error);
+        fail('keychain_unavailable');
+      }
       throw error;
     }
   };
