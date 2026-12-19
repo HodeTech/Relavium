@@ -294,6 +294,7 @@ export function createHistoryArchiveStore(
     readonly now: () => number;
     readonly heldRuns: () => ReadonlySet<string>;
     readonly heldSessions?: () => ReadonlySet<string>;
+    readonly writerHeld?: (sessionId: string) => boolean;
   },
 ): HistoryArchiveStore {
   const assertDatabase = () => {
@@ -317,6 +318,8 @@ export function createHistoryArchiveStore(
     isNull(historyArchives.restoredAt),
   );
 
+  const sessionHeld = (held: ReadonlySet<string> | undefined, id: string) =>
+    held?.has(id) === true || deps.writerHeld?.(id) === true;
   function selection(tx: TxDb) {
     const held = deps.heldRuns();
     const heldSessions = deps.heldSessions?.();
@@ -349,7 +352,6 @@ export function createHistoryArchiveStore(
       .filter(
         (row) =>
           ARCHIVABLE_SESSIONS.some((status) => status === row.status) &&
-          heldSessions?.has(row.id) !== true &&
           row.pending === 0 &&
           row.conservative === 0 &&
           row.usageRevision === row.acknowledged,
@@ -358,22 +360,26 @@ export function createHistoryArchiveStore(
     // Use the same settlement evidence as selective removal. Four parameters
     // per owner keep each group below SQLite's portable variable limit.
     const sessions: string[] = [];
+    const heldChats: string[] = [];
     for (let offset = 0; offset < candidates.length; offset += OWNER_BATCH_SIZE) {
       const batch = candidates.slice(offset, offset + OWNER_BATCH_SIZE);
       const blocked = unsettledSessions(tx, batch);
-      for (const id of batch) if (!blocked.has(id)) sessions.push(id);
+      for (const id of batch)
+        if (!blocked.has(id)) (sessionHeld(heldSessions, id) ? heldChats : sessions).push(id);
     }
-    const workflowRuns = savedRuns
+    const runCandidates = savedRuns
       .filter(
         (row) =>
           ARCHIVABLE_RUNS.some((status) => status === row.status) &&
           row.expiresAt === null &&
-          !held.has(row.id) &&
           !hasUnsettledHistoryEffect(tx, 'run', row.id),
       )
       .map(({ id }) => id);
+    const workflowRuns = runCandidates.filter((id) => !held.has(id));
     return {
       sessions,
+      heldChats,
+      heldRuns: runCandidates.filter((id) => held.has(id)),
       workflowRuns,
       // Expiry changes eligibility without writing to SQLite.
       leaseDeadline: savedRuns.reduce(
@@ -433,7 +439,9 @@ export function createHistoryArchiveStore(
             if (
               currentTime >= plan.leaseDeadline ||
               runIds.some((id) => held.has(id)) ||
-              sessionIds.some((id) => heldSessions?.has(id) === true)
+              plan.heldRuns.some((id) => !held.has(id)) ||
+              plan.heldChats.some((id) => !sessionHeld(heldSessions, id)) ||
+              sessionIds.some((id) => sessionHeld(heldSessions, id))
             )
               throw new HistoryArchiveError('changed');
             return withSessionMaintenance(db, sessionIds, (tx) => {
@@ -532,6 +540,19 @@ export function createHistoryArchiveStore(
           .where(sessionScope)
           .all()
           .map(({ id: sessionId }) => sessionId);
+        const heldChats = deps.heldSessions?.();
+        const heldRuns = deps.heldRuns();
+        if (
+          sessionIds.some((session) => sessionHeld(heldChats, session)) ||
+          (heldRuns.size &&
+            db
+              .select({ id: runs.id })
+              .from(runs)
+              .where(runScope)
+              .all()
+              .some((run) => heldRuns.has(run.id)))
+        )
+          throw new HistoryArchiveError('changed');
         return withSessionMaintenance(db, sessionIds, (tx) => {
           const sessions = tx
             .update(agentSessions)

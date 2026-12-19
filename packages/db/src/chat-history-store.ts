@@ -45,6 +45,7 @@ export interface ChatHistoryRow {
   readonly clipped: boolean;
   readonly revision: string;
   readonly blocked?: 'inUse' | 'unsettled';
+  readonly unverified?: 'terminal' | 'summary' | 'lineage';
 }
 /** Keep the activity timestamp on the row even when paging removals. */
 export type ChatHistoryCursor =
@@ -306,6 +307,22 @@ export interface SelectionSource {
   readonly batchSize?: number;
 }
 
+// Each read phase probes existing SQLite writer files once per owner.
+// Never carry a result across the exclusive publication boundary.
+function claimsForRead(deps: HistoryControls): HistoryControls {
+  const writers = new Map<string, boolean>();
+  return {
+    ...deps,
+    writerHeld(id) {
+      const known = writers.get(id);
+      if (known !== undefined) return known;
+      const held = deps.writerHeld(id);
+      writers.set(id, held);
+      return held;
+    },
+  };
+}
+
 /** Every maintenance list shares the same revision, external writer and exclusive publish boundary. */
 export function createHistorySelection(
   db: Db,
@@ -331,7 +348,7 @@ export function createHistorySelection(
     list(action: ChatHistoryAction, options: ChatHistoryOptions = {}): ChatHistoryPage {
       verify();
       return db.transaction((tx) =>
-        source.startRead()(tx, project, action, options, deps.heldSessions(), deps),
+        source.startRead()(tx, project, action, options, deps.heldSessions(), claimsForRead(deps)),
       );
     },
     async prepare(
@@ -373,14 +390,14 @@ export function createHistorySelection(
       let scanned = 0;
       const blockedWriters = new Set<string>();
       const unsettledPositions: number[] = [];
-      const observe: HistoryControls = {
+      const observe = claimsForRead({
         ...deps,
         writerHeld(id) {
           const blocked = deps.writerHeld(id);
           if (blocked) blockedWriters.add(id);
           return blocked;
         },
-      };
+      });
       do {
         await yieldToLoop();
         check();
@@ -444,7 +461,8 @@ export function createHistorySelection(
               Array.from(blockedWriters).some((id) => !deps.writerHeld(id))
             )
               refuse();
-            const owners = rows.map(source.owner).filter((id) => id !== undefined);
+            const owners = [...new Set(rows.map(source.owner).filter((id) => id !== undefined))];
+            const claims = claimsForRead(deps);
             return withSessionMaintenance(db, owners, (tx) => {
               verify();
               // The WAL snapshot is exclusive. Recheck selected members, including
@@ -457,7 +475,7 @@ export function createHistorySelection(
                   action,
                   { limit: batchSize },
                   held,
-                  deps,
+                  claims,
                   batch.map((x) => x.id),
                 );
                 if (!isDeepStrictEqual(batch, current.rows)) refuse();

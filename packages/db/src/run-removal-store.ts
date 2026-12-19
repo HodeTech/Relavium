@@ -183,6 +183,7 @@ const workflowPage: HistoryPageReader = (on, project, action, options, held, dep
     return Object.freeze({
       id: record.id,
       kind: 'workflow',
+      ...(blocked === 'unsettled' && !record.terminal ? { unverified: 'terminal' as const } : {}),
       agentSlug: 'Workflow',
       status: record.status,
       ...(leased && record.lease !== null && ARCHIVABLE_RUNS.some((s) => s === record.status)
@@ -347,13 +348,17 @@ function activityPage(
       const label = record.payloadJson ? inspect(record) : undefined;
       if (label && record.kind === 'worker' && !consistent.has(record.sessionId))
         consistent.set(record.sessionId, consistentWorkers(retainedWorkers(on, record.sessionId)));
+      const unverified = !label
+        ? 'summary'
+        : record.kind === 'worker' && consistent.get(record.sessionId) === false
+          ? 'lineage'
+          : undefined;
       const pending =
         record.usage !== record.ack ||
         record.pending !== 0 ||
         record.conservative !== 0 ||
         parents.has(record.sessionId) ||
-        (record.kind === 'worker' && consistent.get(record.sessionId) === false) ||
-        !label;
+        unverified !== undefined;
       const blocked = inUse ? 'inUse' : pending ? 'unsettled' : undefined;
       const title =
         label && label.length <= 256 && deps.acceptTitle?.(label) !== false ? label : undefined;
@@ -362,6 +367,7 @@ function activityPage(
         kind: record.kind,
         agentSlug: record.kind === 'worker' ? 'Agent' : 'Inline workflow',
         parentId: record.sessionId,
+        ...(blocked === 'unsettled' && unverified ? { unverified } : {}),
         startedAt: record.createdAt,
         ...(label ? { status: record.status, activityId: record.refId } : {}),
         updatedAt: record.updatedAt,

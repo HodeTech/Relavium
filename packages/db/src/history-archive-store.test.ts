@@ -1468,3 +1468,71 @@ it('reads worker lineage once per parent and reviewed revision, including across
   expect((await store.prepare('restore', 'all')).publish().count).toBe(32);
   expect(checks).toBe(3);
 });
+
+it('checks each Activity writer once per owner and phase across batches without reusing stale claims', async () => {
+  const claims = new Set<string>();
+  const writerHeld = vi.fn((id: string) => claims.has(id));
+  for (const owner of ['one', 'two']) {
+    session(owner);
+    for (let i = 0; i < 32; i++) legacyWrite(owner, String(i), i + 1);
+  }
+  const store = createActivityHistoryStore(client.db, project, {
+    now: () => now,
+    uuid: randomUUID,
+    heldSessions: () => new Set(),
+    writerHeld,
+    inspect: (r) => r.refId,
+    consistentWorkers: () => true,
+  });
+  expect(store.list('move', { limit: 6 }).rows).toHaveLength(6);
+  expect(writerHeld).toHaveBeenCalledTimes(2);
+  writerHeld.mockClear();
+  const stale = await store.prepare('move', 'all');
+  expect(writerHeld).toHaveBeenCalledTimes(2);
+  claims.add('one');
+  expect(() => stale.publish()).toThrow(HistoryArchiveError);
+  const excluded = await store.prepare('move', 'all');
+  claims.clear();
+  expect(() => excluded.publish()).toThrow(HistoryArchiveError);
+  for (const action of ['move', 'restore'] as const) {
+    writerHeld.mockClear();
+    const review = await store.prepare(action, 'all');
+    expect(writerHeld).toHaveBeenCalledTimes(2);
+    expect(review.publish().count).toBe(64);
+    expect(writerHeld).toHaveBeenCalledTimes(4);
+  }
+});
+
+it('rechecks newly held and released archive members in both directions and only in scope', async () => {
+  session('a');
+  session('b');
+  run('c');
+  run('d');
+  session('other', 'ended', otherProject);
+  run('otherRun', { projectRoot: otherProject });
+  const held = new Set(['other', 'otherRun']);
+  const archive = createHistoryArchiveStore(client.db, project, {
+    now: () => now,
+    uuid: randomUUID,
+    heldSessions: () => held,
+    heldRuns: () => held,
+  });
+  for (const id of ['a', 'c']) {
+    const all = await archive.prepare();
+    held.add(id);
+    expect(() => all.publish()).toThrow(HistoryArchiveError);
+    const fewer = await archive.prepare();
+    expect(fewer.excluded).toBe(1);
+    held.delete(id);
+    expect(() => fewer.publish()).toThrow(HistoryArchiveError);
+  }
+  expect(archive.list()).toEqual([]);
+  const saved = (await archive.prepare()).publish().archive;
+  for (const id of ['b', 'd']) {
+    held.add(id);
+    expect(() => archive.restore(saved)).toThrow(HistoryArchiveError);
+    expect(archive.list()).toEqual([saved]);
+    held.delete(id);
+  }
+  expect(archive.restore(saved).archive).toEqual(saved);
+});
