@@ -1,5 +1,5 @@
-import { apply, controlPath, fresh, participate, prepare, state, stop } from './authority.js';
-import { locked, nonce, type Transaction } from './disk.js';
+import { apply, live, controlPath, fresh, participate, prepare, state, stop } from './authority.js';
+import { batchStamp, digest, locked, nonce, type Transaction } from './disk.js';
 import { Library, release, type WriterClaim } from './library.js';
 import type { DiagnosticNative } from './native.js';
 import type { Answer, Binding, Request, Snapshot } from './protocol.js';
@@ -69,7 +69,9 @@ export class DiagnosticService {
     const target = current.places[input.place];
     check(current.revision === input.revision && target, 'changed');
     const names = tx.attach(target);
-    return new Library(tx, names);
+    const lib = new Library(tx, names);
+    lib.reconcile();
+    return lib;
   }
   #selection(tx: Transaction, input: Target): Answer {
     const lib = this.#library(tx, input);
@@ -112,8 +114,26 @@ export class DiagnosticService {
     switch (input.kind) {
       case 'join':
         return { kind: 'active', active: binding(participate(tx, input.candidate)) };
-      case 'state':
-        return { kind: 'view', state: this.#state(tx) };
+      case 'state': {
+        try {
+          return { kind: 'view', state: this.#state(tx) };
+        } catch (error) {
+          // Withdrawal needs verified consent only. Unreadable preferences
+          // must not keep a persistent authorization alive indefinitely.
+          const grant = live(tx);
+          if (!grant) throw error;
+          return {
+            kind: 'view',
+            state: {
+              settings: grant.settings,
+              active: binding(grant),
+              degraded: true,
+              revision: digest(grant.revision),
+              places: [],
+            },
+          };
+        }
+      }
       case 'prepare': {
         const proposal = prepare(tx, this.home, input.change, input.revision, input.settings);
         const ticket = this.#review(tx, (next) => {
@@ -150,12 +170,15 @@ export class DiagnosticService {
         const grant = tx.grant(input.generation);
         const lib = new Library(tx, tx.attach(grant.destination));
         if (!this.#claim) {
-          lib.reconcile();
-          // A replacement child cannot silently resume an old lifetime lease.
-          check(!lib.data.recordings.some((r) => r.id === input.recording), 'uncertain');
-          lib.cleanup(grant.settings.days);
-          this.#claim = lib.start(input.recording);
+          this.#claim = lib.acquire(input, grant.settings.days);
           this.#generation = grant.generation;
+        } else {
+          lib.reconcile();
+          const record = lib.recording(input.recording);
+          check(
+            record.batch === input.previous || record.batch === batchStamp(input.rows),
+            'uncertain',
+          );
         }
         check(
           this.#generation === grant.generation && this.#claim.recording === input.recording,
@@ -165,16 +188,20 @@ export class DiagnosticService {
         return { kind: 'saved', active: binding(grant), count: input.rows.length };
       }
       case 'finish': {
-        if (this.#claim) {
-          check(
-            this.#claim.recording === input.recording && this.#generation === input.generation,
-            'changed',
-          );
-          const grant = tx.grant(input.generation);
-          const lib = new Library(tx, tx.attach(grant.destination));
-          lib.close(this.#claim, input.lost);
-          this.#release();
+        const grant = tx.grant(input.generation);
+        const lib = new Library(tx, tx.attach(grant.destination));
+        if (!this.#claim) {
+          this.#claim = lib.acquire(input, grant.settings.days);
+          this.#generation = grant.generation;
         }
+        check(
+          this.#claim.recording === input.recording && this.#generation === input.generation,
+          'changed',
+        );
+        lib.reconcile();
+        lib.checkpoint(lib.recording(input.recording), input);
+        lib.close(this.#claim, input.lost);
+        this.#release();
         return { kind: 'finished' };
       }
       case 'stop': {

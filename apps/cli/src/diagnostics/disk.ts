@@ -17,6 +17,9 @@ export function nonce() {
 export function digest(bytes: Buffer | string) {
   return createHash('sha256').update(bytes).digest('hex');
 }
+export function batchStamp(rows: readonly string[]) {
+  return digest(rows.join('\n') + '\n');
+}
 export function encoded(value: unknown) {
   return Buffer.from(JSON.stringify(value) + '\n');
 }

@@ -95,14 +95,17 @@ export function prepare(
   );
   const reviewed = tx.clock();
   const previous = current.grant;
-  const preserve = previous && settings.minutes === previous.settings.minutes;
+  const preserve =
+    previous &&
+    (settings.minutes === previous.settings.minutes ||
+      (settings.minutes !== null &&
+        previous.settings.minutes !== null &&
+        settings.minutes < previous.settings.minutes));
   const started = preserve ? { wall: previous.started, elapsed: previous.elapsed } : reviewed;
   const until =
     change === 'preferences' || settings.minutes === null
       ? null
-      : preserve
-        ? previous.until
-        : started.wall + settings.minutes * 60_000;
+      : started.wall + settings.minutes * 60_000;
   return { revision, change, settings, destination, reviewed, started, until };
 }
 export function fresh(tx: Transaction, reviewed: ClockSample) {
@@ -137,6 +140,12 @@ export function apply(tx: Transaction, home: string, proposal: Proposal) {
     settings,
     places: current.places,
   };
+  const elapsed = until !== null && until <= proposal.reviewed.wall;
+  if (change === 'change' && current.grant && elapsed) {
+    stop(tx, current.grant.generation, current.grant.revision);
+    tx.control(SETTINGS, current.settingsId, selected, preferences);
+    return null;
+  }
   if (change === 'preferences') {
     tx.control(SETTINGS, current.settingsId, selected, preferences);
     return null;

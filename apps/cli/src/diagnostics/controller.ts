@@ -1,3 +1,4 @@
+import { batchStamp } from './disk.js';
 import { randomBytes } from 'node:crypto';
 import type { DiagnosticFact } from '@relavium/shared';
 import type { InvocationRegistry, RemainingBudget } from '../process/invocation-registry.js';
@@ -16,6 +17,8 @@ interface Running {
   lastElapsed: number;
   paused?: Issue;
   saving?: Promise<boolean>;
+  unconfirmed: number;
+  previous: string | null;
   saved: number;
   lastSave?: number;
   sealing: boolean;
@@ -95,6 +98,9 @@ export class DiagnosticController {
       ...(s.lastSave === undefined ? {} : { lastSave: s.lastSave }),
     };
   }
+  previousHealth() {
+    return { ...this.#last, lost: { ...this.#last.lost } };
+  }
   status() {
     const h = this.health();
     if (!h.active) return h.uncertain || h.discarded ? 'Diagnostics · incomplete' : undefined;
@@ -158,6 +164,8 @@ export class DiagnosticController {
     const s: Running = {
       active,
       recording: id(),
+      previous: null,
+      unconfirmed: 0,
       saved: 0,
       queue: new IncidentQueue(),
       lastWall: wall,
@@ -168,7 +176,6 @@ export class DiagnosticController {
     this.#session = s;
     if (!this.#valid(s)) return;
     clearTimeout(this.#idle);
-    this.#last = empty();
     process.on('warning', this.#warning);
     this.#poll = setInterval(() => void this.#check(s), 1000);
     this.#poll.unref();
@@ -181,13 +188,13 @@ export class DiagnosticController {
     clearTimeout(this.#timer);
     clearInterval(this.#poll);
     process.off('warning', this.#warning);
-    const uncertain = s.saving !== undefined || s.paused === 'uncertain' || s.paused === 'timeout';
+    const uncertain = Math.min(s.queue.length, s.unconfirmed);
     this.#last = {
       ...this.health(),
       pending: 0,
       active: false,
-      discarded: uncertain ? 0 : s.queue.length,
-      uncertain: uncertain ? s.queue.length : 0,
+      discarded: s.queue.length - uncertain,
+      uncertain,
       ...(issue ? { paused: issue } : {}),
     };
     this.#session = undefined;
@@ -245,18 +252,30 @@ export class DiagnosticController {
     if (!this.#valid(s) || (!explicit && s.paused)) return Promise.resolve(false);
     const flight = s.queue.begin();
     if (!flight) return Promise.resolve(true);
+    const before = s.unconfirmed;
+    s.unconfirmed = flight.rows.length;
     const job = this.#send({
       kind: 'save',
       generation: s.active.generation,
       recording: s.recording,
+      previous: s.previous,
       ...flight,
     })
       .then((result) => {
         if (s !== this.#session) return false;
         if (result.kind !== 'saved' || result.count !== flight.rows.length) {
+          if (
+            result.kind === 'failed' &&
+            result.reason !== 'uncertain' &&
+            result.reason !== 'timeout' &&
+            result.reason !== 'unavailable'
+          )
+            s.unconfirmed = before;
           this.#failed(s, result.kind === 'failed' ? result.reason : 'uncertain');
           return false;
         }
+        s.unconfirmed = 0;
+        s.previous = batchStamp(flight.rows);
         s.queue.accept(flight);
         s.saved += result.count;
         s.lastSave = Date.now();
@@ -275,6 +294,18 @@ export class DiagnosticController {
   async save() {
     const s = this.#session;
     if (!s) return false;
+    if (!s.queue.length && s.paused) {
+      const answer = await this.#send({ kind: 'poll', generation: s.active.generation });
+      if (!this.#valid(s)) return false;
+      if (answer.kind !== 'active' || answer.active.generation !== s.active.generation) {
+        this.#failed(s, answer.kind === 'failed' ? answer.reason : 'withdrawn');
+        return false;
+      }
+      s.active = answer.active;
+      delete s.paused;
+      this.#schedule(s);
+      this.#notify();
+    }
     const prefix = s.queue.length;
     const expected = s.saved + prefix;
     if (!(await this.#save(s, true))) return false;
@@ -285,11 +316,12 @@ export class DiagnosticController {
     s.sealing = true;
     clearTimeout(this.#timer);
     if (s.queue.length && !(await this.save())) return false;
-    if (!s.saved) return true;
+    if (!s.previous) return true;
     const result = await this.#send({
       kind: 'finish',
       generation: s.active.generation,
       recording: s.recording,
+      previous: s.previous,
       lost: s.queue.lost,
     });
     if (result.kind === 'finished') return true;
@@ -426,7 +458,13 @@ export class DiagnosticController {
         if (switching) this.#deactivate(current);
         this.#operator = answer.state.active;
         this.#folder = answer.state.settings.folder;
-        if (answer.state.active && (review.change === 'start' || current))
+        if (
+          answer.state.active &&
+          (review.change === 'start' ||
+            (current !== undefined &&
+              previous?.generation === current.active.generation &&
+              (switching || this.#session === current)))
+        )
           this.#activate(answer.state.active);
       } else if (switching) {
         // A sealed recording cannot be reopened. Only a fresh view of the
@@ -443,6 +481,9 @@ export class DiagnosticController {
       input.kind === 'confirm' ? { kind: 'confirm', ticket: input.ticket } : input,
     );
     if (result.kind === 'view') {
+      const participant = this.#session;
+      if (participant && participant.active.generation !== result.state.active?.generation)
+        this.#deactivate(participant, 'withdrawn');
       this.#operator = result.state.active;
       this.#folder = result.state.settings.folder;
     }

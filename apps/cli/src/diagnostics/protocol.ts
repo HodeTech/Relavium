@@ -32,11 +32,20 @@ export const request = z.discriminatedUnion('kind', [
       kind: z.literal('save'),
       generation: id,
       recording: id,
+      previous: hash.nullable(),
       rows: z.array(line).min(1).max(MAX_EVENTS),
       lost: losses,
     })
     .strict(),
-  z.object({ kind: z.literal('finish'), generation: id, recording: id, lost: losses }).strict(),
+  z
+    .object({
+      kind: z.literal('finish'),
+      generation: id,
+      recording: id,
+      previous: hash,
+      lost: losses,
+    })
+    .strict(),
   z.object({ kind: z.literal('stop'), generation: id, revision: id }).strict(),
   z.object({ kind: z.literal('collection'), ...target }).strict(),
   z.object({ kind: z.literal('incidents'), ...target, recording: id, offset: count }).strict(),
@@ -52,6 +61,7 @@ const snapshot = z
   .object({
     settings: options,
     active: binding.nullable(),
+    degraded: z.literal(true).optional(),
     revision: hash,
     places: z.array(location).max(48),
   })

@@ -93,6 +93,25 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       expect(view().places.map((p) => p.path)).toEqual([settings.folder, first.settings.folder]);
       expect(() => run((tx) => tx.grant(first.generation))).toThrow('withdrawn');
     });
+    it('measures a shortened deadline from the original start, even when already elapsed', () => {
+      const initial = review('start');
+      const wall = initial.started.wall - 20 * 60000;
+      // Keep the real publication clock. This simulates a forward wall
+      // clock adjustment after the initial start.
+      const grant = run((tx) =>
+        apply(tx, home, {
+          ...initial,
+          started: { ...initial.started, wall },
+          until: wall + 30 * 60000,
+        }),
+      );
+      if (!grant) throw new Error('no grant');
+      const proposal = review('change', { ...grant.settings, minutes: 15 });
+      expect(proposal.until).toBe(grant.started + 15 * 60000);
+      expect(proposal.started.wall).toBe(grant.started);
+      expect(run((tx) => apply(tx, home, proposal))).toBeNull();
+      expect(view().grant).toBeNull();
+    });
     it('withdraws under the home lock even after losing access to the old folder', () => {
       const grant = activate();
       renameSync(grant.settings.folder, grant.settings.folder + '-moved');

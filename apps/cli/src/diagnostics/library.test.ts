@@ -85,7 +85,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
           until: now.wall + 1800000,
         };
         tx.control('consent.json', '', grant, consent, grant);
-        current = lib.start(nonce());
+        current = lib.start(nonce(), grant.generation);
       });
     });
     afterEach(() => {
@@ -114,6 +114,25 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       expect(logs().length).toBe(1);
       expect(readdirSync(folder).some((p) => p.endsWith('.tmp'))).toBe(false);
     });
+    it('reserves room before opening the next recording at the file count limit', () => {
+      use((lib) => {
+        lib.append(current, batch(1), 7);
+        for (let i = 1; i <= 128; i++) {
+          const next = lib.acquire(
+            { recording: nonce(), generation: grant.generation, previous: null, rows: [line(1)] },
+            7,
+          );
+          try {
+            lib.append(next, batch(1), 7);
+            lib.close(next, noLoss());
+          } finally {
+            release(api, next);
+          }
+        }
+        expect(lib.data.recordings.length).toBe(128);
+        expect(lib.recording(current.recording).closed).toBe(false);
+      });
+    }, 60000);
     it('recognizes an exact commit when the acknowledgement was lost', () => {
       let lost = 0;
       const host: DiagnosticNative = {

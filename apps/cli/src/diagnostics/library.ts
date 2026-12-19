@@ -1,5 +1,5 @@
 import { readDiagnosticLine } from '@relavium/shared';
-import { digest, nonce, type Transaction } from './disk.js';
+import { batchStamp, digest, nonce, type Transaction } from './disk.js';
 import type { Claim, DiagnosticNative } from './native.js';
 import {
   check,
@@ -265,12 +265,14 @@ export class Library {
     this.#save();
     this.#completeRemoval(action);
   }
-  cleanup(days: number, additional = 0) {
+  cleanup(days: number, additional = 0, opening = false) {
     this.reconcile();
     const cut = this.tx.clock().wall - days * 86_400_000;
     let { bytes, logs } = this.#reservation();
     const full = () =>
-      bytes + additional > MAX_STORE || logs + (additional > 0 ? 1 : 0) > MAX_PARTS;
+      bytes + additional > MAX_STORE ||
+      logs + (additional > 0 || opening ? 1 : 0) > MAX_PARTS ||
+      (opening && this.data.recordings.length >= MAX_PARTS);
     const oldest = [...this.data.recordings].sort((a, b) => a.last - b.last);
     for (const r of oldest) {
       if (!full() && r.last > cut && r.parts.length) break;
@@ -281,7 +283,44 @@ export class Library {
     }
     check(!full(), 'quota');
   }
-  start(id: string): WriterClaim {
+  // A new child may resume only the exact recording under this grant.
+  // The ordered digest distinguishes a lost acknowledgement from the
+  // next batch. Never resurrect a removed or already sealed recording.
+  acquire(
+    input: {
+      recording: string;
+      generation: string;
+      previous: string | null;
+      rows?: readonly string[];
+    },
+    days: number,
+  ) {
+    this.reconcile();
+    const { recording, generation, previous } = input;
+    const record = this.data.recordings.find((r) => r.id === recording);
+    if (!record) {
+      check(previous === null && input.rows, 'uncertain');
+      this.cleanup(days, 0, true);
+      return this.start(recording, generation);
+    }
+    check(record.owner === digest(generation + recording) && !record.closed, 'closed');
+    this.checkpoint(record, input);
+    const lease = this.tx.native.diagnoseClaim(this.tx.lock, marker(recording), record.claim);
+    return { recording, identity: record.claim, lease };
+  }
+  checkpoint(record: Recording, input: { previous: string | null; rows?: readonly string[] }) {
+    check(
+      record.batch === input.previous || (input.rows && record.batch === batchStamp(input.rows)),
+      'uncertain',
+    );
+    if (record.batch !== null) {
+      const part = record.parts.at(-1);
+      check(part, 'uncertain');
+      const lines = this.#checked(part).toString('utf8').trimEnd().split('\n');
+      check(readDiagnosticLine(lines.at(-1) ?? '')?.order === record.order, 'uncertain');
+    }
+  }
+  start(id: string, generation: string): WriterClaim {
     check(this.data.recordings.length < MAX_PARTS, 'quota');
     check(!this.data.recordings.some((r) => r.id === id), 'changed');
     const native = this.tx.native;
@@ -292,6 +331,7 @@ export class Library {
       this.data.recordings.push({
         id,
         claim,
+        owner: digest(generation + id),
         started: at,
         last: at,
         order: 0,

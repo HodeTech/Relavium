@@ -87,6 +87,7 @@ export const recording = z
   .object({
     id,
     claim: identity,
+    owner: hash,
     started: time,
     last: time,
     closed: z.boolean(),

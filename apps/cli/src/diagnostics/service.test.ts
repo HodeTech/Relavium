@@ -14,7 +14,7 @@ import { defaults } from './authority.js';
 import { DiagnosticService } from './service.js';
 import { diagnosticNative } from './native.js';
 import { evidence, reportText } from './report.js';
-import { nonce } from './disk.js';
+import { nonce, batchStamp } from './disk.js';
 import { noLoss } from './schema.js';
 import { frame, incoming, outgoing, readFrame, type Answer, type Request } from './protocol.js';
 
@@ -84,7 +84,14 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       const recording = nonce();
       const { generation } = active;
       const rows = [line(1, 230), line(2), line(3, 230, true), line(4, 91)];
-      const save = { kind: 'save', generation, recording, lost: noLoss(), rows } as const;
+      const save = {
+        kind: 'save',
+        generation,
+        recording,
+        previous: null,
+        lost: noLoss(),
+        rows,
+      } as const;
       send(save, 'saved');
       const target = { place: 0, revision: confirmed.revision };
       const items = send({ kind: 'incidents', ...target, recording, offset: 0 }, 'incidents');
@@ -99,6 +106,54 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       const pick = { kind: 'preview', ...target, stamp: items.stamp, selected } as const;
       return { save, pick, active, target };
     }
+    function replaceWriter() {
+      service.close();
+      service = new DiagnosticService(service.native, home);
+    }
+    it('claims a replaced writer only with the matching committed prefix, including a lost acknowledgement', () => {
+      const { save, target } = session();
+      replaceWriter();
+      expect(send({ ...save, previous: 'a'.repeat(64), rows: [line(5)] }, 'failed').reason).toBe(
+        'uncertain',
+      );
+      send(save, 'saved');
+      replaceWriter();
+      const second = { ...save, previous: batchStamp(save.rows), rows: [line(5)] };
+      send(second, 'saved');
+      replaceWriter();
+      send(second, 'saved');
+      const close = {
+        kind: 'finish',
+        generation: save.generation,
+        recording: save.recording,
+        previous: batchStamp(second.rows),
+        lost: noLoss(),
+      } as const;
+      replaceWriter();
+      expect(send({ ...close, recording: nonce() }, 'failed').reason).toBe('uncertain');
+      send(close, 'finished');
+      expect(send({ ...second, previous: close.previous, rows: [line(6)] }, 'failed').reason).toBe(
+        'closed',
+      );
+      const items = send(
+        { kind: 'incidents', ...target, recording: save.recording, offset: 0 },
+        'incidents',
+      );
+      expect(items.count).toBe(5);
+      expect(items.unconfirmed).toBe(false);
+    });
+    it('keeps withdrawal available to another CLI when preferences are damaged', () => {
+      const { active } = session();
+      replaceWriter();
+      writeFileSync(join(home, '.relavium', 'diagnose-control', 'settings.json'), 'broken');
+      const { state } = send({ kind: 'state' }, 'view');
+      expect(state.degraded).toBe(true);
+      expect(state.active).toEqual(active);
+      send({ kind: 'stop', generation: active.generation, revision: active.revision }, 'stopped');
+      expect(send({ kind: 'poll', generation: active.generation }, 'failed').reason).toBe(
+        'withdrawn',
+      );
+    });
     it('saves exactly the reviewed bytes, preserving order and excluding neighbors and identifiers', () => {
       const { save, pick, active } = session();
       const view = send(pick, 'preview');
@@ -124,7 +179,13 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       expect(result.bytes).toBe(Buffer.byteLength(text));
       expect(send({ kind: 'confirm', ticket: view.ticket }, 'failed').reason).toBe('changed');
       send(
-        { kind: 'finish', generation: save.generation, recording: save.recording, lost: noLoss() },
+        {
+          kind: 'finish',
+          generation: save.generation,
+          recording: save.recording,
+          previous: batchStamp(save.rows),
+          lost: noLoss(),
+        },
         'finished',
       );
       send({ kind: 'stop', generation: save.generation, revision: active.revision }, 'stopped');
@@ -148,6 +209,35 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       send({ kind: 'confirm', ticket: copy.ticket }, 'removed');
       expect(send({ kind: 'collection', ...target }, 'collection').reports).toEqual([]);
     });
+    it('recovers a published support copy without turning recording back on', () => {
+      const api = service.native;
+      let published = false;
+      service.close();
+      service = new DiagnosticService(
+        {
+          ...api,
+          diagnoseCommit: (guard, op) => {
+            if (published && op.name === 'inventory.json') {
+              published = false;
+              throw new Error('lost inventory update');
+            }
+            api.diagnoseCommit(guard, op);
+            if (op.name.endsWith('.txt')) published = true;
+          },
+        },
+        home,
+      );
+      const { active, pick } = session();
+      const review = send(pick, 'preview');
+      expect(send({ kind: 'confirm', ticket: review.ticket }, 'failed').reason).toBe('uncertain');
+      send({ kind: 'stop', generation: active.generation, revision: active.revision }, 'stopped');
+      replaceWriter();
+      const { state } = send({ kind: 'state' }, 'view');
+      expect(state.active).toBeNull();
+      const list = send({ kind: 'collection', revision: state.revision, place: 0 }, 'collection');
+      expect(list.reports).toHaveLength(1);
+      expect(readFileSync(review.path).equals(Buffer.from(reportText(review.output)))).toBe(true);
+    });
     it('binds the selected bytes and folder and rejects stale and repeated confirmations', () => {
       const { save, pick } = session();
       const view = send(
@@ -156,7 +246,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       );
       expect(view.output.lines).toHaveLength(4);
       expect(reportText(view.output)).toContain('Node 22');
-      send({ ...save, rows: [line(5)] }, 'saved');
+      send({ ...save, previous: batchStamp(save.rows), rows: [line(5)] }, 'saved');
       expect(send({ kind: 'confirm', ticket: view.ticket }, 'failed').reason).toBe('changed');
       expect(send(pick, 'failed').reason).toBe('changed');
       expect(readdirSync(defaults(home).folder).some((s) => s.endsWith('.txt'))).toBe(false);
