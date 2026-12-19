@@ -275,6 +275,10 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   #lastSequence = -1;
   #parkedObservation: number | undefined;
   #pauseEpoch = 0;
+  #resuming: Promise<void> | undefined;
+  get checkingResume() {
+    return !!this.#resuming;
+  }
   #started = false;
   #prepared = false;
   #pumpTimer: ReturnType<typeof setTimeout> | undefined;
@@ -454,6 +458,47 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     }
   }
   pause(value: boolean) {
+    if (this.#resuming || !this.open()) return false;
+    // A final request can settle during the operator hold. Releasing
+    // that hold would seal completion immediately, so keep the project
+    // paused and cancellable until its read witnesses are current.
+    if (
+      !value &&
+      this.#paused &&
+      this.view.observation.jobs.some(
+        (job) => job.state === 'usable' && (this.linked || job.role === 'synthesis'),
+      )
+    ) {
+      this.#operatorHold = true;
+      const epoch = ++this.#pauseEpoch;
+      this.#resuming = this.#checkResume(epoch);
+      this.#publish();
+      return true;
+    }
+    return this.#changePause(value);
+  }
+  async #checkResume(epoch: number) {
+    let fresh = false;
+    try {
+      fresh = await this.#refresh(this.#abort.signal);
+    } catch {
+      // A lost witness may never promote a held result.
+    }
+    this.#resuming = undefined;
+    if (this.#closed || this.#abort.signal.aborted || epoch !== this.#pauseEpoch || !this.#paused)
+      return;
+    if (!fresh) {
+      const selected = this.options.selected;
+      if (selected) {
+        this.#state.invalidate(selected.context.assignment.id);
+        this.#prune();
+      }
+      this.stop('interrupted');
+      return;
+    }
+    this.#changePause(false);
+  }
+  #changePause(value: boolean) {
     if (!this.#state.pause(value)) return false;
     this.#paused = value;
     this.#operatorHold = value;
@@ -545,7 +590,10 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       final.jobs.some((job) => ['failed', 'stale', 'unknown'].includes(job.state)) &&
       !final.jobs.some((job) => ['queued', 'question', 'running'].includes(job.state));
     this.stop(settledFailure ? 'failed' : 'interrupted');
-    await Promise.allSettled([...this.#inflight.values()].map((work) => work.done));
+    await Promise.allSettled([
+      this.#resuming,
+      ...[...this.#inflight.values()].map((work) => work.done),
+    ]);
     try {
       if (
         this.#started &&
@@ -766,6 +814,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         return refused(decision.accepted ? reason : decision.reason);
       };
       const epoch = this.#pauseEpoch;
+      const sequence = this.#state.sequence;
       if (this.#operatorHold && op.action === 'resume')
         return withhold('Only the person who paused the review may resume it in Activity.');
       if (!this.#prepared) {
@@ -899,6 +948,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       // A person may have taken the pause during the asynchronous checks.
       if ((this.#operatorHold || epoch !== this.#pauseEpoch) && op.action === 'resume')
         return withhold('Resume in Activity.');
+      if (op.action === 'resume' && sequence !== this.#state.sequence)
+        return withhold('The paused review changed. Observe before resuming.');
       // Activity remains available while a new recipient or scope is reviewed.
       if (conflicts()) {
         approved = false;

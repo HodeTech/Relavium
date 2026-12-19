@@ -112,6 +112,7 @@ function projectLines(project: import('../chat/adaptive-project.js').AdaptivePro
       ' with planning · Deadline ' +
       project.deadline.slice(0, 19).replace('T', ' ') +
       ' UTC',
+    ...(project.checkingResume ? ['Checking project inputs before resuming.'] : []),
     'Task totals exclude the root. Open /cost for the full conversation.',
     ...observation.jobs.flatMap((job) => {
       const a = assignments.find((task) => task.id === job.id);
@@ -314,7 +315,15 @@ function openInline(
       ...(!historical && snapshot.project
         ? [
             ...(snapshot.project.view.observation.status === 'paused'
-              ? [{ id: 'resume', label: 'Resume waiting tasks' }]
+              ? snapshot.project.checkingResume
+                ? [
+                    {
+                      id: 'checking',
+                      label: 'Checking project inputs…',
+                      detail: 'The review stays paused during this check.',
+                    },
+                  ]
+                : [{ id: 'resume', label: 'Resume waiting tasks' }]
               : [
                   {
                     id: 'pause',
@@ -639,6 +648,7 @@ function openInline(
         );
         return;
       }
+      if (row?.id === 'checking') return;
       if (row?.id === 'detail') {
         if (!refreshDetail(child)) return;
         child.goToStep(1);

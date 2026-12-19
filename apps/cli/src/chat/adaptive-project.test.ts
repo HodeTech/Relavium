@@ -1117,7 +1117,7 @@ it.each(['planner', 'reviewer'] as const)(
   },
 );
 
-it.each(['unchanged', 'changed'])(
+it.each(['unchanged', 'changed', 'held', 'edited-while-held', 'cancel-while-held'])(
   'binds a queued synthesis to the joined source versions (%s)',
   async (versions) => {
     const { tree, project, execute, settled, task, revise, send, close, workspaceDir, review } =
@@ -1133,6 +1133,7 @@ it.each(['unchanged', 'changed'])(
         await job.adaptive.attempts.ready?.();
         job.adaptive.attempts.invoked?.();
         if (versions === 'changed') writeFileSync(join(workspaceDir, 'docs', 'added'), 'changed');
+        if (versions.endsWith('held')) project.pause(true);
         return {
           status: 'completed',
           workflowId: 'finish',
@@ -1170,7 +1171,29 @@ it.each(['unchanged', 'changed'])(
       ).toBe('queued');
       tree.release();
       tree.release();
-      if (versions === 'changed') {
+      if (versions.endsWith('held')) {
+        await settled('synthesis');
+        expect(project.view.observation.status).toBe('paused');
+        if (versions === 'edited-while-held')
+          writeFileSync(join(workspaceDir, 'docs', 'added'), 'changed');
+        expect(project.pause(false)).toBe(true);
+        expect(project.view.observation.status).toBe('paused');
+        expect(project.checkingResume).toBe(true);
+        expect(project.pause(false)).toBe(false);
+        expect(project.attempts.reserve({}, root.provider, root.model, undefined)).toBe(false);
+        if (versions === 'cancel-while-held') project.stop();
+        await vi.waitFor(() => expect(project.checkingResume).toBe(false));
+        if (versions === 'cancel-while-held') {
+          expect(project.view.observation.status).toBe('cancelled');
+          return;
+        }
+        if (versions === 'held') expect(project.view.observation.status).toBe('complete');
+        else {
+          expect(project.view.observation.status).toBe('active');
+          expect(project.view.observation.gaps.length).toBeGreaterThan(0);
+        }
+      }
+      if (versions === 'changed' || versions === 'edited-while-held') {
         await vi.waitFor(() => expect(project.view.observation.jobs.at(-1)?.state).toBe('stale'));
         await vi.waitFor(() =>
           expect(project.view.usage.some((entry) => entry.id === 'synthesis')).toBe(true),
