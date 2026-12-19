@@ -87,7 +87,7 @@ workflows are downloaded as git-committable YAML files; execution stays local.
 
 ### 7.A — Hub web portal foundation
 
-The `apps/portal` surface expanded with marketplace pages.
+Marketplace pages extend the planned control plane, subject to the [Phase 6 ownership review](phase-6-cloud-execution-portal.md#ownership-review).
 
 **Tasks:**
 

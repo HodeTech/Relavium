@@ -73,4 +73,4 @@ The VS Code extension does not use Tauri IPC; in hybrid mode it connects over a 
 
 ## Phase 2 note
 
-> The cloud surfaces (`apps/api`, `apps/portal`) are **not** Tauri apps and use none of these plugins — they run on Node/Bun with PostgreSQL, Redis, and BullMQ. See [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md).
+> The planned cloud services and web portal use none of these desktop plugins. The [Phase 6 ownership review](../../roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review) covers the proposed service boundary. See [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md).
