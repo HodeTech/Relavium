@@ -86,6 +86,9 @@ export function days(n: number) {
 }
 const countLost = (h: Health['lost']) => h.warn + h.error + h.fatal + h.rejected;
 export const partial = (loss: Health['lost']) => loss.interrupted || countLost(loss) > 0;
+export function incomplete(h: Health) {
+  return Boolean(h.discarded || h.uncertain || h.endUnconfirmed || partial(h.lost));
+}
 export function resultSummary(h: Health) {
   const notes = [String(h.saved) + ' saved', String(h.pending) + ' pending'];
   if (h.lastSave) notes.push('Last save ' + when(h.lastSave));
@@ -168,23 +171,26 @@ export function overview(state: Snapshot, h: Health): PopupContent {
         enterVerb: 'review',
       },
     );
+  const previous = active && !h.active && incomplete(h);
   const lead = state.degraded
     ? 'Preferences unreadable. You can still stop recording.'
-    : h.intakeSuspended && active
-      ? 'Recording paused until consent is verified. ' + String(h.pending) + ' pending.'
-      : h.paused && active
-        ? message(h.paused) + ' ' + String(h.pending) + ' pending.'
-        : active
-          ? end +
-            ' · ' +
-            (h.active
-              ? h.saved || h.pending || partial(h.lost)
-                ? resultSummary(h)
-                : 'Ready · No warnings or errors yet'
-              : 'This CLI is not recording.')
-          : h.discarded || h.uncertain || h.saved || partial(h.lost)
-            ? resultSummary(h)
-            : 'Local only · Nothing is sent to support.';
+    : previous
+      ? 'This CLI is not recording. Previous · ' + resultSummary(h)
+      : h.intakeSuspended && active
+        ? 'Recording paused until consent is verified. ' + String(h.pending) + ' pending.'
+        : h.paused && active
+          ? message(h.paused) + ' ' + String(h.pending) + ' pending.'
+          : active
+            ? end +
+              ' · ' +
+              (h.active
+                ? h.saved || h.pending || partial(h.lost)
+                  ? resultSummary(h)
+                  : 'Ready · No warnings or errors yet'
+                : 'This CLI is not recording.')
+            : h.saved || incomplete(h)
+              ? resultSummary(h)
+              : 'Local only · Nothing is sent to support.';
   return { kind: 'list', safetyNotice: warning, lead, rows, preserveChoice: true };
 }
 

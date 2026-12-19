@@ -57,3 +57,13 @@ export async function verifyRecording(
     rmSync(home, { recursive: true, force: true });
   }
 }
+
+/** Retain the original cross-platform assertions where a native recording is unsupported. */
+export async function withRecordingCheck(
+  expected: DiagnosticSite[],
+  work: () => void | Promise<void>,
+) {
+  if (process.platform === 'darwin' || process.platform === 'linux')
+    await verifyRecording(expected, work);
+  else await work();
+}

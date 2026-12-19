@@ -31,6 +31,7 @@ import {
   when,
   partial,
   resultSummary,
+  incomplete,
   reviewLines,
 } from './diagnostics-view.js';
 
@@ -368,14 +369,7 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
           stale = false;
           main();
           const previous = link.controller.previousHealth();
-          if (
-            was &&
-            was.generation !== state.active?.generation &&
-            (previous.discarded ||
-              previous.uncertain ||
-              previous.endUnconfirmed ||
-              partial(previous.lost))
-          )
+          if (was && was.generation !== state.active?.generation && incomplete(previous))
             receipt(
               'Recording settings changed. Previous recording in this CLI',
               resultSummary(previous),
@@ -443,14 +437,20 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       });
       if (!current()) return;
       state = undefined;
+      const health = link.controller.health();
       receipt(
         reply.kind === 'stopped'
           ? 'Recording stopped for this operator home.'
           : 'Intake ended here. Stop is unconfirmed for other commands. Refresh and retry.',
         ...(local
-          ? ['This CLI · ' + resultSummary(link.controller.health())]
-          : ['This CLI was not recording.']),
-        ...(local && link.controller.health().endUnconfirmed
+          ? ['This CLI · ' + resultSummary(health)]
+          : [
+              'This CLI was not recording.',
+              ...(incomplete(health)
+                ? ['Previous recording in this CLI · ' + resultSummary(health)]
+                : []),
+            ]),
+        ...(health.endUnconfirmed
           ? ['The recording end is unconfirmed. Review the last saved events.']
           : []),
         'Other commands may have lost unsaved events. Saved files stay available for review.',

@@ -267,6 +267,41 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         }
       },
     );
+    it('reports prior loss when a peer replaces the generation and this CLI stops the new recording', async () => {
+      const t = open();
+      await t.settle();
+      t.select('mode');
+      await t.consent();
+      controller.observe({ site: 'tool_failed' });
+      const peer = new DiagnosticService(service.native, home);
+      try {
+        const read = peer.run({ kind: 'state' });
+        if (read.kind !== 'view' || !read.state.active) throw Error('inactive');
+        const { settings, revision } = read.state;
+        const review = peer.run({
+          kind: 'prepare',
+          change: 'change',
+          revision,
+          settings: { ...settings, minutes: 60 },
+        });
+        if (review.kind !== 'review') throw Error('missing review');
+        expect(peer.run({ kind: 'confirm', ticket: review.ticket }).kind).toBe('view');
+        await vi.waitFor(() => expect(t.rows().all[0]).toContain('On for new commands'), {
+          timeout: 3000,
+        });
+        expect(controller.health()).toMatchObject({ active: false, discarded: 1 });
+        const view = t.step().state.content;
+        if (view.kind !== 'list') throw Error('missing overview');
+        expect(view.lead).toContain('1 lost');
+        t.select('mode');
+        await t.settle();
+        const receipt = t.step().state.content;
+        if (receipt.kind !== 'report') throw Error('missing receipt');
+        expect(receipt.lines.join(' ')).toContain('1 lost');
+      } finally {
+        peer.close();
+      }
+    });
     it.each([0, 1])(
       'requires a separate review to switch an inaccessible destination with %i pending',
       async (pending) => {
