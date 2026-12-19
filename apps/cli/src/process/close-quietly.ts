@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import type { CliIo } from './io.js';
 
 /** Owned resource labels only: native failures may contain paths, credentials or hostile text. */
@@ -13,6 +14,7 @@ type ResourceLabel =
 
 /** A secondary cleanup failure cannot replace the command result or prevent remaining teardown. */
 export function warnTeardown(io: Pick<CliIo, 'writeErr'>, label: ResourceLabel): void {
+  incident('cleanup_failed', { stage: 'cleanup' });
   try {
     io.writeErr(`warning: ${label} teardown failed\n`);
   } catch {

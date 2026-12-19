@@ -422,6 +422,10 @@ export async function runNativeCheck(
       ...(work === undefined ? {} : { signal: work.signal }),
     });
     if (!settled) return fail(UNKNOWN);
+    // This check tests the key. Keep its original receipt and exit
+    // while observing an authenticated reply that ended in error.
+    if (result.stopReason === 'error')
+      incident('provider_failed', { delivery: 'received', stage: 'generation' });
     if (result.stopReason === 'content_filter') {
       observed = true;
       incident('provider_filter', { delivery: 'received', stage: 'generation' });

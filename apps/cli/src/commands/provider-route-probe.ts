@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { join } from 'node:path';
 import {
   createModelDiagnosticStore,
@@ -35,6 +36,9 @@ function report(
   selected?: ProbeSelection,
 ): ExitCode {
   const terminal = status === 'fail' ? 'failed' : 'refused';
+  if (reason === 'registry_unavailable' || reason === 'accounting_unavailable')
+    incident('storage_failed');
+  if (reason === 'keychain_unavailable') incident('credential_failed');
   if (ctx.global.json) {
     writeRecordLines(ctx.io, [
       {

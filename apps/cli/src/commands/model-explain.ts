@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import { shellTable } from '../render/shell-table.js';
 import { interactiveReport } from '../process/terminal-display.js';
 import {
@@ -37,6 +38,8 @@ function refuse(
   detail: { readonly routes?: readonly string[] } = {},
   code: ExitCode = EXIT_CODES.invalidInvocation,
 ): ExitCode {
+  if (code === EXIT_CODES.workflowFailed)
+    incident(reason === 'invalid_saved_draft' ? 'validation_failed' : 'storage_failed');
   if (ctx.global.json) {
     const status = code === EXIT_CODES.workflowFailed ? 'failed' : 'refused';
     writeRecordLines(ctx.io, [{ ...record, status, reason, message, ...detail }]);

@@ -542,10 +542,10 @@ describe('relavium provider commands (2.C)', () => {
   );
 
   recordingCase(
-    'classifies a refused check, filter stop and missing usage with one attempt each',
+    'classifies a refused check, filter and error stops and missing usage with one attempt each',
     async () => {
       const events = await verifyRecording(
-        ['provider_limited', 'provider_filter', 'usage_unknown'],
+        ['provider_limited', 'provider_filter', 'usage_unknown', 'provider_failed'],
         async () => {
           let calls = 0;
           const d = deps({
@@ -564,6 +564,7 @@ describe('relavium provider commands (2.C)', () => {
               if (calls === 2) return { ...pong, stopReason: 'content_filter' };
               if (calls === 3)
                 return { ...pong, usage: { kind: 'missing', reason: 'not_reported' } };
+              if (calls === 4) return { ...pong, stopReason: 'error' };
               return pong;
             }),
           });
@@ -572,10 +573,11 @@ describe('relavium provider commands (2.C)', () => {
           await expect(check()).rejects.toThrow();
           await expect(check()).resolves.toBe(0);
           await expect(check()).resolves.toBe(0);
-          expect(calls).toBe(4);
+          await expect(check()).resolves.toBe(0);
+          expect(calls).toBe(5);
         },
       );
-      expect(events.map((e) => e.delivery)).toEqual(['refused', 'received', undefined]);
+      expect(events.map((e) => e.delivery)).toEqual(['refused', 'received', undefined, 'received']);
     },
   );
   it('test reports success when the provider generate resolves', async () => {

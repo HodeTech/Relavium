@@ -118,7 +118,7 @@ export class ReportHistory {
       if (!this.#ledger.narrow(owner, frame, Buffer.byteLength(JSON.stringify(prior))))
         return false;
       const timer = setTimeout(
-        () => this.#finish(row, 'Return expired · Read explicitly'),
+        () => this.#finish(row, 'Return expired · Read explicitly', row.promise?.stage === 'ready'),
         pending.deadline - now,
       );
       timer.unref?.();
@@ -162,7 +162,7 @@ export class ReportHistory {
     const row = this.#rows.get(frame);
     if (!row?.promise || row.promise.stage === 'held') return false;
     if (now >= row.promise.deadline) {
-      this.#finish(row, 'Return expired · Read explicitly');
+      this.#finish(row, 'Return expired · Read explicitly', row.promise?.stage === 'ready');
       return false;
     }
     return true;

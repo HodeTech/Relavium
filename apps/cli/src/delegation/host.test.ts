@@ -2899,6 +2899,38 @@ describe('bounded delegation tool reads', () => {
     }
   });
 
+  recordingCase('counts an expired repost before dispatch exactly once', async () => {
+    const events = await verifyRecording(['child_report_failed'], async () => {
+      let now = 1000;
+      const { host, port, outcomes } = rig({ now: () => now });
+      try {
+        const launch = await host.delegateTask({ name: 'Reader', task: 'Check queue' });
+        if (launch.status !== 'accepted') throw Error('Launch failed');
+        const id = launch.worker.id;
+        await host.status([id], 1000);
+        const sent = await toolRead(port.delegates, 'delegation_control', {
+          id,
+          action: 'send',
+          assignmentRevision: 1,
+          message: 'Verify patch',
+          deliverable: 'additional',
+        });
+        expect(sent.part.result).toMatchObject({ status: 'ok' });
+        await host.status([id], 1000);
+        const prior = outcomes[1],
+          latest = outcomes[2];
+        if (!prior || !latest) throw Error('Missing reports');
+        host.recordDelivery(latest, { state: 'sent' });
+        expect(host.isDeliveryPending(prior)).toBe(true);
+        now += 86_400_000;
+        expect(host.isDeliveryPending(prior)).toBe(false);
+        expect(host.isDeliveryPending(prior)).toBe(false);
+      } finally {
+        await host.close();
+      }
+    });
+    expect(events[0]?.delivery).toBe('not_sent');
+  });
   recordingCase(
     'preserves confirmed delivery and records a reposted unknown revision once',
     async () => {
