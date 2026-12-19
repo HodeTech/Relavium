@@ -3133,7 +3133,7 @@ function liveMcpAdvertisement(
     ...(attached
       ? {
           refreshToolAdvertisement: (signal: AbortSignalLike) =>
-            work.adaptive ? Promise.resolve() : refresh(signal),
+            work.adaptive || work.textOnly ? Promise.resolve() : refresh(signal),
         }
       : {}),
     captureToolAdvertisement: () => {

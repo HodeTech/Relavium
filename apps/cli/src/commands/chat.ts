@@ -4729,6 +4729,13 @@ export function createChatLineHandler(
               !built.wiredTools.includes('run_workflow') ||
               !view?.project
             ) {
+              if (projectIntent === 'preview' && owner) {
+                // This root can explain a question or quoted example even
+                // without a workflow host. Never fall back to ordinary tools.
+                owner.work.explain();
+                await built.session.sendMessage(line);
+                return;
+              }
               emitOutput(
                 'Project workflow unavailable. Check chat permissions and Models. No tasks started.',
               );

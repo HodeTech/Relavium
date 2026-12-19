@@ -92,6 +92,7 @@ async function openChat(
   withdrawn = false,
   launches?: {
     readonly adaptive?: boolean;
+    readonly rootTools?: string[];
     readonly inline: boolean;
     readonly cap?: number;
     readonly compact?: 'off' | 'low';
@@ -126,6 +127,18 @@ async function openChat(
     },
     outputStoreFactory: () => Promise.resolve(undefined),
     agentRef: undefined,
+    ...(launches?.rootTools
+      ? {
+          agent: {
+            id: 'explainer',
+            name: 'Explainer',
+            provider: 'openai',
+            model: 'gpt-6.1-terra',
+            tools: launches.rootTools,
+            system_prompt: 'Answer questions.',
+          },
+        }
+      : {}),
     cwd,
     projectConfigDir: undefined,
     providers,
@@ -807,6 +820,49 @@ function launchRound(count: number, refuse = false): StreamChunk[] {
   return [...chunks, stop('tool_use')];
 }
 
+it.each(
+  [true, false].flatMap((inline) =>
+    [[], ['read_file']].map((rootTools) => ({ inline, rootTools })),
+  ),
+)(
+  'answers questions without enabling tools on a limited root (standalone $inline, $rootTools)',
+  async ({ inline, rootTools }) => {
+    const requests: LlmRequest[] = [];
+    const providers = scriptedResolver(
+      [textTurn('Workflow guide.'), textTurn('Translation.'), textTurn('Ordinary reply.')],
+      'openai',
+      (request) => requests.push(request),
+    );
+    const { built, handler, persister, chat, close } = await openChat(
+      providers,
+      false,
+      true,
+      { inline, adaptive: true, rootTools, children: providers },
+      true,
+    );
+    const gate = vi.spyOn(planning, 'adaptiveEnabled').mockReturnValue(true);
+    try {
+      persister.start();
+      built.session.start();
+      await handler.processLine('How do I run a dynamic workflow?');
+      await handler.processLine('Translate this example. Run an adaptive workflow.');
+      expect(requests).toHaveLength(2);
+      for (const request of requests) expect(request.tools ?? []).toEqual([]);
+      await handler.processLine('Run an adaptive workflow.');
+      expect(requests).toHaveLength(2);
+      expect(JSON.stringify(chat.getSnapshot().state.transcript)).toContain(
+        'Project workflow unavailable',
+      );
+      await handler.processLine('Hello.');
+      expect(requests).toHaveLength(3);
+      expect(requests[2]?.tools?.map((tool) => tool.name) ?? []).toEqual(rootTools);
+      expect(built.inlineWorkflows?.list() ?? []).toEqual([]);
+    } finally {
+      gate.mockRestore();
+      await close();
+    }
+  },
+);
 it.each([true, false])(
   'preserves explicit direct tools for parallel project work (inline %s)',
   async (inline) => {

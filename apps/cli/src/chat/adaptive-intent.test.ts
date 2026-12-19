@@ -194,3 +194,23 @@ it.each(['delegate_task', 'invoke_agent'])('keeps a direct %s request in its own
   expect(adaptiveIntent(direct + ' Then split the review into independent jobs.')).toBe('review');
   expect(adaptiveIntent(direct + ' Wait for approval.')).toBe('review');
 });
+
+it('withholds every offer and rejects mixed batches in a text explanation', () => {
+  const owner = new WorkMandate();
+  const end = owner.begin('user');
+  owner.explain();
+  for (const name of [
+    'read_file',
+    'ask_user',
+    'run_workflow',
+    'delegate_task',
+    'delegation_status',
+  ]) {
+    expect(owner.workflowOffer(name)).toBe(false);
+    expect(owner.check([call(name)])).toBeTruthy();
+  }
+  expect(owner.check([inquiry, call('write_file')])).toBeTruthy();
+  expect(() => owner.restrict(host)).toThrow();
+  end();
+  expect(owner.workflowOffer('read_file')).toBe(true);
+});

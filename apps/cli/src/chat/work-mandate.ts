@@ -25,15 +25,31 @@ type Origin = 'assignment' | 'user' | 'automatic' | 'attachment' | 'derived';
 export class WorkMandate {
   #origin: Origin | undefined;
   #adaptive: import('@relavium/core').AdaptiveWorkflowHost | undefined;
+  #textOnly = false;
+  get textOnly() {
+    return this.#textOnly;
+  }
+  explain() {
+    if (!this.#origin || this.#target || this.#adaptive)
+      throw new Error('Explanation unavailable in this turn.');
+    this.#textOnly = true;
+  }
   get adaptive() {
     return this.#adaptive;
   }
   restrict(host: import('@relavium/core').AdaptiveWorkflowHost) {
-    if (!this.#origin || this.#target || this.#adaptive || (!host.previewOnly && !this.user))
+    if (
+      !this.#origin ||
+      this.#target ||
+      this.#adaptive ||
+      this.#textOnly ||
+      (!host.previewOnly && !this.user)
+    )
       throw new Error('Workflow unavailable in this turn.');
     this.#adaptive = host;
   }
   workflowOffer(id: string) {
+    if (this.#textOnly) return false;
     return (
       !this.#adaptive ||
       (this.#adaptive.open?.() !== false &&
@@ -91,6 +107,7 @@ export class WorkMandate {
     this.#origin = origin;
     this.#observe = undefined;
     return () => {
+      this.#textOnly = false;
       this.#adaptive = undefined;
       this.#origin = undefined;
       this.#target = undefined;
@@ -104,6 +121,7 @@ export class WorkMandate {
   }
 
   check(calls: readonly Call[]): string | undefined {
+    if (this.#textOnly && calls.length) return 'Explain the example in text without using tools.';
     if (this.#adaptive) {
       const blocked =
         'Use one local model inquiry, question or workflow action for the active project.';
