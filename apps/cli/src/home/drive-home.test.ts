@@ -4958,15 +4958,23 @@ workflow:
     // OMIT the injected `providers` (rest-destructure) → the composition-root default path runs, which MUST pass the
     // OS keychain to the resolver (else a keychain-stored key is invisible and the first Home-chat turn fails
     // `provider_auth`).
-    const { deps: injected } = makeDeps(() => undefined, {
+    const { deps: injected, unmount } = makeDeps(() => undefined, {
       subscribeSignals: () => () => undefined,
       exit: () => undefined,
     });
     const deps: HomeDeps = { ...injected };
     delete (deps as { providers?: unknown }).providers; // exercise the default (keychain) resolver path
-    void driveHome(deps); // the provider wiring runs synchronously before the ink mount
-    await flush();
-    expect(resolverKeychainArg.value).toBe(keychainSentinel); // the resolver received the keychain, not env-only
+    const driving = driveHome(deps);
+    try {
+      await flush();
+      expect(resolverKeychainArg.value).toBe(keychainSentinel);
+    } finally {
+      // The simulated renderer stays mounted until explicitly released.
+      // Stop its history poll before afterEach closes the shared connection.
+      unmount();
+      await driving;
+    }
+    expect(closeSpy).toHaveBeenCalledOnce();
   });
 
   /**
