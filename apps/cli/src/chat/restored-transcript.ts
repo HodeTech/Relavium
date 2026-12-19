@@ -232,15 +232,17 @@ export function restoreSessionTranscript(options: {
     ...(disclosure && options.transcriptBound !== INLINE_TRANSCRIPT_BOUND ? { disclosure } : {}),
   });
   const omittedNotice = omitted === 0 ? '.' : `; ${omitted} earlier entries remain in history.`;
+  const hiddenCalls = totalCalls - visibleCalls;
+  const callWord = (count: number) => (count === 1 ? 'call' : 'calls');
   const toolNotice =
     totalCalls === 0
       ? ''
-      : `${visibleCalls} structural tool calls restored; ${totalCalls - visibleCalls} omitted tool calls. Targets, previews, results and diff statistics are unavailable. `;
+      : `${visibleCalls} structural tool ${callWord(visibleCalls)} restored; ${hiddenCalls} omitted tool ${callWord(hiddenCalls)}. Targets, previews, results and diff statistics are unavailable. `;
   const overview = [
     `Restored ${visible} entries`,
-    ...(visibleCalls ? [`${visibleCalls} tool ${visibleCalls === 1 ? 'call' : 'calls'}`] : []),
+    ...(visibleCalls ? [`${visibleCalls} tool ${callWord(visibleCalls)}`] : []),
     ...(omitted ? [`${omitted} earlier`] : []),
-    ...(totalCalls > visibleCalls ? [`${totalCalls - visibleCalls} calls omitted`] : []),
+    ...(hiddenCalls ? [`${hiddenCalls} ${callWord(hiddenCalls)} omitted`] : []),
     ...(withheld ? ['Worker evidence withheld'] : []),
     ...(retained ? [] : ['No retained text visible']),
   ].join(' · ');
@@ -341,8 +343,8 @@ export function restoreSessionTranscript(options: {
                 : unit.interruption.reason === 'failed'
                   ? 'Interrupted · failed'
                   : unit.interruption.reason === 'denied'
-                    ? 'Interrupted · tool refused'
-                    : 'Interrupted · tool limit',
+                    ? 'Interrupted · denied'
+                    : 'Interrupted · limit',
               'stop saved',
               ...(unit.tools?.length || unit.omittedCalls ? ['Check effects first'] : []),
             ].join(' · '),

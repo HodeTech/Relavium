@@ -857,12 +857,13 @@ it('keeps the default connection visible when the price policy blocks a model', 
         connectionStatus: 'usd_rate_required',
       },
     ],
-    undefined,
+    'foundation-v2',
     NAME,
-    undefined,
+    'studio',
     undefined,
     true,
   ).find((r) => r.label === 'foundation-v2');
+  expect(row?.tag).toBe('current');
   expect(row?.detail).toBe('studio · 16K ctx');
   expect(row?.effect).toMatch(/spending policy/u);
   expect(row?.enterVerb).toBe('details');

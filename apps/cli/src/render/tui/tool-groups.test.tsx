@@ -394,6 +394,7 @@ describe('interactive tool groups in both chat hosts', () => {
       );
       chat = m;
       await vi.waitFor(() => expect(m.text()).toContain('Check effects first'));
+      expect(m.text()).toContain('/details');
       const row = m.frame().findIndex((line) => line.includes('Interrupted')) + 1;
       m.key('\x1b[<0;10;' + row + 'M');
       await m.settle();

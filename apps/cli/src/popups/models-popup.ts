@@ -440,7 +440,7 @@ export function modelRows(
           ].join(' / ')
         : label,
       enterVerb: entry.available && entry.hidden !== true ? 'review' : 'details',
-      ...(isCurrent && entry.available ? { tag: 'current' } : {}),
+      ...(isCurrent && (entry.available || inspection) ? { tag: 'current' } : {}),
       ...(inspection && reason !== undefined
         ? { effect: reason }
         : selectionEffect(entry, isCurrent, status)),

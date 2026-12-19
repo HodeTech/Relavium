@@ -830,3 +830,16 @@ it.each(['workflow', 'synthesis'] as const)(
     route.releaseReturn();
   },
 );
+
+it('binds real capacity but ignores picker-only window references and display rules', async () => {
+  const { choices, entries } = inventory('chat');
+  const key = await keyOf(choices);
+  const bound = choices.admit({ key }, 'worker', true, {});
+  if ('reason' in bound) throw new Error(bound.reason);
+  entries[1] = { ...row(1), catalogContextReference: 1_000_000 };
+  expect(bound.valid()).toBe(true);
+  entries[1] = { ...row(1), unverifiedWindow: true };
+  expect(bound.valid()).toBe(true);
+  entries[1] = { ...row(1), contextWindowTokens: 64_000 };
+  expect(bound.valid()).toBe(false);
+});

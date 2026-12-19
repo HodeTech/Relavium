@@ -612,9 +612,13 @@ export function entryLines(
       if (last !== undefined)
         lines[lines.length - 1] = {
           ...last,
-          text: last.text + ` · ${entry.omitted} omitted calls`,
+          text: last.text + ` · ${entry.omitted} omitted ${entry.omitted === 1 ? 'call' : 'calls'}`,
         };
-      else lines.push({ style: 'notice', text: `${entry.omitted} omitted calls` });
+      else
+        lines.push({
+          style: 'notice',
+          text: `${entry.omitted} omitted ${entry.omitted === 1 ? 'call' : 'calls'}`,
+        });
     }
     return lines;
   }
@@ -725,7 +729,7 @@ function disclosureRows(
     (expanded ? '[-] ' : '[+] ') +
     (plainFormInForce() ? summary.replaceAll(' · ', ' | ') : summary);
   const hint = legendSeparator(plainFormInForce()) + '/details';
-  const text = displayWidth(label + hint) <= cols ? label + hint : label;
+  const text = label + (displayWidth(label + hint) <= cols ? hint : ' /details');
   return hangingRows(text, 'notice', cols, toolOrigin ? 'toolCall' : 'notice').map((line) => ({
     ...line,
     ...(toolOrigin ? { toolOrigin } : {}),
@@ -837,7 +841,13 @@ function toolCallRows(
     );
   }
   if ((entry.omitted ?? 0) > 0)
-    rows.push(...hangingRows(`${entry.omitted} omitted calls`, 'notice', cols));
+    rows.push(
+      ...hangingRows(
+        `${entry.omitted} omitted ${entry.omitted === 1 ? 'call' : 'calls'}`,
+        'notice',
+        cols,
+      ),
+    );
   return rows;
 }
 

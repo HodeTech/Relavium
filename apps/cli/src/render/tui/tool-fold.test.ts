@@ -120,6 +120,16 @@ it('keeps mixed workflow outcomes visible on a single actionable line and toggle
   expect(rows).toHaveLength(1);
   expect(rows[0]?.text).toMatch(/4 accepted.*2 denied.*1 unknown/u);
   expect(rows[0]?.text).not.toContain('completed');
+  expect(rows[0]?.text).toContain('/details');
+  const allOutcomes = fold(
+    [entry(...[...calls, { ...call(1, 7, 'failure'), toolId: 'run_workflow' }])],
+    new Set(),
+  );
+  const text = wrapTranscript(allOutcomes, 66)
+    .map((line) => line.text)
+    .join(' ');
+  expect(text).toContain('/details');
+  expect(text).toContain('1 failed');
   const action = rows[0]?.action;
   if (action?.kind !== 'tool-group') throw new Error('Expected a disclosure');
   const details = detailRows(source, new Set(), new Map());

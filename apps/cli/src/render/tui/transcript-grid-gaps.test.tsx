@@ -88,7 +88,7 @@ describe('the tail of omitted calls', () => {
       );
       expect(rows.map((row) => [row.margin ?? null, row.text])).toEqual([
         ['toolCall', 'read_file ✓ completed'],
-        [null, `${String(omitted)} omitted calls`],
+        [null, omitted === 1 ? '1 omitted call' : `${String(omitted)} omitted calls`],
       ]);
     },
   );

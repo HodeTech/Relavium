@@ -27,6 +27,19 @@ describe('ADR-0243 · local names from editor evidence', () => {
     expect(safeChatTitle(name?.value)).toBe(name?.value);
   });
 
+  it('distinguishes punctuated Turkish greetings from the task for display and requests', () => {
+    for (const greeting of ['Merhaba,', 'Merhaba ekip,', 'Selam!', 'İyi günler.']) {
+      const source = { text: greeting + ' ilgili metni incele.' };
+      expect(authoredChatName([source])?.value).toBe('İlgili metni incele');
+      expect(authoredTitleExcerpt([source])).toBe(source.text);
+      expect(authoredChatName([{ text: greeting }])).toBeUndefined();
+      expect(authoredTitleExcerpt([{ text: greeting }])).toBeUndefined();
+    }
+    expect(authoredChatName([{ text: 'Hello, improve settings.' }])?.value).toBe(
+      'Improve settings',
+    );
+  });
+
   it('withdraws a suggestion review on resize or when another decision needs the keyboard', async () => {
     for (const reason of ['resize', 'decision']) {
       const channel = createNativePromptChannel();

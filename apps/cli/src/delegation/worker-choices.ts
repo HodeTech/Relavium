@@ -439,7 +439,11 @@ export class WorkerChoices {
     return this.#host.catalog
       .load('connected')
       .entries.filter((entry) => !entry.hidden)
-      .map((entry) => {
+      .map((picker) => {
+        // Worker grants compare the operational facts, never picker-only labels.
+        const entry = { ...picker };
+        delete entry.catalogContextReference;
+        delete entry.unverifiedWindow;
         if (!isBuiltInLlmProviderId(entry.provider)) return entry;
         const kind = this.#host.catalog.endpointKind?.(entry.provider);
         if (!kind) return entry;
@@ -450,11 +454,10 @@ export class WorkerChoices {
               ? catalogPricing(entry.modelId)
               : undefined;
         const metered = price?.provider === entry.provider;
-        const base = { ...entry };
-        delete base.pricing;
-        delete base.schedule;
+        delete entry.pricing;
+        delete entry.schedule;
         return {
-          ...base,
+          ...entry,
           nativeEndpoint: kind,
           // Use the same native billing authority as the child governor.
           ...(metered ? { pricing: price } : {}),

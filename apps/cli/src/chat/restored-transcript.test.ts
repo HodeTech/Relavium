@@ -748,6 +748,18 @@ describe('ADR-0133 restored question records', () => {
     },
   );
 
+  it('keeps a single omitted call count readable in the summary and its body', () => {
+    const entries = restore(
+      turnWith(
+        Array.from({ length: 17 }, () => ({ name: 'run_workflow', outcome: 'ok' as const })),
+      ),
+    );
+    const intro = entries[0];
+    if (intro?.role !== 'notice') throw new Error('Missing header');
+    expect(intro.disclosure?.summary).toContain('1 call omitted');
+    expect(intro.text).toContain('1 omitted tool call.');
+  });
+
   it('restores workflow failures without treating an accepted launch as completed', () => {
     const entries = restore(
       turnWith([
