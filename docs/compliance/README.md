@@ -41,10 +41,15 @@ The canonical managed-mode data-handling decision is
 
 ## Gate status
 
-These gates apply to **managed mode only** — BYOK-local needs none of them — and are all
-**not started**: this section is documentation of the obligation, not evidence of
-compliance. They are not all the same kind of gate, so the table's Status column draws
-the line:
+[ADR-0252](../decisions/0252-allow-isolated-managed-development.md) permits private development
+with local substitutes and synthetic data while the project owner pursues the
+agreements. It clears none of these obligations. Verify all mandatory evidence
+at [P00-07](../../../relavium-portal/docs/roadmap/entry-review.md#real-integration)
+before real integration. Keep the separate live payment and public release decisions.
+
+These gates apply to **managed mode only**. BYOK-local needs none of them.
+The table records the baseline obligations. Use the [Portal register](../../../relavium-portal/docs/roadmap/tracking.md#p00)
+for current evidence and owner reviews. The two kinds of obligation have different deadlines.
 
 - **Hard launch-blockers** — managed mode does **not** ship until these are cleared:
   the provider ToS / reselling go/no-go (**R1**), the merchant-of-record, the DPA +

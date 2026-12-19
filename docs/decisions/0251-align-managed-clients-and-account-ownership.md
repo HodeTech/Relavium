@@ -2,7 +2,7 @@
 
 - **Status** Proposed · Product Phase 2 · Build Phase 5
 - **Date** 2026-12-19
-- **Related** [ADR-0012](0012-managed-inference-dual-mode.md), [ADR-0013](0013-managed-key-vault-and-pools.md), [ADR-0014](0014-managed-metering-quota-and-billing.md), [ADR-0015](0015-managed-mode-data-handling-and-compliance.md), [ADR-0150](0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md), [ADR-0188](0188-model-spend-uses-the-approved-route-and-records-its-basis.md), [Portal decisions](../../../relavium-portal/product-decisions.md)
+- **Related** [ADR-0012](0012-managed-inference-dual-mode.md), [ADR-0013](0013-managed-key-vault-and-pools.md), [ADR-0014](0014-managed-metering-quota-and-billing.md), [ADR-0015](0015-managed-mode-data-handling-and-compliance.md), [ADR-0150](0150-prompt-caching-is-a-seam-hint-with-measured-accounting.md), [ADR-0188](0188-model-spend-uses-the-approved-route-and-records-its-basis.md), [Portal decisions](../../../relavium-portal/docs/analysis/private/product-decisions.md)
 
 ## Context
 

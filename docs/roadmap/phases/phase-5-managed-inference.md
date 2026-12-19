@@ -2,7 +2,8 @@
 
 > Status: Planned · **Product Phase 2** · Build Phase 5 · 2026-12-19
 >
-> Development is blocked on Product Phase 1, R1 and explicit authorization.
+> [ADR-0252](../../decisions/0252-allow-isolated-managed-development.md) permits isolated individual pilot work.
+> Real integration still requires Product Phase 1, R1 and explicit authorization.
 > The [current CLI milestone](../current.md) keeps its place.
 
 ## Goal and ownership
@@ -32,7 +33,17 @@ is independent of these tasks.
   and field-tested prerequisite in [ADR-0008](../../decisions/0008-local-first-phase-1-cloud-phase-2.md)
   and the Managed preconditions in [ADR-0012](../../decisions/0012-managed-inference-dual-mode.md)
   and [ADR-0015](../../decisions/0015-managed-mode-data-handling-and-compliance.md).
-  R5-00 is a documentation review. Check the P00-07 evidence before starting R5-01 or any implementation.
+  [ADR-0252](../../decisions/0252-allow-isolated-managed-development.md) narrows only the start condition.
+- R5-00 remains a documentation review. In parallel, P00-08 permits R5-01 and
+  subsequent isolated client work as [technical inputs](../../../../relavium-portal/docs/roadmap/entry-review.md#isolated-development)
+  become available. Use private builds, disposable identities, local endpoints
+  and synthetic releases. Exercise BYOK behavior without sending Managed data.
+  Keep customer credentials, external callbacks and public packages out of scope.
+- Require the [P00-07 review](../../../../relavium-portal/docs/roadmap/entry-review.md#real-integration)
+  before building real bindings or connecting to a service, including staging.
+  Record isolated results separately. Repeat R5-13 with the approved joint release
+  and return actual R5-14 evidence before candidate approval. Hold disputed
+  behavior for R5-00. No authority to publish follows from either entry decision.
 - The public individual pilot exercises the CLI. R5-15 and R5-16 qualify their
   respective Managed surfaces separately. Preserve account-free regression
   coverage on every shipped surface throughout. R5-17 is for the first
@@ -64,7 +75,7 @@ Review the [MVP-9 corrections](mvp-9/pr-106-corrections.md) and
 
 ### R5-01 Baseline the client and assign contracts
 
-**Depends on** P00-07.
+**Depends on** P00-08.
 
 Capture CLI Home, scripted commands, chat, workflow, direct-provider setup, signed seed, offline resume and keychain behavior. Identify the owner and compatible release of each client contract. Flag legacy auth command, domain and repository references for review.
 

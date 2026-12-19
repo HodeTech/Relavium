@@ -1,7 +1,7 @@
 # Current state
 
 > Status: Living
-> Last updated: 2026-12-17
+> Last updated: 2026-12-19
 
 - **Related**: [README.md](README.md), [phases/phase-2.6-conversational-authoring.md](phases/phase-2.6-conversational-authoring.md), [phases/mvp-11.md](phases/mvp-11.md), [phases/mvp-5.md](phases/mvp-5.md), [phases/phase-2.5.5-hardening-and-remediation.md](phases/phase-2.5.5-hardening-and-remediation.md), [phases/phase-2.6.5-core-reliability-remediation.md](phases/phase-2.6.5-core-reliability-remediation.md), [deferred-tasks.md](deferred-tasks.md), [../project-structure.md](../project-structure.md), [../tech-stack.md](../tech-stack.md)
 
@@ -9,6 +9,11 @@
 > live progress and execution order; the phase documents stay canonical for scope and acceptance. Ordering
 > differences between the two are deliberate. `current.md` may override recommended ordering — it may **not**
 > redefine a security boundary, a scope line, or a milestone acceptance criterion.
+
+**Parallel planning and development · 2026-12-19.** [ADR-0252](../decisions/0252-allow-isolated-managed-development.md)
+permits isolated [Phase 5 client work](phases/phase-5-managed-inference.md) under P00-08.
+Real integrations still require P00-07. The [Portal register](../../../relavium-portal/docs/roadmap/tracking.md#p00)
+owns the evidence. CLI MVP sequencing and acceptance remain unchanged.
 
 This page tracks what is active **right now** and the order of the next work. The full phase plan and the global
 milestone spine are in [README.md](README.md). Finished work keeps its record in the phase registers; this page

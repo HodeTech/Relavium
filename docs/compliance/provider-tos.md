@@ -10,8 +10,9 @@
 > apply**.
 
 This is the **R1 go/no-go gate** and the single most important file in
-[compliance/](README.md). **Managed mode is not built until R1 is cleared, per
-provider.** Getting this wrong at scale is account termination, not a fine — one
+[compliance/](README.md). **Real Managed integration requires prior R1 clearance for each
+provider.** [ADR-0252](../decisions/0252-allow-isolated-managed-development.md) permits isolated
+development against local substitutes. It grants no provider access. Getting this wrong at scale is account termination, not a fine — one
 ToS-violating arrangement can get Relavium's provider account suspended, taking every
 managed customer offline at once.
 
@@ -32,7 +33,7 @@ requires the paper, per provider, **before** building.
 
 ## R1 — the go/no-go gate
 
-> **R1.** Managed mode is **not built** until, for **each** provider Relavium intends to
+> **R1.** Before building a real integration, verify that for **each** provider Relavium intends to
 > proxy, there is **written confirmation or the appropriate commercial/partner
 > agreement** that the arrangement *"Relavium holds the key, customers consume metered
 > usage under Relavium's account, Relavium keeps the margin"* is **permitted**.
