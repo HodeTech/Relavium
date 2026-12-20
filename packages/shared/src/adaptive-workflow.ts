@@ -30,15 +30,14 @@ const ids = z
 const prose = (max: number) =>
   z
     .string()
-    .trim()
-    .min(1)
-    .max(max)
+    // Check the literal input before trim can remove a Unicode separator.
     .refine(
       (value) =>
-        !/[\p{Cc}\p{Cf}]/u.test(value.replace(/[\n\t\r]/gu, '')) &&
+        !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value.replace(/[\n\t\r]/gu, '')) &&
         !/\{\{|\{%|(?:choice|work|adaptive)-[a-f0-9]{32}/iu.test(value),
       'Use plain instructions without templates or live references.',
-    );
+    )
+    .pipe(z.string().trim().min(1).max(max));
 /** A grant names a literal POSIX spelling. Never normalize an alias into
  * a different grant. The host still verifies the actual filesystem. */
 export function isAdaptiveReadPath(path: string): boolean {
@@ -46,7 +45,7 @@ export function isAdaptiveReadPath(path: string): boolean {
   if (path.length > 512 || path !== path.trim()) return false;
   const clean = (value: string) =>
     isWorkspaceRelativeDelegationFile(value) &&
-    !/[\\:\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value) &&
+    !/[\\:\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) &&
     value.split('/').every((component) => !!component && component !== '.');
   const folded = path.normalize('NFKC');
   return clean(path) && clean(folded) && folded.split('/').length === path.split('/').length;

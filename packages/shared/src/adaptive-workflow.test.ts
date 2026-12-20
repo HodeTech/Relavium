@@ -144,6 +144,10 @@ it.each([
   'src/．．/other',
   'src／other',
   'src/\u009bfile',
+  'src/\ud800file',
+  'src/\udcfffile',
+  'src/\u2028file',
+  'src/\u2029file',
 ])('refuses an ambiguous input before normalization %#', (path) => {
   expect(
     AdaptiveOperationSchema.safeParse({
@@ -151,4 +155,23 @@ it.each([
       tasks: [{ ...task, inputs: [{ id: 'file', kind: 'file', path }] }],
     }).success,
   ).toBe(false);
+});
+
+it.each(['\ud800', '\udfff', '\u2028', '\u2029'])(
+  'rejects invalid scalar values and Unicode separators before trimming prose %#',
+  (invalid) => {
+    for (const reason of [invalid + 'Review', 'Review' + invalid + 'changes', 'Review' + invalid])
+      expect(AdaptiveOperationSchema.safeParse({ ...revise, reason }).success).toBe(false);
+  },
+);
+
+it('keeps valid supplementary characters in both project paths and prose', () => {
+  const path = 'src/📚.md';
+  const reason = 'Read 📚\n\tand summarize';
+  const parsed = AdaptiveOperationSchema.parse({
+    ...revise,
+    reason,
+    tasks: [{ ...task, inputs: [{ id: 'file', kind: 'file', path }] }],
+  });
+  expect(parsed).toMatchObject({ reason, tasks: [{ inputs: [{ path }] }] });
 });
