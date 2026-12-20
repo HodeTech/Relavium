@@ -38,7 +38,7 @@ consent and precedence for project, global and built-in skills.
 | [supersede-adr](supersede-adr/SKILL.md) | Reverse a decision: write a new ADR and mark the old one `Superseded` (never rewrite it). |
 | [start-task](start-task/SKILL.md) | Scope a roadmap workstream into in/out scope, affected packages, deps, and acceptance criteria — then stop at the plan. |
 | [standards-check](standards-check/SKILL.md) | Fast grep-based conformance gate against the non-negotiables before deeper review. |
-| [commit-and-pr](commit-and-pr/SKILL.md) | Format Conventional Commits (per-package scope, ADR/task ref, `Co-Authored-By`) and PR descriptions. |
+| [commit-and-pr](commit-and-pr/SKILL.md) | Format Conventional Commits (one documented scope, ADR/task ref, `Co-Authored-By`) and PR descriptions. |
 | [write-architecture-doc](write-architecture-doc/SKILL.md) | Add/update a Mermaid-first `docs/architecture/` doc that cites the reference specs. |
 
 ## Implementation & review
