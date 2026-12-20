@@ -57,6 +57,30 @@ function join(
   });
 }
 describe('interactive workflow ordering', () => {
+  it('leaves room for four reports when each reviewer batches seven independent reads', () => {
+    const r = launch();
+    const reviews = Array.from(
+      { length: 4 },
+      (_, i): AdaptiveTask => ({
+        ...task('review-' + String(i)),
+        tools: ['read_file'],
+        inputs: Array.from({ length: 7 }, (_, j) => ({
+          kind: 'file',
+          id: 'file-' + String(j),
+          path: String(i) + '/' + String(j) + '.txt',
+        })),
+      }),
+    );
+    expect(revise(r, reviews).accepted).toBe(true);
+    const jobs = reviews.map(() => claim(r));
+    for (const job of jobs) expect(r.request(0, {}, job)).toBe(true);
+    for (const job of jobs) {
+      expect(r.request(0, {}, job)).toBe(true);
+      success(r, job);
+    }
+    expect(r.observe(0).requests).toBe(8);
+    expect(join(r).accepted).toBe(true);
+  });
   it.each([0, 2, 4, 7])('waits for actual discovery before admitting %i reviews', (count) => {
     const r = launch();
     expect(r.observe(0).jobs.map((job) => job.id)).toEqual(['scout']);

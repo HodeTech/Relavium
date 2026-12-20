@@ -173,15 +173,16 @@ export function authoredSystemPrompt(source: AuthoredSystemPromptSource): Author
             'Use follow for the selected reviewer. Do not create a team. Wait for the actual result.',
           ]
         : [
+            'For quotations, translations or explanations, answer without tools. Only follow these opening steps for an explicit preview or execution request with no active workflow. Never restart an active run.',
             ...(source.discovery
               ? [
                   'First call delegation_status with {"view":"models","inquiry":{"purpose":"workflow","tools":true}}. ' +
                     (excluded ? '' : 'Also check "synthesis" with tools false when needed. ') +
-                    'Use returned choices only. Once choices are known, proceed to run_workflow. Omit effort unless listed. Stop for a missing required model.',
+                    'Use returned choices only. Omit effort unless listed. Stop for a missing required model.',
                 ]
               : ['Use only permitted inherited choices. Stop if a required model is unavailable.']),
             source.mode === 'preview'
-              ? 'For an explicit preview call run_workflow once with action preview. Explain quotations without a tool. No execution or saving.'
+              ? 'For an explicit preview call run_workflow once with action preview. No execution or saving.'
               : 'Start with run_workflow after checking choices. Revise only after discovery.',
             'Adapt this example to the request, actual paths and permitted choices. Never guess a filename. Discovery is separate from required review outcomes. Omit unrequested effort.\n' +
               JSON.stringify(example),

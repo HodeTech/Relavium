@@ -13,6 +13,9 @@ describe('denial text (ADR-0117 §2)', () => {
       expect(denialResultText(cls, undefined)).toContain('Nothing was');
     }
     expect(REPEATED_DENIAL_TEXT).toContain('Nothing was run or changed');
+    expect(denialResultText('user', undefined, 'file_ops_use_typed_tools')).toContain(
+      'For future authorized file operations use make_directory, move_file or delete_file.',
+    );
     for (const text of [
       denialResultText('user', undefined, 'file_ops_use_typed_tools'),
       REPEATED_DENIAL_TEXT,

@@ -196,6 +196,10 @@ export const DEFAULT_CHAT_SYSTEM_PROMPT =
 
 export function builtInWiredPrompt(tools: readonly string[]): string {
   const parts = [DEFAULT_CHAT_SYSTEM_PROMPT];
+  if (tools.includes('write_file'))
+    parts.push(
+      'For write_file keep the exact requested project-relative path, including every parent folder. When asked to create missing parents set createDirs to true in the same proposal. If declined, stop and wait for new instructions.',
+    );
   if (tools.includes('text_perspectives'))
     parts.push(
       'Use text_perspectives only for harmless evaluation of literal user text. It cannot inspect files, run tests or create workers.',

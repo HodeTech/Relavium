@@ -189,6 +189,8 @@ describe('workflow planning under restricted read grants', () => {
           attempts: { reserve: () => false, current: () => false },
           run: () => Promise.reject(new Error('unexpected dispatch')),
         });
+        expect(prompt).toContain('translations or explanations, answer without tools');
+        expect(prompt).toContain('with no active workflow');
         const example = prompt.split('\n').find((line) => line.startsWith('{"adaptive":'));
         const envelope: unknown = JSON.parse(example ?? 'null');
         if (!envelope || typeof envelope !== 'object' || !('adaptive' in envelope))

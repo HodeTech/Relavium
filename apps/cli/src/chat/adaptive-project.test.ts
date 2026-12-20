@@ -202,6 +202,16 @@ describe('activity and recipient ownership', () => {
       const declined = await project.run(repair, undefined);
       expect(review).toHaveBeenCalledTimes(2);
       expect(declined.status).toBe('refused');
+      const observed = await project.run(
+        { action: 'observe', run, base: revision, after: 0, operation: 'again', waitMs: 0 },
+        undefined,
+      );
+      expect(observed.status).toBe('ok');
+      expect(observed.information).not.toHaveProperty('example');
+      const repeat = await project.run({ ...repair, operation: 'repeat' }, undefined);
+      expect(repeat.status).toBe('refused');
+      expect(repeat.reason).toContain('declined');
+      expect(review).toHaveBeenCalledTimes(2);
       expect(execute).toHaveBeenCalledOnce();
     } finally {
       await project.close();

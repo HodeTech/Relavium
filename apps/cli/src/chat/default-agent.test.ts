@@ -311,6 +311,9 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   );
   const guided = builtInWiredPrompt(latest.tools);
   expect(guided).toContain('delegate_task');
+  expect(guided).toContain('exact requested project-relative path');
+  expect(guided).toContain('createDirs to true');
+  expect(builtInWiredPrompt(['read_file'])).not.toContain('createDirs');
   expect(guided).toContain('Relay a worker question');
   expect(builtInWiredPrompt(['delegate_task', 'ask_user'])).not.toContain(
     'Relay a worker question',

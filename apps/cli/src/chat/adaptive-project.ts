@@ -297,6 +297,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   #invocations = 0;
   #releaseHold = new Set<() => void>();
   #deliveredTerminal = false;
+  // A new operation ID cannot re-open a declined repair for this attempt.
+  readonly #declinedRepairs = new Map<string, number>();
   #idle = 0;
   #lastSequence = -1;
   #parkedObservation: number | undefined;
@@ -894,6 +896,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         if (this.#state.terminal) this.stop('failed');
         return refused(decision.accepted ? reason : decision.reason);
       };
+      if (op.action === 'repair' && this.#declinedRepairs.get(op.id) === op.attempt)
+        return withhold('The user declined this repair. Do not ask again for this attempt.');
       const epoch = this.#pauseEpoch;
       const sequence = this.#state.sequence;
       if (this.#operatorHold && op.action === 'resume')
@@ -1050,6 +1054,10 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
             )));
         if (!approved && confirmation && !issue) {
           issue = 'Decision declined. Keep the original scope.';
+          if (op.action === 'repair') {
+            this.#declinedRepairs.set(op.id, op.attempt);
+            issue = 'The user declined this repair. Do not ask again for this attempt.';
+          }
           if (op.action === 'start' || op.action === 'follow') {
             this.stop();
             return refused(issue);
@@ -1210,7 +1218,8 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       observation.jobs.length === 1 &&
       scout?.id === 'scout' &&
       scout.state === 'failed' &&
-      scout.attempt === 1
+      scout.attempt === 1 &&
+      !this.#declinedRepairs.has(scout.id)
     )
       return {
         example: {
