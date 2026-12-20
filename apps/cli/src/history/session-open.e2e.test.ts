@@ -91,6 +91,7 @@ describe('openSessionStore (2.M)', () => {
     ['chat origin', "context_json = json_set(context_json, '$.builtInChat', json('true'))"],
     ['agent', "agent_slug = 'other'"],
     ['status', "status = 'ended'"],
+    ['update time', "updated_at = '2026-12-19T19:43:12.000Z'"],
   ] as const)('rejects a changed %s on writer adoption', (_, assignment) => {
     const opened = openSessionStore(home);
     const id = 'sess-authority';

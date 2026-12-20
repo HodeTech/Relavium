@@ -128,6 +128,8 @@ export interface SessionPersisterDeps {
   /** Acquire before adopting the stored money state, release after closing receipts. */
   readonly claimSessionWriter?: () => () => void;
   readonly verifyAdoption?: () => readonly SessionMessage[];
+  /** The exact successful terminal write for a retained Home writer. */
+  readonly onTerminalWrite?: (record: AgentSessionRecord) => void;
   readonly attachUsageWriter: (writer: SessionUsageWriter) => void;
   readonly store: SessionStore;
   /**
@@ -691,7 +693,9 @@ export function createSessionPersister(
             // model and an `ended` status back on a row that a live session still owns — the very window the adopt write
             // exists to close. A persister whose agent is no longer the row's agent has been superseded: it writes nothing.
             if (supersededByReseat()) return;
-            deps.store.updateSession(record('ended'));
+            const terminal = record('ended');
+            deps.store.updateSession(terminal);
+            deps.onTerminalWrite?.(terminal);
           });
         } finally {
           unsubscribe?.();

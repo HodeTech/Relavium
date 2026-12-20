@@ -4251,11 +4251,15 @@ workflow:
     writeFileSync(join(cwd, '.relavium', 'project.toml'), '[defaults]\nmax_tokens_estimate = 17\n');
     const freshEstimates: (number | undefined)[] = [];
     const resumedEstimates: (number | undefined)[] = [];
+    // The previous persister writes its terminal row after the model
+    // choice. A frozen clock would hide the change to updatedAt.
+    let at = 1_750_000_000_000;
     // Exercises the REAL drive-home reseatChat builder (loadFull → swapAgentModel → buildResumedChatSession → seeded
     // store) end-to-end — not the mocked controller-level test — pinning the build-first swap over the same sessionId.
     let captured: RootAppProps | undefined;
     const { deps } = makeDeps((p) => (captured = p), {
       invocation,
+      now: () => ++at,
       openSessionStore,
       providers: scriptedResolver([textTurn('sonnet reply'), textTurn('opus reply')]),
       buildSession: async (options) => {

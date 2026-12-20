@@ -538,7 +538,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   // An ended chat can return to the landing before its asynchronous cleanup finishes.
   const retiringChats = new Map<string, number>();
   const chatPreferences = new WeakMap<HomeChatSession, () => string>();
-  const chatWriterClaims = new WeakMap<HomeChatSession, () => () => void>();
+  type ChatWriter = {
+    readonly retain: () => () => void;
+    readonly terminal: () => AgentSessionRecord | undefined;
+  };
+  const chatWriterClaims = new WeakMap<HomeChatSession, ChatWriter>();
   // The Home's one prompt flow. A flow's card note is not kept as a Home notice any more (ADR-0148 §6, MVP-11 unit 6): the provider popup ends
   // in its Done step or one notification, so nothing a step said outlives it.
   const promptFlow = { ...nativePrompt.flow };
@@ -1519,8 +1523,12 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           (writer.claimSessionWriter === undefined
             ? undefined
             : retainSessionWriter(writer.claimSessionWriter));
+        let terminal: AgentSessionRecord | undefined;
         persister = createSessionPersister(
           {
+            onTerminalWrite: (record) => {
+              terminal = record;
+            },
             onUsageSnapshot: store.stageUsage,
             usageStore: createSessionUsageStore(opened.db),
             mode: opts.open ? 'fresh' : 'adopt',
@@ -1952,7 +1960,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           runShellCommand,
         };
         if (built.preferenceDirectory) chatPreferences.set(chat, built.preferenceDirectory);
-        if (claim !== undefined) chatWriterClaims.set(chat, claim);
+        if (claim !== undefined)
+          chatWriterClaims.set(chat, { retain: claim, terminal: () => terminal });
         return chat;
       } catch (err) {
         closeQuietly(deps.io, 'tool previews', store.sealToolPreviews);
@@ -2238,7 +2247,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       contextState?: ChatRequestContext,
       retainedUndo?: ChatUndo,
       retainedProjectConfinement?: ProjectConfinementObservation,
-      retainWriterForReseat?: () => () => void,
+      previousWriter?: ChatWriter,
       preferenceDirectory?: () => string,
     ): Promise<HomeChatSession> =>
       constructPendingChat(restoreSignal, async (host, refresh, check) => {
@@ -2461,15 +2470,37 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             writerResume: {
               spend: built.resumeState,
               nextSequence: built.nextSequenceNumber,
-              // startReseated retains the same writer claim and drains the
-              // previous session before adoption. Its terminal write must
-              // have set ended. A normal resume expects the original status.
-              observed:
-                retainWriterForReseat === undefined
-                  ? loaded
-                  : { ...loaded, session: { ...loaded.session, status: 'ended' } },
+              // Read only under the retained claim, after startReseated has
+              // drained the prior writer. Never borrow the timestamp from
+              // the row being verified. Ordinary resumes use the original.
+              get observed() {
+                if (!previousWriter) return loaded;
+                const ended = previousWriter.terminal();
+                if (!ended || ended.id !== sessionId || ended.status !== 'ended')
+                  throw new CliError(
+                    'invalid_invocation',
+                    'The previous chat did not finish saving.',
+                  );
+                const { context } = loaded.session;
+                return {
+                  messages: loaded.messages,
+                  session: {
+                    ...loaded.session,
+                    updatedAt: ended.updatedAt,
+                    status: ended.status,
+                    // Resuming pre-2.5.A history narrows full access to
+                    // project scope, even before another turn is written.
+                    context:
+                      context.fsScopeTier === 'full' && ended.context.fsScopeTier === 'project'
+                        ? { ...context, fsScopeTier: ended.context.fsScopeTier }
+                        : context,
+                  },
+                };
+              },
             },
-            ...(retainWriterForReseat === undefined ? {} : { retainWriterForReseat }),
+            ...(previousWriter === undefined
+              ? {}
+              : { retainWriterForReseat: previousWriter.retain }),
             delegationPort,
           });
         } catch (cause) {
