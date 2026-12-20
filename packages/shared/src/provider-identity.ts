@@ -13,7 +13,7 @@ export function providerIdentitySchema<Schema>(text: {
   return text
     .regex(
       PROVIDER_ID_PATTERN,
-      'Use 2–32 lowercase ASCII letters, digits or hyphens, starting with a letter or digit.',
+      'Use 2–32 lowercase ASCII letters, digits or hyphens. Start with a letter or digit.',
     )
     .refine((id) => !isReservedProviderId(id), 'Choose an ID outside the reserved namespaces.');
 }
