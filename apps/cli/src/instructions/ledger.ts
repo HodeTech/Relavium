@@ -49,7 +49,7 @@ export type InstructionLedgerRead =
   | { readonly kind: 'unavailable' };
 
 export type RecordInstructionResult = 'saved' | 'full' | 'unavailable' | 'stale';
-export type WithdrawInstructionResult = 'withdrawn' | 'unconfirmed';
+export type WithdrawInstructionResult = 'withdrawn' | 'unconfirmed' | 'stale' | 'full';
 type ApprovalChange =
   | RecordInstructionResult
   | readonly RecordInstructionResult[]
@@ -382,33 +382,27 @@ export class InstructionLedger {
   }
 
   withdraw(key: InstructionLedgerKey, reviewed?: readonly string[]): WithdrawInstructionResult {
-    const result = this.change<WithdrawInstructionResult | 'stale'>(
-      'unconfirmed',
-      (file, stat, state) => {
-        const index = instructionLedgerKey(key);
-        const ids = state.byKey.get(index)?.withdrawableIds ?? [];
-        if (reviewed && (reviewed.length !== ids.length || ids.some((id, i) => id !== reviewed[i])))
-          return 'stale';
-        const now = new Date(this.now()).toISOString();
-        const records = ids.map((revoked) => ({ v: 1, kind: 'revoke', ts: now, revoked }) as const);
-        if (records.length === 0) {
-          // A previous writer might have made all tombstones visible and failed their file flush.
-          appendStateFile(file, stat, []);
-        } else if (
-          appendFrames(file, stat, records, state.withdrawableCount - records.length) !== 'saved'
-        )
-          return 'unconfirmed';
-        const verified = foldInstructionLedger(
-          readStateFile(file, MAX_INSTRUCTION_LEDGER_BYTES).bytes,
-        );
-        if (
-          verified === undefined ||
-          (verified.byKey.get(index)?.withdrawableIds.length ?? 0) !== 0
-        )
-          return 'unconfirmed';
-        return 'withdrawn';
-      },
-    );
-    return result === 'stale' ? 'unconfirmed' : result;
+    return this.change<WithdrawInstructionResult>('unconfirmed', (file, stat, state) => {
+      const index = instructionLedgerKey(key);
+      const ids = state.byKey.get(index)?.withdrawableIds ?? [];
+      if (reviewed && (reviewed.length !== ids.length || ids.some((id, i) => id !== reviewed[i])))
+        return 'stale';
+      const now = new Date(this.now()).toISOString();
+      const records = ids.map((revoked) => ({ v: 1, kind: 'revoke', ts: now, revoked }) as const);
+      if (records.length === 0) {
+        // A previous writer might have made all tombstones visible and failed their file flush.
+        appendStateFile(file, stat, []);
+      } else {
+        const result = appendFrames(file, stat, records, state.withdrawableCount - records.length);
+        if (result === 'full') return result;
+        if (result !== 'saved') return 'unconfirmed';
+      }
+      const verified = foldInstructionLedger(
+        readStateFile(file, MAX_INSTRUCTION_LEDGER_BYTES).bytes,
+      );
+      if (verified === undefined || (verified.byKey.get(index)?.withdrawableIds.length ?? 0) !== 0)
+        return 'unconfirmed';
+      return 'withdrawn';
+    });
   }
 }

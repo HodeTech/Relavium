@@ -444,6 +444,8 @@ export function contextApprovalSpec(
 }
 
 export function withdrawalNotice(outcome: WithdrawalOutcome): string {
+  if (outcome === 'stale') return 'Approvals changed. Review the source again.';
+  if (outcome === 'full') return 'Approval history full. Nothing withdrawn.';
   if (outcome === 'refresh_failed') return 'Withdrawn. Refresh failed. Reload in /context.';
   return outcome ? 'Instruction approval withdrawn.' : 'Withdrawal unverified. Check /context.';
 }

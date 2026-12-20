@@ -1299,7 +1299,7 @@ export class InstructionLoader {
     option: InstructionsOption,
     active = false,
     reviewed?: readonly string[],
-  ): boolean {
+  ): boolean | 'stale' | 'full' {
     const snapshot = this.snapshot;
     if (option.mode !== 'interactive' || snapshot === undefined || this.flight !== undefined)
       return false;
@@ -1321,12 +1321,14 @@ export class InstructionLoader {
       !snapshot.entries.some((entry) => entry.source.kind === 'source' && matches(entry.source))
     )
       return false;
-    const confirmed = this.ledger.withdraw(sourceConsentKey(source), reviewed) === 'withdrawn';
+    const result = this.ledger.withdraw(sourceConsentKey(source), reviewed);
     const ledger = this.ledger.read();
     const key = instructionLedgerKey(sourceConsentKey(source));
-    if (!confirmed) {
-      this.pendingWithdrawals.add(key);
+    if (result !== 'withdrawn') {
+      // A pre-write refusal neither creates nor clears an earlier sync uncertainty.
       this.snapshot = { ...snapshot, ledger };
+      if (result !== 'unconfirmed') return result;
+      this.pendingWithdrawals.add(key);
       return false;
     }
     this.pendingWithdrawals.delete(key);

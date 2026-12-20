@@ -19,6 +19,7 @@ import { createInstructionSession } from '../chat/instruction-session.js';
 import { createChatRequestContext } from '../chat/request-context-port.js';
 import { resolveConfig } from '../config/resolve.js';
 import { resolveWorkRoot } from '../config/work-root.js';
+import { withdrawalNotice } from '../popups/context-popup.js';
 import { createContextPort } from '../popups/context-port.js';
 import { discoverInstructions } from './discover.js';
 import { prepareInstructionInit } from './init.js';
@@ -124,7 +125,7 @@ describe.skipIf(process.platform === 'win32')('POSIX instruction publication bar
     });
   });
 
-  it('keeps withdrawal retryable until the visible tombstones have passed the file flush', async () => {
+  it.each(['stale', 'sync failure'])('keeps withdrawal retryable after a %s', async (mode) => {
     const ledger = new InstructionLedger(home);
     const item = source();
     expect(ledger.approve([item], 'sheet')).toBe('saved');
@@ -146,6 +147,18 @@ describe.skipIf(process.platform === 'win32')('POSIX instruction publication bar
     const reviewed = (await report.read()).rows[0];
     const held = reviewed?.entry.source;
     if (held?.kind !== 'source') throw new Error('Missing held source');
+    if (mode === 'stale') {
+      expect(ledger.approve([item], 'sheet')).toBe('saved');
+      const outcome = report.withdraw(held, reviewed?.withdrawalIds ?? []);
+      expect(outcome).toBe('stale');
+      expect(withdrawalNotice(outcome)).toContain('Review the source again');
+      const refreshed = (await report.read()).rows[0];
+      expect(refreshed?.withdrawalPending).toBeUndefined();
+      expect(refreshed?.withdrawalIds).toHaveLength(2);
+      expect(report.withdraw(held, refreshed?.withdrawalIds ?? [])).toBe(true);
+      expect(session.facts().instructions.sources).toBe(0);
+      return;
+    }
     const records = join(state, 'instruction-consent.ndjson');
     beforeSync.mockImplementation((fd) => {
       if (descriptorIs(fd, records)) throw new Error('Fixture ledger flush failed');

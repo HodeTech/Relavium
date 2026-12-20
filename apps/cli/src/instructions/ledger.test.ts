@@ -211,7 +211,7 @@ describe('InstructionLedger', () => {
     expect(other.approve([original], 'sheet')).toBe('saved');
     const replacement = savedInstructionConsent(other.read(), original)?.withdrawableIds;
     expect(replacement).not.toEqual(ids);
-    expect(writer.withdraw(sourceConsentKey(original), ids)).toBe('unconfirmed');
+    expect(writer.withdraw(sourceConsentKey(original), ids)).toBe('stale');
     expect(savedInstructionConsent(writer.read(), original)?.withdrawableIds).toEqual(replacement);
   });
 
@@ -421,6 +421,17 @@ describe('InstructionLedger', () => {
     if (process.platform === 'darwin' || process.platform === 'linux')
       await verifyRecording(['instruction_approvals_full'], checkCapacity);
     else checkCapacity();
+    // An older writer could consume the reserved bytes. Refuse before writing.
+    const bytes = readFileSync(path);
+    writeFileSync(path, Buffer.concat([bytes, notice]));
+    const withdraw = () => {
+      expect(store.withdraw({ root: ROOT, path: 'AGENTS.md' })).toBe('full');
+    };
+    if (process.platform === 'darwin' || process.platform === 'linux')
+      await verifyRecording(['instruction_approvals_full'], withdraw);
+    else withdraw();
+    expect(readFileSync(path)).toHaveLength(MAX_INSTRUCTION_LEDGER_BYTES);
+    writeFileSync(path, bytes);
     expect(store.withdraw({ root: ROOT, path: 'AGENTS.md' })).toBe('withdrawn');
     expect(store.read()).toMatchObject({ kind: 'ready', state: { withdrawableCount: 0 } });
   });

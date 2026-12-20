@@ -420,7 +420,9 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
           .some(
             (item) => belongs(item) || item.included.some(({ subject }) => belongs(subject)),
           ) === true;
-      if (signal.aborted || !loader.withdraw(source, option, active, reviewed)) return false;
+      if (signal.aborted) return false;
+      const result = loader.withdraw(source, option, active, reviewed);
+      if (result !== true) return result;
       const next = loader.current();
       try {
         if (next !== undefined) project(next, source);
@@ -441,7 +443,7 @@ export function createInstructionSession(opts: InstructionSessionOptions) {
   };
 }
 
-export type WithdrawalOutcome = boolean | 'refresh_failed';
+export type WithdrawalOutcome = boolean | 'refresh_failed' | 'stale' | 'full';
 
 export type InstructionSession = ReturnType<typeof createInstructionSession>;
 
