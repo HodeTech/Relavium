@@ -43,7 +43,11 @@ import type { NodeExecContext, NodeStreamEvent, NodePreparationContext } from '.
 import { createDispatchingNodeExecutor } from './node-handlers/dispatcher.js';
 import type { PreEgressInfo } from './agent-turn.js';
 import { parseWorkflow } from '../parser.js';
-import { createInMemoryHost, createInMemoryEffectJournalStore } from './execution-host.js';
+import {
+  createInMemoryHost,
+  createInMemoryEffectJournalStore,
+  InMemoryRunStore,
+} from './execution-host.js';
 import { WorkflowEngine } from './engine.js';
 import type { RunEvent } from '@relavium/shared';
 
@@ -323,6 +327,56 @@ function capsWithOutput(combinations: readonly (readonly OutputModality[])[]): C
 }
 
 describe('workflow response evidence (ADR-0241)', () => {
+  it.each([0, 2])(
+    'links the failure to the exact unsent deployment at index %i',
+    async (deploymentIndex) => {
+      const fallback_chain = ['secondary', 'last'].map((model) => ({
+        model,
+        provider: AGENT.provider,
+        max_attempts: 1,
+      }));
+      const workflow = parseWorkflow(
+        JSON.stringify({
+          schema_version: '1.0',
+          workflow: {
+            id: 'deployment-refusal',
+            agents: [{ ...AGENT, fallback_chain }],
+            nodes: [agentNode({ prompt_template: 'Check this.' })],
+            edges: [],
+          },
+        }),
+      );
+      const source = provider([STOP]);
+      const keyFor = vi.fn(() => 'fixture');
+      const store = new InMemoryRunStore();
+      const engine = new WorkflowEngine({
+        host: createInMemoryHost({ store }),
+        executor: createAgentNodeExecutor(
+          deps(source, {
+            resolveModelEntry: ({ entry }) =>
+              entry.index === deploymentIndex ? undefined : source,
+            keyFor,
+          }),
+        ),
+      });
+      const handle = engine.start({ workflow });
+      const events: RunEvent[] = [];
+      for await (const event of handle.events) events.push(event);
+      expect(keyFor).not.toHaveBeenCalled();
+      for (const rows of [events, store.eventsFor(handle.runId)]) {
+        // The run identifies its initiating node. That node owns the evidence.
+        expect(rows.at(-1)).toMatchObject({
+          type: 'run:failed',
+          error: { nodeId: 'n1', code: 'validation' },
+        });
+        expect(rows.find((event) => event.type === 'node:failed')).toMatchObject({
+          nodeId: 'n1',
+          evidence: { stage: 'admission', send: 'not-invoked', deploymentIndex },
+        });
+      }
+    },
+  );
+
   const requestEvidence = { effort: 'high', outputTokens: 4096 } as const;
   const terminal = { ...STOP, requestEvidence };
   const reasoning: StreamChunk[] = [
