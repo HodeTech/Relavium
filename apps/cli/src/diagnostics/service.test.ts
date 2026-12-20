@@ -276,6 +276,44 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       return activated.state;
     }
 
+    it.each([false, true])(
+      'marks a fatal during close as a durable gap within the remaining budget (expired %s)',
+      async (expired) => {
+        let finishes = 0;
+        const current = new DiagnosticController(() => ({
+          send: (request) => {
+            const answer = service.run(request);
+            if (request.kind === 'finish' && ++finishes === 1)
+              current.observe({ site: 'process_fatal' });
+            return Promise.resolve(answer);
+          },
+          close: () => Promise.resolve(service.close()),
+        }));
+        const { revision } = await start(current);
+        current.observe({ site: 'tool_failed' });
+        expect(await current.save()).toBe(true);
+        await current.drain({
+          deadline: () => 100,
+          remainingMs: () => (expired && finishes ? 0 : 100),
+        });
+        expect(current.health().lost.fatal).toBe(1);
+        expect(finishes).toBe(expired ? 1 : 2);
+        if (expired) {
+          expect(current.health().endUnconfirmed).toBe(true);
+          return;
+        }
+        const [log] = send({ kind: 'collection', place: 0, revision }, 'collection').logs;
+        if (!log) throw Error('missing recording');
+        expect(log).toMatchObject({ closed: true, lost: { fatal: 1 } });
+        expect(
+          send(
+            { kind: 'incidents', place: 0, revision, recording: log.id, offset: 0 },
+            'incidents',
+          ),
+        ).toMatchObject({ count: 1, gaps: true, unconfirmed: false });
+      },
+    );
+
     it('marks interrupted intake after a failed switch when the operator keeps the old destination', async () => {
       let refuse = true;
       let release = () => {};
@@ -530,6 +568,17 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       replaceWriter();
       expect(send({ ...close, recording: nonce() }, 'failed').reason).toBe('uncertain');
       send(close, 'finished');
+      const late = { ...close, lateFatalFrom: 0, lost: { ...close.lost, fatal: 1 } };
+      send(late, 'finished');
+      send(late, 'finished');
+      expect(send(close, 'failed').reason).toBe('uncertain');
+      expect(send({ ...late, lateFatalFrom: 1, lost: noLoss() }, 'failed').reason).toBe(
+        'uncertain',
+      );
+      expect(
+        send({ ...late, lateFatalFrom: 1, lost: { ...late.lost, warn: 1, fatal: 2 } }, 'failed')
+          .reason,
+      ).toBe('uncertain');
       expect(send({ ...second, previous: close.previous, rows: [line(6)] }, 'failed').reason).toBe(
         'closed',
       );

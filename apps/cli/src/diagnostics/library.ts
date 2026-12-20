@@ -13,6 +13,7 @@ import {
   MAX_REPORTS,
   MAX_STORE,
   noLoss,
+  type Grant,
   type Inventory,
   type Losses,
   type Part,
@@ -380,6 +381,12 @@ export class Library {
     record.closed = true;
     record.lost = lost;
     this.#save();
+  }
+  /** Only a late gap can increase after closure. Never reopen or append to a closed log. */
+  noteLateFatal(record: Recording, previous: number, count: number, grant: Grant) {
+    check(record.closed && record.lost.fatal === previous && count > previous, 'uncertain');
+    record.lost.fatal = count;
+    this.#id = this.tx.control(index, this.#id, this.data, inventory, grant);
   }
   #registerPayload(build: (stage: string, identity: string) => NonNullable<Inventory['pending']>) {
     const before = this.#id;

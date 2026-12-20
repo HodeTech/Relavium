@@ -46,6 +46,7 @@ export const request = z.discriminatedUnion('kind', [
       recording: id,
       previous: hash,
       lost: losses,
+      lateFatalFrom: count.optional(),
     })
     .strict(),
   z.object({ kind: z.literal('stop'), generation: id, revision: id }).strict(),

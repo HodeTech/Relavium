@@ -211,7 +211,8 @@ export class DiagnosticService {
         lib.reconcile();
         const record = lib.data.recordings.find((r) => r.id === input.recording);
         // An end can have reached disk before its acknowledgement.
-        // Accept only the same recording, grant, prefix and loss counts.
+        // Match the recording, grant, prefix and loss counts. A late fatal
+        // can increase one counter from a known value without reopening.
         if (record?.closed) {
           check(
             record.owner === digest(grant.generation + input.recording) &&
@@ -220,12 +221,15 @@ export class DiagnosticService {
                   this.#claim.identity === record.claim)) &&
               record.lost.warn === input.lost.warn &&
               record.lost.error === input.lost.error &&
-              record.lost.fatal === input.lost.fatal &&
+              (record.lost.fatal === input.lost.fatal ||
+                record.lost.fatal === input.lateFatalFrom) &&
               record.lost.rejected === input.lost.rejected &&
               record.lost.interrupted === input.lost.interrupted,
             'uncertain',
           );
           lib.checkpoint(record, input);
+          if (input.lateFatalFrom !== undefined && input.lost.fatal !== record.lost.fatal)
+            lib.noteLateFatal(record, input.lateFatalFrom, input.lost.fatal, grant);
           tx.confirm(true, 'inventory.json', lib.revision);
           this.#release();
           return { kind: 'finished' };

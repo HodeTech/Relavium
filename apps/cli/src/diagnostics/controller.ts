@@ -428,14 +428,25 @@ export class DiagnosticController {
     while (s.queue.length) if (!(await this.save())) return false;
     if (!s.previous) return true;
     s.finishing = true;
-    const end: End = {
+    let end: End = {
       kind: 'finish',
       generation: s.active.generation,
       recording: s.recording,
       previous: s.previous,
       lost: { ...s.queue.lost },
     };
-    const result = await this.#send(end);
+    let result = await this.#send(end);
+    // A fatal during the close transaction cannot enter the sealed batch.
+    // Amend only its loss counter, once, inside the original shutdown budget.
+    if (s === this.#session && s.queue.lost.fatal > end.lost.fatal) {
+      end = {
+        ...end,
+        lateFatalFrom: end.lost.fatal,
+        lost: { ...end.lost, fatal: s.queue.lost.fatal },
+      };
+      if (result.kind === 'finished')
+        result = this.#budget?.remainingMs() === 0 ? fail('timeout') : await this.#send(end);
+    }
     delete s.finishing;
     if (s !== this.#session) return false;
     s.previous = null;
