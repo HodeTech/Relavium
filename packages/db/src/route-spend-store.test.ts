@@ -130,6 +130,39 @@ describe('route spending receipts', () => {
     });
   });
 
+  it('separates reviewed zero-price attempts from open receipts even after settlement', () => {
+    withFile((writer, reader) => {
+      const sessionId = 'mixed-session';
+      const scope = spendOwnerSha256({ kind: 'session', id: sessionId });
+      const basis = exampleBasis();
+      const price = {
+        ...basis.price,
+        rates: basis.price.rates.map((rate) => ({ ...rate, amount: '0' })),
+      };
+      const input = { ownerScopeSha256: scope, now, dispatchIntent: true as const };
+      writer.reserve({ ...input, invocationId: id(1), basis: { ...basis, price } });
+      expect(reader.reviewSessionNoChargeAttempt(sessionId)).toBeUndefined();
+      writer.reserve({
+        ...input,
+        invocationId: id(2),
+        basis: { ...basis, price: { ...price, evidenceRef: NON_METERED_ROUTE_EVIDENCE } },
+      });
+      expect(reader.reviewSessionNoChargeAttempt('another')).toBeUndefined();
+      expect(reader.reviewSessionNoChargeAttempt(sessionId)).toBe('unconfirmed');
+      writer.settle(id(2), now + 1, {
+        kind: 'measured',
+        usage: { kind: 'missing', reason: 'not_reported' },
+        from: now,
+        to: now + 1,
+      });
+      writer.reserve({ ...input, invocationId: id(3), basis });
+      expect(reader.reviewSessionNoChargeAttempt(sessionId)).toBe('settled');
+      expect(reader.reviewSessionUsdReceipts(sessionId)).toMatchObject([
+        { localId: id(3), amount: 2000 },
+      ]);
+    });
+  });
+
   it('settles a reviewed no-charge route without completing missing usage', () => {
     withFile((store) => {
       const basis = exampleBasis();

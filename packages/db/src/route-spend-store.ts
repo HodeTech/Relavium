@@ -742,6 +742,33 @@ export function createRouteSpendStore(db: Db) {
       });
     },
 
+    /** One session-scoped fact, never a total or an inference from missing receipts.
+     * Check at most one saved price basis, including after the spend was acknowledged.
+     * No request fields or billing identifiers cross the operator display boundary. */
+    reviewSessionNoChargeAttempt(sessionId: string): 'settled' | 'unconfirmed' | undefined {
+      const owner = spendOwnerSha256({ kind: 'session', id: sessionId });
+      return withOwnedSqlite(() => {
+        const row = db
+          .select()
+          .from(routeSpendAttempts)
+          .where(
+            and(
+              eq(routeSpendAttempts.ownerScopeSha256, owner),
+              eq(routeSpendAttempts.unit, 'USD'),
+              eq(routeSpendAttempts.scale, 8),
+              eq(routeSpendAttempts.reserved, 0),
+              inArray(routeSpendAttempts.status, ['pending_dispatch', 'uncertain', 'settled']),
+            ),
+          )
+          .orderBy(desc(routeSpendAttempts.createdAt), desc(routeSpendAttempts.invocationId))
+          .limit(1)
+          .get();
+        if (!row || !nonMeteredTitleBasis(basisOf(row))) return undefined;
+        if (row.status === 'settled') return row.realized === 0 ? 'settled' : undefined;
+        return row.realized === null ? 'unconfirmed' : undefined;
+      });
+    },
+
     readUsdExposure(ownerScopeSha256: string) {
       return withOwnedSqlite(() =>
         db
