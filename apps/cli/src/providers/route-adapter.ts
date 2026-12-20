@@ -141,7 +141,7 @@ export function buildProviderRouteAdapter(
   accountCapabilities?: DeclaredModel['capabilities'],
   facts?: CatalogFeatures,
   sharedWindow?: SharedOutputWindow,
-  reviewedLocalText = false,
+  localText?: { readonly defaultOutput: number | undefined },
 ): LlmProvider | undefined {
   return connection.operation === 'generate'
     ? buildRouteAdapter(
@@ -151,11 +151,15 @@ export function buildProviderRouteAdapter(
         maxInputTokens === undefined
           ? {}
           : {
-              maxRequestBytes: reviewedLocalText
-                ? Math.min(MAX_ROUTE_REQUEST_BYTES, maxInputTokens * 4)
-                : maxInputTokens,
+              maxRequestBytes:
+                localText !== undefined
+                  ? Math.min(MAX_ROUTE_REQUEST_BYTES, maxInputTokens * 4)
+                  : maxInputTokens,
               ...(sharedWindow === undefined ? {} : { sharedWindow }),
               ...(facts === undefined ? {} : { facts }),
+              ...(localText?.defaultOutput === undefined
+                ? {}
+                : { localDefault: localText.defaultOutput }),
               reportedInputLimit: maxInputTokens,
               ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),
               ...(accountContextLimit === undefined ? {} : { accountContextLimit }),
@@ -172,6 +176,7 @@ function buildRouteAdapter(
   {
     maxRequestBytes,
     reportedInputLimit,
+    localDefault,
     accountOutputLimit,
     accountContextLimit,
     accountCapabilities,
@@ -182,6 +187,7 @@ function buildRouteAdapter(
     readonly facts?: CatalogFeatures;
     readonly maxRequestBytes?: number;
     readonly reportedInputLimit?: number;
+    readonly localDefault?: number;
     readonly accountOutputLimit?: number;
     readonly accountContextLimit?: number;
     readonly accountCapabilities?: DeclaredModel['capabilities'];
@@ -277,6 +283,7 @@ function buildRouteAdapter(
         : {}
       : { outputLimit: entry.limits.max_output_tokens }),
     ...(sharedWindow === undefined ? {} : { sharedContextLimit: sharedWindow.context }),
+    ...(localDefault === undefined ? {} : { defaultChatOutput: localDefault }),
     ...(sharedWindow?.preferred === undefined ? {} : { defaultChatOutput: sharedWindow.preferred }),
     ...(reportedInputLimit === undefined ? {} : { reportedInputLimit }),
     ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),

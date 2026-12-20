@@ -690,7 +690,10 @@ OpenAI Chat deployment on keyless loopback. It must declare local execution
 and use a verified non-metered operator price, without an unpriced grant.
 Estimate the current request including tool definitions and history. Reserve
 space for the effective output allowance within the tighter of declared and
-account context limits. Cap the serialized body at four bytes per input token
+account context limits. When the deployment declares an output maximum
+and the request omits a cap, use at most 4,096 tokens and half the effective
+window, respecting any tighter model or account limit. Quote and send the
+same allowance. Cap the serialized body at four bytes per input token
 of that context, up to 8 MiB. This estimate cannot guarantee a particular
 tokenization. Keep the original token limits for reported usage. Charged,
 unpriced and catalog connections retain their existing byte checks.

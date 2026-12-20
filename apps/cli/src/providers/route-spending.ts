@@ -338,6 +338,16 @@ export function createGovernedRouteAdapter(
     runtime.facts === undefined &&
     initial !== undefined &&
     reviewedFreePrice(initial);
+  // The declared maximum can occupy the entire window. For omitted caps
+  // keep room for input and send exactly the allowance used by the quote.
+  const localDefault =
+    localText && limits?.max_output_tokens !== undefined
+      ? Math.min(
+          limits.max_output_tokens,
+          DEFAULT_OUTPUT_TOKENS_ESTIMATE,
+          Math.max(1, Math.floor(inputLimit / 2)),
+        )
+      : undefined;
   const raw = buildProviderRouteAdapter(
     guarded,
     model,
@@ -348,10 +358,11 @@ export function createGovernedRouteAdapter(
     account.capabilities,
     runtime.facts,
     sharedWindow,
-    localText,
+    localText ? { defaultOutput: localDefault } : undefined,
   );
   if (raw === undefined) return undefined;
   const declaredOutputLimit =
+    localDefault ??
     sharedWindow?.preferred ??
     limits?.max_output_tokens ??
     (runtime.facts

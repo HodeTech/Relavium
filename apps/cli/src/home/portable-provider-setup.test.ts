@@ -113,6 +113,7 @@ it
     'contradictory',
   ] as const)('handles a %s model through the real local connection path', async (source) => {
   const requests: string[] = [];
+  const outputCaps: unknown[] = [];
   const model = 'Local/Model';
   const server = createServer((req, res) => {
     requests.push(`${req.method} ${req.url}`);
@@ -136,7 +137,18 @@ it
       return;
     }
     if (req.method === 'POST' && req.url === '/v1/chat/completions') {
-      req.resume();
+      if (source === 'manual') {
+        let body = '';
+        req.setEncoding('utf8');
+        req.on('data', (part: string) => {
+          body += part;
+        });
+        req.on('end', () => {
+          const payload: unknown = JSON.parse(body);
+          if (payload && typeof payload === 'object' && 'max_tokens' in payload)
+            outputCaps.push(payload.max_tokens);
+        });
+      } else req.resume();
       res.setHeader('Content-Type', 'text/event-stream');
       const message = {
         id: 'reply',
@@ -187,7 +199,7 @@ it
     const fixtureAnswers = [
       'local-lab',
       base,
-      ...(source === 'manual' ? [model, '32768', '2048'] : []),
+      ...(source === 'manual' ? [model, '32768', '32768'] : []),
     ];
     const notes: string[] = [];
     const choices = [...fixtureChoices];
@@ -336,12 +348,12 @@ it
       costTracker: new CostTracker(),
       sleep: () => Promise.resolve(),
     });
-    const stream = async (text = 'ping') => {
+    const stream = async (text = 'ping', maxTokens: number | null = 32) => {
       const chunks = [];
       for await (const chunk of chain.stream({
         model,
         messages: [{ role: 'user', content: [{ type: 'text', text }] }],
-        maxTokens: 32,
+        ...(maxTokens === null ? {} : { maxTokens }),
       }))
         chunks.push(chunk);
       return chunks;
@@ -363,25 +375,35 @@ it
       return;
     }
     if (source === 'manual') {
-      // Prompt estimate plus 32 output tokens exceeds the shared context.
+      // The same prompt fits with 32 output tokens but exceeds the window with 2048.
       // Separately, multibyte input can exceed the final body limit.
-      for (const text of ['x'.repeat(32768 * 4 - 40), '字'.repeat(45000)]) {
-        expect((await stream(text)).at(-1)).toMatchObject({
+      const long = 'x'.repeat(127000);
+      for (const [text, allowance] of [
+        [long, 2048],
+        ['字'.repeat(45000), 32],
+      ] as const) {
+        expect((await stream(text, allowance)).at(-1)).toMatchObject({
           type: 'error',
           error: { code: 'route_request_limit' },
         });
       }
+      expect((await stream('ping', 32768)).at(-1)).toMatchObject({
+        type: 'error',
+        error: { code: 'route_request_limit' },
+      });
       expect(requests).toEqual([]);
+      expect((await stream(long, 32)).at(-1)).toMatchObject({ type: 'stop' });
     }
     // Ordinary serialized history and tools can occupy more bytes than tokens.
-    expect(await stream(source === 'manual' ? 'x'.repeat(33000) : 'ping')).toEqual(
+    expect(await (source === 'manual' ? stream('x'.repeat(33000), null) : stream())).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ type: 'text_delta', text: 'Local reply' }),
         expect.objectContaining({ type: 'stop' }),
       ]),
     );
+    if (source === 'manual') expect(outputCaps).toEqual([32, 4096]);
     expect(requests).toEqual([
-      ...(source === 'discovered' ? ['GET /v1/models'] : []),
+      ...(source === 'discovered' ? ['GET /v1/models'] : ['POST /v1/chat/completions']),
       'POST /v1/chat/completions',
     ]);
   } finally {
