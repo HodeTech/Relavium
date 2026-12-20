@@ -2461,7 +2461,13 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             writerResume: {
               spend: built.resumeState,
               nextSequence: built.nextSequenceNumber,
-              observed: loaded,
+              // startReseated retains the same writer claim and drains the
+              // previous session before adoption. Its terminal write must
+              // have set ended. A normal resume expects the original status.
+              observed:
+                retainWriterForReseat === undefined
+                  ? loaded
+                  : { ...loaded, session: { ...loaded.session, status: 'ended' } },
             },
             ...(retainWriterForReseat === undefined ? {} : { retainWriterForReseat }),
             delegationPort,
