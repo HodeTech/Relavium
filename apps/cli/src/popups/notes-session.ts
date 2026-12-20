@@ -4,7 +4,7 @@ import type { NoteScope } from '@relavium/shared';
 
 import { nativeWriteFailureFacts } from '../engine/tool-host/fs-native-write.js';
 import { framedFlow } from '../home/framed-flow.js';
-import { commitNotesExport, prepareNotesExport } from '../notes/export.js';
+import { commitNotesExport, NotesExportChanged, prepareNotesExport } from '../notes/export.js';
 import { isNoteStale, localNoteDay } from '../notes/format.js';
 import { manualNote } from '../notes/gate.js';
 import { NOTE_HOLD_TEXT, NOTES_EXPORT_ATTENTION, notesPrivacy } from '../notes/notices.js';
@@ -565,8 +565,14 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
                 classified('access_failed', error);
               done = {
                 tone: 'failed',
-                message: 'Could not confirm the Notes export.',
-                lines: ['Check the destination and reopen the export before trying again.'],
+                message:
+                  error instanceof NotesExportChanged && attention !== 'uncertain'
+                    ? 'Notes changed. Nothing exported.'
+                    : 'Could not confirm the Notes export.',
+                lines:
+                  error instanceof NotesExportChanged && attention !== 'uncertain'
+                    ? ['Open the export again to review the current Notes.']
+                    : ['Check the destination and reopen the export before trying again.'],
               };
             }
             try {

@@ -7,6 +7,7 @@ import type { SessionActiveContextCommit, SessionActiveContextItem } from '@rela
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { createChatRequestContext } from '../chat/request-context-port.js';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { resolveWorkRoot } from '../config/work-root.js';
 import type { InstructionSource } from '../instructions/discover.js';
 
@@ -212,4 +213,20 @@ it('primes nested context from a checked sibling path and keeps attachment timin
   await touches.touch(actor, join(dependency, 'index.ts'), false, signal, admit);
   expect(admit.mock.calls.at(-1)?.[0]).toEqual([]);
   actor.discardTurn();
+});
+
+recordingCase('records an idle drop that cannot persist during context hydration', async () => {
+  const { open, store, skill } = fixture();
+  const actor = open();
+  actor.prepareTurn();
+  await actor.beginTurn().useSkill?.('release');
+  actor.commitIdle(1);
+  rmSync(skill, { recursive: true });
+  const error = new Error('PRIVATE_PATH');
+  store.commitIdle.mockImplementationOnce(() => {
+    throw error;
+  });
+  await verifyRecording(['persistence_failed'], () => {
+    expect(open).toThrow(error);
+  });
 });

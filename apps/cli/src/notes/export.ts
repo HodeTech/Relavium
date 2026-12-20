@@ -155,6 +155,9 @@ export function prepareNotesExport(
   };
 }
 
+/** A reviewed source changed before publication. Never display an arbitrary filesystem error. */
+export class NotesExportChanged extends Error {}
+
 export async function commitNotesExport(
   intent: NotesExport,
   readCurrent: () => NotesSnapshot,
@@ -165,10 +168,10 @@ export async function commitNotesExport(
     signal?.throwIfAborted();
     const current = readCurrent();
     if (intent.scope === 'project' && intent.projectKey !== current.projectKey)
-      throw propagateFailure(new Error('The reviewed Notes export project changed.'));
+      throw propagateFailure(new NotesExportChanged('The reviewed Notes export project changed.'));
     const { content } = exportContent(current, intent.scope);
     if (notesDigest(content) !== intent.digest)
-      throw propagateFailure(new Error('Notes changed. Open the export again.'));
+      throw propagateFailure(new NotesExportChanged('Notes changed. Open the export again.'));
     if (isProtectedPath(intent.target) || dirname(intent.target) === intent.target)
       throw new Error('The export destination is unavailable.');
     intent.verifyPolicy();

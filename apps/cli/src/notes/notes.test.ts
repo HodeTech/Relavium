@@ -18,7 +18,8 @@ import { join } from 'node:path';
 
 import { verifyNoteQuote } from '@relavium/core';
 import { NOTE_BOUNDS, NOTE_DEFAULTS, utf8ByteLength } from '@relavium/shared';
-import { afterEach, describe, expect, it } from 'vitest';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ResolvedNotesConfig } from '../config/resolve.js';
 
@@ -647,5 +648,18 @@ describe('quote eligibility and bounds', () => {
     expect(result).toContain(`${note.id} · project · ${note.summary} [summary only]`);
     expect(result).not.toContain('more notes not shown');
     expect(utf8ByteLength(result)).toBeLessThanOrEqual(NOTE_BOUNDS.replyBytes);
+  });
+});
+
+recordingCase('records only failed or uncertain storage for model proposals', async () => {
+  const notes = fixture().open();
+  notes.setMode('auto');
+  notes.recordSubmitted({ text: preference });
+  const save = vi.spyOn(notes.store, 'save');
+  await verifyRecording(['persistence_failed', 'write_uncertain'], () => {
+    for (const kind of ['unavailable', 'recovering', 'duplicate', 'limit'] as const) {
+      save.mockReturnValueOnce({ kind });
+      expect(propose(notes)).toBe(kind === 'unavailable' ? 'store' : kind);
+    }
   });
 });

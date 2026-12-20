@@ -488,6 +488,10 @@ recordingCase('separates failed export reads from a stale review or decline', as
           });
           await pause();
           expect(chord).toHaveBeenCalledTimes(mode === 'prepare' ? 0 : 1);
+          if (mode === 'stale' || mode === 'late-change')
+            expect(select).toHaveBeenCalledWith(
+              expect.objectContaining({ message: 'Notes changed. Nothing exported.' }),
+            );
           expect(existsSync(join(cwd, 'PRIVATE_export.md'))).toBe(false);
         },
       );

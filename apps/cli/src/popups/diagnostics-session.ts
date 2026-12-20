@@ -273,6 +273,13 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
           )
             return;
           if (result.kind !== 'view') {
+            // A transient lock or channel stall says nothing about the
+            // last verified revision. The next tick retries this read.
+            if (
+              result.kind === 'failed' &&
+              (result.reason === 'busy' || result.reason === 'timeout')
+            )
+              return;
             state = undefined;
             problem(result.kind === 'failed' ? result.reason : 'unavailable');
           } else if (result.state.revision !== snapshot.revision) {
@@ -655,9 +662,13 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       }
       incidents = reply;
       const { records, latest } = listing(reply);
-      const rows = records.map((r, i) => incidentRow(r, 'e' + String(i)));
-      if (latest && start === 0)
-        rows.unshift(incidentRow(latest, 'latest', 'Last error · #' + String(latest.order)));
+      const highlight = start === 0 ? latest : undefined;
+      const label = highlight ? 'Last error · #' + String(highlight.order) : undefined;
+      const rows = records.map((r, i) =>
+        incidentRow(r, 'e' + String(i), r.order === highlight?.order ? label : undefined),
+      );
+      if (highlight && !records.some((r) => r.order === highlight.order))
+        rows.unshift(incidentRow(highlight, 'latest', label));
       if (start > 0) rows.unshift({ id: 'newer', label: 'Newer events' });
       if (reply.count > start + records.length) rows.push({ id: 'older', label: 'Older events' });
       if (item.closed)

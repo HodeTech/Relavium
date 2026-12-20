@@ -256,6 +256,7 @@ export class ChatNotes implements NotesSessionPort {
       },
       input.scope === 'project' ? this.#boundProject : undefined,
     );
+    observeNotesChange(changed);
     if (changed.kind !== 'saved') {
       if (changed.kind === 'recovering') this.refreshAfterWrite();
       if (changed.kind === 'duplicate' || changed.kind === 'limit' || changed.kind === 'recovering')
@@ -335,7 +336,7 @@ export class ChatNotes implements NotesSessionPort {
   }
 }
 
-/** Only explicit operator changes. The tool runtime owns model requests. */
+/** Classify only the storage result, regardless of who proposed the note. */
 export function observeNotesChange(result: Pick<NotesChange, 'kind'>) {
   if (result.kind === 'unavailable') incident('persistence_failed');
   if (result.kind === 'recovering') incident('write_uncertain');

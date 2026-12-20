@@ -36,7 +36,18 @@ import {
 } from './files.js';
 import type { BuiltinSkillEntry, SkillsInventory } from './inventory.js';
 
+import { classified } from '../diagnostics/source.js';
+
 type ActiveStore = ReturnType<typeof createActiveContextStore>;
+
+/** Keep the original failure identity across the loader and the interactive host. */
+function persistIdle(store: ActiveStore, update: SessionActiveContextCommit): void {
+  try {
+    store.commitIdle(update);
+  } catch (cause) {
+    throw classified('persistence_failed', cause);
+  }
+}
 type ActivateResult = 'active' | 'already_active' | 'not_approved' | 'unavailable' | 'limit';
 type CheckedEntry = CheckedSkillEntry | BuiltinSkillEntry | CheckedRuleEntry;
 type ActiveIncludeProjector = (
@@ -189,7 +200,7 @@ export class ChatSkills implements SkillSessionPort {
       bodies.set(key, body);
     }
     if (next.length !== expected.length)
-      store.commitIdle({ sessionId: this.sessionId, expected, next });
+      persistIdle(store, { sessionId: this.sessionId, expected, next });
     this.#rows = next;
     this.#bodies = bodies;
     this.#hydrated = true;
@@ -437,7 +448,7 @@ export class ChatSkills implements SkillSessionPort {
   commitIdle(sequence: number): void {
     const update = this.pending(sequence);
     if (update === undefined || this.#store === undefined) return;
-    this.#store.commitIdle(update);
+    persistIdle(this.#store, update);
     this.acknowledge(update);
   }
 
@@ -451,7 +462,7 @@ export class ChatSkills implements SkillSessionPort {
       if (activeKey(row) !== key) return [row];
       return row.kind === 'rule' ? [{ ...row, state: 'suppressed' }] : [];
     });
-    store.commitIdle({ sessionId: this.sessionId, expected, next });
+    persistIdle(store, { sessionId: this.sessionId, expected, next });
     this.#rows = next;
     this.#bodies.delete(key);
     this.#refreshProjection();

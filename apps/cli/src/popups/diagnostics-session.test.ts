@@ -156,7 +156,8 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         await t.settle();
         t.select('l0');
         await t.settle();
-        t.select('latest');
+        expect(t.rows().all.filter((row) => row.includes('#1'))).toHaveLength(1);
+        t.select('e0');
         t.select('incident');
         await t.settle();
         expect(copies.length).toBe(1);
@@ -348,6 +349,26 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         expect(controller.previousHealth().discarded + controller.previousHealth().uncertain).toBe(
           pending,
         );
+      },
+    );
+    it.each(['timeout', 'busy'] as const)(
+      'preserves the selection on a transient %s poll and retries',
+      async (reason) => {
+        const t = open();
+        await t.settle();
+        t.key('', DOWN);
+        expect(t.rows().highlighted).toBe('folder');
+        const request = vi
+          .spyOn(controller, 'request')
+          .mockResolvedValueOnce({ kind: 'failed', reason });
+        await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1), { timeout: 3000 });
+        await t.settle();
+        expect(t.rows().highlighted).toBe('folder');
+        await vi.waitFor(() => expect(request.mock.calls.length).toBeGreaterThan(1), {
+          timeout: 3000,
+        });
+        expect(t.rows().highlighted).toBe('folder');
+        t.esc();
       },
     );
     it('refreshes an open nonparticipant and rechecks on return from a child without joining', async () => {

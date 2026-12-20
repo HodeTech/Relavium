@@ -127,6 +127,7 @@ interface Entry {
   retired: boolean;
   closeResult: Promise<OwnerCloseResult> | undefined;
   sampling: boolean;
+  reportedHealth?: Set<OwnerFailureCode>;
   budgetObserved: boolean;
   budgetDeadline: number | undefined;
   budgetExpired: boolean;
@@ -521,8 +522,16 @@ export class InvocationRegistry {
 
   #record(entry: Entry, stage: OwnerStage, code: OwnerFailureCode, observedAt?: number): void {
     if (!isOwnerFailureCode(code)) code = 'cli_internal';
-    if (!isNativeOwner(entry.owner) || !entry.owner.diagnosticWriter)
+    // Repeated samples of one sticky owner fault still participate in exit
+    // selection. A different owner or a different diagnosis gets its own event.
+    if (stage === 'health') entry.reportedHealth ??= new Set();
+    if (
+      (stage !== 'health' || !entry.reportedHealth?.has(code)) &&
+      (!isNativeOwner(entry.owner) || !entry.owner.diagnosticWriter)
+    ) {
+      if (stage === 'health') entry.reportedHealth?.add(code);
       this.incident(code === 'output_unavailable' ? 'output_failed' : 'cleanup_failed');
+    }
     this.#failures.add(`${entry.owner.kind}:${stage}:${code}`);
     this.observations.observeFailure(code);
     if (code === 'cli_internal' || code === 'output_unavailable') {
