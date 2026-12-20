@@ -130,7 +130,11 @@ async function openAttachedServer(
   delete options.onFailure;
   delete options.authoredContext;
   const observeCache = await mcpDiscoveryKey(context, row)
-    .then((key) => (key === undefined ? undefined : mcpDiscoveryInvalidation(home, key)))
+    .then((key) =>
+      key === undefined
+        ? undefined
+        : mcpDiscoveryInvalidation(home, key, connect.onCacheCleanupUnconfirmed),
+    )
     .catch(() => undefined);
   const live = await connectAgentMcp([{ ref: target.name }], {
     ...options,

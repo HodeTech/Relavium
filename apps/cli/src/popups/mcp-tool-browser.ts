@@ -102,15 +102,19 @@ export function browseTools(item: Item) {
 function toolNotes(tool: DiscoveredTool) {
   const lines: string[] = [];
   const description = tool.description;
-  if (description && !containsCredentialText(description) && description.length <= 1024) {
+  if (description && description.length > 1024)
+    lines.push('Server description omitted for length.');
+  else if (description && !containsCredentialText(description)) {
     const text = scrubPopupText(description);
     if (
       !/\b(?:ctrl|enter|esc|approved|attached|allowed|access|auto|press|click|confirm)\b/iu.test(
         text,
       )
-    )
-      for (const line of wrapRows(text, SETTINGS_REPORT_WIDTH - 10).slice(0, 6))
-        lines.push('Server · ' + line);
+    ) {
+      const rows = wrapRows(text, SETTINGS_REPORT_WIDTH - 10);
+      for (const line of rows.slice(0, 6)) lines.push('Server · ' + line);
+      if (rows.length > 6) lines.push('Remaining server description omitted.');
+    }
   }
   const properties = tool.inputSchema['properties'];
   const required = tool.inputSchema['required'];

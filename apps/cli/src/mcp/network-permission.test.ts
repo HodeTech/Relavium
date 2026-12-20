@@ -984,7 +984,12 @@ describe.skipIf(process.platform === 'win32')(
           expect(rig.rows().all.join(' ')).toContain('0 selected');
           choose(lookup);
           choose('review');
+          key({ escape: true });
+          expect(rig.rows().all.join(' ')).toContain('1 selected');
+          key({ ctrl: true }, 'y');
           expect(networkAutoPermission(context, 'team', 'project').state).toBe('off');
+          expect(permittedNetworkTools(selected, token)).toEqual([lookup, publish]);
+          choose('review');
           confirm();
           expect(rig.notifications.getSnapshot().current?.text).toContain('Refresh tools');
           await vi.waitFor(() => expect(rig.rows().all.join(' ')).toContain('Stop Auto use'));
@@ -1051,6 +1056,12 @@ describe.skipIf(process.platform === 'win32')(
         confirm();
         await vi.waitFor(() => expect(rig.rows().highlighted).toBe(lookup));
         choose(lookup);
+        choose('review');
+        expect(report()).toContain(lookup);
+        key({ escape: true });
+        key({ ctrl: true }, 'y');
+        expect(inspectMcpAttachment(context, 'team', 'project')).toBeUndefined();
+        expect(endpoint.methods.filter((m) => m === 'tools/list')).toHaveLength(1);
         choose('review');
         const { version } = grant();
         confirm();
@@ -1928,6 +1939,13 @@ describe.skipIf(process.platform === 'win32')(
           expect(selected).toContain('server/operator/');
           key();
           expect(rig.rows().all.join(' ')).not.toContain('Test connection');
+          const limited = rig.host.getSnapshot().frame;
+          const actions = limited && currentStep(limited).state.content;
+          if (actions?.kind !== 'list') throw new Error('missing permissions actions');
+          expect(actions.rows.find((row) => row.id === 'auto-unavailable')).toMatchObject({
+            enabled: false,
+            reason: 'Open Manage in /mcp',
+          });
           choose('manage');
           await vi.waitFor(() => expect(rig.rows().highlighted).toBe(selected));
           key({ upArrow: true });

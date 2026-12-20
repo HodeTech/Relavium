@@ -3178,6 +3178,8 @@ async function managedChatMcp(
     | 'chat'
     | 'startingMode'
     | 'requestContext'
+    | 'workOwner'
+    | 'onRequestContextFault'
   >,
   options: ConnectAgentMcpOptions,
   agent: AgentDefinition,
@@ -3195,6 +3197,12 @@ async function managedChatMcp(
     return undefined;
   const { connectAttachedMcp } = await import('../mcp/attached-client.js');
   const context = { home, cwd: options.cwd };
+  const connect = {
+    ...options,
+    onCacheCleanupUnconfirmed:
+      opts.onRequestContextFault &&
+      ownSessionNotification(opts.workOwner, opts.onRequestContextFault),
+  };
   const { networkProfiles, startingMode } = opts;
   if (
     !localOnly &&
@@ -3208,12 +3216,12 @@ async function managedChatMcp(
       const { createNetworkSession } = await import('../web/research-runtime.js');
       return connectAttachedMcp(
         context,
-        options,
+        connect,
         createNetworkSession(networkProfiles, plan, startingMode, opts.chat.webTurnLimits),
       );
     }
   }
-  return connectAttachedMcp(context, options);
+  return connectAttachedMcp(context, connect);
 }
 
 /** Report uncertain output cleanup without exposing native errors or replacing the build failure. */

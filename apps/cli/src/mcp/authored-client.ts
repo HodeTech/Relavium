@@ -27,8 +27,13 @@ export function authoredRegistrationChecks(
   const checks = new Map<string, () => boolean>();
   const changed = () =>
     new CliError('invalid_invocation', 'The MCP registration changed. Review it and reconnect.');
-  for (const { ref } of references) {
-    if (ref === undefined) continue;
+  const inline = new Set<string>();
+  for (const { ref, id } of references) {
+    if (ref === undefined) {
+      // Inline declarations have no operator registration to reread.
+      if (id !== undefined) inline.add(id);
+      continue;
+    }
     const declaration = registrations.find((row) => row.name === ref);
     if (declaration === undefined || declaration.disabled === true) throw changed();
     const expected = canonicalJson(declaration);
@@ -64,7 +69,7 @@ export function authoredRegistrationChecks(
       }
     });
   }
-  const current = (server: string) => checks.get(server)?.() ?? true;
+  const current = (server: string) => checks.get(server)?.() ?? inline.has(server);
   return {
     current,
     assertCurrent(server?: string) {

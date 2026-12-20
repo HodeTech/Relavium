@@ -1,3 +1,4 @@
+import { incident } from '../diagnostics/source.js';
 import {
   checkedDisplay,
   displayEntry,
@@ -687,16 +688,20 @@ function discoverySnapshot(home: string, key: string, startedAt?: number) {
   };
   const remove = (verify: () => void) => {
     verify();
-    if (readStamped(directory, key)?.generation !== stamp.generation) return;
-    recordRetirement(home, key, previous.startedAt, verify);
+    const current = readSlot(directory, key);
+    if (!current)
+      return lstatSync(join(directory.path, key), { throwIfNoEntry: false }) === undefined;
+    if (!current.record || current.generation !== stamp.generation) return true;
+    return recordRetirement(home, key, previous.startedAt, verify);
   };
   const invalidate = () => {
     retire();
     try {
-      withMcpOperatorClaim(home, remove);
+      if (withMcpOperatorClaim(home, remove)) return true;
     } catch {
-      // A failed cache cleanup cannot restore runtime authority.
+      // Preserve the exact local retirement even if publication is unavailable.
     }
+    return rememberUncertain(home, key, previous.startedAt);
   };
   const contradicts = (server: string, live: McpDiscovery, unsupported: boolean) => {
     const projected = displayRows(server, live);
@@ -722,21 +727,44 @@ type DiscoveryObserver<T> = (server: string, live: McpDiscovery, unsupported?: b
 export function mcpDiscoveryInvalidation(
   home: string,
   key: string,
+  notify?: (message: string) => void,
 ): DiscoveryObserver<() => void> | undefined;
 export function mcpDiscoveryInvalidation(
   home: string,
   key: string,
   startedAt: number,
 ): DiscoveryObserver<boolean>;
-export function mcpDiscoveryInvalidation(home: string, key: string, startedAt?: number) {
-  if (startedAt === undefined) {
+export function mcpDiscoveryInvalidation(
+  home: string,
+  key: string,
+  observation?: number | ((message: string) => void),
+) {
+  if (typeof observation !== 'number') {
     const initial = discoverySnapshot(home, key);
     if (!initial) return undefined;
+    let warned = false;
+    const invalidate = () => {
+      if (initial.invalidate() || warned) return;
+      warned = true;
+      incident('cleanup_failed', { stage: 'cleanup' });
+      try {
+        observation?.('Older MCP check may appear elsewhere. Test again.');
+      } catch {
+        // A notification cannot interrupt live tool retirement.
+      }
+    };
     return (server: string, live: McpDiscovery, unsupported = false) => {
-      if (initial.contradicts(server, live, unsupported)) initial.invalidate();
-      return initial.invalidate;
+      let changed = true;
+      try {
+        changed = !!initial.contradicts(server, live, unsupported);
+      } catch {
+        // Unreadable display evidence cannot support these names.
+      }
+      if (changed) invalidate();
+      return invalidate;
     };
   }
+  const startedAt = observation;
   return (server: string, live: McpDiscovery, unsupported = false) => {
     const current = () => discoverySnapshot(home, key, startedAt);
     const partial = displayRows(server, live) === undefined;

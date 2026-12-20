@@ -677,14 +677,16 @@ export function openMcpRegistrationEditor(
         if (change === undefined || step === undefined || context.stepIndex() !== step) return;
         try {
           const result = change.publish(() => context.signal.throwIfAborted());
+          const removed = edit.action === 'remove';
+          const notice = removed ? 'MCP registration removed.' : 'MCP registration saved.';
           context.close(
             'cleanupPending' in result && result.cleanupPending
-              ? 'Saved. Local display cleanup unconfirmed.'
-              : result.durability === 'confirmed'
-                ? edit.action === 'add'
+              ? (removed ? 'Removed.' : 'Saved.') + ' Local display cleanup unconfirmed.'
+              : result.durability !== 'confirmed'
+                ? notice + ' Disk sync unconfirmed.'
+                : edit.action === 'add'
                   ? 'Saved · No tools checked yet.'
-                  : 'MCP registration saved.'
-                : 'MCP registration saved. Disk sync unconfirmed.',
+                  : notice,
           );
           refresh(change.namespace);
         } catch (error) {

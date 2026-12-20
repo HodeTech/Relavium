@@ -94,7 +94,7 @@ export async function openNetworkAttachment(
   };
   assertCurrent();
   const observeCache = await mcpDiscoveryKey(context, row)
-    .then((key) => key && mcpDiscoveryInvalidation(home, key))
+    .then((key) => key && mcpDiscoveryInvalidation(home, key, connect.onCacheCleanupUnconfirmed))
     .catch(() => undefined);
   const options = { ...connect };
   delete options.authoredContext;

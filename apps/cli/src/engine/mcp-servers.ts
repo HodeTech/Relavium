@@ -88,6 +88,8 @@ import {
 
 /** Options for {@link connectAgentMcp} — the spawn working dir + an injectable client starter (tests). */
 export interface ConnectAgentMcpOptions {
+  /** Advisory only. A stale display must never report a live connection fault. */
+  readonly onCacheCleanupUnconfirmed?: ((message: string) => void) | undefined;
   /** The session/run working directory — the spawned server's `cwd` (relative server paths resolve here). */
   readonly cwd: string;
   /** The preparation owner is rechecked after consent and before secrets, native entry or publication. */

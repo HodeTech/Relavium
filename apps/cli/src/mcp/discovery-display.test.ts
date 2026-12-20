@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { McpDiscovery } from '@relavium/mcp';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { recordingCase, verifyRecording } from '../diagnostics/recording.test-support.js';
 import { prepareMcpRegistration, withMcpOperatorClaim } from '../config/write.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import {
@@ -196,6 +197,33 @@ describe.skipIf(process.platform === 'win32')('Optional MCP display index', () =
     expect(readdirSync(target)).toEqual([key]);
     expect((await read())?.rows).toHaveLength(4);
   });
+  recordingCase(
+    'retains local retirement and reports a blocked live publication once',
+    async () => {
+      expect(await save()).toBe(true);
+      const notify = vi.fn(() => {
+        throw new Error('unavailable notice');
+      });
+      const observe = mcpDiscoveryInvalidation(home, key, notify);
+      if (!observe) throw new Error('Expected a cache generation');
+      const invalidate = observe('docs', live);
+      expect(notify).not.toHaveBeenCalled();
+      await verifyRecording(['cleanup_failed'], () => {
+        withMcpOperatorClaim(home, () => {
+          invalidate();
+          invalidate();
+        });
+      });
+      expect(notify).toHaveBeenCalledExactlyOnceWith(
+        'Older MCP check may appear elsewhere. Test again.',
+      );
+      expect(await read()).toBeUndefined();
+      expect(await readMcpDiscoverySummaries(home)(context(), row)).toBeUndefined();
+      // The original observer can still retry and retire that generation on disk.
+      invalidate();
+      expect(readFileSync(join(folder, 'v1', key), 'utf8')).toContain('retired-v1');
+    },
+  );
   it('retires a changed original name even when normalization and schema agree', async () => {
     expect(await save()).toBe(true);
     const observe = mcpDiscoveryInvalidation(home, key);

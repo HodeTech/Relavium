@@ -26,6 +26,7 @@ import {
   mcpDiscoveryKey,
   retainMcpDiscovery,
 } from './discovery-cache.js';
+import { authoredRegistrationChecks } from './authored-client.js';
 import { readMcpManagementView } from './management-view.js';
 import { readMcpRegistrations } from './registrations.js';
 import { inspectStdioSecret, writeStdioSecret } from './stdio-custody.js';
@@ -147,11 +148,24 @@ describe.skipIf(process.platform === 'win32')(
       await expect(stale.publish()).resolves.toBe('unconfirmed');
     });
 
+    it('allows only declared inline ids when there is no registration to recheck', () => {
+      const checks = authoredRegistrationChecks(
+        context,
+        [],
+        [{ id: 'docs', transport: 'stdio', command: process.execPath }],
+      );
+      expect(checks.current('docs')).toBe(true);
+      expect(checks.current('other')).toBe(false);
+      expect(() => checks.assertCurrent('other')).toThrow('registration changed');
+    });
+
     it.each([local, remote])(
       'fences a previously connected $transport registration after disable and re-enable',
       async (registration) => {
         prepareMcpRegistration(context, { action: 'add', registration }).publish();
         const call = vi.fn(() => Promise.resolve('ok'));
+        let gate: ((name: string, dispatch: () => Promise<void>) => Promise<void>) | undefined;
+        const dispatch = vi.fn(() => Promise.resolve());
         const client = await connectAgentMcp([{ ref: 'local' }], {
           cwd: context.cwd,
           authoredContext: context,
@@ -160,6 +174,10 @@ describe.skipIf(process.platform === 'win32')(
           startMcpClient: () =>
             Promise.resolve({
               capability: { call },
+              installStdioToolAdmission: (_, admission) => {
+                gate = admission;
+                return true;
+              },
               toolDefs: [],
               skipped: [],
               childPids: [],
@@ -171,9 +189,19 @@ describe.skipIf(process.platform === 'win32')(
         const input = { server: 'local', tool: 'echo', args: {} };
         expect(client.availableToolIds?.()).toEqual(new Set(['mcp_local_echo']));
         await expect(client.capability.call(input)).resolves.toBe('ok');
+        await expect(client.capability.call({ ...input, server: 'other' })).rejects.toThrow();
+        if (registration.transport === 'stdio') {
+          if (!gate) throw new Error('Missing program gate');
+          await gate('a-different-tool', dispatch);
+          expect(dispatch).toHaveBeenCalledOnce();
+        } else expect(gate).toBeUndefined();
         for (const action of ['disable', 'enable'] as const) {
           prepareMcpRegistration(context, { action, name: 'local' }).publish();
           await expect(client.capability.call(input)).rejects.toThrow();
+          if (gate) {
+            await expect(gate('echo', dispatch)).rejects.toThrow();
+            expect(dispatch).toHaveBeenCalledOnce();
+          }
           expect(client.availableToolIds?.()).toEqual(new Set());
         }
         expect(call).toHaveBeenCalledOnce();

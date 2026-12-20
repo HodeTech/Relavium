@@ -647,6 +647,7 @@ describe.skipIf(process.platform === 'win32')('MCP registration editor', () => {
         editor.enter();
         editor.approve();
         await vi.waitFor(() => expect(editor.rows().highlighted).toBe('server/project/files'));
+        expect(editor.host.getSnapshot().notice).toContain('MCP registration removed');
         expect(editor.mcpTest).not.toHaveBeenCalled();
         expect(readFileSync(authored, 'utf8')).toBe(text);
       } finally {

@@ -335,7 +335,9 @@ export function openMcpManagement(
                   id: 'auto-unavailable',
                   label: 'Allow in Auto',
                   enabled: false,
-                  reason: 'Needs eligible attached tools in built-in chat',
+                  reason: parent
+                    ? 'Open Manage in /mcp'
+                    : 'Needs eligible attached tools in built-in chat',
                 },
               ]
             : []),
