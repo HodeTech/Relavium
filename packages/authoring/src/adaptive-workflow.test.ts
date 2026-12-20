@@ -3,9 +3,10 @@ import {
   fixedProjectWorkflow,
   adaptiveJobDocument,
   type AdaptiveOccurrence,
-} from './adaptive-workflow.js';
-import { detectAndParse, serializeAuthored } from './document.js';
-import { validateGeneratedArtifact } from './generated.js';
+  detectAndParse,
+  serializeAuthored,
+  validateGeneratedArtifact,
+} from './index.js';
 
 export const job: AdaptiveOccurrence = {
   provider: 'anthropic',
