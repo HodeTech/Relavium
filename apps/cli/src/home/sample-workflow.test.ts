@@ -12,7 +12,7 @@ describe('the built-in greeting', () => {
   it('requires both values when downloaded and run outside the Home form', () => {
     expect(parseWorkflow(HELLO_WORKFLOW_YAML).workflow.inputs).toMatchObject([
       { name: 'who', required: true },
-      { name: 'times', required: true },
+      { name: 'times', required: true, validation: { min: -999999, max: 999999 } },
     ]);
   });
   it.each([

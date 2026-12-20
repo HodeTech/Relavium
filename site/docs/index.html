@@ -163,7 +163,7 @@ workflow:
   name: Hello pipeline
   inputs:
     - { name: who, type: string, required: true }
-    - { name: times, type: number, required: true }
+    - { name: times, type: number, required: true, validation: { min: -999999, max: 999999 } }
   nodes:
     - { id: start, type: input }
     - {
@@ -182,7 +182,7 @@ workflow:
 <p>In <code>/workflows</code> press <code>h</code> for history. Select the run and inspect <code>start</code>, <code>greet</code> and <code>out</code>. Next, try adding <a href="#approvals">human approval</a>.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
 <p>You can run the file directly without importing it. Look for <code>outputs.out</code> in <code>run:completed</code>. Replace <code>RUN_ID</code> with the full <code>runId</code> from that line.</p>
-<p>Supply both inputs. An explicit blank name (<code>who=</code>) on the command line gives <code>Hello, world!</code>. A value of <code>times=0</code> gives a count of <code>0</code>.</p>
+<p>Supply both inputs. Use a number from -999999 to 999999 for <code>times</code>. An explicit blank name (<code>who=</code>) on the command line gives <code>Hello, world!</code>. A value of <code>times=0</code> gives a count of <code>0</code>.</p>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json
 relavium logs RUN_ID
 relavium list --runs</code></pre></div>
@@ -885,7 +885,7 @@ workflow:
   name: Hello pipeline
   inputs:
     - { name: who, type: string, required: true }
-    - { name: times, type: number, required: true }
+    - { name: times, type: number, required: true, validation: { min: -999999, max: 999999 } }
   nodes:
     - { id: start, type: input }
     - {
@@ -904,7 +904,7 @@ workflow:
 <p><code>/workflows</code> içinde <code>h</code> ile geçmişi açın. Çalıştırmayı seçip <code>start</code>, <code>greet</code> ve <code>out</code> adımlarına bakın. Sonra <a href="#approvals">insan onayı</a> eklemeyi deneyin.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
 <p>Dosyayı içe aktarmadan da çalıştırabilirsiniz. <code>run:completed</code> satırında <code>outputs.out</code> değerine bakın. <code>RUN_ID</code> yerine aynı satırdaki tam <code>runId</code> değerini yazın.</p>
-<p>Her iki girdiyi de belirtin. Komut satırında boş bir ad (<code>who=</code>) için <code>Hello, world!</code> yazılır. <code>times=0</code> geçerlidir ve sonuç <code>0</code> olur.</p>
+<p>Her iki girdiyi de belirtin. <code>times</code> için -999999 ile 999999 arasında bir sayı girin. Komut satırında boş bir ad (<code>who=</code>) için <code>Hello, world!</code> yazılır. <code>times=0</code> geçerlidir ve sonuç <code>0</code> olur.</p>
 <div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json
 relavium logs RUN_ID
 relavium list --runs</code></pre></div>

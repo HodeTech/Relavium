@@ -63,7 +63,7 @@ workflow:
   name: Hello pipeline
   inputs:
     - { name: who, type: string, required: true }
-    - { name: times, type: number, required: true }
+    - { name: times, type: number, required: true, validation: { min: -999999, max: 999999 } }
   nodes:
     - { id: start, type: input }
     - { id: greet, type: transform, transform: "({ greeting: 'Hello, ' + (inputs.who.trim() || 'world') + '!', count: inputs.times * 2 })" }

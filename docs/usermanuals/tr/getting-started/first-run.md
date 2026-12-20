@@ -27,7 +27,7 @@ workflow:
   name: Hello pipeline
   inputs:
     - { name: who, type: string, required: true }
-    - { name: times, type: number, required: true }
+    - { name: times, type: number, required: true, validation: { min: -999999, max: 999999 } }
   nodes:
     - { id: start, type: input }
     - {
@@ -57,7 +57,7 @@ Geçmişte `hello-pipeline` çalıştırmasını ve ardından `out` düğümün�
 
 Dosyayı içe aktarmadan da çalıştırabilirsiniz. `run:completed` satırında `outputs.out` değerine bakın. `RUN_ID` yerine aynı satırdaki tam `runId` değerini yazın.
 
-Her iki girdiyi de belirtin. Komut satırında boş bir ad (`who=`) için `Hello, world!` yazılır. `times=0` geçerlidir ve sonuç `0` olur.
+Her iki girdiyi de belirtin. `times` için -999999 ile 999999 arasında bir sayı girin. Komut satırında boş bir ad (`who=`) için `Hello, world!` yazılır. `times=0` geçerlidir ve sonuç `0` olur.
 
 ```bash
 relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json

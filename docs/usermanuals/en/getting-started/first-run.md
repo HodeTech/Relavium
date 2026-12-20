@@ -27,7 +27,7 @@ workflow:
   name: Hello pipeline
   inputs:
     - { name: who, type: string, required: true }
-    - { name: times, type: number, required: true }
+    - { name: times, type: number, required: true, validation: { min: -999999, max: 999999 } }
   nodes:
     - { id: start, type: input }
     - {
@@ -57,7 +57,7 @@ In `/workflows` press `h` for history. Select the run and inspect `start`, `gree
 
 You can run the file directly without importing it. Look for `outputs.out` in `run:completed`. Replace `RUN_ID` with the full `runId` from that line.
 
-Supply both inputs. An explicit blank name (`who=`) on the command line gives `Hello, world!`. A value of `times=0` gives a count of `0`.
+Supply both inputs. Use a number from -999999 to 999999 for `times`. An explicit blank name (`who=`) on the command line gives `Hello, world!`. A value of `times=0` gives a count of `0`.
 
 ```bash
 relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json
