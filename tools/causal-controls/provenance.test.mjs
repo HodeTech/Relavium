@@ -305,8 +305,8 @@ test('secrets workload corrections retain independent complete-count and reader-
     ['export-session-identity-fallback', 'packages/core/src/export/serializer.test.ts', 52],
     ['export-odd-session-id-bound', 'packages/core/src/export/serializer.test.ts', 52],
     // PR #108 adds two plain chat cases for the bounded provider diagnostics.
-    ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 229],
-    ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 229],
+    ['export-live-review-notice', 'apps/cli/src/commands/chat.test.ts', 231],
+    ['export-live-interactive-notice-routing', 'apps/cli/src/commands/chat.test.ts', 231],
     ['startup-live-config-observation', 'apps/cli/src/commands/chat-starting-mode.test.ts', 28],
   ]) {
     const control = secretsControls.find((entry) => entry.id === id);

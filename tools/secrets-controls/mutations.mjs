@@ -863,7 +863,7 @@ export const mutations = [
     '        emitOutput(review.trimEnd());\n',
     '',
     ['apps/cli/src/commands/chat.test.ts'],
-    229,
+    231,
     "reports fixed continuity and review notice on stderr after live 'human' /export",
     'W2_EXPORT_LIVE_NOTICE',
     [
@@ -883,7 +883,7 @@ export const mutations = [
     '        emitOutput(review.trimEnd());\n',
     '        deps.io.writeErr(review);\n',
     ['apps/cli/src/commands/chat.test.ts'],
-    229,
+    231,
     "renders the live export 'success' through the interactive transcript",
     'W2_EXPORT_LIVE_RENDERED_NOTICE',
   ),
