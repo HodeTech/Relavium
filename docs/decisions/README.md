@@ -23,13 +23,13 @@ Pinned tool and library versions are *not* restated in ADRs; they live in [tech-
 ## ADR spaces
 
 Numbers are local to a repository. Qualify a cross-repository citation with
-its space, for example *Portal ADR-0007*. Never renumber a record to avoid
+the owning repository. Never renumber a record to avoid
 a collision. An unqualified citation here means a product ADR.
 
 | Space | Scope |
 | --- | --- |
 | Product (this folder) | Shared engine, cross-surface behavior, product scope and phasing. |
-| Portal (private) | Portal records such as Portal ADR-0007. [ADR-0252](0252-allow-isolated-managed-development.md) records the isolated development boundary here. |
+| Portal (`relavium-portal`, private) | Portal service decisions. The product decision [ADR-0252](0252-allow-isolated-managed-development.md) governs isolated development in Relavium. |
 | Cloud (reserved) | Execution backend internals, subject to the [Phase 6 ownership review](../roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review). The historical `relavium-cloud` name does not allocate a repository. |
 
 ## Index

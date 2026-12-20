@@ -6,20 +6,21 @@ flowchart TB
         Desktop["Planned desktop app<br/>Tauri v2 (Rust shell + React WebView)<br/>ReactFlow canvas · run monitor · cost"]
         VSCode["Planned VS Code extension<br/>standalone · bundles the engine"]
         CLI["CLI<br/>commander.js + ink"]
-        Portal["Web portal<br/>(Phase 2)"]
+        Portal["Proposed web portal<br/>(Phase 2)"]
     end
 
     subgraph Packages["Shared packages (TypeScript, surface-agnostic)"]
         Core["packages/core<br/>WorkflowEngine (workflow runs) +<br/>AgentSession (chat) — two entry points ·<br/>DAG runner · checkpoint/resume · RunEventBus"]
         LLM["packages/llm<br/>LLMProvider seam · adapters over official SDKs<br/>fallback chains · cost · tool normalize"]
         Shared["packages/shared<br/>Zod schemas + types"]
-        DB["packages/db<br/>Drizzle schema (SQLite + Postgres)"]
+        DB["packages/db<br/>Drizzle schema (SQLite + planned Postgres)"]
+        Authoring["packages/authoring<br/>artifact construction and validation"]
         MCP["packages/mcp<br/>inbound MCP client · SDK fence<br/>SSRF-floored transports"]
         UI["packages/ui<br/>planned components"]
     end
 
     subgraph Local["Local machine (Phase 1)"]
-        SQLite["SQLite (SQLCipher)<br/>workflows · agents · runs · costs"]
+        SQLite["SQLite<br/>workflows · agents · runs · costs"]
         Keychain["OS keychain<br/>API keys"]
         FS["Filesystem<br/>.relavium/*.relavium.yaml"]
     end
@@ -35,14 +36,21 @@ flowchart TB
     Desktop --> Core
     VSCode --> Core
     CLI --> Core
+    CLI --> Authoring
+    Authoring --> Core
+    Authoring --> Shared
     Portal -.-> API
     Core --> LLM
     Core --> Shared
     LLM --> Shared
-    Core --> DB
+    CLI --> DB
+    DB --> Shared
+    CLI --> MCP
+    MCP --> Core
+    MCP --> Shared
     DB --> SQLite
-    LLM --> Keychain
-    Core --> FS
+    CLI --> Keychain
+    CLI --> FS
     LLM -->|HTTPS, direct from machine| Providers
     API -.-> Core
     API -.-> Postgres
@@ -56,7 +64,7 @@ The proposed Phase 2 web portal manages cloud runs through the execution
 API. Local execution has no account or cloud dependency.
 
 > This is a **logical package-dependency** map, not a per-host data flow. On the
-> desktop the keychain read and the authenticated provider egress do **not** happen
+> planned desktop the keychain read and the authenticated provider egress do **not** happen
 > in the WebView: `@relavium/llm` hands a request shape + key *reference* to the Rust
 > `llm_stream` command, which reads the key and makes the HTTPS call (the raw key
 > never enters the WebView). See [local-first-and-security.md](local-first-and-security.md)
@@ -76,11 +84,11 @@ API. Local execution has no account or cloud dependency.
 The shape of Relavium is fixed by a small set of decisions, recorded as ADRs and
 summarized in [../tech-stack.md](../tech-stack.md):
 
-- The desktop app is **Tauri v2**, not Electron — see
+- The planned desktop app uses **Tauri v2**. See
   [ADR-0001](../decisions/0001-tauri-v2-over-electron.md). It is an agent
   *management* center, not an IDE (see
   [../product-constraints.md](../product-constraints.md)).
-- All frontends are **Vite + React 19 + TanStack Router**, not Next.js, because
+- Planned web frontends use **Vite + React 19 + TanStack Router**, not Next.js, because
   SSE streaming and the ReactFlow canvas are incompatible with RSC/edge runtime.
 - The workflow engine is a **pure-TypeScript** package (`packages/core`), not a
   Python/LangGraph service and not a Hono/Next.js executor.
@@ -95,15 +103,16 @@ replaces — the engine.
 
 ## The four surfaces
 
-Each surface is a thin client over the shared engine. None of them re-implements
-execution logic; a bug in any surface is treated as a bug in `packages/core`.
+The CLI runs today. The desktop and VS Code directories are
+[placeholders](../project-structure.md#apps). Their designs reuse the shared
+engine. The proposed web control plane delegates execution to workers.
 
 | Surface | Shell | How it runs the engine | Role |
 |---------|-------|------------------------|------|
-| **Desktop app** | Tauri v2 (Rust + React WebView) | Engine runs **in the WebView's JS runtime**; run events are produced and consumed WebView-side (no IPC). Only the authenticated LLM egress is delegated to a Rust command, which streams `StreamChunk` frames back — the raw key never enters the WebView ([ADR-0018](../decisions/0018-desktop-execution-and-rust-egress.md)) | Primary surface — visual canvas, agent config, run monitoring, cost tracking. See [desktop-architecture.md](desktop-architecture.md). |
-| **VS Code extension** | VS Code Extension Host (Node) | Engine bundled in-process; no desktop app required | Inline triggering (right-click a file → run), status-bar monitor, sidebar panels. |
-| **CLI** | Node + commander.js + ink | Engine called directly; ink renders the live TUI | `relavium run` / `list` / `create` / `logs` / `gate`; CI/CD and scripting. Doubles as the canonical engine integration-test harness. |
-| **Web portal** | Vite + React SPA (browser) | **Phase 2 only** — talks to the execution API over HTTPS; engine runs in cloud workers | Usage, quota, team sharing, cloud-triggered runs. Not where local workflows run. |
+| **Desktop app** (planned) | Tauri v2 (Rust + React WebView) | Engine runs **in the WebView's JS runtime**; run events are produced and consumed WebView-side (no IPC). Only the authenticated LLM egress is delegated to a Rust command, which streams `StreamChunk` frames back — the raw key never enters the WebView ([ADR-0018](../decisions/0018-desktop-execution-and-rust-egress.md)) | Visual canvas, agent config, run monitoring, cost tracking. See [desktop-architecture.md](desktop-architecture.md). |
+| **VS Code extension** (planned) | VS Code Extension Host (Node) | Engine bundled in-process; no desktop app required | Inline triggering (right-click a file → run), status-bar monitor, sidebar panels. |
+| **CLI** | Node + Commander + Ink | Calls the engine directly and renders the terminal UI with Ink | [Home, chat, workflows and scripting](../reference/cli/commands.md). Also serves as the engine integration-test harness. |
+| **Web portal** (proposed) | Vite + React SPA (browser) | **Phase 2 only** — talks to the execution API over HTTPS; engine runs in cloud workers | Usage, quota, team sharing, cloud-triggered runs. Not where local workflows run. |
 
 ## The shared packages
 
@@ -114,9 +123,10 @@ canonical definitions and per-package purpose are in
 - **`packages/core`** — the single most important package. It parses workflow
   YAML, builds the DAG run plan, executes nodes (including the
   orchestrator-as-node), checkpoints state, and emits run events on a
-  `RunEventBus`. It has **zero platform-specific imports**, so it runs identically
-  in the Tauri WebView, the VS Code extension host, the Node CLI, and a Bun cloud
-  worker. See [shared-core-engine.md](shared-core-engine.md).
+  `RunEventBus`. It has **zero platform-specific imports** so future hosts
+  can reuse the CLI's engine. See [shared-core-engine.md](shared-core-engine.md).
+- **`packages/authoring`** — constructs and validates authored artifacts.
+  The CLI supplies filesystem and catalog access ([ADR-0058](../decisions/0058-relavium-authoring-package-and-conversational-authoring.md)).
 - **`packages/llm`** — Relavium's own provider abstraction: a provider-agnostic
   `LLMProvider` seam implemented by thin adapters over each provider's official TS
   SDK (Anthropic and Gemini dedicated; OpenAI and DeepSeek share one
@@ -133,16 +143,17 @@ canonical definitions and per-package purpose are in
 - **`packages/shared`** — the Zod schemas and TypeScript types every package
   imports (workflow, agent, run, node, edge, run-event, cost-event). The schema
   shapes are documented under [../reference/contracts/](../reference/contracts/).
-- **`packages/db`** — Drizzle schema and migrations, with one set of table
-  definitions that targets SQLite locally and Postgres in the cloud. See
+- **`packages/db`** — Drizzle schema and migrations for local SQLite.
+  Postgres is a planned cloud target. See
   [../reference/shared-core/database-schema.md](../reference/shared-core/database-schema.md).
-- **`packages/ui`** — the shared shadcn/ui component library.
+- **`packages/ui`** — [placeholder](../../packages/ui/README.md) for planned
+  desktop and VS Code components. It has no package manifest.
 
 ## Local data (Phase 1)
 
 In Phase 1 the user's machine is the entire backend:
 
-- **SQLite** (via `tauri-plugin-sql`, with SQLCipher) stores workflows, agents,
+- The CLI uses **SQLite** through `better-sqlite3` for workflows, agents,
   run history, run events, and cost records. DDL lives in
   [../reference/shared-core/database-schema.md](../reference/shared-core/database-schema.md).
 - **OS keychain** (macOS Keychain / Windows Credential Manager / libsecret)
@@ -157,8 +168,8 @@ In Phase 1 the user's machine is the entire backend:
 
 ## End-to-end data flow
 
-A *workflow run* follows the same path no matter which surface starts it (sourced
-from the synthesis `dataFlow` trace). A *chat session* enters through `AgentSession`
+This diagram shows the CLI path and the planned desktop and VS Code variants
+of a *workflow run*. A *chat session* enters through `AgentSession`
 instead of `WorkflowEngine` but shares this same provider-streaming and event path;
 its lifecycle is detailed in [agent-sessions.md](agent-sessions.md):
 
@@ -181,7 +192,7 @@ sequenceDiagram
         T->>P: streaming HTTPS
         P-->>T: token stream
         T-->>L: StreamChunk frames
-        L-->>E: tokens on WebView-side RunEventBus
+        L-->>E: tokens on the host RunEventBus
         E-->>U: surface renderer paints tokens<br/>(WebView-side bus / postMessage / ink)
         E->>DB: checkpoint on node completion
     end
@@ -193,12 +204,12 @@ Key points:
 
 - Surfaces subscribe to the engine's `RunEventBus` and render events the same way;
   the event contract is the [SSE event schema](../reference/contracts/sse-event-schema.md).
-  On the desktop the engine runs in the WebView, so its bus is WebView-side and run
+  In the desktop design the engine runs in the WebView, so its bus is WebView-side and run
   events do **not** cross IPC ([ADR-0018](../decisions/0018-desktop-execution-and-rust-egress.md));
   in the cloud they are delivered over HTTP SSE.
 - LLM calls go from the user's machine to the provider in Phase 1 with no Relavium
   server in the path. On the Node-style surfaces the adapter calls the provider
-  directly; on the **desktop** the authenticated egress is delegated to a Rust
+  directly. The **desktop design** delegates authenticated egress to a Rust
   command that holds the key reference, reads the key from the keychain, and streams
   `StreamChunk` frames back — so the raw key never enters the WebView
   ([ADR-0018](../decisions/0018-desktop-execution-and-rust-egress.md)).

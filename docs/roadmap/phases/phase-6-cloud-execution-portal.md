@@ -10,7 +10,7 @@
 6.L** and M7 before scheduling implementation. [ADR-0251](../../decisions/0251-align-managed-clients-and-account-ownership.md)
 is Proposed. The product owner must resolve it or adopt a replacement at
 [R5-00](phase-5-managed-inference.md#r5-00-reconcile-product-decisions).
-Reconcile that outcome with Portal P13-03 and record a separate cloud
+Reconcile that outcome with Portal service plans and record a separate cloud
 proposal naming the host, repository and accountable owner of each
 extension. [ADR-0252](../../decisions/0252-allow-isolated-managed-development.md)
 allows isolated Managed development only. It grants no Phase 6 authority.
@@ -140,9 +140,9 @@ the staging dependencies from CI without a new account service or engine fork.
 
 ### 6.B — `packages/db`: Postgres target, multi-tenancy, and migrations
 
-**Lead under proposal · Cloud execution.** Relavium maintains the shared
-schema contract. Extend it to Postgres with tenancy while preserving local
-SQLite behavior ([ADR-0005](../../decisions/0005-sqlite-drizzle-local-postgres-cloud.md)).
+**Proposed leads.** Relavium would maintain the shared schema contract
+and preserve local SQLite behavior. Cloud execution would own the Postgres
+deployment, migrations and tenant isolation under that contract ([ADR-0005](../../decisions/0005-sqlite-drizzle-local-postgres-cloud.md)).
 
 **Tasks:**
 - Target the existing `runs` / `run_events` / `run_costs` schema (canonical DDL in

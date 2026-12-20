@@ -30,7 +30,7 @@ not a token reseller** (this is also the [ADR-0012](../decisions/0012-managed-in
 strategy — managed is a convenience lane, BYOK is the unlimited lane, orchestration is
 the moat). But "leans allowed" is **not** a substitute for written confirmation. R1
 requires written evidence for each provider at
-[P00-07](../roadmap/phases/phase-5-managed-inference.md#review-evidence),
+[P00-07](../roadmap/phases/phase-5-managed-inference.md#p00-07-real-integration),
 **before building or connecting a real integration**, including a test account or staging.
 
 ## R1 — the go/no-go gate

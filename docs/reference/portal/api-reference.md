@@ -7,12 +7,18 @@
 - **Scope**: The intended control-plane API for identity, usage/quota, licensing, sync, human-gate fulfillment, and cloud-run submission. Nothing here exists or is required in Phase 1.
 - **Related**: [../../architecture/cloud-phase-2.md](../../architecture/cloud-phase-2.md), [../../architecture/managed-inference.md](../../architecture/managed-inference.md), [../shared-core/llm-provider-seam.md](../shared-core/llm-provider-seam.md), [../shared-core/database-schema.md](../shared-core/database-schema.md), [../contracts/sse-event-schema.md](../contracts/sse-event-schema.md), [../contracts/workflow-yaml-spec.md](../contracts/workflow-yaml-spec.md), [../cli/commands.md](../cli/commands.md), [../vscode/extension-api.md](../vscode/extension-api.md), [../desktop/keychain-and-secrets.md](../desktop/keychain-and-secrets.md)
 
-> **Phase 2 only.** Relavium Phase 1 is fully local-first with no account and no cloud (see [product-constraints.md](../../product-constraints.md) and [vision.md](../../vision.md)). The portal is a **control plane, not an execution plane** — workflows are never designed or run here; that happens in the [desktop app](../desktop/routes-and-screens.md), [VS Code extension](../vscode/extension-api.md), or [CLI](../cli/commands.md). The portal answers a different set of questions: *who is running what, how much does it cost, who has access, and is it compliant?* This file is a forward-looking scaffold; concrete request/response schemas, error codes, and pagination will be specified as Phase 2 is built. Do not treat any shape below as final.
+> **Phase 2 only.** The proposed Portal is a control plane for identity,
+> access, usage and compliance. Workflows execute on local hosts or, under
+> the separate cloud proposal, in isolated workers. The [CLI](../cli/commands.md)
+> is the current local host. The [desktop app](../desktop/routes-and-screens.md)
+> and [VS Code extension](../vscode/extension-api.md) are planned.
+> Phase 1 requires no account or cloud service. See [product constraints](../../product-constraints.md)
+> and [vision](../../vision.md). The API shapes below are illustrative.
 
 > **Ownership pending.** [ADR-0251](../../decisions/0251-align-managed-clients-and-account-ownership.md)
 > proposes Portal ownership of identity, billing, entitlements and the
 > inference gateway. The [Phase 6 review](../../roadmap/phases/phase-6-cloud-execution-portal.md#ownership-review)
-> separately assigns execution, replay and gate enforcement. Service
+> will determine ownership of execution, replay and gate enforcement. Service
 > locations, authentication examples and commercial terms remain drafts.
 > [ADR-0252](../../decisions/0252-allow-isolated-managed-development.md)
 > permits isolated Managed development only.
@@ -44,8 +50,12 @@ flowchart TB
   Data -- RunEvent over SSE --> Surfaces
 ```
 
-- **Is:** identity/SSO, usage analytics, quota and budgets, licensing/tiers, opt-in sync of metadata, a unified human-gate inbox, audit logs, and views of cloud execution status. The execution API handles submission and streaming.
-- **Is not:** a workflow designer, a canvas, or the place execution happens. The same `@relavium/core` engine runs in workers in cloud mode — there is no portal-specific engine.
+- **Control plane.** Portal would manage identity, SSO, usage analytics, quotas,
+  budgets, licensing, opt-in metadata sync, a human-gate inbox, audit logs and
+  cloud run status. Workflow design and execution stay outside the Portal.
+- **Execution.** Local hosts run `@relavium/core` directly. In the proposed
+  cloud mode, the execution API handles submission and event streaming.
+  Isolated workers run the same engine.
 
 ## Authentication
 

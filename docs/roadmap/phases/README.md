@@ -14,8 +14,9 @@ build-phase** disambiguation live one level up in
 [../README.md](../README.md). What is active *right now* is in
 [../current.md](../current.md).
 
-A phase begins only when the prior phase's exit gate passes; milestones are
-phase-relative, never calendar dates.
+Follow the dependencies and exit gates in each plan. [ADR-0252](../../decisions/0252-allow-isolated-managed-development.md)
+permits isolated Phase 5 development during Product Phase 1. Real integration,
+release and Phase 6 retain their gates. Milestones are phase-relative.
 
 | Build phase | File | Product phase | Goal |
 |-------------|------|---------------|------|
