@@ -76,8 +76,9 @@ when evidence is incomplete. Its witness distinguishes that zero from a
 confirmed zero estimate.
 
 Each ordinary phase retains its five-minute outer watchdog. The one complete permanent
-cohort pins 654 cases and 71 joined native children, including Wave 2's two DB readiness
-controls. The MVP-12 UAT follow-up added two cases in `render/tui/session-view-model`
+cohort pins 655 cases and 71 joined native children, including Wave 2's two DB readiness
+controls. The busy-command warning lifecycle in `render/tui/session-view-model`
+adds one case without a child. The MVP-12 UAT follow-up added two cases in `render/tui/session-view-model`
 for pre-dispatch denials in the inline and full-screen renderers. Neither
 starts a native child. The earlier MVP-12 change from 631 to 652 includes 21 cases. The first
 13 are described below. Setup and task restoration added one, chat naming

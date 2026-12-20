@@ -8,6 +8,7 @@ import { recordingCase, verifyRecording } from '../diagnostics/recording.test-su
  */
 import { describe, expect, it, vi } from 'vitest';
 
+import { SESSION_EXPORT_REVIEW_SENTENCE } from '../chat/export.js';
 import { createChordGuard } from '../render/tui/chord-guard.js';
 import { CTRL, ENTER, ESC } from './doctor.test-support.js';
 import {
@@ -19,6 +20,7 @@ import { FLOW_CLOSE_LABEL } from '../render/tui/flow-text.js';
 import { glyph, withGlyphForm } from '../render/tui/glyphs.js';
 import { legend } from '../render/tui/legend.js';
 import {
+  exportReviewContent,
   EXPORT_DENIED,
   EXPORT_DONE,
   EXPORT_FAILED,
@@ -29,11 +31,24 @@ import {
   EXPORT_TARGET_CHANGED,
   EXPORT_TURN_IN_FLIGHT,
 } from './export-popup.js';
-import { fittedLegendItems, naturalBodyRows, popupBody } from './frame-model.js';
-import { POPUP_NOTICE_MAX_COLUMNS, popupInnerWidth } from './geometry.js';
+import { bodyPageRows, fittedLegendItems, naturalBodyRows, popupBody } from './frame-model.js';
+import { popupGeometry, POPUP_NOTICE_MAX_COLUMNS, popupInnerWidth } from './geometry.js';
 import { currentStep, popupLegend } from './popup-reducer.js';
 import type { SessionExportPort, SessionExportView } from './report-port.js';
 import { reportRig, settleWork, type ReportRig } from './report.test-support.js';
+
+it('keeps the complete real export review visible in both screen modes', () => {
+  const target = '.relavium/workflows/' + 'a'.repeat(64) + '.relavium.yaml';
+  for (const placement of ['overlay', 'replace'] as const) {
+    for (const overwrites of [false, true]) {
+      const content = exportReviewContent({ target, overwrites }, SESSION_EXPORT_REVIEW_SENTENCE);
+      const box = popupGeometry({ columns: 80, rows: 24, kind: 'standard', placement, rail: true });
+      if (content.kind !== 'report' || !box.fits) throw new Error('Review unavailable');
+      expect(content.lines.join(' ')).toContain('Chat approvals do not transfer');
+      expect(content.lines.length).toBeLessThanOrEqual(bodyPageRows(content, false, box));
+    }
+  }
+});
 
 const TARGET = '.relavium/workflows/fix-the-test.relavium.yaml';
 const REVIEW = 'Exported workflow is a scaffold; review it before committing.';
@@ -210,6 +225,27 @@ describe('the confirmation says where the scaffold goes before anything is writt
 });
 
 describe('only Ctrl+Y answers it, through the host’s chord guard', () => {
+  it('withdraws a previous refusal when reopening without dropping unrelated messages', async () => {
+    const { r, fake } = await opened();
+    r.press('n', CTRL);
+    expect(r.notifications.getSnapshot().current?.text).toBe(EXPORT_DENIED);
+    r.notifications.notify('Check earlier work');
+    r.open({ export: fake.port }, { kind: 'export' });
+    expect(r.notifications.getSnapshot().current?.text).toBe('Check earlier work');
+    r.show();
+    await settleWork();
+    r.show();
+    expect(r.notifications.getSnapshot().current).toBeUndefined();
+    expect(r.notifications.getSnapshot().queued).toBe(0);
+    r.clock.advance(PAST_THE_LOCKOUT_MS);
+    ctrlY(r);
+    expect(fake.commit).toHaveBeenCalledOnce();
+    expect(r.step()).toBe(EXPORT_STEP.done);
+    r.show();
+    expect(r.notifications.getSnapshot().current).toBeUndefined();
+    expect(r.notifications.getSnapshot().queued).toBe(0);
+  });
+
   it('Ctrl+Y after the guards writes once, and goes to the Done step that names the file; nothing is notified', async () => {
     const shown = { target: TARGET, overwrites: false };
     const { r, fake } = await opened(fakeExport(shown));

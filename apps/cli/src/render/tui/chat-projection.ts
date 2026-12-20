@@ -15,6 +15,7 @@ import { UNDO_REASON } from '../../undo/coverage-display.js';
 import {
   looksLikeContextOverflow,
   scopedRefusalNotice,
+  noChargeNotice,
   PROVIDER_KEY_REJECTED,
   providerRequestNotice,
   responseProtocolNotice,
@@ -188,7 +189,7 @@ const WRITE_FACTS = {
   missing_parent: 'File not written. The folder is missing.',
   mode: 'The current mode does not allow this write.',
   protected: 'This path is protected. Ask for the report in chat.',
-  declined: 'Write declined.',
+  declined: 'Write declined. New content, paths or folders follow the current mode’s permissions.',
   uncertain: 'The file may have changed. Check it before continuing.',
   written: 'File written.',
 } satisfies Record<NonNullable<ToolCallView['writeOutcome']>, string>;
@@ -482,10 +483,18 @@ export function errorRecoveryHint(
     | 'toolStop'
   >,
 ): string | undefined {
+  if (noChargeNotice(message) !== undefined)
+    return context?.advice?.host === 'plain'
+      ? 'Review reported usage and any effects before sending again.'
+      : 'Check /cost for usage and /cost --receipts for open USD holds. Review any effects before sending again.';
   if (scopedRefusalNotice(message) !== undefined)
     return 'Review open receipts with /cost --receipts.';
-  if (hasUnconfirmedProviderOutcome(code, message))
-    return 'The provider may have processed the request. Check its request history if available before sending again.';
+  if (hasUnconfirmedProviderOutcome(code, message)) {
+    const warning =
+      'The provider may have processed the request. Check its request history if available before sending again.';
+    if (!responseProtocolNotice(message) || context?.advice?.host === 'plain') return warning;
+    return warning + ' Check /activity for effects and /models for tool support.';
+  }
   if (
     (code === 'tool_failed' || code === 'tool_denied') &&
     (context?.toolStop?.refusal || context?.toolStop?.uncertain)

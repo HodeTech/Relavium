@@ -1,3 +1,4 @@
+import { QUEUE_NOTICE } from './type-ahead-queue.js';
 import { groupToolCalls, NO_EXPANDED_GROUPS } from './tool-fold.js';
 import type { SessionStreamHandleEvent } from '@relavium/core';
 import { contextWindowForModel } from '@relavium/llm';
@@ -7,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { entryLines, formatTurnSummary, toolCallText } from './chat-projection.js';
 import {
   appendUserMessage,
+  appendWarning,
   approvalClosed,
   approvalOpened,
   initialSessionViewState,
@@ -445,7 +447,10 @@ describe('session-view-model', () => {
   );
 
   it.each([
-    ['declined', 'Write declined.'],
+    [
+      'declined',
+      'Write declined. New content, paths or folders follow the current mode’s permissions.',
+    ],
     ['mode', 'The current mode does not allow this write.'],
     ['protected', 'This path is protected.'],
     ['missing_parent', 'File not written. The folder is missing.'],
@@ -563,6 +568,20 @@ describe('session-view-model', () => {
     const entry = done.transcript.find((item) => item.role === 'assistant');
     expect(entry?.role).toBe('assistant');
     expect(entry?.role === 'assistant' ? entry.summary : undefined).not.toHaveProperty('waitedMs');
+  });
+
+  it('clears the one busy command hint on completion and cancellation without losing other warnings', () => {
+    for (const cancel of [false, true]) {
+      const e = events();
+      const state = reduceAll([e.started(), e.turnStarted()]);
+      const hint = QUEUE_NOTICE['not-plain'];
+      expect(hint).toContain('Down on empty input when Activity shows');
+      const other = appendWarning(appendWarning(state, 'keep this', 'session'), 'another');
+      const busy = appendWarning(appendWarning(other, hint), hint);
+      expect(busy.warnings).toEqual(['keep this', 'another', hint]);
+      const done = reduceSessionEvent(busy, cancel ? e.cancelled() : e.turnCompleted());
+      expect(done.warnings).toEqual(['keep this', 'another']);
+    }
   });
 
   it('ends the session on session:cancelled', () => {

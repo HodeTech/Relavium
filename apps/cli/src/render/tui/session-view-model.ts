@@ -1,3 +1,4 @@
+import { QUEUE_NOTICE } from './type-ahead-queue.js';
 import { SessionToolNameSchema } from '@relavium/shared';
 import type { TurnReceipt } from '../../chat/persister.js';
 import type { ChatMode } from '../../chat/chat-mode.js';
@@ -609,12 +610,17 @@ export function appendUserMessage(state: SessionViewState, text: string): Sessio
  */
 export type WarningLifetime = 'turn' | 'session';
 
+function afterBusy(state: SessionViewState) {
+  return state.warnings.filter((line) => line !== QUEUE_NOTICE['not-plain']);
+}
+
 /** Append a UI note to the bounded warnings channel (e.g. an MCP-skipped notice). The caller sanitizes the text. */
 export function appendWarning(
   state: SessionViewState,
   message: string,
   lifetime: WarningLifetime = 'turn',
 ): SessionViewState {
+  if (message === QUEUE_NOTICE['not-plain'] && state.warnings.includes(message)) return state;
   return {
     ...state,
     warnings: pushBounded(state.warnings, message, MAX_WARNINGS),
@@ -853,6 +859,7 @@ export function reduceSessionEvent(
       return {
         ...base,
         status: 'ended',
+        warnings: afterBusy(base),
         compacting: false,
         liveTokens: '',
         liveTokensTruncated: false,
@@ -1093,6 +1100,7 @@ function reduceTurnCompleted(
     // via its own session:compacting); clear it so the flag never straddles a turn boundary.
     compacting: false,
     turnCount: base.turnCount + 1,
+    warnings: afterBusy(base),
     ...(sessionTurnCap === undefined ? {} : { sessionTurnCap }),
     // Record the just-completed turn's input tokens (ADR-0062 §7) — the footer fullness numerator. SKIP a
     // ZERO-input turn: a pre-egress budget/hard-cap block or an Esc-abort emits `{input:0}` (EA2 carries real

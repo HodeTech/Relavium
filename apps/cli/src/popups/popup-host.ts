@@ -573,6 +573,9 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
   const schedule = options.schedule ?? unrefTimer;
   const placement = options.placement;
   const channel = options.notifications;
+  // A declined export can still be queued when a new export reaches Done.
+  // Scope only those closing messages to the next export on this host.
+  const previousExport = {};
   const stack: FrameRecord[] = [];
   // Raw private input stays outside the observable frame. Navigation, cancellation
   // and submission erase the draft. A rejected paste cannot leave a valid prefix.
@@ -920,7 +923,8 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     const closing: PopupContext = {
       ...context,
       notify: (text) => {
-        if (telling) notify(text);
+        if (telling)
+          channel?.notify(text, record.frame.spec.id === 'export' ? previousExport : undefined);
       },
     };
     try {
@@ -979,6 +983,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     // key before it starts the lockout.
     rearm(record, opening);
     stack.push(record);
+    if (spec.id === 'export') channel?.discard(previousExport);
     publish();
     return { opened: true, runId: frame.runId, context: contextOf(frame.runId) };
   };

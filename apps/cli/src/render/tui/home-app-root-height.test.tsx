@@ -35,7 +35,9 @@ const SUBJECT: ConsentSubject = {
 function lastFrameRows(raw: string): readonly string[] {
   const begin = raw.lastIndexOf('\u001b[?2026h');
   const end = raw.indexOf('\u001b[?2026l', begin);
-  return raw.slice(begin, end).split('\n').slice(0, -1);
+  // Ink omits the trailing LF when clearing a previous full alternate frame.
+  // Strip at most one LF so a blank second row still fails this assertion.
+  return raw.slice(begin, end).replace(/\n$/u, '').split('\n');
 }
 
 describe('a native card the screen cannot hold: the landing root is one row (HA06)', () => {
@@ -48,6 +50,11 @@ describe('a native card the screen cannot hold: the landing root is one row (HA0
       );
       try {
         await m.settle();
+        if (renderer === 'alt') {
+          const notice = lastFrameRows(m.raw());
+          expect(notice[0]).toContain('Enlarge to 80x24');
+          expect(notice).toHaveLength(19);
+        }
         const channel = m.channel;
         if (channel === undefined) throw new Error('no native channel');
         channel.flow.begin();

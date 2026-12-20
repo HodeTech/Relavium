@@ -60,27 +60,19 @@ export interface NotesSection {
 }
 
 interface ProjectedNoteText {
-  readonly summary: string;
   readonly text: string;
-  readonly fullTokens: number;
-  readonly summaryTokens: number;
+  readonly tokens: number;
 }
 
 export class NotesTextMemo {
   readonly #lines = new Map<string, ProjectedNoteText>();
 
-  lines(note: NoteRecord): ProjectedNoteText {
-    const key = note.id + '\0' + note.summary + '\0' + (note.body ?? '');
+  line(id: string, value: string): ProjectedNoteText {
+    const key = id + '\0' + value;
     const cached = this.#lines.get(key);
     if (cached !== undefined) return cached;
-    const summary = `- ${note.id}: ${modelNoteText(note.summary)}`;
-    const text = note.body === undefined ? summary : `- ${note.id}: ${modelNoteText(note.body)}`;
-    const result = {
-      summary,
-      text,
-      fullTokens: estimateTextTokens(text + '\n'),
-      summaryTokens: estimateTextTokens(summary + '\n'),
-    };
+    const text = '- ' + id + ': ' + modelNoteText(value);
+    const result = { text, tokens: estimateTextTokens(text + '\n') };
     if (this.#lines.size >= 2_048) {
       const oldest = this.#lines.keys().next().value;
       if (oldest !== undefined) this.#lines.delete(oldest);
@@ -105,17 +97,21 @@ export function projectNotes(
       byCodeUnit(b.touched ?? b.updated, a.touched ?? a.updated) ||
       byCodeUnit(a.id, b.id),
   );
-  const lines = candidates.map((note) => memo.lines(note));
-  const fullFits = lines.reduce((sum, line) => sum + line.fullTokens, 0) <= 1_000;
+  // After the first overflow only summaries can be selected. Redact each
+  // candidate before measuring it, including the first one over the limit.
+  let fullTokens = 0;
+  const fullFits = candidates.every((note) => {
+    fullTokens += memo.line(note.id, note.body ?? note.summary).tokens;
+    return fullTokens <= 1_000;
+  });
   const selected: Record<'global' | 'project', string[]> = { global: [], project: [] };
   let tokens = 0;
-  for (const [index, note] of candidates.entries()) {
-    const line = lines[index];
-    if (line === undefined) continue;
-    const cost = fullFits ? line.fullTokens : line.summaryTokens;
-    if (tokens + cost > budget) continue;
-    tokens += cost;
-    selected[note.scope].push(fullFits ? line.text : line.summary);
+  for (const note of candidates) {
+    if (tokens >= budget) break;
+    const line = memo.line(note.id, fullFits ? (note.body ?? note.summary) : note.summary);
+    if (tokens + line.tokens > budget) continue;
+    tokens += line.tokens;
+    selected[note.scope].push(line.text);
   }
   const omitted = candidates.length - selected.project.length - selected.global.length;
   const rendered = [

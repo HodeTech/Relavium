@@ -676,20 +676,23 @@ export class NotesStore {
   }
 
   read(maintainIndex = true): NotesSnapshot {
+    // Resolve the project only once, inside the claim for an existing
+    // store. Only a missing store needs the empty-scope fallback.
+    const snapshot = this.#underClaim<NotesSnapshot | undefined>(
+      false,
+      { kind: 'unavailable' },
+      { kind: 'recovering' },
+      undefined,
+      (root) => this.#readView(root, maintainIndex),
+    );
+    if (snapshot !== undefined) return snapshot;
     const projectKey = this.currentProjectKey();
-    const missing: NotesSnapshot = {
+    return {
       kind: 'ready',
       projectKey,
       global: emptyScope('global'),
       ...(projectKey === undefined ? {} : { project: emptyScope('project') }),
     };
-    return this.#underClaim<NotesSnapshot>(
-      false,
-      { kind: 'unavailable' },
-      { kind: 'recovering' },
-      missing,
-      (root) => this.#readView(root, maintainIndex),
-    );
   }
 
   /** The popup runs this after opening, outside projection and rendering. */

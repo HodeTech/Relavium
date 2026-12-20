@@ -60,7 +60,7 @@ export type QueueRefusal =
   | 'file-reference';
 
 export const QUEUE_NOTICE: Readonly<Record<QueueRefusal, string>> = {
-  'not-plain': 'Commands and ! lines run when the chat is idle',
+  'not-plain': 'Commands and ! need idle chat · Down on empty input when Activity shows',
   full: 'Queue is full (8) · take one back first',
   'too-long': 'That message is too long to queue · 64 KiB at most',
   'total-limit': 'The queue is at its size limit · take one back first',

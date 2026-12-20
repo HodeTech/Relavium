@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -315,6 +315,8 @@ describe('a file that vanishes before it is read is counted, and the result is p
       await mkdir(join(root, 'sub'));
       await writeFile(join(root, 'kept.txt'), 'needle\n');
       await writeFile(join(root, 'swapped.txt'), 'needle\n');
+      // Keep the swap on the search open, after the private-file diagnostic probe.
+      await chmod(join(root, 'swapped.txt'), 0o644);
       resetVanishing();
       vanishing.openAs.set(join(root, 'swapped.txt'), replacement());
       try {

@@ -1,3 +1,4 @@
+import { NO_CHARGE_UNCONFIRMED } from '@relavium/shared';
 import { expect, it } from 'vitest';
 import { driverSources } from '../../delegation/driver-limits.js';
 import { errorRecoveryHint, transcriptDocument } from './chat-projection.js';
@@ -108,6 +109,17 @@ it('keeps missing context and plain diagnostics independent of interactive capab
       /\/providers|\/settings|\/models|\/resume/u,
     );
   }
+  const protocol = 'The provider returned an invalid response.';
+  const advice = errorRecoveryHint('provider_unavailable', protocol, {
+    advice: { host: 'home-chat' },
+  });
+  expect(advice).toContain('request history if available');
+  expect(advice).toContain('/activity');
+  expect(advice).toContain('/models');
+  expect(errorRecoveryHint('provider_unavailable', protocol, context)).not.toMatch(
+    /\/models|\/activity/u,
+  );
+  expect(errorRecoveryHint('validation', NO_CHARGE_UNCONFIRMED, context)).not.toContain('/cost');
   expect(errorRecoveryHint('budget_exceeded')).not.toMatch(/project|workspace|raise|\/clear/iu);
 });
 
@@ -209,4 +221,24 @@ it('keeps an unconfirmed model charge distinct from a confirmed zero in the tran
   expect(text).toContain('token usage unconfirmed');
   expect(text).toContain('/cost');
   expect(text).not.toContain('error: validation');
+});
+
+it('separates a verified no-charge route from unreported usage and unknown delivery', () => {
+  const text = transcriptDocument([
+    {
+      role: 'assistant',
+      text: '',
+      summary: {
+        stopReason: 'error',
+        tokensUsed: { input: 0, output: 0 },
+        errorCode: 'validation',
+        errorMessage: NO_CHARGE_UNCONFIRMED,
+        advice: context.advice,
+      },
+    },
+  ]);
+  expect(text).toContain('No amount reserved');
+  expect(text).toContain('token usage unconfirmed');
+  expect(text).toContain('/cost');
+  expect(text).not.toContain('open receipts');
 });

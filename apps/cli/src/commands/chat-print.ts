@@ -55,6 +55,25 @@ function failureCode(event: Completed): string | undefined {
   return undefined;
 }
 
+// Only a fixed host diagnostic can add advice. Provider text stays out of stderr.
+export function printFailure(
+  code: string,
+  message: string | undefined,
+  verbosity: GlobalOptions['verbosity'],
+): string {
+  const summary = 'turn failed: ' + code + '\n';
+  if (
+    verbosity === 'quiet' ||
+    code !== 'validation' ||
+    message !== 'The request exceeds the approved route limit.'
+  )
+    return summary;
+  return (
+    summary +
+    'The request exceeds the approved route limit. Shorten the input or review /models in interactive chat.\n'
+  );
+}
+
 function footer(event: Completed, model: string | undefined, meter: Meter): string {
   const usage = meterForms(
     meter,
@@ -118,7 +137,9 @@ export async function drivePrint(args: {
     const failure = failureCode(completed);
     if (!args.global.json) {
       if (failure !== undefined) {
-        await io.writeErrAcknowledged(`turn failed: ${failure}\n`);
+        await io.writeErrAcknowledged(
+          printFailure(failure, completed.error?.message, args.global.verbosity),
+        );
       } else {
         const reply = stripTerminalControls(text).replace(/\n+$/u, '');
         if (reply.length > 0) await io.writeOutAcknowledged(`${reply}\n`);
