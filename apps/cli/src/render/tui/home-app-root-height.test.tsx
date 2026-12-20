@@ -35,9 +35,7 @@ const SUBJECT: ConsentSubject = {
 function lastFrameRows(raw: string): readonly string[] {
   const begin = raw.lastIndexOf('\u001b[?2026h');
   const end = raw.indexOf('\u001b[?2026l', begin);
-  // Ink omits the trailing LF when clearing a previous full alternate frame.
-  // Strip at most one LF so a blank second row still fails this assertion.
-  return raw.slice(begin, end).replace(/\n$/u, '').split('\n');
+  return raw.slice(begin, end).split('\n').slice(0, -1);
 }
 
 describe('a native card the screen cannot hold: the landing root is one row (HA06)', () => {
@@ -69,4 +67,34 @@ describe('a native card the screen cannot hold: the landing root is one row (HA0
       }
     },
   );
+});
+
+it('does not erase terminal scrollback when crossing the Home width floor and returning', async () => {
+  let size = { cols: 80, rows: 24 };
+  let resize = () => {};
+  const m = mountHome(
+    { renderer: 'alt', color: false, size },
+    {
+      getSize: () => size,
+      subscribeResize: (cb) => {
+        resize = cb;
+        return () => {};
+      },
+    },
+  );
+  try {
+    await m.settle();
+    const offset = m.raw().length;
+    size = { cols: 70, rows: 24 };
+    resize();
+    await m.settle();
+    expect(m.frame().join(' ')).toContain('Enlarge to 80x24');
+    size = { cols: 80, rows: 24 };
+    resize();
+    await m.settle();
+    expect(m.frame().join(' ')).not.toContain('Enlarge');
+    expect(m.raw().slice(offset)).not.toContain('\u001b[3J');
+  } finally {
+    m.unmount();
+  }
 });

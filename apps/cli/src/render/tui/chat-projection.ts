@@ -16,6 +16,7 @@ import {
   looksLikeContextOverflow,
   scopedRefusalNotice,
   noChargeNotice,
+  NO_CHARGE_UNCONFIRMED,
   PROVIDER_KEY_REJECTED,
   providerRequestNotice,
   responseProtocolNotice,
@@ -176,6 +177,7 @@ export function providerRejectionNotice(
 
 export function hasUnconfirmedProviderOutcome(code: string | undefined, message?: string): boolean {
   return (
+    message === NO_CHARGE_UNCONFIRMED ||
     (code === 'provider_unavailable' &&
       (message === 'The provider did not confirm the request outcome.' ||
         responseProtocolNotice(message) !== undefined)) ||
@@ -493,7 +495,10 @@ export function errorRecoveryHint(
     const warning =
       'The provider may have processed the request. Check its request history if available before sending again.';
     if (!responseProtocolNotice(message) || context?.advice?.host === 'plain') return warning;
-    return warning + ' Check /activity for effects and /models for tool support.';
+    return (
+      warning +
+      ' Check /details and affected files, /activity for workers and workflows, and /models for tool support.'
+    );
   }
   if (
     (code === 'tool_failed' || code === 'tool_denied') &&

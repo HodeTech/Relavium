@@ -691,7 +691,7 @@ function HomeViewBody(props: Readonly<HomeViewProps>): ReactElement {
     // Cover reflowed rows when the alternate buffer shrinks. Never pad
     // a notice into the shell's scrollback in the inline renderer.
     return (
-      <Box flexDirection="column" height={props.alternateScreen ? Math.max(1, rows) : undefined}>
+      <Box flexDirection="column" height={props.alternateScreen ? frameRows(rows) : undefined}>
         <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
           {tooSmallMessage(cols, rows, true)}
         </Text>

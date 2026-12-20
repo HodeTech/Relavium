@@ -1,5 +1,7 @@
 import './force-color.js';
 
+import type { UserCommandOutcome } from '@relavium/core';
+import { QUEUE_NOTICE } from './type-ahead-queue.js';
 import { cleanup } from 'ink-testing-library';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -105,6 +107,61 @@ function leadRow(mount: ChatMount): string {
 }
 
 describe.each(HOSTS)('the leading row in the %s host', (host) => {
+  it('clears late hints when a submit settles after the turn goes idle', async () => {
+    let release = () => {};
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const setup = {
+      afterSubmit: (line: string) => (line === 'test' ? pending : Promise.resolve()),
+    };
+    const m =
+      host === 'chat'
+        ? await mountHostedChat(variant('alt'), setup)
+        : mountStandaloneChat(variant('alt'), setup);
+    try {
+      await m.settle();
+      await m.typeLine('test');
+      await m.typeLine('!pwd');
+      const hint = QUEUE_NOTICE['not-plain'];
+      expect(await m.until(() => m.text().includes(hint)), m.text()).toBe(true);
+      release();
+      expect(await m.until(() => !m.text().includes(hint)), m.text()).toBe(true);
+    } finally {
+      release();
+      m.unmount();
+    }
+  });
+  it.each(RENDERERS)(
+    'clears the complete 80-column command hint when a shell settles (%s)',
+    async (renderer) => {
+      let finish: (outcome: UserCommandOutcome) => void = () => {};
+      const runShellCommand = () =>
+        new Promise<UserCommandOutcome>((resolve) => {
+          finish = resolve;
+        });
+      const small = { ...variant(renderer), size: { cols: 80, rows: 24 } };
+      const m =
+        host === 'chat'
+          ? await mountHostedChat(small, {
+              hosted: { session: { runShellCommand, onAbort: () => {} } },
+            })
+          : mountStandaloneChat(small, { standalone: { runShellCommand } });
+      try {
+        await m.settle();
+        await m.typeLine('!sleep 9');
+        m.store.note(MCP, 'session');
+        await m.typeLine('!pwd');
+        const hint = QUEUE_NOTICE['not-plain'];
+        expect(await m.until(() => m.text().includes(hint)), m.text()).toBe(true);
+        finish({ kind: 'ran', exitCode: 0, stdout: '', stderr: '' });
+        expect(await m.until(() => !m.text().includes(hint)), m.text()).toBe(true);
+        expect(m.store.getSnapshot().state.warnings).toEqual([MCP]);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
   it.each(RENDERERS)(
     'shows a warning about a gesture until the next message is sent, and not over the turns after it (%s renderer)',
     async (renderer) => {

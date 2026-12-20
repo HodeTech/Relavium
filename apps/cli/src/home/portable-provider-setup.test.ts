@@ -6,7 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { createProviderKeyStore } from '@relavium/db/provider-keys';
-import { CostTracker, FallbackChain, prepareOutputCapPlan, quoteScopedSpend } from '@relavium/llm';
+import {
+  CostTracker,
+  FallbackChain,
+  prepareOutputCapPlan,
+  quoteScopedSpend,
+  scopedChargeUncertainty,
+} from '@relavium/llm';
 import { prepareScopedSpend, type ScopedSpendOwner } from '@relavium/llm/scoped-spending';
 import { createRoutePriceOverrideStore } from '@relavium/db';
 import { expect, it, vi } from 'vitest';
@@ -371,7 +377,11 @@ it
     ) {
       const chunks = await stream();
       expect(chunks.some((chunk) => chunk.type === 'stop')).toBe(false);
-      expect(chunks.at(-1)).toMatchObject({
+      const terminal = chunks.at(-1);
+      if (terminal?.type !== 'error') throw new Error('Missing route error');
+      expect(scopedChargeUncertainty(terminal.error)).toEqual({ noCharge: true });
+      expect(terminal.error.message).toContain('No amount reserved');
+      expect(terminal).toMatchObject({
         type: 'error',
         error: { code: 'route_spend_uncertain', retryable: false },
       });

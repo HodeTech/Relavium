@@ -60,6 +60,7 @@ export function printFailure(
   code: string,
   message: string | undefined,
   verbosity: GlobalOptions['verbosity'],
+  toolsRan = false,
 ): string {
   const summary = 'turn failed: ' + code + '\n';
   if (
@@ -70,7 +71,8 @@ export function printFailure(
     return summary;
   return (
     summary +
-    'The request exceeds the approved route limit. Shorten the input or review /models in interactive chat.\n'
+    'The request exceeds the approved route limit. Shorten the input or review /models in interactive chat.\n' +
+    (toolsRan ? 'Check earlier tool effects before repeating this turn.\n' : '')
   );
 }
 
@@ -99,6 +101,7 @@ export async function drivePrint(args: {
   const io = ownSessionOutput(args.io, args.owner);
   let meter: Meter = { tokens: 0, calls: 0, incomplete: false };
   let completed: Completed | undefined;
+  let toolsRan = false;
   let model: string | undefined;
   let text = '';
   const unsubscribe = args.handle.subscribe(
@@ -112,6 +115,7 @@ export async function drivePrint(args: {
       if (event.type === 'session:started') model = event.model;
       if (event.type === 'agent:token') text += event.token;
       if (event.type === 'agent:tool_call') {
+        toolsRan = true;
         text = '';
         if (args.global.verbosity === 'verbose')
           io.writeErr(`tool: ${sanitizeUntrustedInline(event.toolId).slice(0, 120)}\n`);
@@ -138,7 +142,12 @@ export async function drivePrint(args: {
     if (!args.global.json) {
       if (failure !== undefined) {
         await io.writeErrAcknowledged(
-          printFailure(failure, completed.error?.message, args.global.verbosity),
+          printFailure(
+            failure,
+            completed.error?.message,
+            args.global.verbosity,
+            toolsRan || Boolean(completed.toolHistory?.length || completed.toolStop),
+          ),
         );
       } else {
         const reply = stripTerminalControls(text).replace(/\n+$/u, '');

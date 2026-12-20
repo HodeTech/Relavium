@@ -143,6 +143,7 @@ function heldRoute(
   sharedContextLimit?: number,
   accountCurrent?: () => boolean,
   reserved = 51,
+  noCharge = false,
 ) {
   const beforeDispatch = vi.fn();
   const finish = vi.fn(() =>
@@ -161,7 +162,7 @@ function heldRoute(
         unit: 'USD',
         scale: 8,
         reserved,
-        ...(reserved === 0 ? { noCharge: true as const } : {}),
+        ...(noCharge ? { noCharge: true as const } : {}),
         routeKey: 'fixture',
         priceSha256: 'fixture-price',
         inputLimit: 150,
@@ -693,27 +694,40 @@ describe('portable Chat Completions wire', () => {
     expect(cancel).toHaveBeenCalledOnce();
   }, 1000);
 
-  it('keeps an unconfirmed zero-price attempt terminal without claiming a monetary hold', async () => {
-    const send = vi.fn<ProviderFetch>(() => Promise.reject(new Error('private failure')));
-    const { provider, finish } = heldRoute(send, false, undefined, undefined, undefined, 0);
-    const fallbackSend = vi.fn<ProviderFetch>();
-    const chain = new FallbackChain(
-      [
-        { provider, model, maxAttempts: 3 },
-        { provider: adapter(fallbackSend), model, maxAttempts: 1 },
-      ],
-      { keyFor: () => '', sleep: () => Promise.resolve() },
-    );
-    const result = await collect(chain.stream({ ...request, exactOneShot: true }));
-    const terminal = result.at(-1);
-    if (terminal?.type !== 'error') throw new Error('No terminal failure');
-    expect(terminal.error.message).toContain('No-charge route. No amount reserved.');
-    expect(scopedChargeUncertainty(terminal.error)).toEqual({ noCharge: true });
-    expect(terminal.error.retryable).toBe(false);
-    expect(send).toHaveBeenCalledOnce();
-    expect(finish).toHaveBeenCalledOnce();
-    expect(fallbackSend).not.toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    'reports a zero reservation as free only with a reviewed marker (%s)',
+    async (noCharge) => {
+      const send = vi.fn<ProviderFetch>(() => Promise.reject(new Error('private failure')));
+      const { provider, finish } = heldRoute(
+        send,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        0,
+        noCharge,
+      );
+      const fallbackSend = vi.fn<ProviderFetch>();
+      const chain = new FallbackChain(
+        [
+          { provider, model, maxAttempts: 3 },
+          { provider: adapter(fallbackSend), model, maxAttempts: 1 },
+        ],
+        { keyFor: () => '', sleep: () => Promise.resolve() },
+      );
+      const result = await collect(chain.stream({ ...request, exactOneShot: true }));
+      const terminal = result.at(-1);
+      if (terminal?.type !== 'error') throw new Error('No terminal failure');
+      expect(terminal.error.message.includes('No-charge route. No amount reserved.')).toBe(
+        noCharge,
+      );
+      expect(scopedChargeUncertainty(terminal.error)).toEqual(noCharge ? { noCharge: true } : {});
+      expect(terminal.error.retryable).toBe(false);
+      expect(send).toHaveBeenCalledOnce();
+      expect(finish).toHaveBeenCalledOnce();
+      expect(fallbackSend).not.toHaveBeenCalled();
+    },
+  );
 
   it('retains the governed charge uncertainty when earlier stream content committed the attempt', async () => {
     const send = vi.fn<ProviderFetch>(() =>

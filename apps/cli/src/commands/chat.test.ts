@@ -5722,7 +5722,7 @@ describe('makePlainPrinter', () => {
     },
   );
 
-  it('warns plain readers before a retry when delivery is uncertain', () => {
+  it('warns plain readers before a retry when delivery is uncertain', async () => {
     const { io, err, out } = captureIo();
     makePlainPrinter(io)({
       type: 'session:turn_completed',
@@ -5733,6 +5733,27 @@ describe('makePlainPrinter', () => {
       error: { code: 'provider_unavailable', message: 'private', retryable: true },
     });
     expect(err()).toContain('Check provider usage');
+    const { NO_CHARGE_UNCONFIRMED, NO_CHARGE_REFUSAL_NOTICE } = await import('@relavium/shared');
+    for (const message of [NO_CHARGE_UNCONFIRMED, NO_CHARGE_REFUSAL_NOTICE[413]]) {
+      for (const hints of [true, false]) {
+        const plain = captureIo();
+        makePlainPrinter(
+          plain.io,
+          hints,
+        )({
+          type: 'session:turn_completed',
+          ...STAMP,
+          stopReason: 'error',
+          deliveryUncertain: true,
+          tokensUsed: { input: 0, output: 0 },
+          error: { code: 'validation', message, retryable: false },
+        });
+        expect(plain.err()).toContain(message);
+        expect(plain.err()).toContain('may have run');
+        expect(plain.err()).toContain('Check provider usage and any effects');
+        expect(plain.err()).not.toMatch(/remains held|charge remains unconfirmed/u);
+      }
+    }
     expect(out()).not.toContain('retry');
     expect(out()).not.toContain('private');
   });

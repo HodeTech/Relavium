@@ -610,7 +610,8 @@ export function appendUserMessage(state: SessionViewState, text: string): Sessio
  */
 export type WarningLifetime = 'turn' | 'session';
 
-function afterBusy(state: SessionViewState) {
+export function afterBusy(state: SessionViewState) {
+  if (!state.warnings.includes(QUEUE_NOTICE['not-plain'])) return state.warnings;
   return state.warnings.filter((line) => line !== QUEUE_NOTICE['not-plain']);
 }
 
@@ -620,10 +621,10 @@ export function appendWarning(
   message: string,
   lifetime: WarningLifetime = 'turn',
 ): SessionViewState {
-  if (message === QUEUE_NOTICE['not-plain'] && state.warnings.includes(message)) return state;
+  const previous = message === QUEUE_NOTICE['not-plain'] ? afterBusy(state) : state.warnings;
   return {
     ...state,
-    warnings: pushBounded(state.warnings, message, MAX_WARNINGS),
+    warnings: pushBounded(previous, message, MAX_WARNINGS),
     ...(lifetime === 'session'
       ? { stickyWarnings: pushBounded(state.stickyWarnings, message, MAX_WARNINGS) }
       : {}),

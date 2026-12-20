@@ -2801,6 +2801,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   const [busyCommand, setBusyCommand] = useState<string | undefined>(undefined);
   const applyShellBusy = (busy: boolean, command?: string): void => {
     shellBusyRef.current = busy;
+    if (!busy) props.store.clearBusyHint();
     setShellBusy(busy);
     setBusyCommand(busy ? command : undefined);
   };
@@ -2814,6 +2815,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   const submitBusyRef = useRef(false);
   const applySubmitBusy = (busy: boolean): void => {
     submitBusyRef.current = busy;
+    if (!busy) props.store.clearBusyHint();
     setSubmitBusy(busy);
   };
   // Pending `@`/`!` attachments (2.5.D chip redesign) — an @-mentioned FILE (referenced inline by its `@path`

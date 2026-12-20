@@ -1771,6 +1771,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     const noticeRevision = state.noticeRevision + ('notice' in patch ? 1 : 0);
     const before = state;
     state = { ...state, ...patch, noticeRevision };
+    if ((before.shellBusy || before.submitBusy) && !state.shellBusy && !state.submitBusy)
+      before.session?.store.clearBusyHint();
     // Leaving startup retires the loading frame's question even when
     // the exact same draft returns to Home. A confirmed stop still owns it.
     if (before.mode === 'loading' && state.mode !== 'loading' && state.exitGuard === 'confirm')

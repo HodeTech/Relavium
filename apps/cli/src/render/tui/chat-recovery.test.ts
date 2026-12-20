@@ -114,6 +114,7 @@ it('keeps missing context and plain diagnostics independent of interactive capab
     advice: { host: 'home-chat' },
   });
   expect(advice).toContain('request history if available');
+  expect(advice).toContain('/details and affected files');
   expect(advice).toContain('/activity');
   expect(advice).toContain('/models');
   expect(errorRecoveryHint('provider_unavailable', protocol, context)).not.toMatch(

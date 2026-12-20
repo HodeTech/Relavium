@@ -99,6 +99,7 @@ import {
   REASONING_EFFORTS,
   isBuiltInLlmProviderId,
   scopedRefusalNotice,
+  noChargeNotice,
   responseProtocolNotice,
   type AgentSessionRecord,
   type Memory,
@@ -8131,8 +8132,13 @@ export function makePlainPrinter(
             : providerRejectionNotice(event.error?.code, event.error?.message);
         if (event.deliveryUncertain === true) {
           const notice = scopedRefusalNotice(event.error?.message);
+          const outcome =
+            noChargeNotice(notice) === undefined
+              ? notice
+              : notice +
+                ' The request may have run. Check provider usage and any effects before sending again.';
           io.writeErr(
-            (notice ??
+            (outcome ??
               [
                 diagnostic,
                 'The request may have run. Check provider usage before sending it again.',

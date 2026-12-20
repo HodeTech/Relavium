@@ -79,6 +79,7 @@ import {
 } from './queue-controls.js';
 import {
   EMPTY_QUEUE,
+  isQueueReleasing,
   pauseQueue,
   removeQueuedHead,
   settleQueueTurn,
@@ -119,6 +120,7 @@ import {
   appendNotice,
   appendUserMessage,
   appendWarning,
+  afterBusy,
   approvalClosed,
   approvalOpened,
   checkpointStopped,
@@ -345,6 +347,7 @@ export interface ChatStoreController extends ChatStore {
    * message does not change (an MCP tool the build skipped), which stays on the lead row until the chat ends ({@link WarningLifetime}).
    */
   note: (message: string, lifetime?: WarningLifetime) => void;
+  clearBusyHint: () => void;
   /** Append command output (e.g. `/workflows`, `/cost`) as a notice transcript entry — control sequences
    *  stripped (newlines kept for multi-line output), flushes immediately. `hostLead` names the one glyph of the speaker marker's set that the
    *  host's own sentence leads its logical lines with (the model-switch notice's `⇄`); every other glyph of the set is blanked from the rows. */
@@ -842,6 +845,8 @@ export function createChatStore(
       claimQueueLetter(queueControls.kind, true);
       queueControls = undefined;
     }
+    if (isQueueReleasing(snapshot.queue) && !isQueueReleasing(queue))
+      state = { ...state, warnings: afterBusy(state) };
     snapshot = {
       chatTitle,
       resultChips: reports,
@@ -2198,6 +2203,13 @@ export function createChatStore(
       return () => {
         if (observeQueuedTurn === observe) observeQueuedTurn = undefined;
       };
+    },
+    clearBusyHint: () => {
+      if (sealed) return;
+      const warnings = afterBusy(state);
+      if (warnings === state.warnings) return;
+      state = { ...state, warnings };
+      flush();
     },
     note: (message, lifetime) => {
       // sanitized — a config-derived note can't inject ANSI — and through the screen's filter, as every drawn row of text that is not the host's own
