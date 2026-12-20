@@ -170,7 +170,10 @@ const workflowPage: HistoryPageReader = (on, project, action, options, held, dep
     if (!RunStatusSchema.safeParse(record.status).success) refuse();
     const leased = record.lease !== null && record.lease > deps.now();
     const inUse =
-      held.has(record.id) || !ARCHIVABLE_RUNS.some((status) => status === record.status) || leased;
+      held.has(record.id) ||
+      !ARCHIVABLE_RUNS.some((status) => status === record.status) ||
+      leased ||
+      deps.writerHeld(record.id);
     const blocked = inUse
       ? 'inUse'
       : !record.terminal || pending.has(record.id)
@@ -241,12 +244,19 @@ export function createWorkflowHistoryStore(
   project: string,
   controls: Pick<HistoryControls, 'uuid' | 'now' | 'acceptTitle'> & {
     heldRuns: () => ReadonlySet<string>;
+    runHeld?: (id: string) => boolean;
   },
 ) {
   return createHistorySelection(
     db,
     project,
-    { ...controls, heldSessions: controls.heldRuns, writerHeld: () => false },
+    {
+      now: controls.now,
+      uuid: controls.uuid,
+      ...(controls.acceptTitle ? { acceptTitle: controls.acceptTitle } : {}),
+      heldSessions: controls.heldRuns,
+      writerHeld: controls.runHeld ?? (() => false),
+    },
     {
       startRead: () => workflowPage,
       apply: changeRuns,

@@ -69,6 +69,8 @@ export interface ChatHistoryOptions {
 export interface HistoryControls extends TitlePolicy {
   readonly heldSessions: () => ReadonlySet<string>;
   readonly writerHeld: (id: string) => boolean;
+  /** External session owners keep their existing claim through commit or rollback. */
+  readonly reserveWriter?: (id: string) => () => void;
   readonly now: () => number;
   readonly uuid: () => string;
 }
@@ -305,7 +307,7 @@ export interface SelectionSource {
 }
 
 // Each read phase probes existing SQLite writer files once per owner.
-// Never carry a result across the exclusive publication boundary.
+// Never carry a result across the publication boundary.
 function claimsForRead(deps: HistoryControls): HistoryControls {
   const writers = new Map<string, boolean>();
   return {
@@ -460,7 +462,7 @@ export function createHistorySelection(
               verify();
               checkRevision();
             },
-            (tx) => {
+            (tx, hold) => {
               // Keep all selected lease comparisons and the removal timestamp
               // on the same side of expiry, including across a clock correction.
               const now = deps.now();
@@ -471,7 +473,15 @@ export function createHistorySelection(
                 Array.from(blockedWriters).some((id) => !deps.writerHeld(id))
               )
                 refuse();
-              const claims = claimsForRead({ ...deps, now: () => now });
+              const claims = claimsForRead({
+                ...deps,
+                now: () => now,
+                writerHeld(id) {
+                  if (!deps.reserveWriter) return deps.writerHeld(id);
+                  hold(deps.reserveWriter(id));
+                  return false;
+                },
+              });
               // The revision still matches, so lineage remains valid. Probe live
               // writer claims afresh before the first visibility change.
               for (let i = 0; i < rows.length; i += batchSize) {

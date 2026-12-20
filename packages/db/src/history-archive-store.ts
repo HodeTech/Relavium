@@ -99,23 +99,36 @@ export function publishSelection(
   db: Db,
   owners: readonly string[],
   checkRevision: () => void,
-  apply: (tx: TxDb) => number,
+  apply: (tx: TxDb, hold: (release: () => void) => void) => number,
 ): { count: number; connectionVerified: boolean } {
   const timeout = publicationTimeout(db);
   let acquired = false;
   let connectionVerified: boolean;
   let count: number;
+  const claims: (() => void)[] = [];
   try {
     db.$client.pragma('busy_timeout = 0');
-    count = withSessionMaintenance(db, owners, apply, () => {
-      acquired = true;
-      checkRevision();
-    });
+    count = withSessionMaintenance(
+      db,
+      owners,
+      (tx) => apply(tx, (release) => claims.push(release)),
+      () => {
+        acquired = true;
+        checkRevision();
+      },
+    );
   } catch (cause) {
     if (!acquired && isRetryableLockError(cause)) throw new HistoryArchiveError('busy', { cause });
     throw cause;
   } finally {
     connectionVerified = restoreConnection(db, timeout);
+    for (const release of claims) {
+      try {
+        release();
+      } catch {
+        connectionVerified = false;
+      }
+    }
   }
   return { count, connectionVerified };
 }
