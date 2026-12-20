@@ -69,7 +69,7 @@ export function routeAdvice(message: string, advice?: TurnAdvice): string | unde
       return 'Check the connection, price and token limits in ' + models + '.';
     case 'The request exceeds the approved route limit.':
       return (
-        'This request was not sent. Shorten the prompt or history, lower max_tokens or check ' +
+        'The last attempt was not sent. Earlier attempts may have reached a provider. Shorten the prompt or history, lower max_tokens or check ' +
         models +
         '.'
       );

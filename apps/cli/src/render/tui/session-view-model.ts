@@ -1035,7 +1035,8 @@ function reduceTurnCompleted(
       : {}),
     ...(event.incomplete ? { incomplete: event.incomplete } : {}),
     ...(base.memoryPolicy === undefined ? {} : { memoryPolicy: base.memoryPolicy }),
-    toolsRan: base.liveToolCalls.length > 0,
+    // A mandate may deny calls before the live observer sees them.
+    toolsRan: base.liveToolCalls.length > 0 || (event.toolHistory?.length ?? 0) > 0,
     ...(failedTools.length === 0 ? {} : { failedTools }),
     ...(exhaustedWeb ? { exhaustedWeb } : {}),
     ...(event.toolStop && (event.error || event.stopReason === 'aborted')

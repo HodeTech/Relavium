@@ -95,6 +95,7 @@ function events() {
     }),
     turnCompleted: (
       opts: {
+        toolHistory?: import('@relavium/shared').SessionTurnCompletedEvent['toolHistory'];
         toolStop?: import('@relavium/shared').SessionTurnCompletedEvent['toolStop'];
         stopReason?: SessionStopReason;
         error?: { code: ErrorCode; message: string };
@@ -102,6 +103,7 @@ function events() {
     ): SessionStreamHandleEvent => ({
       type: 'session:turn_completed',
       ...stamp(),
+      ...(opts.toolHistory ? { toolHistory: opts.toolHistory } : {}),
       ...(opts.toolStop ? { toolStop: opts.toolStop } : {}),
       stopReason: opts.error === undefined ? (opts.stopReason ?? 'stop') : 'error',
       tokensUsed: { input: 10, output: 5 },
@@ -354,6 +356,48 @@ describe('session-view-model', () => {
         entry.role === 'tools' ? [entry.group ? entry.calls.length : entry.calls[0]?.outcome] : [],
       );
       expect(shown).toEqual([2, 'denied', 'failure', 2]);
+    },
+  );
+  it.each([INLINE_TRANSCRIPT_BOUND, FULLSCREEN_TRANSCRIPT_BOUND] as const)(
+    'keeps calls denied before live dispatch in the turn summary (%s)',
+    (bound) => {
+      const e = events();
+      const call = { callId: 'a', toolId: 'read_file' };
+      const start = [e.started(), e.turnStarted()].reduce(
+        reduceSessionEvent,
+        initialSessionViewState(undefined, bound),
+      );
+      const live = reduceToolLiveEvent(start, { ...call, phase: 'started' });
+      const prior = reduceToolLiveEvent(live, { ...call, phase: 'completed', outcome: 'success' });
+      const state = [
+        e.turnCompleted(),
+        e.turnStarted(),
+        e.toolCall('delegation_control'),
+        e.toolResult('delegation_control', false),
+        e.token('Denied'),
+        e.turnCompleted({
+          toolHistory: [
+            {
+              call: {
+                type: 'tool_call',
+                id: 'session-tool:2:0',
+                name: 'delegation_control',
+                argsBytes: 0,
+              },
+              result: {
+                type: 'tool_result',
+                toolCallId: 'session-tool:2:0',
+                resultBytes: 0,
+                outcome: 'denied',
+              },
+            },
+          ],
+        }),
+      ].reduce(reduceSessionEvent, prior);
+      expect(state.transcript.at(-1)).toMatchObject({
+        role: 'assistant',
+        summary: { toolsRan: true },
+      });
     },
   );
   it('points to a smaller batch after an initiating workflow call limit', () => {

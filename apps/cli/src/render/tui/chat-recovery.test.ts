@@ -11,6 +11,16 @@ const sources = driverSources({
 });
 const context = { advice: { host: 'home-chat' as const, sources } };
 
+it('limits pre-dispatch evidence to the last attempt after fallback', () => {
+  const hint = errorRecoveryHint(
+    'validation',
+    'The request exceeds the approved route limit.',
+    context,
+  );
+  expect(hint).toContain('last attempt was not sent');
+  expect(hint).toContain('Earlier attempts may have reached a provider');
+});
+
 it('keeps the binding spending policy on an old turn after the loaded settings change', () => {
   const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
   store.bindTurnAdvice?.(() => context.advice);

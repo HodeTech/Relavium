@@ -469,8 +469,9 @@ confirm a file change or a worker launch. A restored reply without live
 turn evidence carries no such indicator.
 
 When the local route rejects an oversized request before dispatch, the
-chat explains how to shorten it or review the limits. Earlier calls in
-the same turn may already have run. A new write still follows the current
+chat explains how to shorten it or review the limits. This applies to
+the last attempt. Earlier attempts may have reached a provider and tools
+may already have run. A new write still follows the current
 approval mode.
 
 ### The margin and the content column
