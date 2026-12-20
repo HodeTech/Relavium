@@ -52,3 +52,6 @@ and the existing release order remain separate.
 > Accepted 2026-12-17 under delegated authority for MVP-12.
 > The [implementation review](../roadmap/phases/mvp-12/findings.md#implementation-decisions--2026-12-17)
 > records the owner and outstanding verification.
+
+> Amended 2026-12-21 by [ADR-0258](0258-allow-readers-during-selective-history-changes.md).
+> Selective moves and restores require one writer and allow concurrent readers.

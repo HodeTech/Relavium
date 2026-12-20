@@ -89,3 +89,6 @@ Withdraw the new actions before changing readers. Keep removal records,
 retention guards and the original accounting owners. Use the current
 reader for recovery. Do not clear deletion markers or roll the database
 back over a newer ledger.
+
+> Amended 2026-12-21 by [ADR-0258](0258-allow-readers-during-selective-history-changes.md).
+> Selective moves and restores require one writer and allow concurrent readers.
