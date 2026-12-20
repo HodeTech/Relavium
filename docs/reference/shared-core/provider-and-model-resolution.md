@@ -684,6 +684,24 @@ Unknown outcomes retain their exposure, and a call that proves it never
 dispatched releases its reservation. See the [database
 schema](database-schema.md) for the durable fields.
 
+[ADR-0257](../../decisions/0257-bound-local-chat-requests-and-wait-for-route-capacity.md)
+separates the token estimate from the transport limit for an operator-defined
+OpenAI Chat deployment on keyless loopback. It must declare local execution
+and use a verified non-metered operator price, without an unpriced grant.
+Estimate the current request including tool definitions and history. Reserve
+space for the effective output allowance within the tighter of declared and
+account context limits. Cap the serialized body at four bytes per input token
+of that context, up to 8 MiB. This estimate cannot guarantee a particular
+tokenization. Keep the original token limits for reported usage. Charged,
+unpriced and catalog connections retain their existing byte checks.
+
+For governed generation the physical concurrency ceiling is eight per
+provider and route in this process, or the smaller configured limit. Up to
+16 requests may wait in order. Waiting consumes the original deadline and
+does not extend a quote. Cancellation removes a waiter. Recheck the route
+after admission and before dispatch. Actual transport work retains its slot
+through disposal. Discovery and probes do not join the queue.
+
 [ADR-0246](../../decisions/0246-reserve-answer-space-on-the-reviewed-savant-connection.md)
 sets one deployment preference. For the reviewed personal Savant 1.4
 connection, prefer 16,384 when the context exceeds that amount and the

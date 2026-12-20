@@ -336,11 +336,11 @@ it
       costTracker: new CostTracker(),
       sleep: () => Promise.resolve(),
     });
-    const stream = async () => {
+    const stream = async (text = 'ping') => {
       const chunks = [];
       for await (const chunk of chain.stream({
         model,
-        messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }],
+        messages: [{ role: 'user', content: [{ type: 'text', text }] }],
         maxTokens: 32,
       }))
         chunks.push(chunk);
@@ -362,7 +362,19 @@ it
       expect(requests).toEqual(['GET /v1/models', 'POST /v1/chat/completions']);
       return;
     }
-    expect(await stream()).toEqual(
+    if (source === 'manual') {
+      // Prompt estimate plus 32 output tokens exceeds the shared context.
+      // Separately, multibyte input can exceed the final body limit.
+      for (const text of ['x'.repeat(32768 * 4 - 40), '字'.repeat(45000)]) {
+        expect((await stream(text)).at(-1)).toMatchObject({
+          type: 'error',
+          error: { code: 'route_request_limit' },
+        });
+      }
+      expect(requests).toEqual([]);
+    }
+    // Ordinary serialized history and tools can occupy more bytes than tokens.
+    expect(await stream(source === 'manual' ? 'x'.repeat(33000) : 'ping')).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ type: 'text_delta', text: 'Local reply' }),
         expect.objectContaining({ type: 'stop' }),

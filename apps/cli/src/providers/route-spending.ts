@@ -239,9 +239,16 @@ export function createGovernedRouteAdapter(
       ),
     );
   };
-  const unpriced =
-    (grant !== undefined || connection.credentialSource === 'none') &&
-    readPrice(clock()) === undefined;
+  const reviewedFreePrice = (price: EffectiveRoutePrice) =>
+    price.authority.kind === 'operator' &&
+    price.price.unit === 'USD' &&
+    price.price.scale === 8 &&
+    price.price.evidenceRef === NON_METERED_ROUTE_EVIDENCE &&
+    price.price.contextTiers.length === 0 &&
+    price.price.rates.every((item) => item.amount === '0');
+  const needsPrice = grant !== undefined || connection.credentialSource === 'none';
+  const initial = needsPrice ? readPrice(clock()) : undefined;
+  const unpriced = needsPrice && initial === undefined;
   if (unpriced && grant === undefined) return undefined;
   const declaredModel = connection.definition.models?.find(
     (entry) => entry.id === model && (entry.route ?? 'default') === route,
@@ -317,6 +324,20 @@ export function createGovernedRouteAdapter(
     limits?.max_output_tokens,
     clock,
   );
+  // Local non-metered text has no charged byte budget. Use the same
+  // estimate as the engine, with a separate bounded UTF-8 wire ceiling.
+  // An adapter with this allowance must never accept a metered quote.
+  const localText =
+    connection.route.loopback &&
+    connection.route.authMode === 'none' &&
+    connection.credentialSource === 'none' &&
+    declaredModel.local_execution === true &&
+    profile.protocol === 'openai-chat' &&
+    grant === undefined &&
+    !catalogModel &&
+    runtime.facts === undefined &&
+    initial !== undefined &&
+    reviewedFreePrice(initial);
   const raw = buildProviderRouteAdapter(
     guarded,
     model,
@@ -327,6 +348,7 @@ export function createGovernedRouteAdapter(
     account.capabilities,
     runtime.facts,
     sharedWindow,
+    localText,
   );
   if (raw === undefined) return undefined;
   const declaredOutputLimit =
@@ -497,7 +519,15 @@ export function createGovernedRouteAdapter(
     )
       return refuse();
     const current = readPrice(now);
-    if (preparingOwner?.chatTitle && (!current || !freeTitlePrice(current))) return refuse();
+    if ((localText || preparingOwner?.chatTitle) && (!current || !reviewedFreePrice(current)))
+      return refuse();
+    if (
+      localText &&
+      (outputLimit >= inputLimit ||
+        estimateRequestTokens({ ...request, system: request.system ?? '' }) >
+          inputLimit - outputLimit)
+    )
+      return refuse('Shorten the prompt or lower max_tokens.', 'route_request_limit');
     if (media && current !== undefined) return refuse();
     const blockedNow = (observed: number, preparedOnly: boolean) =>
       readRegistry((db) =>
@@ -665,7 +695,7 @@ export function createGovernedRouteAdapter(
       },
       window: { from: now, to: now + ROUTE_QUOTE_ADMISSION_WINDOW_MS + deadline },
     };
-    if (preparingOwner?.chatTitle && !nonMeteredTitleBasis(basis)) return refuse();
+    if ((localText || preparingOwner?.chatTitle) && !nonMeteredTitleBasis(basis)) return refuse();
     const reserved = reserveRouteSpend(basis.price, basis.metering, basis.limits, basis.window);
     if (reserved === undefined) return providerManagedQuote();
     return {
@@ -810,7 +840,7 @@ export function createGovernedRouteAdapter(
               if (
                 !dispatch ||
                 !admitted ||
-                !freeTitlePrice(admitted) ||
+                !reviewedFreePrice(admitted) ||
                 isProviderModelRetired(declaredModel, clock())
               )
                 return refuse();
@@ -897,13 +927,6 @@ export function createGovernedRouteAdapter(
     declaredModel.local_execution === true &&
     profile.protocol === 'openai-chat' &&
     grant === undefined;
-  const freeTitlePrice = (price: EffectiveRoutePrice) =>
-    price.authority.kind === 'operator' &&
-    price.price.unit === 'USD' &&
-    price.price.scale === 8 &&
-    price.price.evidenceRef === NON_METERED_ROUTE_EVIDENCE &&
-    price.price.contextTiers.length === 0 &&
-    price.price.rates.every((item) => item.amount === '0');
   const currentAccount: ChatConnectionCheck = () => {
     try {
       connection.assertCurrent(new AbortController().signal);
@@ -959,7 +982,7 @@ export function createGovernedRouteAdapter(
         )
           return undefined;
         const current = readPrice(clock(), true);
-        if (!current || !freeTitlePrice(current)) return undefined;
+        if (!current || !reviewedFreePrice(current)) return undefined;
         return {
           address: review.target,
           connection: titleConnection,

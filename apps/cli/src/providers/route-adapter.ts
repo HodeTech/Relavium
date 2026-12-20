@@ -1,3 +1,4 @@
+import { routeInputLimit } from '@relavium/llm/scoped-spending';
 import { incident } from '../diagnostics/source.js';
 import {
   DEFAULT_OUTPUT_TOKENS_ESTIMATE,
@@ -26,7 +27,11 @@ import type { EgressDeps } from '@relavium/db';
 import { ProviderRequestLimitError } from '../engine/validated-fetch.js';
 import { ProviderRouteAdmissionError, type AdmittedProviderRoute } from './approved-route.js';
 import { isProviderModelRetired } from './model-lifecycle.js';
-import { createProviderRouteTransport, ProviderRouteCapacityError } from './route-transport.js';
+import {
+  createProviderRouteTransport,
+  MAX_ROUTE_REQUEST_BYTES,
+  ProviderRouteCapacityError,
+} from './route-transport.js';
 import { prepareProviderRouteReview } from './route-preview.js';
 
 import type { CatalogFeatures } from '../engine/signed-catalog/setup-proposals.js';
@@ -136,6 +141,7 @@ export function buildProviderRouteAdapter(
   accountCapabilities?: DeclaredModel['capabilities'],
   facts?: CatalogFeatures,
   sharedWindow?: SharedOutputWindow,
+  reviewedLocalText = false,
 ): LlmProvider | undefined {
   return connection.operation === 'generate'
     ? buildRouteAdapter(
@@ -145,7 +151,9 @@ export function buildProviderRouteAdapter(
         maxInputTokens === undefined
           ? {}
           : {
-              maxRequestBytes: maxInputTokens,
+              maxRequestBytes: reviewedLocalText
+                ? Math.min(MAX_ROUTE_REQUEST_BYTES, maxInputTokens * 4)
+                : maxInputTokens,
               ...(sharedWindow === undefined ? {} : { sharedWindow }),
               ...(facts === undefined ? {} : { facts }),
               reportedInputLimit: maxInputTokens,
@@ -209,6 +217,7 @@ function buildRouteAdapter(
     {
       route,
       operations: [{ method: 'POST', path }],
+      waitForCapacity: maxRequestBytes !== undefined,
       assertCurrent: (signal) => {
         assertEligible();
         connection.assertCurrent(signal);
@@ -272,15 +281,7 @@ function buildRouteAdapter(
     ...(reportedInputLimit === undefined ? {} : { reportedInputLimit }),
     ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),
     async fetch(...args) {
-      const limit = (message: string) =>
-        new LlmProviderError(
-          makeLlmError({
-            provider: route.provider,
-            kind: 'bad_request',
-            code: 'route_request_limit',
-            message,
-          }),
-        );
+      const limit = (message: string) => routeInputLimit(route.provider, message);
       if (sharedWindow && !fitsSharedWindow(sharedWindow, args[1]?.body))
         throw limit(
           'The prompt and output allowance share one context window. Shorten the prompt or lower max_tokens.',
@@ -302,9 +303,11 @@ function buildRouteAdapter(
               kind: 'bad_request',
               code: error instanceof ProviderRouteAdmissionError ? error.reason : 'route_busy',
               message:
-                error instanceof ProviderRouteAdmissionError && error.reason === 'model_retired'
-                  ? 'Choose another model. This model has retired on the approved route.'
-                  : 'Review the current provider route, credential and policy before retrying.',
+                error instanceof ProviderRouteCapacityError
+                  ? 'The route is busy. Wait for capacity before trying again.'
+                  : error.reason === 'model_retired'
+                    ? 'Choose another model. This model has retired on the approved route.'
+                    : 'Review the current provider route, credential and policy before retrying.',
             }),
           );
         throw error;

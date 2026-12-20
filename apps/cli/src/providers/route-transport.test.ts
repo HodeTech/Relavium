@@ -315,6 +315,80 @@ describe('reviewed provider HTTP transport', () => {
     });
   });
 
+  it('queues generation in order, drops cancelled waiters and rechecks before DNS', async () => {
+    const deps = fakeTransport();
+    const entered: string[] = [];
+    const send = (label: string, signal?: AbortSignal) => {
+      const route = createProviderRouteTransport(
+        {
+          route: coordinates(),
+          operations: [{ method: 'POST', path: '/chat/completions' }],
+          waitForCapacity: true,
+          limits: { maxConcurrency: 1 },
+          assertCurrent: () => {
+            if (!entered.includes(label)) entered.push(label);
+            if (label === 'withdrawn') throw new Error('withdrawn');
+          },
+          readCredential: () => Promise.resolve('synthetic-key'),
+        },
+        deps,
+      );
+      return route('https://relay.example.com/v1/chat/completions', {
+        method: 'POST',
+        body: '{}',
+        signal: signal ?? null,
+      });
+    };
+    const first = await send('first');
+    const controller = new AbortController();
+    const second = send('second');
+    const cancelled = expect(send('cancel', controller.signal)).rejects.toThrow(/cancelled/u);
+    const withdrawn = expect(send('withdrawn')).rejects.toThrow();
+    const last = send('last');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(entered).toEqual(['first']);
+    expect(deps.resolveHost).toHaveBeenCalledOnce();
+    controller.abort();
+    await cancelled;
+    await first.text();
+    await (await second).text();
+    await withdrawn;
+    await (await last).text();
+    expect(entered).toEqual(['first', 'second', 'withdrawn', 'last']);
+    expect(deps.openConnection).toHaveBeenCalledTimes(3);
+    expect(deps.resolveHost).toHaveBeenCalledTimes(3);
+  });
+
+  it('bounds the generation queue and recovers every cancelled place', async () => {
+    const deps = fakeTransport();
+    const send = createProviderRouteTransport(
+      {
+        route: coordinates(),
+        operations: [{ method: 'POST', path: '/chat/completions' }],
+        waitForCapacity: true,
+        limits: { maxConcurrency: 1 },
+        assertCurrent: () => {},
+        readCredential: () => Promise.resolve('synthetic-key'),
+      },
+      deps,
+    );
+    const url = 'https://relay.example.com/v1/chat/completions';
+    const init = { method: 'POST', body: '{}' };
+    const first = await send(url, init);
+    const controllers = Array.from({ length: 16 }, () => new AbortController());
+    const waiting = controllers.map(({ signal }) =>
+      expect(send(url, { ...init, signal })).rejects.toThrow(/cancelled/u),
+    );
+    await expect(send(url, init)).rejects.toThrow(/route is busy/u);
+    expect(deps.openConnection).toHaveBeenCalledOnce();
+    for (const controller of controllers) controller.abort();
+    await Promise.all(waiting);
+    const next = send(url, init);
+    await first.text();
+    await (await next).text();
+    expect(deps.openConnection).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps a real local no-key hop on its literal port and bounds streaming bytes and idle time', async () => {
     const observed: Array<{ authorization: string | undefined; url: string | undefined }> = [];
     const server = createServer((request, response) => {

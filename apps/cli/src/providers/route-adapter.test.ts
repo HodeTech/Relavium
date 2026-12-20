@@ -1,6 +1,6 @@
 import type { EgressDeps } from '@relavium/db';
 import { FallbackChain, type AttemptRecord } from '@relavium/llm';
-import { protectScopedProvider } from '@relavium/llm/scoped-spending';
+import { protectScopedProvider, type ScopedSpendReceipt } from '@relavium/llm/scoped-spending';
 import {
   ProviderDefinitionV1Schema,
   providerRouteCoordinates,
@@ -47,7 +47,7 @@ function fixture(body: AsyncIterable<Uint8Array> = unusedBody(), shared?: number
     protocol: 'openai-chat',
     base_url: 'http://127.0.0.1:11434/v1',
     auth: { mode: 'none' },
-    models: [{ id: model, kind: 'chat', local_execution: true }],
+    models: [{ id: model, kind: 'chat', local_execution: true, capabilities: { streaming: true } }],
   });
   const route = providerRouteCoordinates(definition, 'default');
   const review = prepareProviderRouteReview(definition, 'default');
@@ -101,6 +101,25 @@ function fixture(body: AsyncIterable<Uint8Array> = unusedBody(), shared?: number
   };
 }
 
+function protectedFixture(route: ReturnType<typeof fixture>, settle: () => ScopedSpendReceipt) {
+  return protectScopedProvider(
+    route.provider,
+    () => ({
+      estimate: {
+        unit: 'USD',
+        scale: 8,
+        reserved: 0,
+        routeKey: 'local',
+        priceSha256: 'zero',
+        inputLimit: 4096,
+        outputLimit: 28,
+      },
+      open: () => ({ beforeDispatch: () => {}, finish: settle }),
+    }),
+    () => {},
+  );
+}
+
 it.each(['headers', 'body'] as const)(
   'settles a late title receipt once after cancellation at %s',
   async (stage) => {
@@ -121,22 +140,7 @@ it.each(['headers', 'body'] as const)(
     const records: AttemptRecord[] = [];
     const retained: Promise<unknown>[] = [];
     const settle = vi.fn(() => ({ kind: 'settled' as const, amount: 0 }));
-    const provider = protectScopedProvider(
-      route.provider,
-      () => ({
-        estimate: {
-          unit: 'USD',
-          scale: 8,
-          reserved: 0,
-          routeKey: 'local',
-          priceSha256: 'zero',
-          inputLimit: 4096,
-          outputLimit: 28,
-        },
-        open: () => ({ beforeDispatch: () => {}, finish: settle }),
-      }),
-      () => {},
-    );
+    const provider = protectedFixture(route, settle);
     const chain = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
       scopedSpendOwner: {
         kind: 'session',
@@ -258,3 +262,43 @@ it('aborts the native connection immediately until response headers arrive', asy
   ).rejects.toBeDefined();
   expect(cancelled).toBe(true);
 });
+
+it.each(['generate', 'stream'] as const)(
+  'binds an unsent serialized limit to this chat only (%s)',
+  async (kind) => {
+    const route = fixture();
+    const owner = { kind: 'session', id: 'local-chat', chatTurn: true } as const;
+    const finish = vi.fn(() => ({ kind: 'unsent' as const }));
+    const provider = protectedFixture(route, finish);
+    const chain = new FallbackChain([{ provider, model, maxAttempts: 1 }], {
+      scopedSpendOwner: owner,
+      keyFor: () => '',
+      sleep: () => Promise.resolve(),
+      beginUsageInvocation: () =>
+        Promise.resolve({
+          producerId: 'chat',
+          ordinal: 1,
+          dispatchId: 'chat',
+          round: 1,
+          chainAttempt: 1,
+        }),
+      newAbortController: () => new AbortController(),
+      setTimer: () => () => undefined,
+    });
+    const input = { model, messages: request.messages, maxTokens: 28, system: 'x'.repeat(4096) };
+    if (kind === 'generate') {
+      await expect(chain.generate(input)).rejects.toMatchObject({
+        llmError: { code: 'route_request_limit', cause: owner },
+      });
+    } else {
+      const chunks = [];
+      for await (const chunk of chain.stream(input)) chunks.push(chunk);
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'error',
+        error: { code: 'route_request_limit', cause: owner },
+      });
+    }
+    expect(finish).toHaveBeenCalledWith({ kind: 'unsent' });
+    expect(route.openConnection).not.toHaveBeenCalled();
+  },
+);

@@ -65,7 +65,7 @@ export class ProviderRequestLimitError extends SafeEgressError {
 /** Additional authority supplied by a host after reviewing one provider route. */
 export interface ProviderFetchPolicy {
   readonly admitTarget: (url: string, method: EgressMethod) => void;
-  readonly acquire: () => () => void;
+  readonly acquire: (signal: AbortSignal) => (() => void) | Promise<() => void>;
   readonly beforeResolve: (signal: AbortSignal) => void | Promise<void>;
   readonly startConnection?: <T>(signal: AbortSignal, start: () => Promise<T>) => Promise<T>;
   readonly localEndpoint?: LocalEndpoint;
@@ -107,9 +107,10 @@ export function createValidatedFetch(
       const raw = admitted.retainWork(async () => {
         const req = await admitted.retainWork(() => normalizeRequest(input, init, signal, policy));
         if (policy !== undefined) {
-          const release = policy.acquire();
+          const release = await policy.acquire(signal);
           // The permit follows actual DNS, socket and response-reader work through disposal.
           void admitted.done.then(release);
+          assertNotCancelled(signal);
         }
         await policy?.beforeResolve(signal);
         assertNotCancelled(signal);
