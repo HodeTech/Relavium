@@ -308,7 +308,7 @@ export function stoppedTurnFields(summary: TurnSummary, detail: StopDetails) {
  * A one-line per-turn summary: counts/codes and selected diagnostic families, with tool denials protected
  * as mixed-origin text. The finite backstop does not promise arbitrary user content is nonsensitive.
  */
-export function formatTurnSummary(summary: TurnSummary, plain = false): string {
+export function formatTurnSummary(summary: TurnSummary, plain = false, notice?: string): string {
   const gap = legendSeparator(plain);
   const dash = plain ? '-' : '—';
   const rejection = providerRejectionNotice(summary.errorCode, summary.errorMessage);
@@ -329,9 +329,10 @@ export function formatTurnSummary(summary: TurnSummary, plain = false): string {
   let head: string;
   if (summary.errorCode === undefined) {
     head =
-      summary.stopReason === 'stop' && summary.toolsRan === false
+      notice ??
+      (summary.stopReason === 'stop' && summary.toolsRan === false
         ? 'No tool calls'
-        : summary.stopReason;
+        : summary.stopReason);
   } else if (summary.errorCode === 'turn_limit' && summary.stoppedAtCheckpoint !== undefined) {
     // The person answered the continue checkpoint "stop" (ADR-0136 §2): say that, not "error: turn_limit".
     head = `stopped at a checkpoint after ${summary.stoppedAtCheckpoint} tool round${summary.stoppedAtCheckpoint === 1 ? '' : 's'}`;
@@ -647,7 +648,10 @@ export function entryLines(
     return [{ text: `${TEXT_FORM_YOUR_TURN}${stripTerminalControls(entry.text)}`, style: 'user' }];
   }
   if (entry.role === 'notice') {
-    return [{ text: stripTerminalControls(entry.text), style: 'notice' }];
+    const text = stripTerminalControls(entry.text);
+    return [
+      { text: entry.turn ? formatTurnSummary(entry.turn, plain, text) : text, style: 'notice' },
+    ];
   }
   const lines: DisplayLine[] = [{ text: stripTerminalControls(entry.text), style: 'assistant' }];
   if (entry.summary === undefined) return lines;

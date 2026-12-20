@@ -208,6 +208,8 @@ export type TranscriptEntry =
   | {
       readonly role: 'notice';
       readonly text: string;
+      /** Live completion without model text. Preserve the same accounting as a text reply. */
+      readonly turn?: TurnSummary;
       readonly launches?: LaunchCounts;
       /** Only host-authored informational records. The original stays available to inline and copy. */
       readonly disclosure?: {
@@ -1088,14 +1090,22 @@ function reduceTurnCompleted(
   // message to restore nor a reason to resend. Tool-only turns have their own rows.
   const blankReply =
     !event.error &&
-    event.stopReason === 'stop' &&
+    (event.stopReason === 'stop' ||
+      event.stopReason === 'length' ||
+      event.stopReason === 'content_filter') &&
     !summary.toolsRan &&
     !base.turnTextTruncated &&
     rawText.trim().length === 0;
   const transcript = blankReply
     ? appendTranscript(base.transcript, {
         role: 'notice',
-        text: 'The model finished without reply text.',
+        text:
+          event.stopReason === 'length'
+            ? 'No reply text. The output limit was reached.'
+            : event.stopReason === 'content_filter'
+              ? 'No reply text. The provider applied a content filter.'
+              : 'The model finished without reply text.',
+        turn: summary,
       })
     : rawText.length > 0 || event.error !== undefined || event.stopReason === 'aborted'
       ? appendTranscript(base.transcript, { role: 'assistant', text, summary })

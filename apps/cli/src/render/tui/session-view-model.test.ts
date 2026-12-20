@@ -5,7 +5,12 @@ import { contextWindowForModel } from '@relavium/llm';
 import type { ErrorCode, SessionStopReason } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
-import { entryLines, formatTurnSummary, toolCallText } from './chat-projection.js';
+import {
+  entryLines,
+  formatTurnSummary,
+  toolCallText,
+  transcriptDocument,
+} from './chat-projection.js';
 import {
   appendUserMessage,
   appendWarning,
@@ -685,13 +690,45 @@ describe('session-view-model', () => {
         ...(reply ? [e.token(reply)] : []),
         e.turnCompleted(),
       ]);
-      expect(state.transcript).toEqual([
+      expect(state.transcript).toMatchObject([
         { role: 'notice', text: 'The model finished without reply text.' },
       ]);
       expect(state.turnCount).toBe(1);
       expect(state.status).toBe('idle');
     },
   );
+
+  it('preserves confirmed zero, incomplete usage and failover in the blank reply and its copy', () => {
+    const e = events();
+    const before = reduceAll([e.started(), e.turnStarted(), e.cost(0, 'backup'), e.token('  ')]);
+    const event = e.turnCompleted();
+    if (event.type !== 'session:turn_completed') throw new Error('Expected a completed turn.');
+    const zero = { ...event, tokensUsed: { input: 0, output: 0 } };
+    const project = (incomplete?: { inputTokens?: number }) =>
+      transcriptDocument(
+        reduceSessionEvent(before, { ...zero, ...(incomplete ? { incomplete } : {}) }).transcript,
+      );
+    expect(project()).toContain('↑0 ↓0');
+    expect(project()).not.toContain('unconfirmed');
+    expect(project({})).toContain('token usage unconfirmed');
+    expect(project({})).toContain('via backup');
+    expect(project({ inputTokens: 3 })).toContain('partial 3');
+    expect(project({ inputTokens: 3 })).toContain('usage incomplete');
+  });
+
+  it('explains an empty length or content-filter stop without offering a retry', () => {
+    for (const [stopReason, cause] of [
+      ['length', 'limit'],
+      ['content_filter', 'filter'],
+    ] as const) {
+      const e = events();
+      const state = reduceAll([e.started(), e.turnStarted(), e.turnCompleted({ stopReason })]);
+      const text = transcriptDocument(state.transcript);
+      expect(text).toContain(cause);
+      expect(text).toContain('↑10 ↓5');
+      expect(state.turnCount).toBe(1);
+    }
+  });
 
   it('keeps tool-only completion distinct from a blank text reply', () => {
     const e = events();
