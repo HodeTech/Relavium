@@ -1160,21 +1160,18 @@ it.each([
     if (!owner) throw new Error('Missing owner.');
     const events = reader().loadRunEventLogForReplay(runId);
     try {
-      const refusal = {
-        code: 'run_owned_elsewhere',
-        exitCode: 6,
-        message: expect.stringMatching(expectedMessage),
+      const expectRefusal = async (command: Promise<unknown>) => {
+        await expect(command).rejects.toMatchObject({ code: 'run_owned_elsewhere', exitCode: 6 });
+        await expect(command).rejects.toThrow(expectedMessage);
       };
       const options = deps(captureIo().io);
-      await expect(
-        gateCommand({ runId, gate: humanGateId, approve: true }, options),
-      ).rejects.toMatchObject(refusal);
-      await expect(
+      await expectRefusal(gateCommand({ runId, gate: humanGateId, approve: true }, options));
+      await expectRefusal(
         budgetCommand(
           { runId, gate: first.gateId, approveAmount: String(first.amount) },
           deps(captureIo().io),
         ),
-      ).rejects.toMatchObject(refusal);
+      );
       expect([calls, keyReads, builds, factories]).toEqual([0, 0, 0, 0]);
       expect(reader().loadRunEventLogForReplay(runId)).toEqual(events);
     } finally {
