@@ -1016,7 +1016,9 @@ function foldBack(frame: PopupFrame, state: PopupStepState, leaving: boolean): P
     return edited(frame, state, '');
   const back = backOf(frame.spec, frame.stepIndex);
   const next =
-    currentStep(frame).spec.textEntry === true ? withStep(frame, { ...state, filter: '' }) : frame;
+    currentStep(frame).spec.textEntry === true || currentStep(frame).spec.integerEntry === true
+      ? withStep(frame, { ...state, filter: '' })
+      : frame;
   return back >= 0 ? { kind: 'frame', frame: { ...next, stepIndex: back } } : { kind: 'close' };
 }
 

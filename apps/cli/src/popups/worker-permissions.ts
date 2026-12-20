@@ -8,7 +8,7 @@ import type { ReportOpenRequest } from './report-port.js';
 
 const purposes: readonly ModelPurpose[] = ['worker', 'workflow', 'synthesis', 'authoring'];
 export function workerPermissions(
-  request: Pick<ReportOpenRequest, 'origin' | 'turnInFlight'>,
+  request: Pick<ReportOpenRequest, 'origin' | 'turnInFlight' | 'host'>,
   context: PopupContext,
   actions: ChoiceActions,
 ) {
@@ -66,7 +66,9 @@ export function workerPermissions(
             return child.notify('Wait for the current turn to end.');
           child.close();
           context.close();
-          void actions.review(purpose).catch(() => context.notify('Model review unavailable.'));
+          void Promise.resolve()
+            .then(() => actions.review(purpose))
+            .catch(() => request.host.handoffFailed('Model review unavailable.'));
           return;
         }
         current = grants.find((_entry, i) => row.id === 'grant-' + String(i));

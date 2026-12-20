@@ -548,7 +548,21 @@ export function withdrawLineContent(entry: PermissionEntry): PopupContent {
   };
 }
 
-/** The popup's spec: the lists, and the withdrawal's line reached from them (`rail: 'path'`: the lists alone draw no rail). */
+/** Scrub the complete command before cutting. Withdrawal still targets the exact reviewed argv and generation. */
+function approvalLines(text: string): string[] {
+  const wrap = (part: string) =>
+    wrapPopupText(part, POPUP_TEXT_COLUMNS - 2).map((line) => '  ' + line);
+  const chars = Array.from(text);
+  if (chars.length <= 512) return wrap(text);
+  const head = 192;
+  const tail = 128;
+  return [
+    ...wrap(chars.slice(0, head).join('')),
+    '  … ' + String(chars.length - head - tail) + ' characters omitted …',
+    ...wrap(chars.slice(-tail).join('')),
+  ];
+}
+
 export function permissionReview(
   entry: PermissionEntry,
   snapshot: PermissionsSnapshot,
@@ -572,7 +586,7 @@ export function permissionReview(
     page: true,
     lines: [
       WITHDRAW_QUESTION[entry.kind],
-      ...wrapPopupText(text, POPUP_TEXT_COLUMNS - 2).map((line) => '  ' + line),
+      ...approvalLines(text),
       impact,
       'This chat loses this approval.',
       'Other permissions and Auto rules still apply.',

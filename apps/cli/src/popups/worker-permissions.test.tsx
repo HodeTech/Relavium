@@ -166,3 +166,34 @@ it.each(['home-chat', 'standalone-chat'] as const)(
   },
   15000,
 );
+
+it('reports a rejected model review after both popup frames close', async () => {
+  const review = vi.fn(() => Promise.reject(new Error('private')));
+  const operator = { ...new WorkerProjection().operator, choices: { inspect: () => [], review } };
+  const activity = createDelegationsActivityPort({
+    operator,
+    list: () => [],
+    result: operator.result,
+    stop: () => false,
+  });
+  const m = mountStandaloneChat(
+    { renderer: 'inline', color: false, size: { cols: 80, rows: 24 } },
+    { reports: { surface: 'standalone-chat', activity } },
+  );
+  try {
+    await m.settle();
+    await m.typeLine('/activity');
+    await vi.waitFor(() => expect(m.text()).toContain('Model permissions'), { timeout: 5000 });
+    for (const key of [KEYS.enter, KEYS.down, KEYS.enter]) {
+      m.skip(2500);
+      m.key(key);
+      await m.settle();
+    }
+    expect(review).toHaveBeenCalledOnce();
+    expect(m.popupFrame()).toBeUndefined();
+    await vi.waitFor(() => expect(m.text()).toContain('Model review unavailable.'));
+    expect(m.text()).not.toContain('private');
+  } finally {
+    m.unmount();
+  }
+});

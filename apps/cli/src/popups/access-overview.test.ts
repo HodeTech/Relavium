@@ -13,7 +13,7 @@ import { openSettings, type SettingsSurface } from './settings-port.js';
 import { settingsRig, DOWN, ENTER, ESC } from './settings.test-support.js';
 import { currentStep } from './popup-reducer.js';
 
-function harness(project = 'Atlas') {
+function harness(project = 'Atlas', unreadable = false) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'access-')));
   const cwd = join(home, project);
   mkdirSync(cwd);
@@ -64,7 +64,13 @@ function harness(project = 'Atlas') {
     const permissions = createPermissionsPort(
       {
         session: homeSurface ? undefined : session,
-        decisions: { recent: () => ({ rows: [], total: 0 }), dropped: 0 },
+        decisions: {
+          recent: () => {
+            if (unreadable) throw new Error('private');
+            return { rows: [], total: 0 };
+          },
+          dropped: 0,
+        },
       },
       homeSurface ? 'project' : 'chat',
     );
@@ -270,3 +276,30 @@ it.each(['overlay', 'replace'] as const)(
     expect(closed).toHaveBeenCalledTimes(1);
   },
 );
+
+it('separates unavailable decision history from an empty history', async () => {
+  const ui = await harness('Atlas', true).open('home-chat', 'overlay', 'permissions');
+  const rows = JSON.stringify(ui.screen()?.state.content);
+  expect(rows).toContain('Cannot verify');
+  expect(rows).not.toContain('0 recorded');
+  ui.choose('decisions');
+  expect(JSON.stringify(ui.screen()?.state.content)).toContain('Cannot read recent decisions');
+});
+
+it('keeps a 64 KiB exact command withdrawable with bounded, explicit omissions', async () => {
+  const ui = await harness().open('home-chat', 'overlay', 'permissions');
+  const argv = ['echo', 'head-' + 'x'.repeat(65536) + '-tail'];
+  ui.session.rememberAlwaysCommand(argv);
+  ui.choose('commands');
+  await ui.until('Permissions');
+  ui.key('', ENTER);
+  const report = ui.screen()?.state.content;
+  if (report?.kind !== 'report') throw new Error('Missing approval');
+  expect(report.lines.length).toBeLessThanOrEqual(16);
+  expect(report.lines.join(' ')).toMatch(/head-.*characters omitted.*-tail/u);
+  for (let i = 0; i < report.lines.length; i++) ui.key('', DOWN);
+  ui.key('d');
+  expect(ui.screen()?.spec.name).toBe('Withdraw');
+  ui.key('', ENTER);
+  expect(ui.session.isAlwaysCommand(argv)).toBe(false);
+});

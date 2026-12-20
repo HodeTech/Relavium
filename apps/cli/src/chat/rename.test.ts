@@ -10,7 +10,7 @@ import { NATIVE_PROMPT_CANCEL, NATIVE_TITLE_SUGGEST } from '../render/tui/native
 import { editChatName } from './rename.js';
 import { titleOperator } from './title-operator.js';
 
-it.each(['accept', 'deny', 'abort', 'stale', 'unsafe', 'back'] as const)(
+it.each(['accept', 'deny', 'abort', 'stale', 'unsafe', 'back', 600, 2048] as const)(
   'Ctrl+G discloses a reviewed excerpt once and only edits a current draft (%s)',
   async (mode) => {
     const { db, sqlite } = createClient(':memory:');
@@ -56,7 +56,12 @@ it.each(['accept', 'deny', 'abort', 'stale', 'unsafe', 'back'] as const)(
                 model: 'devstral:24b',
               },
             },
-            excerpt: mode === 'unsafe' ? 'Hidden\u001b[31m' : 'Check refunds',
+            excerpt:
+              typeof mode === 'number'
+                ? 'a'.repeat(mode)
+                : mode === 'unsafe'
+                  ? 'Hidden\u001b[31m'
+                  : 'Check refunds',
             run,
             current: () => mode !== 'stale',
             notice: () => 'Expired',
@@ -84,7 +89,12 @@ it.each(['accept', 'deny', 'abort', 'stale', 'unsafe', 'back'] as const)(
           },
         },
       });
-      if (mode === 'unsafe') {
+      if (typeof mode === 'number') {
+        expect(consent).not.toHaveBeenCalled();
+        expect(note).toHaveBeenCalledWith(
+          'Text too long to review in full. Edit the name locally.',
+        );
+      } else if (mode === 'unsafe') {
         expect(consent).not.toHaveBeenCalled();
         expect(note).toHaveBeenCalledWith(
           'Cannot show the exact text and destination. Edit locally.',
@@ -101,7 +111,9 @@ it.each(['accept', 'deny', 'abort', 'stale', 'unsafe', 'back'] as const)(
         );
       }
       if (mode === 'stale') expect(note).toHaveBeenCalledWith('Expired');
-      expect(run).toHaveBeenCalledTimes(['accept', 'back', 'stale'].includes(mode) ? 1 : 0);
+      expect(run).toHaveBeenCalledTimes(
+        typeof mode === 'string' && ['accept', 'back', 'stale'].includes(mode) ? 1 : 0,
+      );
       expect(choice).toHaveBeenCalledTimes(mode === 'accept' || mode === 'back' ? 1 : 0);
       expect(fields).toEqual(
         mode === 'abort' ? ['Keep me'] : ['Keep me', mode === 'accept' ? 'New name' : 'Keep me'],

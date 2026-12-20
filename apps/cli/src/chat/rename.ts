@@ -1,6 +1,9 @@
 import { classified } from '../diagnostics/source.js';
 import { ChatNameError, createChatNameStore, type SavedChatName, type Db } from '@relavium/db';
 import type { LiveTitles } from './title-live.js';
+import { POPUP_FLOOR, popupGeometry } from '../popups/geometry.js';
+import { hardWrap } from '../render/tui/question-card.js';
+import { displayWidth } from '../render/tui/viewport.js';
 import { titleDestination, reviewableTitleLine } from './title-review.js';
 import {
   NATIVE_TITLE_SUGGEST,
@@ -103,15 +106,30 @@ async function suggestName(opts: EditName, revision: number) {
     flow.note?.('Cannot show the exact text and destination. Edit locally.');
     return;
   }
+  const message = 'Suggest from recent messages  #' + chatReference(opts.id);
+  const review = [
+    ...details,
+    'Only Save stores the suggested name in local history.',
+    'Send this text with the title instruction',
+    ...lines.map((line) => '  ' + line),
+  ];
+  // The smallest supported bottom sheet must show the exact bytes before a send.
+  const box = popupGeometry({ ...POPUP_FLOOR, kind: 'standard', placement: 'bottom', rail: true });
+  const rows = box.fits
+    ? [message, ...review].flatMap((line) => hardWrap(line, box.innerWidth))
+    : [];
+  if (
+    !box.fits ||
+    rows.length > box.bodyRows ||
+    rows.some((row) => displayWidth(row) > box.innerWidth)
+  ) {
+    flow.note?.('Text too long to review in full. Edit the name locally.');
+    return;
+  }
   const accepted = await flow.chord({
-    message: 'Suggest from recent messages  #' + chatReference(opts.id),
+    message,
     chatNameReview: true,
-    details: [
-      ...details,
-      'Only Save stores the suggested name in local history.',
-      'Send this text with the title instruction',
-      ...lines.map((line) => '  ' + line),
-    ],
+    details: review,
     allow: 'send once',
     deny: 'keep editing',
     signal,

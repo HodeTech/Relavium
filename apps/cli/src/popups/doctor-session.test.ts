@@ -153,6 +153,7 @@ describe('the quick tier (ADR-0148 §8)', () => {
   it('stops reading key presence at its bound and falls back on the host’s sample, saying what it could not check', async () => {
     const r = doctorRig();
     const seam = stubResolver({ keys: { anthropic: KEY, openai: OTHER_KEY }, providers: {} });
+    const checkedKeys = vi.fn();
     // The first read blocks past the bound (a keychain that asked for access): the rest are not read.
     seam.availability.mockImplementationOnce(() => {
       r.clock.advance(DOCTOR_PRESENCE_BOUND_MS + 1);
@@ -164,7 +165,8 @@ describe('the quick tier (ADR-0148 §8)', () => {
     });
     r.open({
       probes: stubProbes(seam.resolver),
-      cachedKeys: () => [{ id: 'gemini', usable: true }],
+      cachedKeys: () => [{ id: 'gemini', usable: true, status: 'usable' }],
+      checkedKeys,
     });
     r.show();
     await settleWork();
@@ -172,6 +174,29 @@ describe('the quick tier (ADR-0148 §8)', () => {
     expect(r.words()).toContain(
       '2 of 4 providers have a key; 2 could not be checked (OpenAI, DeepSeek)',
     );
+    expect(checkedKeys).not.toHaveBeenCalled();
+  });
+
+  it('does not let cached presence override a live missing key or an unusable sample', async () => {
+    const r = doctorRig();
+    const seam = stubResolver({ keys: {}, providers: {} });
+    seam.availability.mockImplementationOnce(() => {
+      r.clock.advance(DOCTOR_PRESENCE_BOUND_MS + 1);
+      return { status: 'missing', keychainHealth: 'available' };
+    });
+    const checkedKeys = vi.fn();
+    r.open({
+      probes: stubProbes(seam.resolver),
+      checkedKeys,
+      cachedKeys: () => [
+        { id: 'anthropic', usable: true, status: 'usable' },
+        { id: 'gemini', usable: false, status: 'missing' },
+      ],
+    });
+    r.show();
+    await settleWork();
+    expect(r.words()).toContain('Connection status unavailable');
+    expect(checkedKeys).toHaveBeenCalledExactlyOnceWith(undefined);
   });
 
   it('[r] runs the quick tier again', async () => {

@@ -59,6 +59,7 @@ export function openAccessOverview(
   let epoch = 0;
   const overview = (context: PopupContext) => {
     const grants = local?.session;
+    const decisions = local?.decisions;
     const counts = grants
       ? grants.length +
         ' exact · ' +
@@ -80,10 +81,13 @@ export function openAccessOverview(
             {
               id: 'decisions',
               label: 'Recent decisions',
-              tag: local?.decisions ? local.decisions.total + ' recorded' : unreadable,
-              effect: local?.decisions?.dropped
-                ? 'Some decisions could not be recorded.'
-                : 'History only. Review current approvals separately.',
+              tag: decisions && !decisions.unavailable ? decisions.total + ' recorded' : unreadable,
+              effect:
+                !decisions || decisions.unavailable
+                  ? 'Recent decisions could not be read.'
+                  : decisions.dropped
+                    ? 'Some decisions could not be recorded.'
+                    : 'History only. Review current approvals separately.',
             },
           ]
         : []),
@@ -216,17 +220,18 @@ export function openAccessOverview(
         const decisions = local?.decisions;
         context.setContent(
           1,
-          decisions?.rows.length
+          decisions?.rows.length && !decisions.unavailable
             ? recentDecisionsContent(decisions)
             : {
                 kind: 'report',
-                lines: decisions
-                  ? [
-                      decisions.dropped
-                        ? 'Some approval decisions could not be recorded.'
-                        : 'No decisions recorded.',
-                    ]
-                  : ['Cannot read recent decisions. Reload local status.'],
+                lines:
+                  decisions && !decisions.unavailable
+                    ? [
+                        decisions.dropped
+                          ? 'Some approval decisions could not be recorded.'
+                          : 'No decisions recorded.',
+                      ]
+                    : ['Cannot read recent decisions. Reload local status.'],
               },
         );
         context.goToStep(1);

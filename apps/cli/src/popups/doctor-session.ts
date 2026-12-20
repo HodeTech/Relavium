@@ -236,7 +236,14 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
         }
       }
       const cached = sample?.find((entry) => entry.id === id);
-      if (cached?.status === undefined) value ??= cached?.usable;
+      // Only the quick display may reuse presence after a timeout. A live
+      // negative observation wins, and the sample never authorizes a call.
+      if (
+        value === undefined &&
+        cached &&
+        (cached.status === undefined || cached.status === 'usable' || cached.status === 'missing')
+      )
+        value = cached.usable && cached.status !== 'missing';
       if (value === undefined) unchecked.push(id);
       else present.set(id, value);
     }
@@ -283,7 +290,8 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       });
       if (keys === undefined || !live()) return;
       if (keys.observed.length === KNOWN_PROVIDER_IDS.length) port.checkedKeys?.(keys.observed);
-      else if (keys.unchecked.length) port.checkedKeys?.(undefined);
+      else if (keys.unchecked.length && ![...keys.present.values()].some(Boolean))
+        port.checkedKeys?.(undefined);
       checks.push(providerKeysCheck(keys.present, keys.unchecked, keys.states));
       quick = checks;
       refresh(context);

@@ -175,6 +175,18 @@ describe('Enter, Esc and Ctrl+C (ADR-0148 §3)', () => {
     expect(currentStep(back).state.selected).toBe(3);
   });
 
+  it('discards a numeric entry when Escape steps back', () => {
+    const frame = {
+      ...openFrame(spec([step(), step({ filter: true, integerEntry: true })]), 1),
+      stepIndex: 1,
+    };
+    const typed = stateOf(press(frame, '42'));
+    expect(currentStep(typed).state.filter).toBe('42');
+    const back = stateOf(press(typed, '', { escape: true }));
+    expect(back.stepIndex).toBe(0);
+    expect(back.steps[1]?.filter).toBe('');
+  });
+
   it('Esc clears a filter first, and closes on the next press', () => {
     const filtered = openFrame(spec([step({ filter: true })]), 1);
     const typed = stateOf(press(filtered, 'ch'));

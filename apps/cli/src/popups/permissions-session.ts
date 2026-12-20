@@ -133,7 +133,7 @@ function openCommands(
     control: (context, key, row) => {
       if (context.stepIndex() === detail && key === 'd' && inspected) {
         if (!context.reportRead())
-          return context.notify('Read the full approval before withdrawing.');
+          return context.notify('Read the approval review before withdrawing.');
         armed = inspected;
         inspected = undefined;
         context.setContent(PERMISSIONS_STEP.withdraw, withdrawLineContent(armed));

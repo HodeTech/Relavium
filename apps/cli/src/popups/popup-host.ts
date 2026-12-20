@@ -341,6 +341,8 @@ export interface PopupHostSnapshot {
 }
 
 export interface PopupHost {
+  /** Deliver a handoff failure after the opening popup has closed. */
+  readonly handoffFailed: (text: string) => void;
   /** Swallow repeats of the closing Up or Attach Enter before the restored composer or queue can read them. */
   readonly consumeActivityRepeat?: (key: PopupKey) => boolean;
   readonly subscribe: (listener: () => void) => () => void;
@@ -1426,6 +1428,9 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
   };
 
   const host: PopupHost = {
+    handoffFailed: (text) => {
+      if (!disposed) notify(text);
+    },
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

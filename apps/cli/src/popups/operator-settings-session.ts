@@ -1854,7 +1854,7 @@ export function openOperatorSettings(
         const choices = request.port.workerChoices;
         if (selected?.id === 'worker-permissions' && choices)
           return workerPermissions(
-            { origin: request.origin, turnInFlight: () => false },
+            { host, origin: request.origin, turnInFlight: () => false },
             context,
             choices,
           );
