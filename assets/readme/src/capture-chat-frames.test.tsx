@@ -1,5 +1,5 @@
 // Captures frames of the application's own chat view for the README's hero (assets/readme/README.md says how to run it).
-// It is NOT part of the repository's test suite: it lives outside every workspace's `include`. Renders the real chat components
+// Only the explicit capture command may update tracked frames. Renders the real chat components
 // through the test harness for a scripted sample session (the words are a sample, the view is the application's) and writes
 // the frames, with their ANSI colour, to frames/chat-frames.json.
 import '../../../apps/cli/src/render/tui/force-color.js';
@@ -75,27 +75,30 @@ const SCENES: Record<string, (store: any) => void> = {
   },
 };
 
-it('captures the chat frames', async () => {
-  const frames: Record<string, string[]> = {};
-  for (const [name, scene] of Object.entries(SCENES)) {
-    seq = 1;
-    const m = mountStandaloneChat(
-      { renderer: 'alt', color: true, size: { cols: 80, rows: 24 } },
-      { standalone: { provider: 'anthropic' }, prepare: scene },
-    );
-    try {
-      await m.settle();
-      await m.settle();
-      frames[name] = m.frame();
-    } finally {
-      m.unmount();
+it.runIf(process.env['RELAVIUM_CAPTURE_CHAT_FRAMES'] === '1')(
+  'captures the chat frames',
+  async () => {
+    const frames: Record<string, string[]> = {};
+    for (const [name, scene] of Object.entries(SCENES)) {
+      seq = 1;
+      const m = mountStandaloneChat(
+        { renderer: 'alt', color: true, size: { cols: 80, rows: 24 } },
+        { standalone: { provider: 'anthropic' }, prepare: scene },
+      );
+      try {
+        await m.settle();
+        await m.settle();
+        frames[name] = m.frame();
+      } finally {
+        m.unmount();
+      }
     }
-  }
-  // A capture that drew nothing would write a useless file: every scene shows the person's request and the status line.
-  for (const [name, rows] of Object.entries(frames)) {
-    const text = rows.join('\n');
-    expect(text, `${name}: the person's request`).toContain('Turn the steps I do every Friday');
-    expect(text, `${name}: the status line`).toContain('ask mode');
-  }
-  writeFileSync(OUT, JSON.stringify(frames, null, 1));
-});
+    // A capture that drew nothing would write a useless file: every scene shows the person's request and the status line.
+    for (const [name, rows] of Object.entries(frames)) {
+      const text = rows.join('\n');
+      expect(text, `${name}: the person's request`).toContain('Turn the steps I do every Friday');
+      expect(text, `${name}: the status line`).toContain('ask mode');
+    }
+    writeFileSync(OUT, JSON.stringify(frames, null, 1));
+  },
+);

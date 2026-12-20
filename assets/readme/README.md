@@ -58,9 +58,12 @@ pnpm --filter relavium run build
 node assets/readme/src/build.mjs home-gif                  # captures, rewrites src/frames/home-tour.json, builds the GIF
 ```
 
-The chat frames come from the application's chat view through its test harness. `src/capture-chat-frames.test.tsx` is not part of the
-suite; run it with a vitest config whose `root` is `apps/cli` and whose `include` names that file (a config that merges the repository's
-`vitest.config.ts` and sets `test.include`, then `npx vitest run --config <that file> chat-frames` from `apps/cli`).
+The chat frames come from the application's chat view through its test harness.
+The root suite skips capture by default. To replace the tracked sample, run this from the repository root.
+
+```bash
+RELAVIUM_CAPTURE_CHAT_FRAMES=1 pnpm exec vitest run assets/readme/src/capture-chat-frames.test.tsx
+```
 
 **The browser profile.** A brand new profile directory gave no screenshot at all in over six minutes (headless Brave, measured); after the
 browser had been started once in it and stopped, screenshots take about a second. The build does that start-and-stop itself the first time
