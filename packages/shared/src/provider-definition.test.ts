@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ProviderSchema } from './agent.js';
 
 import {
   accountModelListing,
@@ -279,4 +280,21 @@ describe('portable provider definitions v1 (ADR-0186)', () => {
       'auth',
     ]);
   });
+});
+
+it.each([
+  ['0x', true],
+  ['openai', true],
+  ['a'.repeat(32), true],
+  ['a'.repeat(33), false],
+  ['-ab', false],
+  ['a', false],
+  ['Mixed', false],
+  ['host-abc', false],
+  ['mcp', false],
+  ['com3', false],
+] as const)('checks the same authored and portable provider identity for %s', (id, valid) => {
+  for (const schema of [ProviderSchema, ProviderIdentitySchema]) {
+    expect(schema.safeParse(id).success).toBe(valid);
+  }
 });

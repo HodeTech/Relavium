@@ -2,7 +2,8 @@ import { z } from 'zod/v4';
 
 import { utf8ByteLength } from './bytes.js';
 import { extractEgressAuthority, isPrivateOrLocalHost } from './content.js';
-import { isBuiltInLlmProviderId, isReservedProviderId, PROVIDER_ID_PATTERN } from './constants.js';
+import { providerIdentitySchema } from './provider-identity.js';
+import { isBuiltInLlmProviderId, PROVIDER_ID_PATTERN } from './constants.js';
 import {
   isExactUpstreamModelId,
   MAX_UPSTREAM_MODEL_ID_BYTES,
@@ -14,13 +15,7 @@ const invisible = /[\p{Cc}\p{Cf}\p{Cs}]/u;
 const literalLoopback = /^(?:https?):\/\/(?:127\.0\.0\.1|\[::1\])(?::[0-9]+)?(?:\/|$)/iu;
 
 /** A provider identity can be readable without having an executable connection. */
-export const ProviderIdentitySchema = z
-  .string()
-  .regex(
-    PROVIDER_ID_PATTERN,
-    'Use 2–32 lowercase ASCII letters, digits or hyphens, starting with a letter or digit.',
-  )
-  .refine((id) => !isReservedProviderId(id), 'Choose an ID outside the reserved namespaces.');
+export const ProviderIdentitySchema = providerIdentitySchema(z.string());
 
 export const CustomProviderIdentitySchema = ProviderIdentitySchema.refine(
   (id) => !isBuiltInLlmProviderId(id),
