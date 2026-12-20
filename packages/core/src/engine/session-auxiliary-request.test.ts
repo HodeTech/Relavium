@@ -19,7 +19,13 @@ import {
   ProviderDefinitionV1Schema,
   resolveProviderProfile,
 } from '@relavium/shared/provider-definition';
-import { AgentSchema, SessionContextSchema, type Agent } from '@relavium/shared';
+import {
+  AgentSchema,
+  SessionContextSchema,
+  NO_CHARGE_UNCONFIRMED,
+  NO_CHARGE_REFUSAL_NOTICE,
+  type Agent,
+} from '@relavium/shared';
 import { describe, expect, it, vi } from 'vitest';
 
 import { REVIEWER_SYSTEM_PROMPT } from '../reviewer/prompt.js';
@@ -698,6 +704,27 @@ it.each(['root', 'worker', 'other-model'])(
 );
 
 it.each([
+  ['auth', NO_CHARGE_REFUSAL_NOTICE[401]],
+  ['protocol', NO_CHARGE_UNCONFIRMED],
+  ['bad_request', NO_CHARGE_REFUSAL_NOTICE[413]],
+] as const)('does not infer reviewed pricing from a provider %s message', async (kind, message) => {
+  const provider = catalogProvider(() =>
+    streamOf([
+      {
+        type: 'error',
+        error: makeLlmError({ provider: 'openai', kind, message }),
+      },
+    ]),
+  );
+  const { session, events } = catalogRig(provider);
+  session.start();
+  await session.sendMessage('hello');
+  const stop = events.find((e) => e.type === 'session:turn_completed');
+  if (stop?.type !== 'session:turn_completed') throw new Error('missing terminal');
+  expect(stop.error?.message).toBe('The model provider could not complete this request.');
+});
+
+it.each([
   ['route_credit_cap', 'The native credit limit blocked this model route.'],
   ['route_session_usd_cap', 'The chat USD limit blocked this model route.'],
   ['route_admission_limit', 'The model route could not admit this request.'],
@@ -1049,9 +1076,11 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
     { status: 403, reason: 'credential' },
     { status: 404, reason: 'model_unavailable' },
     { status: 429, reason: 'outcome_unknown' },
+    { status: 429, reason: 'outcome_unknown', free: true },
+    { status: 413, reason: 'outcome_unknown', free: true },
   ])(
-    'reports the HTTP $status diagnosis and the unconfirmed charge after governed dispatch',
-    async ({ status, reason }) => {
+    'reports HTTP $status and keeps usage uncertainty separate from the route price (free=$free)',
+    async ({ status, reason, free }) => {
       const send = vi.fn(() =>
         Promise.resolve(
           Response.json({ error: { message: 'private refusal detail' } }, { status }),
@@ -1069,7 +1098,8 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
           estimate: {
             unit: 'USD',
             scale: 8,
-            reserved: 100,
+            reserved: free ? 0 : 100,
+            ...(free ? { noCharge: true as const } : {}),
             routeKey: 'fixture-route',
             priceSha256: 'fixture-price',
             inputLimit: 1000,
@@ -1090,7 +1120,9 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
       const result = await session.runAuxiliaryRequest(catalogInput());
       expect(send).toHaveBeenCalledOnce();
       expect(finish).toHaveBeenCalledExactlyOnceWith({ kind: 'uncertain' });
-      expect(result).toMatchObject({ kind: 'failed', reason, chargeUnconfirmed: true });
+      expect(result).toMatchObject({ kind: 'failed', reason });
+      if (free) expect(result).not.toHaveProperty('chargeUnconfirmed');
+      else expect(result).toHaveProperty('chargeUnconfirmed', true);
       expect(JSON.stringify(result)).not.toContain('private refusal detail');
       const chat = rig(
         [],
@@ -1112,10 +1144,12 @@ describe('catalog draft auxiliary request (ADR-0209)', () => {
         [404, 'model ID'],
       ]);
       if (terminal?.type !== 'session:turn_completed') throw new Error('missing terminal');
-      if (status === 429)
-        expect(terminal.error?.message).toBe('The model route charge remains unconfirmed.');
-      else expect(terminal.error?.message).toContain(hints.get(status) ?? 'missing status');
-      expect(terminal.error?.message).toContain('charge remains unconfirmed');
+      if (status !== 429)
+        expect(terminal.error?.message).toContain(hints.get(status) ?? 'missing status');
+      if (free) {
+        expect(terminal.error?.message).toContain('No-charge route. No amount reserved.');
+        expect(terminal.error?.message).not.toContain('charge remains unconfirmed');
+      } else expect(terminal.error?.message).toContain('charge remains unconfirmed');
       expect(JSON.stringify(terminal)).not.toContain('private refusal detail');
       expect(send).toHaveBeenCalledTimes(2);
     },

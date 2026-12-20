@@ -98,6 +98,8 @@ import {
   RelaviumError,
   STOP_REASONS,
   SCOPED_REFUSAL_NOTICE,
+  NO_CHARGE_REFUSAL_NOTICE,
+  NO_CHARGE_UNCONFIRMED,
   PROVIDER_KEY_REJECTED,
   providerRequestNotice,
   responseProtocolNotice,
@@ -983,7 +985,7 @@ export class CatalogDraftError extends AgentTurnError {
 function catalogDraftRouteError(error: LlmError): CatalogDraftError {
   const code = codeForLlmError(error);
   const uncertainty = scopedChargeUncertainty(error);
-  const chargeUnconfirmed = uncertainty !== undefined;
+  const chargeUnconfirmed = uncertainty !== undefined && !uncertainty.noCharge;
   const status = uncertainty?.refusalStatus ?? error.status;
   if (error.code === CATALOG_DRAFT_CHANGED_CODE)
     return new CatalogDraftError(code, CATALOG_DRAFT_CHANGED, 'connection_changed');
@@ -1122,7 +1124,13 @@ const ROUTE_STOPS = new Map([
   ['route_request_limit', 'The request exceeds the approved route limit.'],
 ]);
 const CHARGE_HELD = 'The model route charge remains unconfirmed.';
-const RESERVED_NOTICES = new Set([...ROUTE_STOPS.values(), CHARGE_HELD]);
+const RESERVED_NOTICES = new Set([
+  ...ROUTE_STOPS.values(),
+  CHARGE_HELD,
+  NO_CHARGE_UNCONFIRMED,
+  ...Object.values(NO_CHARGE_REFUSAL_NOTICE),
+  ...Object.values(SCOPED_REFUSAL_NOTICE),
+]);
 
 function rootRouteNotice(params: AgentTurnParams, error: LlmError): string | undefined {
   const owner = params.scopedSpendOwner;
@@ -1134,9 +1142,7 @@ function rootRouteNotice(params: AgentTurnParams, error: LlmError): string | und
     const notice = ROUTE_STOPS.get(error.code);
     if (notice !== undefined) return notice;
   }
-  return RESERVED_NOTICES.has(error.message)
-    ? 'The model provider could not complete this request.'
-    : undefined;
+  return undefined;
 }
 
 /** Map a chain failure — a streamed `error` chunk or a thrown `generate()` error — into the turn taxonomy. */
@@ -1254,12 +1260,19 @@ function throwMappedChainError(
       ),
     );
   let message = error.message;
-  const declined = scopedChargeUncertainty(error)?.refusalStatus;
+  const uncertainty = scopedChargeUncertainty(error);
+  const declined = uncertainty?.refusalStatus;
   const routeNotice = code === 'validation' ? rootRouteNotice(params, error) : undefined;
-  if (declined !== undefined) {
+  if (uncertainty?.noCharge) {
+    message = declined === undefined ? NO_CHARGE_UNCONFIRMED : NO_CHARGE_REFUSAL_NOTICE[declined];
+  } else if (declined !== undefined) {
     message = SCOPED_REFUSAL_NOTICE[declined];
   } else if (routeNotice !== undefined) {
     message = routeNotice;
+  } else if (RESERVED_NOTICES.has(message)) {
+    // A provider message cannot establish local pricing or admission, even
+    // when its error class would normally allow the text through.
+    message = 'The model provider could not complete this request.';
   } else if (code === 'provider_rate_limit') {
     if (error.code === 'outcome_unknown')
       message =

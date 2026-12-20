@@ -1381,6 +1381,7 @@ export class FallbackChain {
         record.provider,
         scoped?.refusalStatus,
         diagnostic.usage,
+        info.scopedSpend,
       ).llmError;
     }
     let error =

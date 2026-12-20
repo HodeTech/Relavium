@@ -1,6 +1,11 @@
 import { noteGovernedTitleRoute, validTitleWire } from './title-route.js';
 export { supportsChatTitle, chatTitleOutputLimit } from './title-route.js';
-import type { ChatTitlePurpose, SCOPED_REFUSAL_NOTICE, UsageInvocation } from '@relavium/shared';
+import {
+  NO_CHARGE_UNCONFIRMED,
+  type ChatTitlePurpose,
+  type SCOPED_REFUSAL_NOTICE,
+  type UsageInvocation,
+} from '@relavium/shared';
 import type {
   ProviderCreditCap,
   ReviewedModelDeployment,
@@ -32,6 +37,8 @@ export interface ScopedSpendEstimate {
   /** The provider governs the account while the engine records usage evidence. */
   readonly providerManaged?: true;
   readonly scale: number;
+  /** Display only. Set by the host for a reviewed non-metered USD route. */
+  readonly noCharge?: true;
   readonly reserved: number;
   readonly routeKey: string;
   readonly priceSha256: string;
@@ -106,13 +113,13 @@ const scopedCalls = new WeakMap<
 >();
 const unconfirmedCharges = new WeakMap<
   LlmError,
-  { readonly refusalStatus?: ScopedRefusalStatus }
+  { readonly refusalStatus?: ScopedRefusalStatus; readonly noCharge?: true }
 >();
 
 /** Display-only evidence from a governed request whose charge remains uncertain. */
 export function scopedChargeUncertainty(
   error: LlmError,
-): { readonly refusalStatus?: ScopedRefusalStatus } | undefined {
+): { readonly refusalStatus?: ScopedRefusalStatus; readonly noCharge?: true } | undefined {
   return unconfirmedCharges.get(error);
 }
 
@@ -222,7 +229,13 @@ export function scopeUncertain(
   provider: ProviderId,
   refusalStatus?: ScopedRefusalStatus,
   evidence?: UsageEvidence,
+  estimate?: ScopedSpendEstimate,
 ) {
+  const noCharge =
+    estimate?.noCharge === true &&
+    estimate.reserved === 0 &&
+    estimate.unit === 'USD' &&
+    !estimate.providerManaged;
   let usage: UsageEvidence = evidence ?? { kind: 'missing', reason: 'not_reported' };
   if (evidence?.kind === 'complete') {
     const known = { ...evidence.usage };
@@ -234,13 +247,18 @@ export function scopeUncertain(
       provider,
       kind: 'bad_request',
       code: 'route_spend_uncertain',
-      message: 'The provider charge could not be confirmed. The reservation remains held.',
+      message: noCharge
+        ? NO_CHARGE_UNCONFIRMED
+        : 'The provider charge could not be confirmed. The reservation remains held.',
     }),
     usage,
   };
   unconfirmedCharges.set(
     error,
-    Object.freeze(refusalStatus === undefined ? {} : { refusalStatus }),
+    Object.freeze({
+      ...(refusalStatus === undefined ? {} : { refusalStatus }),
+      ...(noCharge ? { noCharge: true as const } : {}),
+    }),
   );
   return new LlmProviderError(error);
 }
@@ -325,6 +343,8 @@ export function protectScopedProvider(
       },
       requireUsageResponse: attempt.quote.requireUsageResponse,
       providerManaged: attempt.quote.estimate.providerManaged === true,
+      uncertain: (usage?: UsageEvidence, error?: LlmError) =>
+        scopeUncertain(provider.id, providerRefusalStatus(error), usage, attempt.quote.estimate),
       options: withChatDispatchObserver(
         options,
         () => {
@@ -396,7 +416,7 @@ export function protectScopedProvider(
             scoped.finish(refusal?.usage, refusal).kind === 'uncertain' &&
             !scoped.providerManaged
           )
-            throw scopeUncertain(provider.id, providerRefusalStatus(refusal), refusal?.usage);
+            throw scoped.uncertain(refusal?.usage, refusal);
           if (refusal) {
             const bound = scoped.bindLimit(refusal);
             if (bound !== refusal) throw new LlmProviderError(bound);
@@ -405,7 +425,7 @@ export function protectScopedProvider(
         }
         const receipt = scoped.finish(result.usage);
         if (receipt.kind !== 'settled' && receipt.kind !== 'unpriced')
-          throw scopeUncertain(provider.id, undefined, result.usage);
+          throw scoped.uncertain(result.usage);
         return result;
       },
       async *stream(request, key, options) {
@@ -419,7 +439,7 @@ export function protectScopedProvider(
             if (receipt.kind !== 'settled' && receipt.kind !== 'unpriced') {
               yield {
                 type: 'error',
-                error: scopeUncertain(provider.id, undefined, result.usage).llmError,
+                error: scoped.uncertain(result.usage).llmError,
               };
               return;
             }
@@ -432,7 +452,7 @@ export function protectScopedProvider(
               if (receipt.kind !== 'settled' && receipt.kind !== 'unpriced') {
                 yield {
                   type: 'error',
-                  error: scopeUncertain(provider.id, undefined, chunk.usage).llmError,
+                  error: scoped.uncertain(chunk.usage).llmError,
                 };
                 return;
               }
@@ -444,11 +464,7 @@ export function protectScopedProvider(
             ) {
               yield {
                 type: 'error',
-                error: scopeUncertain(
-                  provider.id,
-                  providerRefusalStatus(chunk.error),
-                  chunk.error.usage,
-                ).llmError,
+                error: scoped.uncertain(chunk.error.usage, chunk.error).llmError,
               };
               return;
             }
@@ -462,7 +478,7 @@ export function protectScopedProvider(
             scoped.finish(refusal?.usage, refusal).kind === 'uncertain' &&
             !scoped.providerManaged
           )
-            throw scopeUncertain(provider.id, providerRefusalStatus(refusal), refusal?.usage);
+            throw scoped.uncertain(refusal?.usage, refusal);
           if (refusal) {
             const bound = scoped.bindLimit(refusal);
             if (bound !== refusal) throw new LlmProviderError(bound);

@@ -719,6 +719,7 @@ export function createGovernedRouteAdapter(
         unit: basis.price.unit,
         scale: basis.price.scale,
         reserved,
+        ...(reserved === 0 && nonMeteredTitleBasis(basis) ? { noCharge: true as const } : {}),
         routeKey: connection.routeKey,
         priceSha256: admittedPriceSha256,
         inputLimit,
