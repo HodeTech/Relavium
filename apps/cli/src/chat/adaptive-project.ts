@@ -1204,6 +1204,27 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
           adaptive: { action: 'observe', ...common, after: observation.sequence, waitMs: 60000 },
         },
       };
+    const scout = observation.jobs[0];
+    if (
+      !this.linked &&
+      observation.jobs.length === 1 &&
+      scout?.id === 'scout' &&
+      scout.state === 'failed' &&
+      scout.attempt === 1
+    )
+      return {
+        example: {
+          adaptive: {
+            action: 'repair',
+            ...common,
+            id: scout.id,
+            attempt: scout.attempt,
+            reason: 'Discovery failed',
+            instruction:
+              'Inspect only assigned inputs and return the requested JSON. Use assigned input IDs for all areas.',
+          },
+        },
+      };
     if (this.linked || !observation.jobs.every((job) => job.state === 'usable')) return {};
     if (!observation.gaps.length)
       return { example: { adaptive: { action: 'join', ...common, omissions: [] } } };

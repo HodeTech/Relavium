@@ -201,7 +201,7 @@ export function renderDelegatedTask(task: DelegatedTaskInput, role?: string): st
   }
   sections.push(
     '[How to answer]',
-    'Return a bounded result with concrete evidence. State clearly what you could not verify, and stop if a required file or decision is unavailable.',
+    'Return a bounded result with concrete evidence. Verify quotes and line numbers (count blank lines). Distinguish inclusive and exclusive limits. Flag conflicts explicitly. State clearly what you could not verify, and stop if a required file or decision is unavailable.',
   );
   return sections.join('\n');
 }

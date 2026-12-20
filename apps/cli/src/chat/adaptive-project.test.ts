@@ -172,6 +172,41 @@ describe('activity and recipient ownership', () => {
       await project.close();
     }
   });
+  it('offers a valid first discovery repair and waits for separate consent before retrying', async () => {
+    const review = vi
+      .fn<ProjectOptions['review']>()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValue(false);
+    const { project, execute } = setup({ review });
+    execute.mockResolvedValueOnce({ status: 'failed', reason: 'Report unavailable' });
+    try {
+      await project.run(start, undefined);
+      await vi.waitFor(() => expect(project.view.observation.jobs[0]?.state).toBe('failed'));
+      const { run, revision } = project.view.observation;
+      const result = await project.run(
+        { action: 'observe', run, base: revision, after: 0, operation: 'inspect', waitMs: 0 },
+        undefined,
+      );
+      const example = z
+        .object({ example: z.object({ adaptive: AdaptiveOperationSchema }) })
+        .parse(result.information);
+      const repair = example.example.adaptive;
+      expect(repair).toMatchObject({
+        action: 'repair',
+        id: 'scout',
+        run,
+        base: revision,
+        attempt: 1,
+      });
+      expect(review).toHaveBeenCalledOnce();
+      const declined = await project.run(repair, undefined);
+      expect(review).toHaveBeenCalledTimes(2);
+      expect(declined.status).toBe('refused');
+      expect(execute).toHaveBeenCalledOnce();
+    } finally {
+      await project.close();
+    }
+  });
   it.each([0x7f, 0x9b])('refuses control %i in a reviewer question', async (code) => {
     const { project, execute } = setup();
     execute.mockResolvedValue({

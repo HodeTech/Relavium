@@ -4863,6 +4863,7 @@ export function createChatLineHandler(
               emitOutput(
                 'Project review · ' +
                   observation.status +
+                  (observation.status === 'interrupted' ? ' · No further checks scheduled' : '') +
                   ' · ' +
                   String(observation.jobs.filter((j) => j.state === 'usable').length) +
                   '/' +

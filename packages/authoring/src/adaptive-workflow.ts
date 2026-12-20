@@ -41,7 +41,12 @@ function agent(id: string, job: AdaptiveOccurrence, fixed = false) {
       assignment.role === 'synthesis'
         ? 'Reconcile the reports, identify sources and disagreements, and distinguish evidence from hypotheses. Include every reviewed gap.'
         : [
-            'Inspect the specified inputs with the granted read tools. Honor input IDs.',
+            'Inspect only the specified inputs. Use only the tools offered to you, one call at a time. Honor input IDs.',
+            ...(!fixed && assignment.role === 'scout'
+              ? [
+                  'Inspect each input once. Do not follow discovered paths. Put paths in area details and copy the assigned ID into input. After inspection return the requested JSON immediately.',
+                ]
+              : []),
             ...(assignment.tools.includes('read_file') ? ['Read a file with read_file.'] : []),
             ...(assignment.tools.includes('list_directory')
               ? ['Inspect a directory with list_directory.']

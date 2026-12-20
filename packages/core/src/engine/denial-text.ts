@@ -27,7 +27,7 @@ export const DENIAL_EXPLANATION_MAX = 300;
 /** The text for a repeat of an invocation the user already declined in this turn (ADR-0117 §3). */
 export const REPEATED_DENIAL_TEXT =
   'The user already declined an identical call in this turn, so it was not run again. ' +
-  'Nothing was run or changed. Propose something different, or ask the user what they prefer.';
+  'Nothing was run or changed. Stop this action and wait for new instructions. Do not retry by changing content, targets or tools, or by creating parent folders.';
 
 // Control characters, bidirectional overrides and line separators are replaced with a space; the host
 // already sanitised the text for display, so this is a second, independent bound on what reaches a model.
@@ -62,10 +62,10 @@ export function denialResultText(
     case 'user':
       return (
         'The user declined this tool call. Nothing was run or changed, and the call must not be repeated. ' +
-        'Suggest a different approach, or ask the user what they prefer.' +
+        'Stop this action and wait for new instructions. Do not retry by changing content, targets or tools, or by creating parent folders.' +
         (detail === undefined ? '' : ` The user's reason: "${detail}"`) +
         (steer === 'file_ops_use_typed_tools'
-          ? ' For file operations use make_directory, move_file or delete_file.'
+          ? ' For future authorized file operations use make_directory, move_file or delete_file.'
           : '')
       );
     case 'mode':

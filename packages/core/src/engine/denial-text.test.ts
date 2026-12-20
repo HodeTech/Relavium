@@ -13,6 +13,14 @@ describe('denial text (ADR-0117 §2)', () => {
       expect(denialResultText(cls, undefined)).toContain('Nothing was');
     }
     expect(REPEATED_DENIAL_TEXT).toContain('Nothing was run or changed');
+    for (const text of [
+      denialResultText('user', undefined, 'file_ops_use_typed_tools'),
+      REPEATED_DENIAL_TEXT,
+    ]) {
+      expect(text).toContain('wait for new instructions');
+      expect(text).toContain('changing content, targets or tools');
+      expect(text).toContain('creating parent folders');
+    }
   });
 
   it('is identical for every call when no explanation is given — it cannot depend on a target', () => {

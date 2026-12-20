@@ -5,7 +5,7 @@
  */
 
 import type { LlmMessage } from '@relavium/llm';
-import { AgentSchema } from '@relavium/shared';
+import { AdaptiveOperationSchema, AgentSchema } from '@relavium/shared';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import { workflowVariant } from '../tools/adaptive-workflow.js';
@@ -189,6 +189,15 @@ describe('workflow planning under restricted read grants', () => {
           attempts: { reserve: () => false, current: () => false },
           run: () => Promise.reject(new Error('unexpected dispatch')),
         });
+        const example = prompt.split('\n').find((line) => line.startsWith('{"adaptive":'));
+        const envelope: unknown = JSON.parse(example ?? 'null');
+        if (!envelope || typeof envelope !== 'object' || !('adaptive' in envelope))
+          throw new Error('Missing planner example');
+        const op = AdaptiveOperationSchema.parse(envelope.adaptive);
+        expect(op.action).toBe(mode === 'preview' ? 'preview' : 'start');
+        if (!('plan' in op)) throw new Error('Expected an opening plan');
+        expect(op.plan.scout.tools).toEqual(['list_directory']);
+        expect(Boolean(op.plan.synthesis)).toBe(finalRole === 'required');
         const occurrences = JSON.stringify(tool.llmVisibleParams).split('"synthesis"').length - 1;
         expect(occurrences).toBe(finalRole === 'excluded' ? 0 : finalRole === 'required' ? 2 : 1);
         expect(prompt.includes('Omit synthesis.')).toBe(finalRole === 'excluded');

@@ -212,7 +212,7 @@ export function builtInWiredPrompt(tools: readonly string[]): string {
         'Relay a worker question once through the chat owner with ask_user if available, then use delegation_control to return the answer. Never invent a skipped answer.',
       );
     parts.push(
-      'Separate observed facts, worker reports and unverified claims. For consequential absence, compare the scope and limits of two permitted methods or patterns. Repeating one source is a recheck. Independent confirmation requires different evidence. Leave absence unresolved if checking is restricted.',
+      'Separate observed facts, worker reports and unverified claims. Check reported quotes, line numbers and boundary conditions against available evidence. Preserve disagreements and flag unverifiable claims. For consequential absence, compare the scope and limits of two permitted methods or patterns. Repeating one source is a recheck. Independent confirmation requires different evidence. Leave absence unresolved if checking is restricted.',
     );
   }
   if (tools.includes('author_workflow'))

@@ -70,10 +70,10 @@ export function assignmentPacket(
   const { assignment: a, answer } = task;
   const format =
     a.role === 'scout'
-      ? 'Return {examined:[inputId],areas:[{input:inputId,detail:string}],uncertainty:string[]}. List actual findings and review areas. Only an empty unfiltered directory listing permits zero areas.'
+      ? 'Inspect each exact input path once with its granted tool. Call only one tool at a time. Return only JSON. Example for one input with id root: {"examined":["root"],"areas":[{"input":"root","detail":"observed paths and review area"}],"uncertainty":[]}. Copy inputs[].id exactly, once each in examined. Each area.input must be an assigned ID, never a discovered path. Put actual paths in detail. Only an empty unfiltered directory listing permits zero areas.'
       : a.role === 'synthesis'
         ? 'Return {observations:[{source:jobId,detail:string}],hypotheses:string[],disagreements:string[],uncertainty:string[],omissions:string[]}. Cite each report. Compare actual findings and record conflicting values even when individual reviewers did not label them as disagreements. Copy the supplied gap IDs exactly into omissions.'
-        : 'Return {scope:jobId,examined:inputId[],conclusion:{kind:"findings",items:[{evidenceId:inputId,detail:string}]} OR {kind:"no-findings",basis:string},uncertainty:string[],omissions:inputId[]}. Examine each input with its read tool.';
+        : 'Return {scope:jobId,examined:inputId[],conclusion:{kind:"findings",items:[{evidenceId:inputId,detail:string}]} OR {kind:"no-findings",basis:string},uncertainty:string[],omissions:inputId[]}. Examine each input with its read tool. Check exact wording, inclusive vs exclusive limits and line numbers including blank lines.';
   const sources = [...a.dependsOn].sort(byCodeUnit).map((job) => {
     const report = reports.get(job);
     if (!report) throw new Error('Review missing evidence.');
@@ -199,10 +199,18 @@ export function assessAssignment(
   let empty = false;
   if (a.role === 'scout') {
     const parsed = discovery.safeParse(output);
+    if (!parsed.success)
+      return failure(
+        'Invalid discovery report. Return only examined, areas and uncertainty in the requested JSON format.',
+      );
     if (
-      !parsed.success ||
       !exact(parsed.data.examined, required) ||
-      parsed.data.areas.some((area) => !required.includes(area.input)) ||
+      parsed.data.areas.some((area) => !required.includes(area.input))
+    )
+      return failure(
+        'Use only the assigned input IDs in examined and areas. Put discovered paths in detail.',
+      );
+    if (
       (parsed.data.areas.length === 0) !== evidence.empty ||
       (evidence.empty && parsed.data.uncertainty.length)
     )
