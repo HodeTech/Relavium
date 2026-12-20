@@ -10,7 +10,7 @@ import type { Db, TxDb } from './client.js';
 import { verifyDatabaseLocation } from './database-file-identity.js';
 import {
   databaseRevision,
-  exclusive,
+  publishSelection,
   HistoryArchiveError,
   unsettledSessions,
 } from './history-archive-store.js';
@@ -26,7 +26,6 @@ import {
   type TitlePolicy,
   type NameBoundary,
 } from './session-display-name.js';
-import { withSessionMaintenance } from './session-usage-write.js';
 
 export type ChatHistoryAction = 'move' | 'restore';
 export interface ChatHistoryRow {
@@ -321,7 +320,7 @@ function claimsForRead(deps: HistoryControls): HistoryControls {
   };
 }
 
-/** Every maintenance list shares the same revision, external writer and exclusive publish boundary. */
+/** Every maintenance list shares the same revision, external claim and single-writer publish boundary. */
 export function createHistorySelection(
   db: Db,
   project: string,
@@ -363,12 +362,14 @@ export function createHistorySelection(
         if (leaseDeadline !== Infinity && (at ?? deps.now()) >= leaseDeadline) refuse();
         if (signal?.aborted || !isDeepStrictEqual(held, new Set(deps.heldSessions()))) refuse();
       };
+      const checkRevision = () => {
+        if (signal?.aborted || !isDeepStrictEqual(revision, databaseRevision(db))) refuse();
+      };
       const check = () => {
         // The hosted outbox can be large. Take full snapshots at the review
         // boundaries and under lock, without reparsing it for each event page.
-        if (signal?.aborted) refuse();
-        if (db.$client.inTransaction || !isDeepStrictEqual(revision, databaseRevision(db)))
-          refuse();
+        if (db.$client.inTransaction) refuse();
+        checkRevision();
       };
       if (selection !== 'all') {
         if (selection.length > CHAT_HISTORY_SELECTION_LIMIT) throw new HistoryArchiveError('limit');
@@ -451,24 +452,28 @@ export function createHistorySelection(
           used = true;
           writable();
           const ids = rows.map((row) => row.id);
-          const result = exclusive(db, () => {
-            // Keep all selected lease comparisons and the removal timestamp
-            // on the same side of expiry, including across a clock correction.
-            const now = deps.now();
-            if (!Number.isSafeInteger(now) || now <= 0) refuse();
-            checkHolders(now);
-            check();
-            if (
-              selection === 'all' &&
-              Array.from(blockedWriters).some((id) => !deps.writerHeld(id))
-            )
-              refuse();
-            const owners = [...new Set(rows.map(source.owner).filter((id) => id !== undefined))];
-            const claims = claimsForRead({ ...deps, now: () => now });
-            return withSessionMaintenance(db, owners, (tx) => {
+          const owners = [...new Set(rows.map(source.owner).filter((id) => id !== undefined))];
+          return publishSelection(
+            db,
+            owners,
+            () => {
               verify();
-              // The WAL snapshot is exclusive. Recheck selected members, including
-              // external writer claims, before the first visibility change.
+              checkRevision();
+            },
+            (tx) => {
+              // Keep all selected lease comparisons and the removal timestamp
+              // on the same side of expiry, including across a clock correction.
+              const now = deps.now();
+              if (!Number.isSafeInteger(now) || now <= 0) refuse();
+              checkHolders(now);
+              if (
+                selection === 'all' &&
+                Array.from(blockedWriters).some((id) => !deps.writerHeld(id))
+              )
+                refuse();
+              const claims = claimsForRead({ ...deps, now: () => now });
+              // The revision still matches, so lineage remains valid. Probe live
+              // writer claims afresh before the first visibility change.
               for (let i = 0; i < rows.length; i += batchSize) {
                 const batch = rows.slice(i, i + batchSize);
                 const current = read(
@@ -491,9 +496,8 @@ export function createHistorySelection(
               verify();
               checkHolders();
               return ids.length;
-            });
-          });
-          return { count: result.value, connectionVerified: result.connectionVerified };
+            },
+          );
         },
       };
     },

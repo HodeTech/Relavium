@@ -64,23 +64,70 @@ export interface HistoryArchiveStore {
   restore(reviewed: HistoryArchive): HistoryArchiveResult;
 }
 
-/** A normally opened WAL connection refuses EXCLUSIVE acquisition while another connection holds it. */
-export function exclusive<T>(
-  db: Db,
-  operation: () => T,
-): { value: T; connectionVerified: boolean } {
+function publicationTimeout(db: Db): number {
   const client = db.$client;
   if (client.inTransaction) throw new HistoryArchiveError('storage');
-  if (client.memory) return { value: operation(), connectionVerified: true };
   const timeout: unknown = client.pragma('busy_timeout', { simple: true });
   if (
     typeof timeout !== 'number' ||
     !Number.isSafeInteger(timeout) ||
     timeout < 0 ||
-    client.pragma('journal_mode', { simple: true }) !== 'wal' ||
-    client.pragma('locking_mode', { simple: true }) !== 'normal'
+    (!client.memory && client.pragma('journal_mode', { simple: true }) !== 'wal') ||
+    (!client.memory && client.pragma('locking_mode', { simple: true }) !== 'normal')
   )
     throw new HistoryArchiveError('storage');
+  return timeout;
+}
+
+/** A committed change must never be presented as a failed attempt that can be replayed. */
+function restoreConnection(db: Db, timeout: number): boolean {
+  const client = db.$client;
+  try {
+    client.pragma(`busy_timeout = ${String(timeout)}`);
+    return (
+      client.pragma('busy_timeout', { simple: true }) === timeout &&
+      (client.memory || client.pragma('locking_mode', { simple: true }) === 'normal') &&
+      verifyDatabaseLocation(db)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Selective history uses one WAL writer. Keep ordinary readers and their snapshots intact. */
+export function publishSelection(
+  db: Db,
+  owners: readonly string[],
+  checkRevision: () => void,
+  apply: (tx: TxDb) => number,
+): { count: number; connectionVerified: boolean } {
+  const timeout = publicationTimeout(db);
+  let acquired = false;
+  let connectionVerified: boolean;
+  let count: number;
+  try {
+    db.$client.pragma('busy_timeout = 0');
+    count = withSessionMaintenance(db, owners, apply, () => {
+      acquired = true;
+      checkRevision();
+    });
+  } catch (cause) {
+    if (!acquired && isRetryableLockError(cause)) throw new HistoryArchiveError('busy', { cause });
+    throw cause;
+  } finally {
+    connectionVerified = restoreConnection(db, timeout);
+  }
+  return { count, connectionVerified };
+}
+
+/** Only mixed project archives and their restoration need sole access. */
+function exclusive<T>(db: Db, operation: () => T): { value: T; connectionVerified: boolean } {
+  const client = db.$client;
+  if (client.memory) {
+    if (client.inTransaction) throw new HistoryArchiveError('storage');
+    return { value: operation(), connectionVerified: true };
+  }
+  const timeout = publicationTimeout(db);
   client.pragma('busy_timeout = 0');
   let connectionVerified = false;
   let acquired = false;
@@ -99,17 +146,11 @@ export function exclusive<T>(
       client.pragma('main.locking_mode = NORMAL');
       // The pragma alone leaves the lock held until the connection accesses the database.
       if (acquired) client.pragma('main.schema_version', { simple: true });
-      connectionVerified =
-        client.pragma('locking_mode', { simple: true }) === 'normal' && verifyDatabaseLocation(db);
-    } catch {
-      // The transaction may already be committed. Qualify the receipt independently of that outcome.
-      connectionVerified = false;
-    }
-    try {
-      client.pragma(`busy_timeout = ${String(timeout)}`);
+      connectionVerified = true;
     } catch {
       connectionVerified = false;
     }
+    connectionVerified = restoreConnection(db, timeout) && connectionVerified;
   }
   return { value, connectionVerified };
 }

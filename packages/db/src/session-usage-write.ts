@@ -33,7 +33,7 @@ export function withSessionUsageWrite<T>(
   body: (tx: TxDb) => T,
   selection?: number | typeof settleSelectedAttempt | typeof maintainSession,
   publishFresh?: (tx: TxDb) => void,
-  admission: 'ordinary' | 'optional' = 'ordinary',
+  admission: 'ordinary' | 'optional' | { beforeMaintenance(): void } = 'ordinary',
 ): T {
   if (db.$client.inTransaction) throw new SessionUsageError('transaction_active');
   const owners = [...new Set(sessionIds)];
@@ -43,6 +43,12 @@ export function withSessionUsageWrite<T>(
         (tx) => {
           if (selection !== undefined && selection !== maintainSession && owners.length !== 1)
             throw new SessionUsageError('receipt_invalid');
+          // Compare the reviewed revision after BEGIN IMMEDIATE, before even
+          // the model guards or taint latch can increment total_changes().
+          if (typeof admission === 'object') {
+            if (selection !== maintainSession) throw new SessionUsageError('receipt_invalid');
+            admission.beforeMaintenance();
+          }
           // Resolve every protected owner in this transaction. Only archive and
           // accounting writers may operate without a caller's model revision.
           const guards =
@@ -58,8 +64,8 @@ export function withSessionUsageWrite<T>(
         },
         { behavior: 'immediate' },
       );
-    if (admission === 'optional') {
-      // The isolated title connection must never inherit a busy wait.
+    if (admission !== 'ordinary') {
+      // Neither title generation nor a one-shot history review may wait or retry.
       if (db.$client.pragma('busy_timeout', { simple: true }) !== 0)
         throw new SessionUsageError('receipt_invalid');
       return attempt();
@@ -77,6 +83,14 @@ export function withSessionMaintenance<T>(
   db: Db,
   sessionIds: readonly string[],
   body: (tx: TxDb) => T,
+  beforeMaintenance?: () => void,
 ): T {
-  return withSessionUsageWrite(db, sessionIds, body, maintainSession);
+  return withSessionUsageWrite(
+    db,
+    sessionIds,
+    body,
+    maintainSession,
+    undefined,
+    beforeMaintenance ? { beforeMaintenance } : 'ordinary',
+  );
 }

@@ -534,8 +534,12 @@ it('invalidates the entire preview on cancellation, new work, contention or data
   const review = await history.prepare('move', 'all');
   const peer = createClient(join(root, 'test.db'));
   try {
-    peer.sqlite.prepare('SELECT id FROM agent_sessions').get();
+    peer.sqlite.exec('BEGIN IMMEDIATE');
+    client.sqlite.pragma('busy_timeout = 872');
     expectBusy(() => review.publish());
+    expect(client.sqlite.pragma('busy_timeout', { simple: true })).toBe(872);
+    peer.sqlite.exec('ROLLBACK');
+    expect(() => review.publish()).toThrow(HistoryArchiveError);
   } finally {
     peer.sqlite.close();
   }
@@ -543,6 +547,57 @@ it('invalidates the entire preview on cancellation, new work, contention or data
   effect('session:b:1');
   expect(() => changed.publish()).toThrow();
   expect(createSessionStore(client.db).listSessions()).toHaveLength(2);
+});
+
+it('permits idle and snapshot readers for each selective list and refreshes after the snapshot', async () => {
+  session('chat');
+  legacyWrite('chat', 'worker', 1);
+  run('run');
+  const peer = createClient(client.path);
+  const idle = createClient(client.path);
+  const visible = (connection: DbClient) => createSessionStore(connection.db).loadSession('chat');
+  client.sqlite.pragma('busy_timeout = 924');
+  try {
+    peer.sqlite.exec('BEGIN');
+    expect(visible(peer)).toBeDefined();
+    expect(visible(idle)).toBeDefined();
+    for (const history of [workflowHistory(), activityHistory(), chats()]) {
+      const move = await history.prepare('move', 'all');
+      expect(move.publish()).toEqual({ count: 1, connectionVerified: true });
+      expect(history.list('move').rows).toHaveLength(0);
+      expect(history.list('restore').rows).toHaveLength(1);
+      expect(visible(peer)).toBeDefined();
+      expect(visible(idle) === undefined).toBe(move.rows[0]?.id === 'chat');
+      expect((await history.prepare('restore', 'all')).publish()).toEqual({
+        count: 1,
+        connectionVerified: true,
+      });
+      expect(history.list('move').rows).toHaveLength(1);
+      expect(client.sqlite.pragma('locking_mode', { simple: true })).toBe('normal');
+      expect(client.sqlite.pragma('busy_timeout', { simple: true })).toBe(924);
+    }
+    (await chats().prepare('move', 'all')).publish();
+    expect(visible(peer)).toBeDefined();
+    peer.sqlite.exec('COMMIT');
+    expect(visible(peer)).toBeUndefined();
+  } finally {
+    peer.sqlite.close();
+    idle.sqlite.close();
+  }
+});
+
+it('rejects a peer commit between review and writer admission, even outside the selection', async () => {
+  session('chat');
+  client.sqlite.exec('CREATE TABLE unrelated(value INTEGER)');
+  const review = await chats().prepare('move', 'all');
+  const peer = createClient(client.path);
+  try {
+    peer.sqlite.exec('INSERT INTO unrelated VALUES(1)');
+    expect(() => review.publish()).toThrow(HistoryArchiveError);
+    expect(chats().list('move').rows).toHaveLength(1);
+  } finally {
+    peer.sqlite.close();
+  }
 });
 
 it('never leaves partial membership or crosses the archive boundary', async () => {
