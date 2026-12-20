@@ -2,7 +2,7 @@ import { sessionProject } from './session-visibility.js';
 import { isDeepStrictEqual } from 'node:util';
 
 import { RelaviumError } from '@relavium/shared';
-import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 
 import type { Db, TxDb } from './client.js';
 import { verifyDatabaseLocation } from './database-file-identity.js';
@@ -142,24 +142,40 @@ function outsideDeletedRuns() {
 // A session with an invalid receipt remains blocked even if its other rows pass.
 function verifyIncompleteCosts(on: Db | TxDb, owners: Map<string, string>, blocked: Set<string>) {
   const a = routeSpendAttempts;
-  let after: RouteSpendAttempt | undefined;
-  while (owners.size) {
-    const page: RouteSpendAttempt[] = on
+  const select = (scope: SQL | undefined) =>
+    on
       .select()
       .from(a)
       .where(
-        and(
-          inArray(a.ownerScopeSha256, [...owners.keys()]),
-          eq(a.status, 'settled'),
-          eq(a.unit, 'USD'),
-          isNull(a.sessionCostAcknowledgedAt),
-          after &&
-            sql`(${a.ownerScopeSha256},${a.createdAt},${a.invocationId}) > (${after.ownerScopeSha256},${after.createdAt},${after.invocationId})`,
-        ),
-      )
-      .orderBy(a.ownerScopeSha256, a.createdAt, a.invocationId)
-      .limit(64)
-      .all();
+        and(scope, eq(a.status, 'settled'), eq(a.unit, 'USD'), isNull(a.sessionCostAcknowledgedAt)),
+      );
+  let after: RouteSpendAttempt | undefined;
+  while (owners.size) {
+    // An IN plus a three-column cursor rescans the same owner's earlier
+    // rows on each page. Seek the tail and subsequent owners separately.
+    const key: string | undefined = after?.ownerScopeSha256;
+    const page: RouteSpendAttempt[] =
+      after && owners.has(after.ownerScopeSha256)
+        ? select(
+            and(
+              eq(a.ownerScopeSha256, after.ownerScopeSha256),
+              sql`(${a.createdAt},${a.invocationId}) > (${after.createdAt},${after.invocationId})`,
+            ),
+          )
+            .orderBy(a.createdAt, a.invocationId)
+            .limit(64)
+            .all()
+        : [];
+    if (page.length < 64) {
+      const later = [...owners.keys()].filter((owner) => key === undefined || owner > key);
+      if (later.length)
+        page.push(
+          ...select(inArray(a.ownerScopeSha256, later))
+            .orderBy(a.ownerScopeSha256, a.createdAt, a.invocationId)
+            .limit(64 - page.length)
+            .all(),
+        );
+    }
     for (const row of page) {
       const id = owners.get(row.ownerScopeSha256);
       if (id !== undefined && !verifiedFreeIncompleteSpend(row)) {
@@ -194,6 +210,10 @@ export function unsettledSessions(on: Db | TxDb, ids: readonly string[]): Set<st
    OR EXISTS (SELECT 1 FROM route_spend_attempts a
      WHERE (a.owner_scope_sha256=c.owner OR a.parent_session_scope_sha256=c.owner)
      AND a.status IN ('reserved','pending_dispatch','uncertain'))
+   OR (SELECT count(*) FROM route_spend_attempts a
+     WHERE a.owner_scope_sha256=c.owner AND a.unit='USD' AND a.status='settled'
+       AND a.session_cost_acknowledged_at IS NULL) >
+       COALESCE((SELECT s.usage_unknown_calls FROM agent_sessions s WHERE s.id=c.id),0)
    OR EXISTS (SELECT 1 FROM route_spend_attempts a
      WHERE a.owner_scope_sha256=c.owner AND a.unit='USD' AND a.status='settled'
        AND a.session_cost_acknowledged_at IS NULL

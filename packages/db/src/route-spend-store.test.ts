@@ -7,7 +7,7 @@ import {
   NON_METERED_ROUTE_EVIDENCE,
   RouteSpendBasisSchema,
 } from '@relavium/shared/route-spend-basis';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createClient, runMigrations } from './client.js';
 import { unsettledSessions } from './history-archive-store.js';
@@ -391,7 +391,26 @@ describe('session accounting for a governed request', () => {
         if (i === 1) expect(blocked()).toBe(true);
         usage.retire(receipt);
       }
+      const spy = vi.spyOn(opened.sqlite, 'prepare');
       expect(blocked()).toBe(false);
+      const calls = spy.mock.calls.map(([query]) => query);
+      spy.mockRestore();
+      opened.sqlite.exec('SAVEPOINT conflicting');
+      opened.sqlite.exec('UPDATE agent_sessions SET usage_unknown_calls=0');
+      expect(blocked()).toBe(true);
+      opened.sqlite.exec('ROLLBACK TO conflicting; RELEASE conflicting');
+      const next = calls.find(
+        (query) =>
+          /route_spend_attempts/.test(query) && /order by/i.test(query) && query.includes('>'),
+      );
+      if (!next) throw new Error('Missing later spend page');
+      const plan = opened.sqlite
+        .prepare<unknown[], { detail: string }>('EXPLAIN QUERY PLAN ' + next)
+        .all(...Array.from(next.matchAll(/\?/g), () => null))
+        .map((row) => row.detail)
+        .join(' ');
+      expect(plan).toMatch(/idx_route_spend_owner .*created_at.*>/i);
+      expect(plan).not.toMatch(/SCAN route_spend_attempts|TEMP B-TREE/);
       expect(spending.attempt(id(1))?.sessionCostAcknowledgedAt).toBeNull();
       for (const change of [
         'basis_sha256=lower(hex(zeroblob(32)))',

@@ -1001,8 +1001,10 @@ For chat maintenance, check unacknowledged settled USD attempts in pages
 of 64. A measured missing or partial usage record can still prove zero
 charge under the [reviewed non-metered basis](provider-and-model-resolution.md#budget-and-billing-admission).
 Recheck the basis digest, deployment, reservation, observed interval,
-reported quantities and outcome. Require usage identity and sufficient
-incomplete calls for the same session and model, with no pending work.
+reported quantities and outcome. Require a usage identity and enough
+incomplete calls in both the session total and the matching model's coverage,
+with no pending work. After receipt retirement these counters establish
+aggregate coverage only. They cannot reconstruct individual receipt pairs.
 Keep the original coverage and accounting records unchanged. This also
 applies to existing chats and their Activity summaries. Complete usage
 still requires actual-cost acknowledgement. Uncertain charges, unresolved
