@@ -1,4 +1,5 @@
 import type { Palette, TerminalDisplay } from '../../process/terminal-display.js';
+import { NORMAL_INTENSITY } from './emphasis.js';
 import type { GlyphTone } from './glyphs.js';
 
 export type SurfaceRole = 'accent' | 'success' | 'failure' | 'attention' | 'code' | 'secondary';
@@ -81,7 +82,7 @@ function brush(code: string, end = END) {
 }
 
 /** The foreground and dim both follow the resolved invocation, including an explicit --color. */
-export const dimBrush = brush('2', '\u001b[22m');
+export const dimBrush = brush('2', NORMAL_INTENSITY);
 
 const brushes = new Map<string, (text: string) => string>();
 for (const [tone, code] of Object.entries(ANSI)) brushes.set(tone, brush(String(code)));

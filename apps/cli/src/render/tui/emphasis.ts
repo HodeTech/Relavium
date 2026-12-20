@@ -32,13 +32,16 @@ export type EmphasisSet = Emphasis | readonly Emphasis[];
 
 const ESC = '\u001b';
 
+/** SGR 22 restores normal intensity for both bold and dim text. */
+export const NORMAL_INTENSITY = `${ESC}[22m`;
+
 interface Pair {
   readonly open: string;
   readonly close: string;
 }
 
 const PAIRS: Readonly<Record<Emphasis, Pair>> = {
-  bold: { open: `${ESC}[1m`, close: `${ESC}[22m` },
+  bold: { open: `${ESC}[1m`, close: NORMAL_INTENSITY },
   inverse: { open: `${ESC}[7m`, close: `${ESC}[27m` },
   underline: { open: `${ESC}[4m`, close: `${ESC}[24m` },
 };

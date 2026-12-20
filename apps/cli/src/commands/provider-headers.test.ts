@@ -114,9 +114,9 @@ describe('ADR-0108 provider-header command projections', () => {
         try {
           assertTrustedLegacy(store);
           const requests: Request[] = [];
-          const fetch: FetchLike = (input, init, work) => {
-            work?.assertChatDispatch?.();
-            work?.markChatDispatched?.();
+          // The adapter owns dispatch for ordinary injected fetches.
+          // Only createValidatedFetch marks a separate native start.
+          const fetch: FetchLike = (input, init) => {
             requests.push(new Request(input, init));
             return Promise.resolve(
               outcome === 'refusal'
