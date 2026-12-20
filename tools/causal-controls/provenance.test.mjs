@@ -291,6 +291,7 @@ test('secrets workload corrections retain independent complete-count and reader-
     556,
   );
   for (const [id, file, expectedTests] of [
+    ['run-commander-diagnostic-projection', 'apps/cli/src/run.test.ts', 48],
     ['run-default-secret-reader', 'apps/cli/src/commands/run.test.ts', 87],
     ['snapshot-run-warning', 'apps/cli/src/commands/run.test.ts', 87],
     ['gate-consumed-stdin-prompt-authority', 'apps/cli/src/commands/gate.test.ts', 79],

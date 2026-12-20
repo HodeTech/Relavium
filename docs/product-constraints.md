@@ -103,7 +103,7 @@ The following are explicitly **not** part of the Phase 1 MVP:
 
 [ADR-0252](decisions/0252-allow-isolated-managed-development.md) permits isolated Phase 5 work
 with synthetic data during Product Phase 1. Require the full
-[P00-07 real integration review](roadmap/phases/phase-5-managed-inference.md#review-evidence)
+[P00-07 real integration review](roadmap/phases/phase-5-managed-inference.md#p00-07-real-integration)
 before building or connecting a real service, including a vendor sandbox.
 The local BYOK default and the Phase 6 sequence remain unchanged.
 
