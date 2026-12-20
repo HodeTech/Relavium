@@ -6,7 +6,7 @@ import { ZodError } from 'zod';
 import type { DiscoveredTool } from './connection.js';
 import { McpHostUnavailableError } from './errors.js';
 import { compileJsonSchemaToZod } from './schema-compiler.js';
-import { buildServerToolDefs } from './tool-mapping.js';
+import { buildServerToolDefs, namespacedId } from './tool-mapping.js';
 
 /** A minimal valid dispatch context (dispatch only reads `ctx.signal`; the rest are required-but-inert). */
 function ctx(signal?: ToolDispatchContext['signal']): ToolDispatchContext {
@@ -34,6 +34,23 @@ function tool(
 }
 
 describe('buildServerToolDefs', () => {
+  it('enforces the 128 character limit on the raw and namespaced tool id', () => {
+    expect(namespacedId('s', 'a'.repeat(122))).toHaveLength(128);
+    for (const length of [123, 128, 129]) {
+      expect(namespacedId('s', 'a'.repeat(length))).toBeUndefined();
+    }
+  });
+
+  it.each([128, 129])('bounds the raw walk at depth %i before compilation', (depth) => {
+    let nested: unknown = 'control\u001b';
+    for (let i = 1; i < depth; i++) nested = [nested];
+    const result = buildServerToolDefs('docs', [
+      tool('lookup', { type: 'object', default: nested }),
+    ]);
+    if (depth === 128) expect(result.skipped[0]?.reason).toContain('terminal-control');
+    else expect(result.skipped[0]?.reason).toContain('nests deeper');
+  });
+
   it('shapes a discovered tool into a namespaced mcp ToolDef (id, source, policy, description)', () => {
     const { defs, skipped } = buildServerToolDefs('github', [
       tool('create_issue', undefined, 'Open an issue'),

@@ -153,7 +153,8 @@ async function readToolListing(
     server.captureDiscovery === true || server.discoveryOnly || exactDiscovery(server)
       ? connection.discoveryIdentity?.()
       : undefined;
-  if (connection.hasToolsCapability?.() === false) return { server, tools: [], identity: before };
+  if (connection.hasToolsCapability?.() === false)
+    return { server, tools: [], identity: before, complete: true };
   const listing =
     connection.discoverTools === undefined
       ? { tools: await connection.listTools(signal), complete: true }
@@ -161,7 +162,7 @@ async function readToolListing(
   const after = before === undefined ? undefined : connection.discoveryIdentity?.();
   const identity =
     listing.complete && after?.toolListRevision === before?.toolListRevision ? after : undefined;
-  return { server, tools: listing.tools, identity };
+  return { server, tools: listing.tools, identity, complete: listing.complete };
 }
 
 function completeDiscovery(
@@ -344,7 +345,12 @@ export async function startMcpClient(
   const failure = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
   if (failure) return failStartup(failure.reason);
 
-  const assemble = ({ server, tools, identity }: Awaited<ReturnType<typeof readToolListing>>) => {
+  const assemble = ({
+    server,
+    tools,
+    identity,
+    complete,
+  }: Awaited<ReturnType<typeof readToolListing>>) => {
     const shaped = buildServerToolDefs(server.id, tools, server.toolsAllowlist, seenToolIds);
     const discovery = completeDiscovery(server.id, tools, identity, shaped);
     if (
@@ -383,7 +389,17 @@ export async function startMcpClient(
           }
         }) === true;
       if (accepts) verified.set(server.id, shaped.admitted);
-      else admitted = [];
+      else {
+        if (admitted.length > 0) {
+          partialDiscovery = true;
+          skipped.push({
+            server: server.id,
+            name: 'tools',
+            reason: 'live tool access could not be verified',
+          });
+        }
+        admitted = [];
+      }
     }
     if (listings.has(server.id)) admitted = [];
     toolDefs.push(...admitted);
@@ -391,7 +407,7 @@ export async function startMcpClient(
       server.id,
       admitted.map((def) => def.id),
     );
-    partialDiscovery ||= shaped.partialDiscovery === true;
+    partialDiscovery ||= !complete || shaped.partialDiscovery === true;
     for (const s of shaped.skipped) {
       skipped.push({ server: server.id, name: s.name, reason: s.reason });
     }

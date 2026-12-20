@@ -559,3 +559,35 @@ describe('MCP raw protocol ownership', () => {
     },
   );
 });
+
+it.each(['guard', 'observer'])(
+  'reaps a started transport if the %s throws after native entry',
+  async (when) => {
+    const failure = new Error('post-entry failure');
+    const close = vi.fn(() => Promise.resolve());
+    const transport: Transport = {
+      start: () => Promise.resolve(),
+      send: () => Promise.resolve(),
+      close,
+    };
+    const owner = new SdkTransportOwner(transport, undefined, undefined, {
+      guardStart(enter) {
+        enter();
+        if (when === 'guard') throw failure;
+      },
+      onStartEntered() {
+        if (when === 'observer') throw failure;
+      },
+    });
+    expect(() => owner.start()).toThrow(failure);
+    try {
+      expect(close).toHaveBeenCalledOnce();
+      expect(owner.retired).toBe(true);
+      expect(owner.nativeCloseAcknowledged).toBe(false);
+    } finally {
+      transport.onclose?.();
+      await owner.close();
+    }
+    expect(close).toHaveBeenCalledOnce();
+  },
+);
