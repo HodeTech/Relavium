@@ -642,9 +642,16 @@ export class RunHost {
     const state = this.snapshot();
     const last = state.last;
     if (last?.retirement !== 'retired') return state;
-    return createRunHistoryReader(this.#db).loadRunSummariesByIds([last.runId]).has(last.runId)
-      ? state
-      : { ...state, last: undefined };
+    try {
+      if (createRunHistoryReader(this.#db).loadRunSummariesByIds([last.runId]).has(last.runId))
+        return state;
+    } catch {
+      // Withhold the unverified receipt. A later refresh can retry the read.
+      return { ...state, last: undefined };
+    }
+    this.#last = undefined;
+    this.#changed();
+    return this.snapshot();
   }
 
   snapshot(): RunHostSnapshot {

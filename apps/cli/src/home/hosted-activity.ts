@@ -43,7 +43,9 @@ export interface HostedActivityHistory extends Pick<
  * the chat does not have.
  */
 export interface HostedActivityPort {
+  /** Render-safe. Reading the dock must never touch the database. */
   readonly snapshot: () => RunHostSnapshot;
+  readonly activitySnapshot?: () => RunHostSnapshot;
   readonly subscribe?: (listener: () => void) => () => void;
   readonly decision?: () => HostedDecision;
   readonly watch: (selection: HostedActivitySelection) => Promise<void>;
@@ -96,7 +98,8 @@ export function createHostedActivityPort(input: {
   const { host, db, flow, assertAdmitting, notice, delegations, inline, history } = input;
   const snapshot = () => host.activitySnapshot?.() ?? host.snapshot();
   return {
-    snapshot,
+    snapshot: () => host.snapshot(),
+    activitySnapshot: snapshot,
     ...(host.subscribe ? { subscribe: host.subscribe.bind(host) } : {}),
     ...(host.decision ? { decision: host.decision.bind(host) } : {}),
     ...(delegations === undefined ? {} : { delegations }),

@@ -1,4 +1,8 @@
-import { claimSessionWriter } from '../history/session-writer.js';
+import {
+  claimSessionWriter,
+  reserveHistoryWriter,
+  sessionWriterHeld,
+} from '../history/session-writer.js';
 import { queueDraft } from '../render/tui/queue-host.js';
 import { createCliInvocation } from '../process/invocation.js';
 import { noInstructions } from '../instructions/options.js';
@@ -32,6 +36,7 @@ import {
 } from '@relavium/llm';
 import {
   createClient,
+  createChatHistoryStore,
   createEffectJournalStore,
   createModelCatalogStore,
   createProviderStore,
@@ -3607,6 +3612,54 @@ describe('chatCommand', () => {
     expect(seen).toEqual([0, 0]); // the cleared session opens EMPTY even on the full-screen renderer
   });
 
+  it.each([true, false])(
+    'omits a stale resume hint after a peer moves the last saved chat during /clear (rebuild fails %s)',
+    async (fail) => {
+      client.sqlite.close();
+      client = createClient(join(home, 'history.db'));
+      runMigrations(client.db);
+      const peer = createClient(client.path);
+      const { d, out, err, sessionId } = deps([], [textTurn('ok')]);
+      const history = createChatHistoryStore(peer.db, cwd, {
+        uuid: randomUUID,
+        now: Date.now,
+        heldSessions: () => new Set(),
+        writerHeld: (id) => sessionWriterHeld(home, id),
+        reserveWriter: (id) => reserveHistoryWriter(home, id),
+      });
+      let builds = 0;
+      try {
+        await chatCommand(
+          { agent: undefined },
+          {
+            ...d,
+            ...INERT_HOIST,
+            io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
+            buildSession: async (options) => {
+              if (builds++ > 0) {
+                (await history.prepare('move', 'all')).publish();
+                if (fail) throw new Error('Cannot start replacement');
+              }
+              return buildChatSession(options);
+            },
+            drive: async (ctx) => {
+              ctx.startSession();
+              await ctx.onActivated?.(() => !ctx.shouldStop());
+              if (builds === 1) await ctx.processLine('first');
+              await ctx.processLine(builds === 1 ? '/clear' : '/exit');
+              return { kind: ctx.stopReason() };
+            },
+          },
+        );
+        expect(history.list('restore').rows.map((row) => row.id)).toEqual([sessionId]);
+        expect(out() + err()).not.toContain('relavium chat resume');
+        expect(err().includes('Cannot start replacement')).toBe(fail);
+      } finally {
+        peer.sqlite.close();
+      }
+    },
+  );
+
   it('/clear whose FRESH build fails before a saved turn avoids a false recovery claim and ends cleanly (ADR-0062 §7)', async () => {
     const { d, err, store } = deps([], [textTurn('hi there')]);
     let builds = 0;
@@ -3903,7 +3956,11 @@ describe('chatCommand', () => {
       const accepted =
         '[preferences]\ndefault_mode="auto"\nauto_risks_accepted=' + String(AUTO_RISKS_VERSION);
       writeFileSync(configPath, changedDefault ? '[preferences]\ndefault_mode="ask"' : accepted);
+      client.sqlite.close();
+      client = createClient(join(home, 'history.db'));
+      runMigrations(client.db);
       const { d, store, sessionId } = deps([], [textTurn('hello')]);
+      const claims: boolean[] = [];
       let rounds = 0,
         builds = 0;
       const drive: ChatDriver = async (ctx) => {
@@ -3937,6 +3994,7 @@ describe('chatCommand', () => {
           io: { ...d.io, stdoutIsTty: true, stdinIsTty: true },
           drive,
           buildResumedSession: async (options) => {
+            claims.push(sessionWriterHeld(home, sessionId));
             expect(options.startingMode?.mode).toBe('ask');
             if (!builds++) throw new Error('cannot build');
             expect(options.pauseAttachments).toBe(true);
@@ -3947,6 +4005,8 @@ describe('chatCommand', () => {
       expect(code).toBe(EXIT_CODES.chatEnded);
       expect(rounds).toBe(2);
       expect(builds).toBe(2);
+      expect(claims).toEqual([true, true]);
+      expect(sessionWriterHeld(home, sessionId)).toBe(false);
       const saved = store.loadMessages(sessionId);
       expect(saved.filter((entry) => entry.role === 'user')).toHaveLength(1);
       expect(saved.filter((entry) => entry.role === 'assistant')).toHaveLength(1);

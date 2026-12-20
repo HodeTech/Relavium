@@ -87,7 +87,10 @@ function problem(cause: unknown, count = 0): PopupContent {
   return {
     kind: 'error',
     what: 'Local history could not be verified.',
-    next: 'Check local storage and reread history before making changes.',
+    next:
+      count > 1
+        ? 'Check storage or try a smaller group.'
+        : 'Check local storage and reread history before making changes.',
   };
 }
 
@@ -166,10 +169,10 @@ export function openChatHistory(
     ctx.setContent(LIST, historyList(view()), controls, selected.size ? 'review selected' : false);
   }
 
-  function fail(ctx: PopupContext, cause: unknown): void {
+  function fail(ctx: PopupContext, cause: unknown, count = 0): void {
     if (!ctx.signal.aborted) historyFailure(cause);
     resetSelection();
-    ctx.setContent(LIST, problem(cause), [reread], false);
+    ctx.setContent(LIST, problem(cause, count), [reread], false);
     ctx.goToStep(LIST);
   }
 
@@ -343,13 +346,14 @@ export function openChatHistory(
             cause instanceof HistoryArchiveError &&
             (cause.code === 'busy' || cause.code === 'changed')
           ) {
+            if (!ctx.signal.aborted) historyFailure(cause);
             // Keep inert identities only. Even "all" becomes the exact reviewed
             // rows, with fresh eligibility checks and a new confirmation.
             selected.clear();
             for (const row of review.rows) selected.set(row.id, row);
             retryAvailable = true;
             ctx.setContent(LIST, problem(cause, selected.size), [reviewAgain, startOver], false);
-          } else fail(ctx, cause);
+          } else fail(ctx, cause, review.rows.length);
           return;
         }
         resetSelection();

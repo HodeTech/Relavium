@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { createClient, HistoryArchiveError } from '@relavium/db';
+import { acquireHistoryClaim, HistoryArchiveError } from '@relavium/db';
 
 import { CliError } from '../process/errors.js';
 
@@ -15,7 +15,7 @@ function heldSession(): CliError {
   );
 }
 
-/** Retain the same OS claim across a Home model switch while its writers run in sequence. */
+/** Retain the same OS claim across a model switch while its writers run in sequence. */
 function retainSessionWriter(acquire: () => () => void): () => () => void {
   let users = 0;
   let close: (() => void) | undefined;
@@ -36,10 +36,10 @@ function retainSessionWriter(acquire: () => () => void): () => () => void {
   };
 }
 
-/** Home may keep a draft or paused queue after the persister has closed.
+/** A host may keep a draft or paused queue after the persister has closed.
  * Keep its existing OS claim until the controller releases that identity
- * or the same Home takes it back for adoption. No new lock file is needed. */
-export function homeWriterClaims(
+ * or the same host takes it back for adoption. No new lock file is needed. */
+export function sessionWriterClaims(
   held: (id: string) => boolean,
   retiring: (id: string) => boolean,
   active: (id: string) => boolean,
@@ -204,10 +204,8 @@ function takeWriter(
       (uid !== undefined && (file.uid !== BigInt(uid) || (file.mode & 0o077n) !== 0n))
     )
       throw new Error('Private session writer file is unavailable.');
-    const owner = createClient(path);
-    close = () => {
-      if (owner.sqlite.open) owner.sqlite.close();
-    };
+    const mode = kind === 'run' ? (create ? 'reader' : 'exclusive') : 'writer';
+    close = acquireHistoryClaim(path, mode);
     const current = lstatSync(path, { bigint: true });
     const currentParent = lstatSync(directory, { bigint: true });
     if (
@@ -217,16 +215,6 @@ function takeWriter(
       currentParent.ino !== parent.ino
     )
       throw new Error('Session writer storage changed.');
-    // A second chat must get an immediate, actionable answer. It cannot wait
-    // for the SQLite default timeout while the first user is at the composer.
-    owner.sqlite.pragma('busy_timeout = 0');
-    if (kind === 'run' && create) {
-      owner.sqlite.exec('BEGIN');
-      owner.sqlite.prepare('SELECT count(*) FROM sqlite_schema').get();
-    } else {
-      if (kind === 'run') owner.sqlite.pragma('locking_mode = EXCLUSIVE');
-      owner.sqlite.exec('BEGIN IMMEDIATE');
-    }
     return close;
   } catch (cause) {
     close?.();

@@ -199,7 +199,7 @@ import {
 } from '../history/session-open.js';
 import { activityHistoryLabel, consistentHistoryWorkers } from '../chat/session-activity.js';
 import {
-  homeWriterClaims,
+  sessionWriterClaims,
   sessionWriterHeld,
   hostedRunHeld,
   reserveHistoryWriter,
@@ -628,7 +628,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   let unsubscribeSignals: (() => void) | undefined;
   let unsubscribeProcessExit: (() => void) | undefined;
   let disposeJobControl: (() => void) | undefined;
-  const writerClaims = homeWriterClaims(
+  const writerClaims = sessionWriterClaims(
     (id) => controller?.heldChatIds?.().includes(id) === true,
     (id) => retiringChats.has(id),
     (id) => controller?.getSnapshot().session?.sessionId === id,

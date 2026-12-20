@@ -70,7 +70,8 @@ import {
   type NativeProcessController,
 } from '../process/native-process-owner.js';
 import { randomUUID } from 'node:crypto';
-import { resumeHint } from '../chat/resume-hint.js';
+import { resumeHint, visibleResumeTarget } from '../chat/resume-hint.js';
+import { sessionWriterClaims } from '../history/session-writer.js';
 import { resolveChatAgentSource } from '../chat/agent-source.js';
 import { resumeIntro } from '../chat/resume-intro.js';
 import { realpathSync } from 'node:fs';
@@ -1441,21 +1442,23 @@ async function chatCommandBody(
       // tears the connections down rather than orphaning the spawned children (ADR-0052 §2 teardown-on-terminal).
       surfaceMcpSkipped(deps.io, built.mcpSkipped);
       // Acquire the store first; on failure tear the MCP children down (best-effort — never mask the open error).
-      let opened: OpenedSessionStore;
+      let opened: ReplStore;
       try {
-        opened =
+        opened = replStore(
+          deps.io,
           earlyOpened ??
-          (ownership === undefined
-            ? (deps.openSessionStore ?? openSessionStore)(homeDir, undefined, {
-                io: deps.io,
-                invocation: deps.invocation,
-              })
-            : ownership.acquireStore((captureClose) =>
-                (deps.openSessionStore ?? openSessionStore)(homeDir, captureClose, {
+            (ownership === undefined
+              ? (deps.openSessionStore ?? openSessionStore)(homeDir, undefined, {
                   io: deps.io,
                   invocation: deps.invocation,
-                }),
-              ));
+                })
+              : ownership.acquireStore((captureClose) =>
+                  (deps.openSessionStore ?? openSessionStore)(homeDir, captureClose, {
+                    io: deps.io,
+                    invocation: deps.invocation,
+                  }),
+                )),
+        );
       } catch (err) {
         if (host !== undefined) {
           host.work.failure(err);
@@ -1510,7 +1513,7 @@ async function chatCommandBody(
           host.work.failure(err);
           throw err;
         }
-        if (opened !== earlyOpened) closeQuietly(deps.io, 'session store', () => opened.close());
+        if (earlyOpened === undefined) closeQuietly(deps.io, 'session store', () => opened.close());
         await built.closeMcp?.().catch(() => undefined);
         await built.closeOutputStore?.().catch(() => warnTeardown(deps.io, 'output store'));
         throw err;
@@ -1769,7 +1772,8 @@ async function chatResumeCommandBody(
     undefined,
     pages,
   );
-  const opened =
+  const opened = replStore(
+    deps.io,
     ownership === undefined
       ? (deps.openSessionStore ?? openSessionStore)(homeDir, undefined, {
           io: deps.io,
@@ -1780,7 +1784,8 @@ async function chatResumeCommandBody(
             io: deps.io,
             invocation: deps.invocation,
           }),
-        );
+        ),
+  );
   let chosen = args.sessionId;
   let continueWorkingDir: string | undefined;
   const bookmark: SessionPickerMemory = {};
@@ -2409,6 +2414,33 @@ function missingKeyGuard(
     providerHasKey(providers, provider) ? undefined : resumeMissingKeyNotice(providers, provider);
 }
 
+interface ReplStore extends OpenedSessionStore {
+  readonly reseatWriter?: (id?: string) => void;
+}
+
+/** Standalone chat has one driver. Preserve its claim across both attempts
+ * to rebuild the same session, including a paused queue. A clear still
+ * releases the previous chat as soon as its persister closes. */
+function replStore(io: CliIo, opened: OpenedSessionStore): ReplStore {
+  const acquire = opened.claimSessionWriter;
+  if (!acquire) return opened;
+  let reseating: string | undefined;
+  const claims = sessionWriterClaims(
+    (id) => id === reseating,
+    () => false,
+    () => false,
+    (release) => closeQuietly(io, 'persister', release),
+  );
+  return {
+    ...opened,
+    claimSessionWriter: (id) => claims.retain(id, () => acquire(id))(),
+    reseatWriter(id) {
+      reseating = id;
+      claims.prune();
+    },
+  };
+}
+
 /** What the shared REPL loop needs: a built (fresh or resumed) session, its store/persister, and how to open it. */
 interface ReplWiring {
   readonly driverLimits?: ReturnType<typeof delegationLimits>;
@@ -2423,7 +2455,7 @@ interface ReplWiring {
    */
   readonly autoAcceptance?: AutoAcceptance;
   readonly built: BuiltChatSession;
-  readonly opened: OpenedSessionStore;
+  readonly opened: ReplStore;
   readonly store: ChatStoreController;
   readonly persister: SessionPersister;
   /**
@@ -7260,7 +7292,10 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
     });
     // A `/models` reseat attaches the captured target here (the one place holding the line handler); see the helper.
     const next = finalizeReseatOutcome(outcome, reseatTarget);
-    if (next.kind === 'reseat' && next.target !== undefined) built.undo?.holdForReseat();
+    if (next.kind === 'reseat' && next.target !== undefined) {
+      wiring.opened.reseatWriter?.(built.sessionId);
+      built.undo?.holdForReseat();
+    }
     const queue = store.getSnapshot().queue;
     return next.kind !== 'exit' && queue.items.length > 0
       ? { ...next, carriedQueue: pauseQueue(queue) }
@@ -7522,6 +7557,13 @@ export async function runReplLoop(
   // The SHARED db handle — the same across every swap (a fresh / reseated session reuses it), closed ONCE below.
   const opened = wiring.opened;
   let lastSavedSessionId: string | undefined;
+  const savedHint = () => {
+    const visible = visibleResumeTarget(
+      lastSavedSessionId,
+      (id) => opened.store.loadSession(id) !== undefined,
+    );
+    return visible === undefined ? undefined : resumeHint(visible);
+  };
   let printExitCode: ExitCode | undefined;
   const interactive = deps.interactive ?? chatIsInteractive(deps.io, deps.global);
   // Resolve alt-mode ONCE from the SAME signals `driveInk` uses, so the hoist and the per-session mount can never
@@ -7818,6 +7860,7 @@ export async function runReplLoop(
                   current.built.projectConfinementObservation,
                 );
               }
+              opened.reseatWriter?.();
               if (oldUndo !== nextWiring.built.undo) await oldUndo?.abandonReseat();
               if (outcome.kind === 'reseat')
                 nextWiring.built.toolChoice?.adopt(current.built.toolChoice);
@@ -7850,12 +7893,12 @@ export async function runReplLoop(
               }
               // The failure goes to stderr after restoration. It owns the sole recovery hint
               // if a completed turn was saved. A failed reload cannot promise readable history.
-              const recovery =
-                lastSavedSessionId !== undefined &&
+              const hint =
                 interactive &&
                 deps.chatLifetime?.surface.invocation.registry.termination === undefined
-                  ? ` ${resumeHint(lastSavedSessionId)}`
-                  : '\n';
+                  ? savedHint()
+                  : undefined;
+              const recovery = hint === undefined ? '\n' : ` ${hint}`;
               lastSavedSessionId = undefined;
               const errorText =
                 // Sanitize the error text too (not just the id beside it) — a rebuild fault can rethrow an unclassified
@@ -7884,9 +7927,11 @@ export async function runReplLoop(
       interactive &&
       deps.chatLifetime?.surface.invocation.registry.termination === undefined
     ) {
-      const text = resumeHint(lastSavedSessionId);
-      if (terminalOwner === undefined) deps.io.writeOut(text);
-      else await terminalOwner.publishOut(text);
+      const text = savedHint();
+      if (text !== undefined) {
+        if (terminalOwner === undefined) deps.io.writeOut(text);
+        else await terminalOwner.publishOut(text);
+      }
     }
   } finally {
     // Join late/pending hosts before final disclosure; this tail belongs to the entered surface root,
@@ -7900,6 +7945,7 @@ export async function runReplLoop(
       }
       await deps.effectAttention?.flush();
     } finally {
+      opened.reseatWriter?.();
       // The shared db follows actual producer, terminal and required-warning acknowledgements.
       if (deps.chatLifetime === undefined)
         closeQuietly(deps.io, 'session store', () => opened.close());

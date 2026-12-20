@@ -806,7 +806,7 @@ export function openHostedActivityPopup(
   request: ReportOpenRequest,
   port: HostedActivityPort,
 ): PopupOpenResult {
-  let state = port.snapshot();
+  let state = port.activitySnapshot?.() ?? port.snapshot();
   const tree = new ActivityTree(port);
   let inlineRuns = port.inline?.list() ?? [];
   const countInline = () => inlineRuns.filter((run) => !port.history?.inline.has(run.id)).length;
@@ -1049,8 +1049,10 @@ export function openHostedActivityPopup(
   };
   const refresh = (context: PopupContext, checkDecision = true): void => {
     if (context.signal.aborted) return;
-    state = port.snapshot();
-    if (checkDecision) decision = port.decision?.();
+    if (checkDecision) {
+      state = port.activitySnapshot?.() ?? port.snapshot();
+      decision = port.decision?.();
+    }
     const selected = context.selectedRow?.()?.id;
     const focus = tree.refreshKeeping(
       selected === undefined ? undefined : selectedWorkerId(selected),

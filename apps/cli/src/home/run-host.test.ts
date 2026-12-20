@@ -421,9 +421,18 @@ it('keeps a terminal run visible through cleanup and refreshes Activity after pe
       assertAdmitting: vi.fn(),
       notice,
     });
+    const checked = vi.spyOn(r.host, 'activitySnapshot');
     const before = port.snapshot();
     expect(before.last?.runId).toBe(launch.runId);
+    expect(port.snapshot()).toEqual(before);
+    expect(checked).not.toHaveBeenCalled();
     expect((await history.prepare('move', 'all')).publish().count).toBe(1);
+    const changed = vi.fn();
+    const off = port.subscribe?.(changed);
+    expect(port.activitySnapshot?.().last).toBeUndefined();
+    expect(checked).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledOnce();
+    off?.();
     expect(port.snapshot().last).toBeUndefined();
     if (before.generation === undefined) throw new Error('Missing hosted generation');
     await port.watch({ leg: 'start', runId: launch.runId, generation: before.generation });

@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   claimTitleWriter,
   claimSessionWriter,
-  homeWriterClaims,
+  sessionWriterClaims,
   sessionWriterHeld,
 } from './session-writer.js';
 
@@ -18,7 +18,7 @@ describe('conversation writer ownership', () => {
     let retiring = true;
     let held = true;
     let active = true;
-    const claims = homeWriterClaims(
+    const claims = sessionWriterClaims(
       () => held,
       () => retiring,
       () => active,

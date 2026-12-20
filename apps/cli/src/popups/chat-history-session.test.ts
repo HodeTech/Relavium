@@ -697,6 +697,7 @@ it.each(['competing writer', 'transaction', 'admission', 'held'])(
       expect(output).toContain(peer || reason === 'held' ? 'Start over' : 'Reread history');
       expect(output).not.toContain('private fixture');
       if (peer) expect(output).toContain('History is busy');
+      if (reason === 'transaction') expect(output).toContain('smaller group');
     } finally {
       peer?.sqlite.close();
       client.sqlite.pragma('query_only = OFF');
@@ -931,6 +932,29 @@ it('ignores a page read after its popup was closed and does not re-read on navig
   expect(ui.rows().highlighted).toBe('chat-history');
   expect(ui.chats.list).toHaveBeenCalledOnce();
   expect(ui.chats.prepare).not.toHaveBeenCalled();
+});
+
+recordingCase('records contention once when a fresh review succeeds', async () => {
+  const ui = rig();
+  seed('a');
+  await ui.open();
+  ui.enter();
+  await ui.arm();
+  await verifyRecording(['storage_failed'], async () => {
+    const peer = createClient(client.path);
+    try {
+      peer.sqlite.exec('BEGIN IMMEDIATE');
+      await ui.yes();
+      expect(ui.draw()).toContain('History is busy');
+    } finally {
+      peer.sqlite.close();
+    }
+    ui.key('v');
+    await ui.ready();
+    await ui.arm();
+    await ui.yes();
+    expect(ui.draw()).toContain('Moved 1 chat');
+  });
 });
 
 recordingCase(
