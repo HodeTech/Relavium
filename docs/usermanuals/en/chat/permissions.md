@@ -18,7 +18,7 @@ Between turns choose `/mode` or Shift+Tab. Use `s` when offered to save a starti
 1. Read the tool, target and complete change. In full screen, PgUp and PgDn scroll the conversation behind the card. End returns to the latest message. Scrolling does not unlock approval. Use `v` when offered to inspect all pages and Esc to step back. Wait for the lock to clear.
 2. Use Ctrl+Y for the displayed approval, Ctrl+N to deny or Ctrl+R to give a reason when offered. Ctrl+G followed by Enter can extend a grant for the session. Read its scope before choosing it.
 3. Review the tool result in `/details`. A question from `ask_user` requests information. Its answer cannot authorize a tool.
-4. In `/permissions` select **Commands and tools**, open the approval and read every page. Press `d` or Delete, wait and press Enter to withdraw it. Use `r` for recent decisions. Legacy `relavium permissions` entries do not grant new approvals.
+4. In `/permissions` select **Commands and tools**, open the approval and read every page. For a long command the withdrawal view shows the beginning, end and number of omitted characters. Withdrawing still targets that exact approval. Press `d` or Delete, wait and press Enter to withdraw it. Use `r` for recent decisions. Legacy `relavium permissions` entries do not grant new approvals.
 
 ## Recover a change
 

@@ -11,7 +11,7 @@ Model Context Protocol (MCP) servers expose tools to an agent. Registering a ser
 
 ## Attach and verify
 
-Open **Tools** or **View tools** after testing. Browsing saved results works offline. Check the date, especially after a failed test. Open a tool with Enter to compare its scope, saved attachment and actual permission. If it says **Needs review**, inspect the current description and inputs. Choose **Attach tools to built-in chat**, check the project and select every tool to keep. Review the attachment. Start a fresh chat and inspect a small read in `/details`.
+Open **Tools** or **View tools** after testing. Browsing saved results works offline. Check the date, especially after a failed test. A partial result can omit tools. If an older check may still appear elsewhere, run **Test connection** again before relying on the list. Open a tool with Enter to compare its scope, saved attachment and actual permission. If it says **Needs review**, inspect the current description and inputs. Choose **Attach tools to built-in chat**, check the project and select every tool to keep. Review the attachment. Start a fresh chat and inspect a small read in `/details`.
 
 Auto use of network tools needs separate approval and can change remote data. Open `/permissions`, press `m` and choose **Manage in /mcp**. **Stop Auto use** leaves the attachment. **Detach tools** blocks future use through that attachment. Disabling, removing the registration and deleting a credential are separate. To withdraw a local launch approval, use **This device** → **Local program approvals**, open the entry and choose **Forget approval on this device**. Check the exact program and confirm. This affects future matching starts across projects.
 

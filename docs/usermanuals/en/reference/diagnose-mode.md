@@ -64,6 +64,10 @@ If access changes or the disk fills up, check the pending count. Restore access 
 
 If the writer disconnects, recording pauses until the CLI verifies the same permission. A later **Recording interrupted** message means events may be missing even after a successful save. Check for gaps in the preview.
 
+If **Repair diagnostic settings** appears, use **Stop and save** first if recording is active. Check the listed files before you confirm. Repair replaces damaged consent with Off and damaged preferences with defaults. Saved logs and reports stay in place. Recording stays off.
+
+If preferences were reset, open **Log folder**. Choose **Use default folder** or **Choose local parent** for an earlier location. Check the full path and confirm the reconnection. Repeat for each folder and open **Review logs**. If the CLI cannot verify a folder, leave its files in place.
+
 If the CLI cannot reopen, inspect only a known private `log-….jsonl` file with a local plain text viewer. Read complete lines only. Treat an incomplete tail as missing evidence. Leave unfamiliar files, links and control files alone. Do not upload a raw log to a web viewer.
 
 **Keep logs** defaults to seven days. Choose 1, 3, 7 or 14 days. Before shortening this period, check the number of closed recordings eligible for cleanup. A new part starts at the 2 MiB limit. The folder holds up to 20 MiB of log data and 128 parts. Cleanup can remove older closed recordings sooner to make space. It runs while active and on the next start.

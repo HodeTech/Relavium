@@ -64,6 +64,10 @@ Erişim değişirse veya disk dolarsa bekleyen olay sayısına bakın. Özgün �
 
 Yazıcı bağlantısı kesilirse CLI aynı izni doğrulayana kadar kayıt duraklar. Sonrasında **Recording interrupted** görürseniz kaydetme başarılı olsa bile eksik olaylar olabilir. Önizlemede boşlukları kontrol edin.
 
+**Repair diagnostic settings** seçeneğini görürseniz ve kayıt açıksa önce **Stop and save** seçin. Onaylamadan önce listelenen dosyaları kontrol edin. Onarım, bozuk kayıt iznini kapatır ve bozuk tercihleri varsayılanlara döndürür. Günlükler ve raporlar yerinde kalır. Kayıt kapalı kalır.
+
+Tercihler sıfırlandıysa **Log folder** bölümünü açın. Varsayılan konum için **Use default folder**, daha önce seçtiğiniz bir konum için **Choose local parent** seçin. Tam yolu kontrol edip yeniden bağlanmayı onaylayın. Her klasör için işlemi tekrarlayıp **Review logs** bölümünü açın. CLI bir klasörü doğrulayamıyorsa dosyaları yerinde bırakın.
+
 CLI açılamıyorsa yalnızca size ait olduğunu bildiğiniz özel `log-….jsonl` dosyasını cihazınızdaki düz metin görüntüleyicide inceleyin. Tam satırları okuyun. Yarım kalmış son satırı eksik kabul edin. Tanımadığınız dosyalara, bağlantılara ve denetim dosyalarına dokunmayın. Ham günlükleri çevrimiçi bir görüntüleyiciye yüklemeyin.
 
 **Keep logs** varsayılan olarak yedi gündür. 1, 3, 7 veya 14 gün seçebilirsiniz. Süreyi kısaltmadan önce silinebilecek kapalı kayıtların sayısını kontrol edin. 2 MiB sınırında yeni bir parça başlar. Klasörde en fazla 20 MiB günlük verisi ve 128 parça tutulur. Yer açmak için eski kapalı kayıtlar daha erken silinebilir. Temizlik kayıt sürerken ve bir sonraki başlatmada yapılır.

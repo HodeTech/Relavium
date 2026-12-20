@@ -18,7 +18,7 @@ Mesajlar arasında `/mode` veya Shift+Tab kullanın. Başlangıç modunu kaydetm
 1. Aracı, hedefi ve değişikliğin tamamını okuyun. Tam ekranda PgUp ve PgDn kartın arkasındaki sohbeti kaydırır. End son mesaja döner. Sohbeti kaydırmak onay kilidini açmaz. Sunulduğunda `v` ile tüm sayfaları inceleyin ve Esc ile geri dönün. Kilidin kalkmasını bekleyin.
 2. Gösterilen izni vermek için Ctrl+Y, reddetmek için Ctrl+N, sunulduğunda gerekçe yazmak için Ctrl+R kullanın. Ctrl+G ardından Enter izni oturum boyunca genişletebilir. Önce kapsamını okuyun.
 3. Araç sonucunu `/details` ile inceleyin. `ask_user` bilgi isteyen bir sorudur. Yanıtınız araca yetki vermez.
-4. `/permissions` içinde **Commands and tools** seçin, izni açıp tüm sayfaları okuyun. Geri çekmek için `d` veya Delete tuşuna basın, bekleyin ve Enter ile onaylayın. Son kararlar için `r` kullanın. Eski `relavium permissions` kayıtları yeni onay sağlamaz.
+4. `/permissions` içinde **Commands and tools** seçin, izni açıp tüm sayfaları okuyun. Uzun komutlarda geri çekme ekranı komutun başını, sonunu ve gösterilmeyen karakter sayısını belirtir. Yalnızca seçtiğiniz izin geri çekilir. Geri çekmek için `d` veya Delete tuşuna basın, bekleyin ve Enter ile onaylayın. Son kararlar için `r` kullanın. Eski `relavium permissions` kayıtları yeni onay sağlamaz.
 
 ## Bir değişikliği geri alın
 
