@@ -276,14 +276,18 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       return activated.state;
     }
 
-    it.each([false, true])(
-      'marks a fatal during close as a durable gap within the remaining budget (expired %s)',
-      async (expired) => {
+    it.each([
+      { expired: false, fatalities: 1 },
+      { expired: true, fatalities: 1 },
+      { expired: false, fatalities: 2 },
+    ])(
+      'marks late fatal gaps within the original close budget (expired $expired, fatalities $fatalities)',
+      async ({ expired, fatalities }) => {
         let finishes = 0;
         const current = new DiagnosticController(() => ({
           send: (request) => {
             const answer = service.run(request);
-            if (request.kind === 'finish' && ++finishes === 1)
+            if (request.kind === 'finish' && ++finishes <= fatalities)
               current.observe({ site: 'process_fatal' });
             return Promise.resolve(answer);
           },
@@ -296,12 +300,10 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
           deadline: () => 100,
           remainingMs: () => (expired && finishes ? 0 : 100),
         });
-        expect(current.health().lost.fatal).toBe(1);
+        expect(current.health().lost.fatal).toBe(fatalities);
         expect(finishes).toBe(expired ? 1 : 2);
-        if (expired) {
-          expect(current.health().endUnconfirmed).toBe(true);
-          return;
-        }
+        expect(!!current.health().endUnconfirmed).toBe(expired || fatalities > 1);
+        if (expired) return;
         const [log] = send({ kind: 'collection', place: 0, revision }, 'collection').logs;
         if (!log) throw Error('missing recording');
         expect(log).toMatchObject({ closed: true, lost: { fatal: 1 } });

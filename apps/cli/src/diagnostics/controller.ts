@@ -435,17 +435,24 @@ export class DiagnosticController {
       previous: s.previous,
       lost: { ...s.queue.lost },
     };
+    const withLateFatal = (sent: End): End => ({
+      ...sent,
+      lateFatalFrom: sent.lost.fatal,
+      lost: { ...sent.lost, fatal: s.queue.lost.fatal },
+    });
     let result = await this.#send(end);
     // A fatal during the close transaction cannot enter the sealed batch.
     // Amend only its loss counter, once, inside the original shutdown budget.
     if (s === this.#session && s.queue.lost.fatal > end.lost.fatal) {
-      end = {
-        ...end,
-        lateFatalFrom: end.lost.fatal,
-        lost: { ...end.lost, fatal: s.queue.lost.fatal },
-      };
+      end = withLateFatal(end);
       if (result.kind === 'finished')
         result = this.#budget?.remainingMs() === 0 ? fail('timeout') : await this.#send(end);
+      // A second fatal can land while the amendment is in flight. Keep
+      // that delta unconfirmed without extending the shutdown budget.
+      if (result.kind === 'finished' && s.queue.lost.fatal > end.lost.fatal) {
+        end = withLateFatal(end);
+        result = fail('uncertain');
+      }
     }
     delete s.finishing;
     if (s !== this.#session) return false;
