@@ -144,6 +144,7 @@ function heldRoute(
   accountCurrent?: () => boolean,
   reserved = 51,
   noCharge = false,
+  unit: 'USD' | 'UNPRICED' = 'USD',
 ) {
   const beforeDispatch = vi.fn();
   const finish = vi.fn(() =>
@@ -159,8 +160,8 @@ function heldRoute(
     ),
     () => ({
       estimate: {
-        unit: 'USD',
-        scale: 8,
+        unit,
+        scale: unit === 'USD' ? 8 : 0,
         reserved,
         ...(noCharge ? { noCharge: true as const } : {}),
         routeKey: 'fixture',
@@ -694,9 +695,13 @@ describe('portable Chat Completions wire', () => {
     expect(cancel).toHaveBeenCalledOnce();
   }, 1000);
 
-  it.each([true, false])(
-    'reports a zero reservation as free only with a reviewed marker (%s)',
-    async (noCharge) => {
+  it.each([
+    { unit: 'USD', noCharge: true },
+    { unit: 'USD', noCharge: false },
+    { unit: 'UNPRICED', noCharge: false },
+  ] as const)(
+    'reports a zero reservation as free only with a reviewed marker ($unit, $noCharge)',
+    async ({ unit, noCharge }) => {
       const send = vi.fn<ProviderFetch>(() => Promise.reject(new Error('private failure')));
       const { provider, finish } = heldRoute(
         send,
@@ -706,6 +711,7 @@ describe('portable Chat Completions wire', () => {
         undefined,
         0,
         noCharge,
+        unit,
       );
       const fallbackSend = vi.fn<ProviderFetch>();
       const chain = new FallbackChain(
@@ -721,6 +727,7 @@ describe('portable Chat Completions wire', () => {
       expect(terminal.error.message.includes('No-charge route. No amount reserved.')).toBe(
         noCharge,
       );
+      expect(terminal.error.message).not.toContain('remains held');
       expect(scopedChargeUncertainty(terminal.error)).toEqual(noCharge ? { noCharge: true } : {});
       expect(terminal.error.retryable).toBe(false);
       expect(send).toHaveBeenCalledOnce();
@@ -979,6 +986,32 @@ describe('portable Chat Completions wire', () => {
     expect(chunks.at(-1)).toMatchObject({ type: 'error' });
     expect(chunks.some((chunk) => chunk.type === 'tool_call_start')).toBe(false);
   });
+  it.each([
+    [
+      'private-name',
+      '{}',
+      'tool_calls',
+      'The provider returned an unknown or duplicate tool call.',
+    ],
+    ['echo', '["private-value"]', 'tool_calls', 'Tool arguments must be an object.'],
+    ['echo', '{}', 'stop', 'The provider returned a tool call with a different finish reason.'],
+  ] as const)(
+    'returns a fixed tool diagnostic for %s %s %s',
+    async (name, args, finish, message) => {
+      const tool_calls = [{ ...call(0, 'f1'), function: { name, arguments: args } }];
+      const send = vi.fn<ProviderFetch>(() =>
+        Promise.resolve(events([event({ tool_calls }), event({}, finish)])),
+      );
+      const chunks = await collect(adapter(send, 'evren').stream(echoRequest, 'fixture'));
+      expect(chunks.at(-1)).toMatchObject({
+        type: 'error',
+        error: { code: 'protocol_invalid', message },
+      });
+      expect(chunks.some((chunk) => chunk.type === 'tool_call_start')).toBe(false);
+      expect(JSON.stringify(chunks)).not.toContain('private-');
+    },
+  );
+
   it.each([
     [call(0, 'abc'), call(1, 'abc')],
     [call(0, 'unsafe\n'), more(0, '{}')],

@@ -337,7 +337,7 @@ class ChatFold {
       const args = call.function.arguments ?? undefined;
       if (current === undefined) {
         if (id === undefined || name === undefined || !this.#tools.has(name) || this.#ids.has(id))
-          this.#invalid('The provider returned an unknown or duplicate tool call.');
+          this.#invalid(RESPONSE_PROTOCOL_NOTICES.unknownTool);
         this.#ids.add(id);
         this.#calls.set(index, {
           id,
@@ -379,9 +379,9 @@ class ChatFold {
             (this.#binding.profile.compat.parallel_tools === 'boolean' &&
               !this.#binding.support.parallelToolCalls))))
     )
-      this.#invalid('The provider returned an unsupported tool result.');
+      this.#invalid(RESPONSE_PROTOCOL_NOTICES.toolResult);
     if (this.stop === 'stop' && this.#calls.size !== 0)
-      this.#invalid('The provider returned a tool call with a different finish reason.');
+      this.#invalid(RESPONSE_PROTOCOL_NOTICES.toolFinish);
     const choice = request.toolChoice;
     if (
       (this.stop === 'tool_use' &&
@@ -400,7 +400,7 @@ class ChatFold {
     for (const [, call] of [...this.#calls.entries()].sort(([a], [b]) => a - b)) {
       const args = decodeRouteJson(call.args.join(''), this.#binding.id);
       if (typeof args !== 'object' || args === null || Array.isArray(args))
-        this.#invalid('Tool arguments must be an object.');
+        this.#invalid(RESPONSE_PROTOCOL_NOTICES.toolShape);
       yield { type: 'tool_call', id: call.id, name: call.name, args };
     }
   }

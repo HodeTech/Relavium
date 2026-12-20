@@ -249,7 +249,9 @@ export function scopeUncertain(
       code: 'route_spend_uncertain',
       message: noCharge
         ? NO_CHARGE_UNCONFIRMED
-        : 'The provider charge could not be confirmed. The reservation remains held.',
+        : estimate !== undefined && estimate.reserved > 0
+          ? 'The provider charge could not be confirmed. The reservation remains held.'
+          : 'The provider charge could not be confirmed.',
     }),
     usage,
   };
