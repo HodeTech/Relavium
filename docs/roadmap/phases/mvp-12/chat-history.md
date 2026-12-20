@@ -167,8 +167,11 @@ cannot revive a deleted item. Never reuse a mixed archive operation to
 delete chats.
 
 - Reuse the admitted database identity, bounded cancellable preview,
-  revision check, sole-access WAL guard and transaction from
+  revision check and one transaction from
   [D64 maintenance](../../../standards/security-review.md#d64-settings-maintenance).
+  [ADR-0258](../../../decisions/0258-allow-readers-during-selective-history-changes.md)
+  allows WAL readers during the selective write. Mixed project archives
+  retain sole access.
   Recheck all selected IDs, versions and eligibility at publication. Exclude
   live, parked, held, unresolved and closing work. On any change abort the
   reviewed set atomically. Preserve receipts, provider registrations,

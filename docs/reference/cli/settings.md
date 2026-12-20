@@ -350,6 +350,9 @@ installation path.
   A receipt confirms how many changed. If a refresh fails, reread history
   before deciding what to do next.
 
+Other terminals may stay open. See [concurrent history changes](#concurrent-history-changes)
+for help with a busy or changed selection.
+
 Removed chats remain on disk. They disappear from normal lists, direct
 resume and export. Their spending, pins, files, notes and media remain.
 The action affects no workflow runs. For the storage rules see
@@ -389,10 +392,28 @@ summary can prevent a move. Highlight **Unverified** for details about
 a missing completion record, unreadable summary or conflicting worker links.
 If a selected run lacks settlement evidence,
 review stops and lists the affected references. The remaining selection
-is available for a fresh review. Nothing has moved. Close any other Relavium instance holding
-the database. Press `r` to reread, then review again. After a successful
-write with a refresh warning, check both lists before making any more
-changes. See [storage and recovery](../shared-core/database-schema.md#run-and-activity-removals).
+is available for a fresh review. Nothing has moved. See
+[storage and recovery](../shared-core/database-schema.md#run-and-activity-removals).
+
+### Concurrent history changes
+
+Other Home windows can stay open during moves and restores in **Chat
+history**, **Workflow runs** and **Agent & inline runs**. A window that
+was already displaying an entry can show it until the next refresh.
+
+- **In use** applies to that entry. Finish or release the work, then
+  press `r` to refresh. You can still select other eligible entries.
+- **History is busy** at confirmation means the write could not start.
+  Wait a moment and press `v` to review the same selection. Even if you
+  originally selected the whole folder, new arrivals stay out.
+- **History changed** invalidates the confirmation. When offered, `v`
+  checks the original selection again. If an item changed or became
+  unavailable, press `r` to start over. Review every page and confirm
+  again. No retry applies a change automatically.
+- A receipt with a refresh warning means the change was committed.
+  Check both lists before making any more changes.
+
+See [ADR-0258](../../decisions/0258-allow-readers-during-selective-history-changes.md).
 
 ### Project archives
 

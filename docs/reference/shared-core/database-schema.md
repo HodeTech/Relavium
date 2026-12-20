@@ -987,9 +987,14 @@ refer to `agent_sessions.id`. No transcript read is needed for the upgrade.
 
 [Chat history](../cli/settings.md#chat-history) reviews a bounded explicit
 selection by ID or scans a project in groups of 100. A cancelled, stale or
-partial scan cannot authorize publication. Sole access, the database
-revision, membership, retained work and accounting evidence are rechecked
-in the publication path. The same review cannot be replayed. The original
+partial scan cannot authorize publication. Under [ADR-0258](../../decisions/0258-allow-readers-during-selective-history-changes.md),
+selective moves and restores of chats, runs and Activity accept concurrent
+WAL readers. Take the outer `BEGIN IMMEDIATE` once with zero busy timeout.
+Before any model or usage guard writes, compare the admitted file,
+connection-local change count, schema version and external data version
+with the reviewed snapshot. Recheck membership, retained work, writer
+claims and accounting eligibility in the same transaction. A reviewed
+selection cannot be replayed. Restore the original busy timeout on exit. The original
 costs, receipts and dependent content remain associated with the same
 owner. A maintenance write conveys no authority to dispatch work.
 An unfiltered review can identify a structurally valid but withheld
@@ -2323,7 +2328,13 @@ sequence again under the claim. Session contexts store reviewed fallback route
 identities and destination digests for reconfigurable built-in fallbacks. A
 resumed chat requires a matching destination before using those fallbacks. A Home model switch retains the same claim through the handoff. The old
 writer drains before the replacement verifies and adopts the saved snapshot.
-The OS releases the claim when the owner closes or exits.
+A host opening an existing chat crosses the history writer boundary
+with a short empty
+immediate transaction after acquiring the per-session claim and before
+adoption. Either a selective publisher sees the claim or adoption sees
+the committed visibility change. Home retains its claim while retiring
+a chat or holding unsent work from a failed handoff. Only that Home can
+adopt the retained work. The OS releases the claim on close or exit.
 
 Amounts use checked integers in the units described by the model contract.
 Keep stored uint/safe-int bounds and non-negative count checks. Query hot

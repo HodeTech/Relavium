@@ -30,7 +30,9 @@ Yerel bağlantıda ücretin sıfır olduğu doğrulanırsa eksik token sayılar�
 
 Son sayfaya kadar okuyup Enter’a basın. **Move to Deleted chats** için Ctrl+Y, sohbetleri tutmak için Ctrl+N, geri dönmek için Esc kullanın. Sohbetler diskte kalır ancak normal listelerde, Resume’da ve dışa aktarmada görünmez. **Open Deleted chats** ile istediklerinizi seçin ve **Restore chats** işlemini aynı şekilde inceleyin. Sayıyı kontrol edip Resume’ı yeniden açın. Çalıştırmalar ve [proje arşivleri](../reference/privacy.md) ayrı tutulur.
 
-**In use** görünüyorsa çalışmayı bitirin, taslağınızı koruyun ve sohbetten çıkın. Veritabanı başka bir Relavium penceresinde açıksa o pencereyi kapatın. Listeyi `r` ile yenileyin. `a` ile seçimi inceleyin. Onaydan sonra `d` silinenler listesini açar. Geçmiş yenilenemedi uyarısı alırsanız işlemi yinelemeden önce her iki listeyi kontrol edin.
+Diğer terminaller açık kalabilir. **In use** görünen sohbet için taslağınızı kaydedin, çalışmayı bitirin ve o sohbetten çıkın. Listeyi `r` ile yenileyin.
+
+Onaydan sonra **History is busy** görürseniz kısa bir süre bekleyip `v` ile aynı sohbetleri yeniden inceleyin. Bu sırada yeni sohbetler seçime eklenmez. Seçtiğiniz bir sohbet değiştiyse `r` ile listeyi baştan açın. Listeyi kontrol ettikten sonra yeniden onaylayın. İşlem tamamlandığında `d` silinenler listesini açar. Geçmiş yenilenemedi uyarısı alırsanız işlemi yinelemeden önce her iki listeyi kontrol edin.
 
 ## Yeni mesaja yer açın
 
