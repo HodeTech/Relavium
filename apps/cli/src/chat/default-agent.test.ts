@@ -218,6 +218,7 @@ describe('isBuiltInChatAgent: the whole definition is the built-in one, not a su
 it('recognises all frozen prompts and grants alongside the current definition', () => {
   const [
     latest,
+    beforeReceipts,
     beforeChoice,
     beforeWired,
     beforeNetwork,
@@ -234,6 +235,7 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   ] = RECOGNISED_BUILT_IN_DEFINITIONS;
   if (
     latest === undefined ||
+    beforeReceipts === undefined ||
     beforeChoice === undefined ||
     beforeWired === undefined ||
     beforeNetwork === undefined ||
@@ -248,7 +250,7 @@ it('recognises all frozen prompts and grants alongside the current definition', 
     foundation === undefined ||
     legacy === undefined
   )
-    throw new Error('Expected thirteen built-in definitions');
+    throw new Error('Expected fifteen built-in definitions');
   expect(
     [beforeWired, beforeNetwork, beforeSaveGate, beforeWorkflow].map(({ systemPrompt }) =>
       createHash('sha256').update(systemPrompt).digest('hex'),
@@ -264,6 +266,9 @@ it('recognises all frozen prompts and grants alongside the current definition', 
   );
   const current = buildDefaultChatAgent(DEFAULT_CHAT_MODEL);
   expect(current.system_prompt).toBe(latest.systemPrompt);
+  expect(beforeReceipts.tools).toEqual(latest.tools);
+  expect(latest.systemPrompt).toContain('only when tool results confirm them');
+  expect(latest.systemPrompt.startsWith(beforeReceipts.systemPrompt)).toBe(true);
   expect(beforeChoice.systemPrompt).toContain('Outside auto, every command is shown');
   expect(beforeChoice.tools).toEqual(latest.tools);
   expect(beforeNetwork.systemPrompt).toContain('You have no network');

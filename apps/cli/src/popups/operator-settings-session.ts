@@ -1190,6 +1190,7 @@ export function openOperatorSettings(
   const paintSections = (context: PopupContext): void => {
     searchSections.clear();
     const rows: PopupListRow[] = [...shortcuts];
+    let install: PopupListRow | undefined;
     for (const { id, label, effect } of sections) {
       const steps = sectionSteps.get(id);
       if (steps === undefined) continue;
@@ -1201,13 +1202,13 @@ export function openOperatorSettings(
         id === 'install' && request.openDoctor !== undefined ? 'run local checks' : undefined,
       );
       if (id === 'install') {
-        rows.push({
+        install = {
           id,
           label,
           effect,
           match: 'about platform config path history database version doctor local checks',
           enterVerb: 'go to setting',
-        });
+        };
         searchSections.set(id, id);
       }
       if (content.kind !== 'list') continue;
@@ -1230,6 +1231,8 @@ export function openOperatorSettings(
       }
     }
     if (!atHome) rows.push(historyHelp);
+    // Prefer actionable settings over matches in the install facts.
+    if (install) rows.push(install);
     context.setContent(1, { kind: 'list', lead: header, rows, initialRow: anchor?.selection });
   };
 

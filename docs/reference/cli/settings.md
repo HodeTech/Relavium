@@ -325,6 +325,10 @@ On Home use `/settings maintenance` → **Chat history** in the folder that
 owns the chats. In a chat, finish or save pending work before returning
 to Home. Use **Resume** to return to a saved conversation.
 
+Use `/` and search for `history` from Home settings to highlight
+**Maintenance / Chat history**. Search for `database` to inspect the
+installation path.
+
 - To review one chat, highlight it and press `Enter`. Use `Space` to
   select several across pages. `n` shows older entries, `b` newer ones.
   `/` filters by name. Changing the filter or view asks whether to clear

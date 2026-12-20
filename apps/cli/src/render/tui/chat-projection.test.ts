@@ -138,6 +138,16 @@ describe('chat-projection', () => {
         expect(errorRecoveryHint(errorCode, errorMessage)).toContain('/cost --receipts');
       },
     );
+    it('reports observed tool-free replies without guessing for older or failed turns', () => {
+      const base = { stopReason: 'stop' as const, tokensUsed: { input: 1, output: 1 } };
+      expect(formatTurnSummary({ ...base, toolsRan: false })).toContain('No tool calls');
+      expect(formatTurnSummary(base)).not.toContain('No tool');
+      expect(formatTurnSummary({ ...base, toolsRan: true })).not.toContain('No tool');
+      expect(
+        formatTurnSummary({ ...base, toolsRan: false, errorCode: 'validation' }),
+      ).not.toContain('No tool');
+    });
+
     it('renders the stop reason, the token counts, and the duration for a successful turn', () => {
       const line = formatTurnSummary({
         stopReason: 'stop',

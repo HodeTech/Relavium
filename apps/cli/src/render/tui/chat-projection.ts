@@ -325,15 +325,19 @@ export function formatTurnSummary(summary: TurnSummary, plain = false): string {
   }
   let head: string;
   if (summary.errorCode === undefined) {
-    head = summary.stopReason;
+    head =
+      summary.stopReason === 'stop' && summary.toolsRan === false
+        ? 'No tool calls'
+        : summary.stopReason;
   } else if (summary.errorCode === 'turn_limit' && summary.stoppedAtCheckpoint !== undefined) {
     // The person answered the continue checkpoint "stop" (ADR-0136 §2): say that, not "error: turn_limit".
     head = `stopped at a checkpoint after ${summary.stoppedAtCheckpoint} tool round${summary.stoppedAtCheckpoint === 1 ? '' : 's'}`;
   } else if (
     summary.errorCode === 'validation' &&
-    summary.errorMessage === NETWORK_RESULT_WITHHELD
+    (summary.errorMessage === NETWORK_RESULT_WITHHELD ||
+      summary.errorMessage === 'The request exceeds the approved route limit.')
   ) {
-    head = NETWORK_RESULT_WITHHELD;
+    head = summary.errorMessage;
   } else if (rejection !== undefined) {
     head = rejection;
   } else if (refusal !== undefined) {

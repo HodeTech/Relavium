@@ -212,6 +212,17 @@ function rig(renderer: 'alt' | 'inline' = 'alt', surface: SettingsPort['surface'
 }
 
 describe.each(['alt', 'inline'] as const)('Q15 · %s · 80×24', (renderer) => {
+  it('ranks history actions above install metadata and retains the database alias', async () => {
+    const ui = rig(renderer);
+    await ui.settings('/settings');
+    ui.key('/');
+    ui.key('history');
+    expect(ui.rows().highlighted).toBe('chat-history');
+    ui.key('', { escape: true });
+    ui.key('database');
+    expect(ui.rows().highlighted).toBe('install');
+  });
+
   it('uses the Settings search and returns to the selected row without mutating anything', async () => {
     const ui = rig(renderer);
     await ui.settings('/settings');

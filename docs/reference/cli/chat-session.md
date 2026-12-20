@@ -462,6 +462,17 @@ An unrecognized `/…` command — or an **undeclared argument** on a known one 
 
 ([ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md#6-the-speaker-marker) §6, [ADR-0146](../../decisions/0146-the-home-and-the-chat-share-one-calm-layout-and-the-first-run-has-no-dead-end.md) §4; the plan is [MVP-11 §4.8](../../roadmap/phases/mvp-11.md#48-the-chat).) The interactive chat, the stand-alone one and the one the Home hosts, draws on **the grid the Home's landing uses**: a **margin** on the left that belongs to the host, and a **content column** that holds every word a person or a model wrote ([glossary](../../glossary.md#core-concepts): *Margin*, *Content column*, *Speaker marker*, *Grid*). Both renderers use it. The plain (non-TTY) driver and `--json` have no grid.
 
+A successful live turn with no recorded tool calls shows **No tool calls**
+in the reply summary. Use `/details` to inspect observed calls and
+`/activity` for delegated results. A model's description alone cannot
+confirm a file change or a worker launch. A restored reply without live
+turn evidence carries no such indicator.
+
+When the local route rejects an oversized request before dispatch, the
+chat explains how to shorten it or review the limits. Earlier calls in
+the same turn may already have run. A new write still follows the current
+approval mode.
+
 ### The margin and the content column
 
 | Terminal columns | Margin | Content column | Message and reply width |

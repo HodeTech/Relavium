@@ -182,13 +182,17 @@ const BASE_PROMPT_V12 = replaceExactly(
   'Respect the user’s choice of tool, account and target. After refusal, withdrawal or uncertain execution stop that action, report what is known and wait for new instructions. Never switch tools to repeat it.',
 );
 
-export const DEFAULT_CHAT_SYSTEM_PROMPT =
+const BUILT_IN_CHAT_PROMPT_V12 =
   replaceExactly(
     BASE_PROMPT_V12,
     'inspect Git status, history, diffs and commits with the git_inspect tool',
     'inspect local Git history and changes',
   ) +
   ' Use git_inspect only for local history and changes. It has no service or pull request data. For service requests, issue exactly one tool call in your reply and wait for its result. Follow the routing priority in the tool descriptions. Never call multiple tools to do the same job.';
+
+export const DEFAULT_CHAT_SYSTEM_PROMPT =
+  BUILT_IN_CHAT_PROMPT_V12 +
+  ' Use the available tools to carry out requested actions now. Report reads, writes, commands or delegated work as done only when tool results confirm them. If blocked, say what remains undone.';
 
 export function builtInWiredPrompt(tools: readonly string[]): string {
   const parts = [DEFAULT_CHAT_SYSTEM_PROMPT];
@@ -251,6 +255,7 @@ export const RECOGNISED_BUILT_IN_DEFINITIONS: readonly {
   readonly tools: readonly string[];
 }[] = [
   { systemPrompt: DEFAULT_CHAT_SYSTEM_PROMPT, tools: DEFAULT_CHAT_TOOLS },
+  { systemPrompt: BUILT_IN_CHAT_PROMPT_V12, tools: DEFAULT_CHAT_TOOLS },
   { systemPrompt: BUILT_IN_CHAT_PROMPT_V11, tools: DEFAULT_CHAT_TOOLS },
   { systemPrompt: BUILT_IN_CHAT_PROMPT_V10_NETWORK, tools: BUILT_IN_CHAT_TOOLS_V10 },
   { systemPrompt: BUILT_IN_CHAT_PROMPT_V10, tools: BUILT_IN_CHAT_TOOLS_V10 },
