@@ -10,6 +10,7 @@ import {
   type SessionEvidenceFrame,
   type SessionEvidenceInput,
   type SessionEvidenceScope,
+  type SessionMessage,
 } from '@relavium/shared';
 import type { WorkerDelivery } from '../delegation/delivery-batch.js';
 import { retireWorkerReferences } from '../delegation/worker-references.js';
@@ -69,7 +70,8 @@ export class LiveEvidence implements SessionOriginBinding {
     // every physical turn and summary, even when no route was selected.
     const limit = this.#effort?.();
     if (limit?.reason) return false;
-    if (!route && !limit) return;
+    if (this.grants.chatOnly && !this.available()) return false;
+    if (!route && !limit && !this.grants.chatOnly) return;
     const recipient = route ?? this.#primary;
     const tier = route?.effort ?? limit?.effort;
     return (
@@ -165,7 +167,37 @@ export class LiveEvidence implements SessionOriginBinding {
     return !!this.#selected && this.grants.restricted(this.#selected);
   }
   networkResult(): boolean {
-    return !!this.#selected && this.grants.has(this.#selected, 'network');
+    return this.grants.chatOnly;
+  }
+  /** Include pre-compaction receipts because a summary can carry an earlier
+   * answer. Only a host-recorded tool identity and result can restrict the
+   * chat. A declined request or words in a prompt cannot do so. */
+  restoreNetwork(messages: readonly SessionMessage[]): void {
+    const calls = new Set<string>();
+    for (const row of messages) {
+      for (const part of row.content) {
+        if (
+          part.type === 'tool_call' &&
+          (part.name === 'http_request' ||
+            part.name === 'web_search' ||
+            part.name.startsWith('mcp_'))
+        )
+          calls.add(part.id);
+      }
+    }
+    if (!calls.size) return;
+    for (const row of messages) {
+      for (const part of row.content) {
+        if (
+          part.type === 'tool_result' &&
+          calls.has(part.toolCallId) &&
+          (part.outcome === 'ok' || part.outcome === 'error')
+        ) {
+          this.grants.restrictToChat();
+          return;
+        }
+      }
+    }
   }
   #summary: SessionDerivative | undefined;
   retainedSummary() {

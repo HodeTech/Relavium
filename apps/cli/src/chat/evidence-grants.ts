@@ -10,8 +10,7 @@ export interface Contribution {
     | 'worker-question'
     | 'worker-tool'
     | 'workflow-report'
-    | 'model-discovery'
-    | 'network';
+    | 'model-discovery';
 }
 export type EvidencePurpose = 'turn' | 'summary' | 'continue' | 'handoff' | 'delegate';
 export type EvidencePolicy = (
@@ -34,6 +33,15 @@ export class EvidenceGrants {
   });
   readonly #entries = new Map<string, readonly Contribution[]>([[this.base.audience, []]]);
   readonly #active = new Map<string, (check: object) => boolean>();
+  #chatOnly = false;
+  /** Web and MCP results authorize the chat recipient only. This is a
+   * transfer restriction, independent of worker evidence retention. */
+  restrictToChat() {
+    this.#chatOnly = true;
+  }
+  get chatOnly() {
+    return this.#chatOnly;
+  }
   workflow(id: string, current: (check: object) => boolean) {
     this.#active.set(id, current);
     return () => {
@@ -41,6 +49,7 @@ export class EvidenceGrants {
     };
   }
   mayPlan(scope: SessionEvidenceScope | undefined, id: string) {
+    if (this.#chatOnly) return false;
     if (!scope) return true;
     const entries = this.#entries.get(scope.audience);
     return (
@@ -62,7 +71,7 @@ export class EvidenceGrants {
     return this.#entries.has(scope.audience);
   }
   restricted(scope: SessionEvidenceScope) {
-    return this.#entries.get(scope.audience)?.some((entry) => entry.source !== 'network') ?? true;
+    return this.#entries.get(scope.audience)?.length !== 0;
   }
   disclosures(scope: SessionEvidenceScope | undefined) {
     if (!scope) return [];
@@ -73,15 +82,13 @@ export class EvidenceGrants {
         .map((entry) => entry.id) ?? []
     );
   }
-  has(scope: SessionEvidenceScope, source: Contribution['source']) {
-    return this.#entries.get(scope.audience)?.some((entry) => entry.source === source) === true;
-  }
   allows(
     scope: SessionEvidenceScope,
     purpose: EvidencePurpose,
     target?: string,
     check: object = {},
   ) {
+    if (this.#chatOnly && purpose !== 'turn' && purpose !== 'summary') return false;
     const parts = this.#entries.get(scope.audience);
     if (!parts) return false;
     if ((purpose === 'continue' || purpose === 'handoff') && !parts.length) return false;
@@ -91,7 +98,6 @@ export class EvidenceGrants {
           (purpose === 'turn' || purpose === 'summary') &&
           this.#active.get(entry.id)?.(check) === true
         );
-      if (entry.source === 'network') return purpose === 'turn' || purpose === 'summary';
       if (this.#policy) return this.#policy(entry, purpose, target, check);
       if (purpose === 'turn' || purpose === 'summary') return true;
       return purpose === 'continue' && entry.id === target && entry.source !== 'worker-question';

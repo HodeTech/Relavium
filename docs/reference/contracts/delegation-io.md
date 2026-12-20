@@ -188,6 +188,19 @@ stay with the approved chat recipient, including when the server uses
 local stdio. A later range read from a session output reference and
 any further reference created for that range retain this restriction.
 A worker selection alone cannot convey that material.
+
+Web and MCP results restrict model-generated worker and workflow
+requests in the chat. On resume with conversation memory, the host
+reapplies this restriction from recorded tool calls paired with success
+or error receipts, including calls before a compaction boundary.
+An ordinary answer or summary remains chat text, and a recorded
+`ask_user` question keeps its answer. Session export can include the
+assistant's words, which may quote a result. Raw tool results remain
+transient. When the turn also uses protected worker evidence,
+[ADR-0245](../../decisions/0245-preserve-the-origin-of-a-delegated-message-across-session-readers.md)
+still governs the combined response. Existing protected rows keep
+their restrictions because their origin cannot be separated on disk.
+
 Withdrawing one choice stops active assignments that
 depend on its facts, including a pending question. Settlement closes
 dispatch at each hop. Retire unclaimed choices at the turn boundary

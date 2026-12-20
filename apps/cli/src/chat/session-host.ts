@@ -1256,7 +1256,7 @@ function buildSessionRuntime(
           ('networkReceipt' in pending.context && pending.context.networkReceipt().sent)
         : recipientOnly)
     )
-      liveEvidence.protect([{ id: 'network', revision: 1, source: 'network' }]);
+      liveEvidence.grants.restrictToChat();
     mediation?.returned(outcome, () => {
       if (call.name === 'delegate_task' || call.name === 'invoke_agent')
         liveEvidence.protectLaunch();
@@ -3865,6 +3865,7 @@ export async function buildResumedChatSession(
       agent.memory?.type === 'none',
       outputStore,
     );
+    if (opts.delegation && agent.memory?.type !== 'none') liveEvidence.restoreNetwork(messages);
     workflowGovernor = governor;
     recordInlineCost = recordInlineCostFn;
     recordInlineUsagePending = recordInlineUsagePendingFn;

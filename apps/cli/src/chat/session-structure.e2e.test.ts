@@ -26,7 +26,10 @@ import type { SessionMessage } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ResolvedChatConfig } from '../config/resolve.js';
+import { createDelegationPort } from '../delegation/port.js';
+import { FULLSCREEN_TRANSCRIPT_BOUND } from '../render/tui/session-view-model.js';
 import { createSessionPersister } from './persister.js';
+import { restoreSessionTranscript } from './restored-transcript.js';
 import {
   buildChatSession,
   buildResumedChatSession,
@@ -470,6 +473,110 @@ describe('session structure through the real CLI host and SQLite', () => {
       expect(JSON.stringify(saved.messages)).not.toContain('SYNTHETIC_PRIVATE_TOOL_RESULT');
     },
   );
+
+  it('keeps ordinary MCP answers and questions in history without granting worker transfer on resume', async () => {
+    const path = join(root, 'mcp.agent.yaml');
+    writeFileSync(path, 'tools: [ask_user, delegate_task]\n', { flag: 'a' });
+    const question = {
+      questions: [
+        {
+          header: 'Scope',
+          question: 'Which report?',
+          options: [
+            { label: 'Short', description: 'Summary' },
+            { label: 'Long', description: 'Full report' },
+          ],
+        },
+      ],
+    };
+    const built = await fresh(
+      [
+        call('network'),
+        [
+          { type: 'tool_call_start', id: 'ask', name: 'ask_user' },
+          { type: 'tool_call_delta', id: 'ask', argsJsonDelta: JSON.stringify(question) },
+          { type: 'tool_call_end', id: 'ask' },
+          stop('tool_use'),
+        ],
+        textTurn('First ordinary reply'),
+        textTurn('Later ordinary reply'),
+      ],
+      {
+        delegation: createDelegationPort().delegates,
+        askUser: () => Promise.resolve({ kind: 'answered', answers: [{ selected: ['Short'] }] }),
+      },
+    );
+    const persister = attach(built);
+    for (const text of ['Read the ticket', 'Next question']) {
+      persister.beginUserTurn(text, text, built.liveEvidence);
+      await built.session.sendMessage(text);
+    }
+    persister.close();
+    built.session.cancel();
+    const full = store.loadFull('session');
+    if (!full) throw new Error('Missing session');
+    const { session: record, messages } = full;
+    const parts = messages.flatMap((message) => message.content);
+    for (const text of ['First ordinary reply', 'Later ordinary reply'])
+      expect(parts).toContainEqual({ type: 'text', text });
+    expect(
+      parts.some((part) => part.type === 'tool_result' && part.ask?.status === 'answered'),
+    ).toBe(true);
+    expect(reconstructSessionState(record, messages).evidenceWithheld).toBeUndefined();
+    const exported = serializeWorkflow(sessionToWorkflow(record, messages));
+    expect(exported).toContain('First ordinary reply');
+    expect(exported).toContain('Later ordinary reply');
+    expect(exported).not.toContain('result-sentinel');
+    const entries = restoreSessionTranscript({
+      record,
+      messages,
+      memory: undefined,
+      transcriptBound: FULLSCREEN_TRANSCRIPT_BOUND,
+      readDisplay: () => new Map(),
+    });
+    expect(JSON.stringify(entries)).not.toMatch(/worker evidence/i);
+    const blocked = vi.fn(() =>
+      Promise.resolve({ status: 'refused' as const, reason: 'unexpected' }),
+    );
+    const requests: LlmRequest[] = [];
+    const resumed = await buildResumedChatSession({
+      requestContext: 'none',
+      instructions: noInstructions,
+      chat,
+      record,
+      messages,
+      now,
+      delegation: { ...createDelegationPort().delegates, delegateTask: blocked },
+      providers: capturingResolver(
+        [
+          [
+            { type: 'tool_call_start', id: 'delegate', name: 'delegate_task' },
+            {
+              type: 'tool_call_delta',
+              id: 'delegate',
+              argsJsonDelta: '{"name":"Review","task":"First ordinary reply"}',
+            },
+            { type: 'tool_call_end', id: 'delegate' },
+            stop('tool_use'),
+          ],
+          textTurn('Kept local'),
+        ],
+        requests,
+      ),
+      onListenerError: () => undefined,
+      startMcpClient: connect,
+      consentGate: () => Promise.resolve(new Map()),
+    });
+    const adopted = attach(resumed, resumed.nextSequenceNumber);
+    const finish = resumed.liveEvidence?.work.begin('user');
+    adopted.beginUserTurn('Review', 'Review', resumed.liveEvidence);
+    await resumed.session.sendMessage('Review');
+    finish?.();
+    expect(JSON.stringify(requests[0]?.messages)).toContain('First ordinary reply');
+    expect(requests[0]?.tools?.some((tool) => tool.name === 'delegate_task')).toBe(true);
+    expect(blocked).not.toHaveBeenCalled();
+    expect(JSON.stringify(requests.at(-1)?.messages.at(-1))).toContain('Nothing was run');
+  });
 
   it('persists resolved MCP structure with exact per-call attempt joins and no raw strings', async () => {
     const built = await fresh([call('provider-sentinel-1'), call('provider-sentinel-2'), [stop()]]);

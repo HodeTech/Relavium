@@ -63,7 +63,17 @@ export class EvidenceTools {
     // Preserve the registry's provider-executed and grant denials.
     // A child can already be waiting while its parent still has only the
     // launch receipt. Answer checks do not depend on receiving its report.
-    if (evidence.work.check([call])) return refuse(call.name);
+    const guidance = evidence.work.check([call]);
+    if (guidance !== undefined)
+      throw new ToolDeniedByUserError(
+        call.name,
+        'user_rejected',
+        'Tool batch refused before dispatch.',
+        {
+          denialClass: 'mode',
+          explanation: guidance,
+        },
+      );
     // The port replaces model wording with the host-owned, reviewed input.
     if (
       evidence.work.targeted &&

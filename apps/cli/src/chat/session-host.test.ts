@@ -1590,7 +1590,7 @@ describe('buildChatSession + MCP host wiring (2.R)', () => {
     try {
       const evidence = built.liveEvidence;
       if (!evidence) throw Error('No live evidence owner');
-      const protect = vi.spyOn(evidence, 'protect');
+      const protect = vi.spyOn(evidence.grants, 'restrictToChat');
       built.session.start();
       const send = async (message: string) => {
         const finish = evidence.work.begin('user');
@@ -1615,7 +1615,7 @@ describe('buildChatSession + MCP host wiring (2.R)', () => {
         protect.mockClear();
         await send('Read a range.');
         expect(JSON.stringify(requests.at(-1)?.messages.at(-1))).toContain('LOCAL-TICKET');
-        expect(protect).toHaveBeenCalledWith([{ id: 'network', revision: 1, source: 'network' }]);
+        expect(protect).toHaveBeenCalledOnce();
       }
     } finally {
       built.session.cancel();

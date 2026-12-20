@@ -51,6 +51,23 @@ function setup() {
   return { liveEvidence, tools, ctx, port };
 }
 
+it('retains the host explanation when a mandate changes at dispatch', () => {
+  const { tools, liveEvidence, ctx } = setup();
+  const finish = liveEvidence.work.begin('user');
+  liveEvidence.work.explain();
+  try {
+    tools.context(action('write_file'), ctx, liveEvidence);
+    throw new Error('Expected the host to refuse before dispatch');
+  } catch (error) {
+    expect(error).toMatchObject({
+      denialClass: 'mode',
+      explanation: 'Explain the example in text without using tools.',
+    });
+  } finally {
+    finish();
+  }
+});
+
 it.each(['plan', 'ask', 'accept-edits', 'auto'] as const)(
   '%s rechecks each possible disclosure after policy capture, preserving ordinary permissions',
   async (mode) => {
@@ -325,7 +342,9 @@ it('does not widen a network result into a worker grant or a mixed report into a
       live,
     );
   expect(follow()).toBe(ctx);
-  live.protect([{ id: 'network', revision: 1, source: 'network' }]);
+  live.grants.restrictToChat();
+  expect(live.current()).toEqual(metadata);
+  expect(live.restricted()).toBe(true);
   expect(() => follow()).toThrow(ToolDeniedByUserError);
   expect(() => send()).toThrow();
   expect(live.inert('echo choice-' + 'a'.repeat(10) + '\u001b[0m' + 'a'.repeat(22))).toBe(
