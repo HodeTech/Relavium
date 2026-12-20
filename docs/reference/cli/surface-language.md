@@ -1,6 +1,6 @@
 # The CLI surface language
 
-> Last updated: 2026-11-29
+> Last updated: 2026-12-20
 
 - **Status**: Reference — implemented through MVP-11 unit 10 and on `main` ([PR #103](https://github.com/HodeTech/Relavium/pull/103), merged 2026-11-28); the close-out evidence says what is met, partly met and owed.
 - **Surface**: the interactive CLI: the [Home](home.md) and [`relavium chat`](chat-session.md), in the full-screen and the inline renderer. The plain, `--json` and one-shot drivers draw none of it ([§7](#7-plain---json-and-one-shot-output)).
@@ -95,10 +95,12 @@ Every hint line is built by [`legend.ts`](../../../apps/cli/src/render/tui/legen
 | Several keys, one effect | Joined by ` / `, or by `, ` when a key already holds a slash | `↑/↓, PgUp/PgDn select` |
 | Verb | A lower-case imperative that states the effect; no full stop. A key of an approval's answer row keeps the capitalised word of its family ([ADR-0145 §4](../../decisions/0145-the-cli-has-one-surface-language.md#4-approval-words)) | `[Ctrl+Y] Allow once` |
 | Count | In parentheses after the verb | `[Ctrl+C] exit (twice)` |
-| Separator | One, ` · `, on every row | `Enter apply · Esc close` |
+| Separator | Use ` · ` in the standard form and ` \| ` in the plain form. | `Enter apply · Esc close` |
 | Text | A status, a reason, a position or live text between the keys is a `LegendText`, at full intensity on decision cards | `Notice 1–17 of 60 · PgUp/PgDn read` |
 | A locked key | The verb is followed by `(wait)` in the same text. Decision cards keep it readable. Set by a surface from its guard only (`waitMark`); nothing reads it back from a label | `[Ctrl+Y] Create them (wait)` |
 | The key that leaves | **Last**, with its effect written. `exit` is a required argument of `legend(items, exit)`, built by one of four constructors | below |
+
+The plain form spells arrow pairs `Up/Down` and `Left/Right`. The [accessibility guide](accessibility.md) describes how to enable it.
 
 Keys are drawn in a role: `strong` by default, `ok` for an answer that allows, `danger` for one that denies or destroys, `warn` for a stop. The shared decision legend uses full foreground for verbs, text, separators and wait marks. Other surfaces may dim them.
 

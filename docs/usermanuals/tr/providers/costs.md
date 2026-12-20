@@ -10,7 +10,7 @@ CLI kuyruktaki mesajlar ve yeniden açılan sohbetler dahil her kullanıcı mesa
 
 ## Harcamaları inceleyin
 
-`/cost` ile toplam token sayısını, model tahminlerini ve eksik ya da bekleyen kayıtları karşılaştırın. Toplam, alt ajanları ve [ad isteklerini](../chat/sessions.md) de içerdiği için kayıtlı sohbet sayacını aşabilir. Sohbet adı için ayrı kontrolde kesinleşen ad ve sohbet tokenları toplanır. Vazgeçilen öneriler de sayılır. Fiyatı bilinmeyen çağrılar ücretli olabilir. `/cost --receipts` sonucu kesinleşmemiş USD kayıtlarını açar. Çağrıyı yinelemeden önce ilk sağlayıcı hesabını kontrol edin. Kalan krediyi ve ayrı arama ücretlerini sağlayıcıdan doğrulayın.
+`/cost` ile toplam token sayısını, model tahminlerini ve eksik ya da bekleyen kayıtları karşılaştırın. Toplam, alt ajanları ve [ad isteklerini](../chat/sessions.md) de içerdiği için kayıtlı sohbet sayacını aşabilir. Sohbet adı için ayrı kontrolde kesinleşen ad ve sohbet tokenları toplanır. Vazgeçilen öneriler de sayılır. Fiyatı bilinmeyen çağrılar ücretli olabilir. `/cost --receipts` sonucu kesinleşmemiş USD kayıtlarını açar. Çağrıyı yinelemeden önce isteğin gönderildiği sağlayıcı hesabını kontrol edin. Kalan krediyi ve ayrı arama ücretlerini sağlayıcıdan doğrulayın.
 
 ## Bütçe nedeniyle duraklayan iş akışını yönetin
 

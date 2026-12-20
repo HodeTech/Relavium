@@ -1,7 +1,7 @@
 # Instruction files
 
 > Status: Unit 3 accepted on `development`. [ADR-0151 (instruction files)](../../decisions/0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md) is Accepted. [ADR-0149 (the labelled context region)](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) is accepted and implemented on `development`. The build plan is [unit 3 of MVP-5](../../roadmap/phases/mvp-5/unit-3-instruction-files.md).
-> Last updated: 2026-11-30
+> Last updated: 2026-12-20
 
 **Implementation evidence — 2026-11-30.** See the [Unit 3 acceptance record](../../roadmap/phases/mvp-5/implementation-log.md#u3-local-acceptance).
 

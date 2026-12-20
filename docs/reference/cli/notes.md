@@ -1,7 +1,7 @@
 # Notes
 
 > Status: Implemented on `development`. Unit 4 passed local acceptance on 2026-12-01.
-> Last updated: 2026-12-01
+> Last updated: 2026-12-20
 
 - **Surface**: the interactive CLI: `/remember`, `/notes`, two model tools, the context region and the status line.
 - **Decisions**: D88 (capture: saved at once in `auto` when a proposal passes the content gate, an inbox elsewhere), D93 (the product term is **Notes**), D98 (the text of a note is written by the model, with a quote of the person's own words as evidence). Security floor S1, S6, S7, S8, S14 of the milestone.

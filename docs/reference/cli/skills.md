@@ -1,7 +1,7 @@
 # Skills and scoped rules
 
 > Status: Implemented and locally accepted in [Unit 5 of MVP-5](../../roadmap/phases/mvp-5/implementation-log.md#u5-local-acceptance). [ADR-0152](../../decisions/0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) owns the decisions and [ADR-0149](../../decisions/0149-the-model-request-has-a-labelled-context-region.md) owns the context region.
-> Last updated: 2026-12-01
+> Last updated: 2026-12-20
 
 - **Surface**: the interactive CLI: `/skills`, two model tools, scoped rule files, nested instruction files, the context region and `/context`.
 - **Decisions**: D92 (skills in full: a catalog, `/skills`, `use_skill` and `read_skill_file`, scripts only through ordinary command cards, project skills behind the consent gate). Security floor S1 to S6, S8, S9, S14 of the milestone.

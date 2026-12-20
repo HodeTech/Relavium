@@ -158,7 +158,7 @@ export const KEY_STEP_ENTER_VERB = 'check';
 /**
  * What `Esc` says on the automatic first run's step that has nothing before it, whose step back IS the skip (ADR-0146 §6, MVP-11 §4.12: the
  * first card's footer reads `Esc skip setup`). A product constant. A remembered skip says the rest in its one notification
- * ({@link setupSkippedNotice}: `/providers connects a provider anytime`).
+ * ({@link setupSkippedNotice}: `Setup skipped · reopen in /providers`).
  */
 export const FIRST_STEP_ESCAPE_VERB = 'skip setup';
 /** The popup's rail (ADR-0146 §6: `Provider · Key · Done`, `step 2 of 3`). */

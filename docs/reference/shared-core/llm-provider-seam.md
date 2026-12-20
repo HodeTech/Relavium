@@ -1634,8 +1634,10 @@ runs fresh admission through `preAttempt`,
 and awaits the next pending acknowledgement. The host settles the prior admission and joins its
 disposition/conservative-write barrier before admitting that next call. An official pre-content
 refusal can release its estimate; a custom endpoint's unknown prior call retains conservative
-exposure, and a later zero cannot refund it. Repair never drops an output cap: only temperature and
-reasoning effort are repairable, so every retry uses the same central `outputCapPlan`.
+exposure, and a later zero cannot refund it. Repair preserves the central `outputCapPlan`. In a managed fallback chain,
+OpenAI Chat Completions repairs only an explicit API rejection naming
+`temperature`. Standalone calls can also drop a rejected reasoning effort
+where the provider permits it. DeepSeek keeps the requested effort.
 An explicit `missing` usage arm supplies no processed-content evidence, just like an absent
 error usage field. Generate and native-repair failure accounting preserve this distinction:
 partial or complete quantities, including explicit zero, and actual content still establish
@@ -1668,6 +1670,14 @@ and conflicting-counter checks. On early exit the scoped route settles any
 delivered receipt once before the attempt is priced. No additional read or
 retry is authorized to recover a missing receipt. The outcome of a cancelled
 turn remains separate from its measured usage.
+
+For a one-shot keyless title request the validated transport can finish
+reading the same accepted response after cancellation. Once successful
+headers arrive, that allowance ends at 50 ms after cancellation, 64 KiB
+or 256 reads, whichever comes first. It grants no retry. Passing a custom
+fetch function alone does not prove a request stopped before dispatch.
+A transport may opt in to `fetchChecksBeforeDispatch` only if it checks
+the hold and acknowledges the native handoff.
 
 A deadline with a still-live correlated producer marks its incomplete record `receiptPending: true`.
 The exact raw promise remains retained; a separate registered retained continuation owns late

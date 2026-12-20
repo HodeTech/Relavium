@@ -176,7 +176,7 @@ visibility and preference changes.
 Choose a provider and, if offered, the model group for your account. Review
 the supplied destination. For keychain storage enter the API key in the
 masked field. Where reviewed key storage is unavailable, including Windows,
-Home offers **Review environment key** for authenticated HTTPS connections.
+Home offers **Review source** for authenticated HTTPS connections.
 Set the [generated variable](../shared-core/provider-and-model-resolution.md#binding-identity-and-credential-selection)
 in the launching environment, reopen Relavium and choose **Approve environment key**.
 This authorization is specific to the reviewed destination. The route appears

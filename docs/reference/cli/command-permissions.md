@@ -1,6 +1,6 @@
 # Command permissions
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-20
 
 `auto` requires the current [risk acceptance](#the-acceptance). Use the [mode matrix](#the-auto-column-after-unit-9)
 and [hard-stop table](#the-hard-stops) for current behavior.
@@ -38,7 +38,9 @@ plain `Enter` confirms the scope after the wait. Any other key cancels
 that question. Stopping the turn also denies a pending command.
 
 To withdraw an approval, open **Commands and tools** and press `Enter`
-on the approval. Read the whole review, press `d` or `Delete`, then
+on the approval. For long commands the review shows the beginning,
+the end and the count of omitted characters. The action still targets
+the exact selected approval. Read the review, press `d` or `Delete`, then
 wait for the prompt and press `Enter` to confirm. Press `Esc` to keep
 the approval. If the confirmation expires, start again with `d`. If
 the approval changed, review it again. Other approvals and Auto rules

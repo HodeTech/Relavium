@@ -12,7 +12,7 @@ Part of [reference/](../README.md).
 |------|-----------|
 | [settings.md](settings.md) | Operator preferences, the installed version and environment, recovery copies for preference reset, and reversible project history archives. |
 | [diagnose-mode.md](diagnose-mode.md) | Operator consent, private local recording, event file format, retention and support copies. |
-| [commands.md](commands.md) | The full `relavium` command surface (run, chat, chat resume, chat list, chat export, agent run, list, create, import, export, logs, gate, init, provider) plus interactive TUI vs CI JSON mode. |
+| [commands.md](commands.md) | Shell commands, interactive shortcuts, provider and model management, permissions, budgeting, history and JSON output. |
 | [provider-and-model-management.md](provider-and-model-management.md) | Journeys for connecting providers, choosing models, reviewing catalog changes, and recovering from errors. |
 | [mcp-management.md](mcp-management.md) | MCP registration, connection checks, built-in agent grants, and CLI parity. |
 | [home.md](home.md) | The bare-invocation interactive **Home** — the TTY gate, indexed management strip and openable recent sessions over `history.db`, native provider/project setup, the Home↔chat mode machine + keymap, bracketed paste, the min-terminal degrade, and the signal/exit-code lifecycle (ADR-0054 / ADR-0122). |

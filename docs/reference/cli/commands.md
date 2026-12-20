@@ -1,6 +1,6 @@
 # CLI Command Reference (`relavium`)
 
-> Last updated: 2026-12-19
+> Last updated: 2026-12-20
 
 - **Status**: Reference (partial — surface defined, exact flags to be finalized as the CLI is built)
 - **Surface**: CLI (`relavium`)
@@ -791,7 +791,7 @@ updated first. Soft-deleted sessions are excluded. An empty history exits succes
   optional title and recorded usage. A pending or incomplete reading can change.
   A missing price does not imply a free call.
 - Redirection, CI and terminals without cursor control keep the original plain line
-  `<id>  <agentSlug>  [<status>]  <updatedAt>  "<title>"`. The title is optional.
+  `<id>  <agentSlug>  [<status>]  <updatedAt>  "<title>"`. The quoted field reads `"Untitled"` when no display name is available.
 - With `--json` each session is one NDJSON record with `sessionId`, `agentSlug`, `title`,
   `status`, `modelId`, `createdAt`, `updatedAt`, `totalCostMicrocents`, `usageCoverage`
   and `unpricedCalls`. Absent titles and model IDs are `null`.
@@ -1111,6 +1111,8 @@ input, output, cache reads and writes. Reasoning already counted in the
 output counts once. A worker can contribute to observed usage without
 consuming the chat token budget. The footer shows the chat cap separately.
 Check the exact saved input and output against that cap in `/cost`.
+The model rows show recorded amounts. An estimate is listed separately
+and never increases recorded spend.
 
 | What you see | How to read it |
 |---|---|
