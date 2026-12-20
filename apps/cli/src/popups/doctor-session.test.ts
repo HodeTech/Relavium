@@ -191,6 +191,8 @@ describe('the quick tier (ADR-0148 §8)', () => {
       cachedKeys: () => [
         { id: 'anthropic', usable: true, status: 'usable' },
         { id: 'gemini', usable: false, status: 'missing' },
+        { id: 'openai', usable: false, status: 'missing' },
+        { id: 'deepseek', usable: false, status: 'missing' },
       ],
     });
     r.show();

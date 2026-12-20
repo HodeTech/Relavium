@@ -123,7 +123,8 @@ async function backToProviderList(ui: PromptUi): Promise<void> {
  */
 async function skipFirstRun(ui: PromptUi, path: string): Promise<string> {
   const before = readFileSync(path, 'utf8');
-  // A deliberate new key, including immediately after Esc from the key field.
+  // Wait for the visible setup skip lock to lift after leaving a nested field.
+  await vi.waitFor(() => expect(ui.lock.read()).toBe(false), { timeout: STEP_WAIT_MS });
   ui.input('', { ...key, escape: true, eventType: 'press' });
   await vi.waitFor(() => expect(ui.getSnapshot().active).toBe(false), { timeout: STEP_WAIT_MS });
   const text = readFileSync(path, 'utf8');

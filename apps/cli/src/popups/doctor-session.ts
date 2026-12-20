@@ -240,10 +240,10 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       // negative observation wins, and the sample never authorizes a call.
       if (
         value === undefined &&
-        cached &&
-        (cached.status === undefined || cached.status === 'usable' || cached.status === 'missing')
+        cached?.usable &&
+        (cached.status === undefined || cached.status === 'usable')
       )
-        value = cached.usable && cached.status !== 'missing';
+        value = true;
       if (value === undefined) unchecked.push(id);
       else present.set(id, value);
     }
