@@ -287,6 +287,8 @@ export interface SessionViewState {
   readonly liveReasoningTruncated: boolean;
   /** The in-flight turn's tool calls (annotations), in first-seen order. */
   readonly liveToolCalls: readonly ToolCallView[];
+  /** Turn-local, independent of the bounded live call list. */
+  readonly fileActionDenied?: boolean;
   readonly liveObserver?: boolean;
   /** The session-wide running cost, authoritatively stamped onto every `cost:updated`. */
   readonly cumulativeCostMicrocents: number;
@@ -537,6 +539,7 @@ export function initialSessionViewState(
     liveReasoning: '',
     liveReasoningTruncated: false,
     liveToolCalls: [],
+    fileActionDenied: false,
     cumulativeCostMicrocents: seed?.cumulativeCostMicrocents ?? 0,
     ...(seed?.meter === undefined ? {} : { meter: seed.meter }),
     ...(seed?.usageCoverage === undefined ? {} : { usageCoverage: seed.usageCoverage }),
@@ -760,6 +763,7 @@ export function reduceSessionEvent(
         liveReasoning: '',
         liveReasoningTruncated: false,
         liveToolCalls: [],
+        fileActionDenied: false,
         activeTurnModel: undefined,
         turnCacheUsage: NO_TURN_CACHE_USAGE,
         turnStartedAtMs: Date.parse(event.timestamp),
@@ -869,6 +873,7 @@ export function reduceSessionEvent(
         liveReasoning: '',
         liveReasoningTruncated: false,
         liveToolCalls: [],
+        fileActionDenied: false,
         activeTurnModel: undefined,
         turnCacheUsage: NO_TURN_CACHE_USAGE,
         turnStartedAtMs: undefined,
@@ -1115,6 +1120,7 @@ function reduceTurnCompleted(
     liveReasoning: '',
     liveReasoningTruncated: false,
     liveToolCalls: [],
+    fileActionDenied: false,
     activeTurnModel: undefined,
     turnCacheUsage: NO_TURN_CACHE_USAGE,
     turnStartedAtMs: undefined,
@@ -1183,6 +1189,13 @@ export function reduceToolLiveEvent(
   };
   return {
     ...state,
+    fileActionDenied:
+      state.fileActionDenied === true ||
+      event.writeOutcome === 'declined' ||
+      (event.outcome === 'denied' &&
+        (call.toolId === 'make_directory' ||
+          call.toolId === 'write_file' ||
+          call.toolId === 'edit_file')),
     liveToolCalls: state.liveToolCalls.map((entry) => (entry === call ? completed : entry)),
     transcript:
       call.launch === 'accepted' && completed.success

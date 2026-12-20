@@ -44,6 +44,7 @@ import { SessionChatTerminal } from '../chat/session-chat-terminal.js';
 import type { SessionInkMount } from '../chat/session-ink-mount.js';
 import { readStartupDefault } from '../chat/startup-default.js';
 import { entryModelCandidates, resolveEntryModel } from './chat-entry-model.js';
+import { PLAIN_SESSION_EXPORT_NOTICE } from './plain-export-notice.js';
 import { drivePrint, readPrintPrompt } from './chat-print.js';
 import { flowLine } from '../render/tui/flow-text.js';
 import { discardedQueueNotice, type QueuedTurnAdmission } from '../render/tui/queue-host.js';
@@ -110,7 +111,7 @@ import {
   exportSessionToProject,
   prepareSessionExport,
   SESSION_EXPORT_REVIEW_NOTICE,
-  SESSION_EXPORT_REVIEW_SENTENCE,
+  SESSION_EXPORT_REVIEW_CARD,
   type ExportToProjectOptions,
 } from '../chat/export.js';
 import { sourceLabel } from '../process/source-label.js';
@@ -3785,6 +3786,7 @@ export function createChatLineHandler(
     const composition = built.session.lastRequestComposition?.();
     const notesTokens = built.requestContextState?.lastSentNotesTokens();
     const reviewerLine = reviewerCostLine(modeControl.reviewer.facts());
+    const spending = createRouteSpendStore(opened.db);
     return {
       ...(wiring.driverLimits === undefined
         ? {}
@@ -3803,7 +3805,8 @@ export function createChatLineHandler(
                   }),
             },
           }),
-      receipts: createRouteSpendStore(opened.db).reviewSessionUsdReceipts(built.sessionId),
+      receipts: spending.reviewSessionUsdReceipts(built.sessionId),
+      noChargeAttempt: spending.reviewSessionNoChargeAttempt(built.sessionId),
       ...(composition === undefined ? {} : { composition }),
       ...(notesTokens === undefined ? {} : { notesTokens }),
       memoryNone: built.session.memoryPolicy?.type === 'none',
@@ -3906,7 +3909,11 @@ export function createChatLineHandler(
         // MVP-A3: into the project's `.relavium/workflows/` under the title's slug, never over another workflow;
         // re-export rewrites this session's own file, recognized from its `metadata.relaviumExport`.
         const result = exportSessionToProject(projectExport());
-        emitOutput(SESSION_EXPORT_REVIEW_NOTICE.trimEnd());
+        const review =
+          interactive || deps.global.json
+            ? SESSION_EXPORT_REVIEW_NOTICE
+            : PLAIN_SESSION_EXPORT_NOTICE;
+        emitOutput(review.trimEnd());
         if (noticesStopped()) return;
         if (deps.global.json) {
           // Machine mode (--json, 2.Q): emit `session:exported` THROUGH the session bus, so it rides the
@@ -5738,7 +5745,7 @@ export function createChatLineHandler(
               return { target: exportedTarget(options, exportSessionToProject(options, shown)) };
             },
             failure: (cause) => toUserFacing(faultToShow(cause)).message,
-            review: SESSION_EXPORT_REVIEW_SENTENCE,
+            review: SESSION_EXPORT_REVIEW_CARD,
           },
         }
       : undefined,

@@ -688,10 +688,8 @@ function HomeViewBody(props: Readonly<HomeViewProps>): ReactElement {
   // Below the minimum, render ONLY the resize line (+ the exit affordance) — the RootApp suspends the pages
   // until a resize arrives. A destructive decision requires its visible frame.
   if (!homeFitsTerminal(cols, rows)) {
-    // Cover reflowed rows when the alternate buffer shrinks. Never pad
-    // a notice into the shell's scrollback in the inline renderer.
     return (
-      <Box flexDirection="column" height={props.alternateScreen ? frameRows(rows) : undefined}>
+      <Box flexDirection="column">
         <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
           {tooSmallMessage(cols, rows, true)}
         </Text>

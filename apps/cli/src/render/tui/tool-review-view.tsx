@@ -680,10 +680,16 @@ function approvalNoteRows(snapshot: ChatStoreSnapshot, columns: number) {
   if (approval?.why === undefined || snapshot.review?.denial !== undefined)
     return { shown: [], reserved: 0 };
   const width = Math.max(1, columns - 2);
-  const reason = wrapWords(
-    'Asked because: ' + approvalReasonWords(approval.why, approval.facts?.stop),
-    width,
-  );
+  // Keep priority reasons (such as protected paths) intact. A distinct file
+  // action in the same turn still requires its own decision in Ask.
+  const afterDenial =
+    approval.why === 'mode_ask' &&
+    approval.request.action === 'fs_write' &&
+    snapshot.state.fileActionDenied === true;
+  const why = afterDenial
+    ? 'Ask reviews each new file action. Earlier denial stands.'
+    : approvalReasonWords(approval.why, approval.facts?.stop);
+  const reason = wrapWords('Asked because: ' + why, width);
   const kind = approval.facts?.offers.kind === 'verify';
   const disclosure = kind
     ? wrapWords('A file edit pauses the grant. /clear, a model change or resume ends it.', width)

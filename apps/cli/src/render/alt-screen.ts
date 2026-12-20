@@ -33,6 +33,8 @@ export const CLEAR_ALT_SCREEN = '\x1b[H\x1b[J';
 export const ENTER_ALT_SCREEN = '\x1b[?1049h' + CLEAR_ALT_SCREEN;
 /** The bytes ink writes to enter the alternate screen (`ansiEscapes.enterAlternativeScreen`): its first mount and its re-entry after a suspension. */
 const INK_ENTER_ALT_SCREEN = '\x1b[?1049h';
+/** Ink's full-frame fallback. ED 3 would also discard saved lines. */
+const INK_CLEAR_TERMINAL = '\x1b[2J\x1b[3J\x1b[H';
 
 /** The wrapper made over each stream: ink keeps ONE renderer per stdout object (its `instances` map is keyed by the stream it is given), so a wrapper made anew per call would defeat that. */
 const WRAPPERS = new WeakMap<object, object>();
@@ -43,26 +45,51 @@ function isWrapperOf<T extends object>(wrapper: object, stream: T): wrapper is T
 }
 
 /**
- * `stream` as ink sees it, with ONE difference: ink's own enter ({@link INK_ENTER_ALT_SCREEN}, written on its first mount and again after a
- * suspension) is written as {@link ENTER_ALT_SCREEN}, the cursor home and the clear included. The bare Home mounts ink with its `alternateScreen`
- * option, so ink writes the enter there and writes no home: the Home's first frame started at the row the shell's cursor was on (twelve shell
- * lines before launch: row twelve) until the first full redraw snapped it up. Every other property and method is the stream's own (bound to it),
- * every other write passes through untouched. **One wrapper per stream**: the same stream gives the same wrapper, because ink keys its
- * one-renderer-per-stdout guard on the object it is given and a new proxy per call is a new key.
+ * Home the cursor on Ink's alternate-screen enter and on width reductions. Ink
+ * repaints on a narrower terminal, but its line count predates terminal reflow.
+ * Erasing only those lines can strand a fragment above the new frame. Clear
+ * only the visible alternate buffer, including for Ink's full-frame fallback.
+ * Preserve the stream identity across mounts for Ink's single renderer guard.
  */
 export function homeAfterInkEnter<T extends object>(stream: T): T {
   const known = WRAPPERS.get(stream);
   if (known !== undefined && isWrapperOf(known, stream)) return known;
+  let active = false;
+  let width: number | undefined;
+  let reflow = false;
+  const frame = (chunk: unknown): unknown => {
+    if (chunk === EXIT_ALT_SCREEN) active = false;
+    if (chunk === INK_ENTER_ALT_SCREEN) active = true;
+    if (!active || typeof chunk !== 'string') return chunk;
+    const cols: unknown = Reflect.get(stream, 'columns', stream);
+    const previous = width;
+    width = typeof cols === 'number' && cols > 0 ? cols : undefined;
+    if (chunk === INK_ENTER_ALT_SCREEN) {
+      reflow = false;
+      return ENTER_ALT_SCREEN;
+    }
+    if (chunk.startsWith(INK_CLEAR_TERMINAL))
+      return CLEAR_ALT_SCREEN + chunk.slice(INK_CLEAR_TERMINAL.length);
+    // Ink erases first, then can redraw the OLD layout before React receives
+    // the new width. Home the first replacement frame too. A bare erase
+    // ends in cursor-to-column-one and is not yet that replacement.
+    if (width !== undefined && previous !== undefined && width < previous) {
+      reflow = true;
+      return CLEAR_ALT_SCREEN + chunk;
+    }
+    if (reflow && chunk.startsWith('\x1b[2K') && !chunk.endsWith('\x1b[G')) {
+      reflow = false;
+      return CLEAR_ALT_SCREEN + chunk;
+    }
+    return chunk;
+  };
   const wrapper = new Proxy(stream, {
     get: (target, property): unknown => {
       const value: unknown = Reflect.get(target, property, target);
       if (typeof value !== 'function') return value;
       if (property !== 'write') return value.bind(target);
       return (chunk: unknown, ...rest: unknown[]): unknown =>
-        Reflect.apply(value, target, [
-          chunk === INK_ENTER_ALT_SCREEN ? ENTER_ALT_SCREEN : chunk,
-          ...rest,
-        ]);
+        Reflect.apply(value, target, [frame(chunk), ...rest]);
     },
   });
   WRAPPERS.set(stream, wrapper);

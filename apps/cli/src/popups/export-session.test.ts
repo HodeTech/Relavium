@@ -8,7 +8,7 @@ import { recordingCase, verifyRecording } from '../diagnostics/recording.test-su
  */
 import { describe, expect, it, vi } from 'vitest';
 
-import { SESSION_EXPORT_REVIEW_SENTENCE } from '../chat/export.js';
+import { SESSION_EXPORT_REVIEW_CARD } from '../chat/export.js';
 import { createChordGuard } from '../render/tui/chord-guard.js';
 import { CTRL, ENTER, ESC } from './doctor.test-support.js';
 import {
@@ -38,13 +38,14 @@ import type { SessionExportPort, SessionExportView } from './report-port.js';
 import { reportRig, settleWork, type ReportRig } from './report.test-support.js';
 
 it('keeps the complete real export review visible in both screen modes', () => {
-  const target = '.relavium/workflows/' + 'a'.repeat(64) + '.relavium.yaml';
+  const target = '.relavium/workflows/' + 'a'.repeat(128) + '.relavium.yaml';
   for (const placement of ['overlay', 'replace'] as const) {
     for (const overwrites of [false, true]) {
-      const content = exportReviewContent({ target, overwrites }, SESSION_EXPORT_REVIEW_SENTENCE);
+      const content = exportReviewContent({ target, overwrites }, SESSION_EXPORT_REVIEW_CARD);
       const box = popupGeometry({ columns: 80, rows: 24, kind: 'standard', placement, rail: true });
       if (content.kind !== 'report' || !box.fits) throw new Error('Review unavailable');
       expect(content.lines.join(' ')).toContain('Chat approvals do not transfer');
+      expect(content.lines.length).toBeLessThanOrEqual(10);
       expect(content.lines.length).toBeLessThanOrEqual(bodyPageRows(content, false, box));
     }
   }

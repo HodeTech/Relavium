@@ -65,8 +65,12 @@ const SESSION_EXPORT_REVIEW =
 /** Fixed, value-free successful-export notice: interactive transcript or plain/JSON stderr. */
 export const SESSION_EXPORT_REVIEW_NOTICE = `note: ${SESSION_EXPORT_REVIEW}\n`;
 
-/** The same words as a sentence of their own, as the in-chat `/export` popup shows them above its answer (ADR-0148 §10). */
+/** Full review for the session preview. */
 export const SESSION_EXPORT_REVIEW_SENTENCE = `${SESSION_EXPORT_REVIEW.charAt(0).toUpperCase()}${SESSION_EXPORT_REVIEW.slice(1)}`;
+
+// Leave room for the longest destination and the access warning at 80 columns.
+export const SESSION_EXPORT_REVIEW_CARD =
+  'Scaffold. Context and summaries may be lost. Worker evidence is omitted but quotes can remain. Check chat, @ files, ! output, agent text and old snapshots before use.';
 
 export interface ExportSessionOptions extends ExportOwner {
   /** The base dir a relative `outPath` (or the default `<sessionId>.relavium.yaml`) resolves against — the launch cwd. */

@@ -2867,6 +2867,7 @@ describe('chatCommand', () => {
       );
       expect(err()).not.toContain('PRIVATE_');
       expect(out()).not.toContain('note: exported workflow');
+      expect(err().includes('relavium provider explain <provider>')).toBe(!json);
       // The file name is the title's slug by design (MVP-A3) — the transcript text itself is not echoed.
       expect(existsSync(exportedAt(cwd, 'private-user-sentinel'))).toBe(true);
       if (json) {

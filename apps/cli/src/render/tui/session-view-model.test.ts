@@ -575,7 +575,7 @@ describe('session-view-model', () => {
       const e = events();
       const state = reduceAll([e.started(), e.turnStarted()]);
       const hint = QUEUE_NOTICE['not-plain'];
-      expect(hint).toContain('Empty input + Down for Activity');
+      expect(hint).toContain('If Activity shows, empty input + Down');
       const other = appendWarning(appendWarning(state, 'keep this', 'session'), 'another');
       const busy = appendWarning(appendWarning(other, hint), hint);
       expect(busy.warnings).toEqual(['keep this', 'another', hint]);

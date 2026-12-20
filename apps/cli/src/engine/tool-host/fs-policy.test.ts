@@ -518,6 +518,7 @@ describe('exact private host scratch descriptors (no production allocator)', () 
       const fs = capability(createFsPathPolicy({ workspaceDir: workspace, scratch: descriptor }));
       mkdirSync(join(scratch, 'public'), { mode: 0o755 });
       chmodSync(join(scratch, 'public'), 0o755); // intentional even under umask 077
+      expect(statSync(join(scratch, 'public')).mode & 0o777).toBe(0o755);
       writeFileSync(join(scratch, 'public', 'a.txt'), 'private');
       await expect(fs.readFile(join(scratch, 'public', 'a.txt'), {})).rejects.toThrow();
       chmodSync(scratch, 0o755);

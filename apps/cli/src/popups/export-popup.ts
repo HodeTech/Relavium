@@ -77,13 +77,10 @@ export function exportReviewContent(view: SessionExportView, review: string): Po
     return exportPrepareFailedContent('The workflow destination cannot be shown safely.');
   return {
     kind: 'report',
-    // Review the entire target and notice together, including in scrollback mode.
-    page: true,
     lines: [
       ...wrapPopupText(EXPORT_QUESTION),
       ...wrapPopupText(view.target),
       ...wrapPopupText(view.overwrites ? EXPORT_OVERWRITES : EXPORT_NEW_FILE),
-      '',
       ...wrapPopupText(review),
       ...wrapPopupText(EXPORT_ACCESS),
     ],

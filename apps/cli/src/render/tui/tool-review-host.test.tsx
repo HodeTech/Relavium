@@ -642,6 +642,44 @@ function longChangePreview(): ToolPreview {
 describe.each(['chat', 'home'] as const)('docked approval card %s (ADR-0129)', (host) => {
   const settle = (): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, 60));
 
+  it.each(['make_directory', 'write_file'])(
+    'explains a distinct file proposal after a denied %s in this turn',
+    async (toolId) => {
+      const f = fixture(host, true, false);
+      await f.ready();
+      f.store.applyToolLiveEvent({ phase: 'started', callId: 'previous', toolId });
+      f.store.applyToolLiveEvent({
+        phase: 'completed',
+        callId: 'previous',
+        toolId,
+        outcome: 'denied',
+      });
+      // The earlier refusal can fall out of the bounded list before the next proposal.
+      for (let i = 0; i < 18; i++) {
+        const read = { callId: String(i), toolId: 'read_file' };
+        f.store.applyToolLiveEvent({ phase: 'started', ...read });
+        f.store.applyToolLiveEvent({ phase: 'completed', ...read, outcome: 'success' });
+      }
+      f.store.applyToolLiveEvent({ phase: 'started', callId: 'another', toolId: 'write_file' });
+      const answer = f.store.requestApproval(
+        request,
+        false,
+        undefined,
+        {
+          callId: 'another',
+          preview: { ...poemPreview(1), target: 'sub/report.md', foldersToCreate: 1 },
+        },
+        undefined,
+        { why: 'mode_ask', onShown: () => undefined },
+      );
+      await vi.waitFor(() => expect(f.text()).toContain('Earlier denial stands.'));
+      expect(f.text()).toContain('Ask reviews each new file action.');
+      await settle();
+      f.input.push(CTRL_N);
+      expect(await answer).toMatchObject({ outcome: 'reject' });
+    },
+  );
+
   it('keeps the denial field usable when the folder and diff need every warning row', async () => {
     const f = fixture(host, true, false);
     await f.ready();

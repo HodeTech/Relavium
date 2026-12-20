@@ -68,6 +68,9 @@ export interface CostPresentation {
   readonly durabilityBroken?: boolean;
   readonly nativeCredits?: readonly NativeCreditSpending[];
   readonly routeHeldMicrocents?: number;
+  readonly noChargeAttempt?: ReturnType<
+    ReturnType<typeof createRouteSpendStore>['reviewSessionNoChargeAttempt']
+  >;
   readonly receipts?: ReturnType<
     ReturnType<typeof createRouteSpendStore>['reviewSessionUsdReceipts']
   >;
@@ -183,6 +186,7 @@ export function costParts(
   const headline = usageHeadline(rows, totalCostMicrocents, opts.coverage);
   const externalEvidence =
     (opts.routeHeldMicrocents ?? 0) > 0 ||
+    opts.noChargeAttempt !== undefined ||
     (opts.receipts?.length ?? 0) > 0 ||
     (opts.nativeCredits?.length ?? 0) > 0 ||
     opts.durabilityBroken === true;
@@ -195,6 +199,15 @@ export function costParts(
     head: formatNativeCreditSpending(row),
     tail: '',
   }));
+  if (opts.noChargeAttempt !== undefined) {
+    notes.push({
+      head:
+        opts.noChargeAttempt === 'settled'
+          ? 'No-charge attempt on record · $0 reserved · settled at $0.'
+          : 'No-charge attempt on record · $0 reserved · outcome unconfirmed.',
+      tail: '',
+    });
+  }
   const usage = observedUsage(rows, opts.coverage);
   const count = (n: number) => n.toLocaleString('en-US');
   if (!usage.overflow && usage.calls > 0) {
@@ -327,6 +340,14 @@ export function costParts(
       head: `Provider receipts hold ${formatUsdExact(routeHeld)} of USD capacity. Review /cost --receipts against provider billing. /cost --release leaves these holds in place.`,
       tail: '',
     });
+  }
+  if (
+    routeHeld === 0 &&
+    opts.receipts?.length === 0 &&
+    !opts.durabilityBroken &&
+    (usage.unknown > 0 || opts.coverage?.unverified || (opts.coverage?.unknownCalls ?? 0) > 0)
+  ) {
+    for (const head of receiptReviewLines(opts)) notes.push({ head, tail: '' });
   }
   if (opts.released !== undefined && opts.released > 0) {
     notes.push({

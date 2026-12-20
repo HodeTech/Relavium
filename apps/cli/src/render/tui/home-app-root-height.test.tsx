@@ -51,7 +51,7 @@ describe('a native card the screen cannot hold: the landing root is one row (HA0
         if (renderer === 'alt') {
           const notice = lastFrameRows(m.raw());
           expect(notice[0]).toContain('Enlarge to 80x24');
-          expect(notice).toHaveLength(19);
+          expect(notice.length).toBeLessThan(19);
         }
         const channel = m.channel;
         if (channel === undefined) throw new Error('no native channel');
@@ -85,11 +85,15 @@ it('does not erase terminal scrollback when crossing the Home width floor and re
   try {
     await m.settle();
     const offset = m.raw().length;
-    size = { cols: 70, rows: 24 };
-    resize();
-    await m.settle();
-    expect(m.frame().join(' ')).toContain('Enlarge to 80x24');
+    for (const rows of [24, 23, 21, 15, 12]) {
+      size = { cols: 70, rows };
+      m.resize(size.cols, size.rows);
+      resize();
+      await m.settle();
+      expect(m.frame().join(' ')).toContain('Enlarge to 80x24');
+    }
     size = { cols: 80, rows: 24 };
+    m.resize(size.cols, size.rows);
     resize();
     await m.settle();
     expect(m.frame().join(' ')).not.toContain('Enlarge');

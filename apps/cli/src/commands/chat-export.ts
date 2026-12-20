@@ -13,6 +13,7 @@ import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import type { CliIo } from '../process/io.js';
 import type { GlobalOptions } from '../process/options.js';
 import { displayPathHere } from '../render/display-roots.js';
+import { PLAIN_SESSION_EXPORT_NOTICE } from './plain-export-notice.js';
 import { sanitizeInline, stringifyJsonLine } from '../render/sanitize.js';
 
 /**
@@ -76,7 +77,7 @@ export function chatExportCommand(
       force: args.force,
     });
 
-    deps.io.writeErr(SESSION_EXPORT_REVIEW_NOTICE);
+    deps.io.writeErr(deps.global.json ? SESSION_EXPORT_REVIEW_NOTICE : PLAIN_SESSION_EXPORT_NOTICE);
 
     // A human line names the file project-relative or from ~ (ADR-0145 §8); the machine event below keeps the path as written.
     const shownPath = displayPathHere(result.path, deps.global.cwd, homeDir);

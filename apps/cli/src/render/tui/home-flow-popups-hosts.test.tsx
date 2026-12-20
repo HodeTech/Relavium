@@ -14,6 +14,7 @@ import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
 
+import { SESSION_EXPORT_REVIEW_CARD } from '../../chat/export.js';
 import { createInlineWorkflowActivity } from '../../chat/inline-activity.js';
 import { WorkerProjection } from '../../delegation/worker-activity.js';
 import { createDelegationsActivityPort } from '../../home/hosted-activity.js';
@@ -402,22 +403,53 @@ function recordNotifications(m: HomeMount): {
 }
 
 /** The chat's `/export` port: a fake whose one write is counted. */
-function exportPort() {
+function exportPort(target = '.relavium/workflows/fix-the-test.relavium.yaml') {
   const commit = vi.fn(() => ({ target: '.relavium/workflows/fix-the-test.relavium.yaml' }));
   const port: ReportsPort = {
     surface: 'standalone-chat',
     export: {
       prepare: () => ({
-        target: '.relavium/workflows/fix-the-test.relavium.yaml',
+        target,
         overwrites: false,
       }),
       commit,
       failure: () => 'The export failed.',
-      review: 'Exported workflow is a scaffold; review it before committing.',
+      review: SESSION_EXPORT_REVIEW_CARD,
     },
   };
   return { port, commit };
 }
+
+describe.each(['standalone-chat', 'chat'] as const)('inline export in %s', (host) => {
+  it.each([30, 64, 128])(
+    'preserves scrollback on shrink with %i slug characters',
+    async (length) => {
+      const variant = { renderer: 'inline' as const, color: false, size: { cols: 80, rows: 24 } };
+      const { port, commit } = exportPort(
+        '.relavium/workflows/' + 'a'.repeat(length) + '.relavium.yaml',
+      );
+      const m =
+        host === 'chat'
+          ? await mountHostedChat(variant, { reports: { ...port, surface: 'home-chat' } })
+          : mountStandaloneChat(variant, { reports: port });
+      try {
+        await m.settle();
+        await m.typeLine('/export');
+        await vi.waitFor(() => expect(m.text()).toContain('Write the file'));
+        await m.settle();
+        const offset = m.raw().length;
+        m.resize(80, 17);
+        await m.settle();
+        m.resize(80, 24);
+        await m.settle();
+        expect(m.raw().slice(offset)).not.toContain('[3J');
+        expect(commit).not.toHaveBeenCalled();
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+});
 
 describe.each(VARIANTS)('/export in a chat, $renderer at 80×24', (variant) => {
   it.each(['standalone-chat', 'chat'] as const)(

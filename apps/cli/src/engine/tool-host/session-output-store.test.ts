@@ -728,6 +728,7 @@ describe('private session-instance output store', () => {
     if (process.platform !== 'win32') {
       await mkdir(join(home, '.relavium'), { mode: 0o755 });
       await chmod(join(home, '.relavium'), 0o755); // fixture must be permissive
+      expect((await lstat(join(home, '.relavium'))).mode & 0o777).toBe(0o755);
       await expect(create()).rejects.toMatchObject({ reason: 'unsafe_path' });
     }
   });

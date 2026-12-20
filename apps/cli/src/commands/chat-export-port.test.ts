@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createClient, createSessionStore, runMigrations, type DbClient } from '@relavium/db';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { SESSION_EXPORT_REVIEW_SENTENCE } from '../chat/export.js';
+import { SESSION_EXPORT_REVIEW_CARD } from '../chat/export.js';
 import { scriptedResolver, textTurn } from '../chat/test-support.js';
 import type { ReportsPort } from '../popups/report-port.js';
 import { toUserFacing } from '../process/errors.js';
@@ -126,7 +126,9 @@ describe('the /export popup’s port, as the chat builds it', () => {
   it('an interactive chat is handed it: prepare writes nothing and names the file commit then writes, project-relative', async () => {
     await drive(true, false, ({ reports, ctx }) => {
       const port = reports?.export ?? fail('no export port');
-      expect(port.review).toBe(SESSION_EXPORT_REVIEW_SENTENCE);
+      expect(port.review).toBe(SESSION_EXPORT_REVIEW_CARD);
+      expect(port.review).toContain('quotes can remain');
+      expect(port.review).toContain('chat, @ files, ! output, agent text and old snapshots');
       const before = tree(cwd);
       const preview = port.prepare();
       expect(preview.overwrites).toBe(false);

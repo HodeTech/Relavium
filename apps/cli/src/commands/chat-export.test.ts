@@ -321,6 +321,7 @@ describe('chatExportCommand (2.P)', () => {
       );
       expect(err(), 'W2_EXPORT_MISSING_AGENT_POSITIVE').toContain('no stored agent');
       expect(err()).toContain('note: exported workflow is a scaffold');
+      expect(err().includes('relavium provider explain <provider>')).toBe(!json);
       if (json) expect(parseNdjson(out())).toHaveLength(1);
     },
   );

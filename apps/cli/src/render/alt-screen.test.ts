@@ -317,7 +317,7 @@ describe('homeAfterInkEnter', () => {
   /** A stream with a field that only it can read (`#cols`) and a method that gives back its own `this`: a method run on the wrapper instead of the stream is seen at once. */
   class FakeStream {
     readonly written: unknown[][] = [];
-    readonly columns = 97;
+    columns = 97;
     readonly isTTY = true;
     readonly #cols = 97;
     write(chunk: unknown, ...rest: unknown[]): boolean {
@@ -358,6 +358,36 @@ describe('homeAfterInkEnter', () => {
       ['a frame'],
       [`${INK_ENTER}x`],
       [EXIT_ALT_SCREEN],
+    ]);
+  });
+
+  it('homes a narrowed alternate frame without erasing primary scrollback', () => {
+    const { stream } = fakeStream();
+    const wrapped = homeAfterInkEnter(stream);
+    const full = '\x1b[2J\x1b[3J\x1b[H';
+    wrapped.write(INK_ENTER);
+    wrapped.write('first frame');
+    stream.columns = 27;
+    wrapped.write('narrow');
+    const erase = '\x1b[2K\x1b[G';
+    wrapped.write(erase);
+    wrapped.write(erase + 'replacement');
+    wrapped.write(erase + 'same size');
+    stream.columns = 80;
+    wrapped.write(full + 'wide');
+    wrapped.write(EXIT_ALT_SCREEN);
+    stream.columns = 20;
+    wrapped.write('primary');
+    expect(stream.written).toEqual([
+      [ENTER_ALT_SCREEN],
+      ['first frame'],
+      [CLEAR_ALT_SCREEN + 'narrow'],
+      [erase],
+      [CLEAR_ALT_SCREEN + erase + 'replacement'],
+      [erase + 'same size'],
+      [CLEAR_ALT_SCREEN + 'wide'],
+      [EXIT_ALT_SCREEN],
+      ['primary'],
     ]);
   });
 

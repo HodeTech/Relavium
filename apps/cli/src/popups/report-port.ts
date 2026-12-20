@@ -167,7 +167,7 @@ export interface SessionExportPort {
   readonly commit: (shown: SessionExportView) => { readonly target: string };
   /** What a fault of either says, in the product's words (never the fault's own message). */
   readonly failure: (cause: unknown) => string;
-  /** The review notice's sentence (`SESSION_EXPORT_REVIEW_NOTICE`'s): what the scaffold is, and what to review before committing it. */
+  /** Compact confirmation text that leaves room for the destination and access notice. */
   readonly review: string;
 }
 

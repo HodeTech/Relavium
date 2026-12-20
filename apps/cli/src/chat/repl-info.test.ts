@@ -31,6 +31,29 @@ describe('costNotice', () => {
     expect(notice).toContain('Provider receipts hold $0.00000001');
     expect(notice).not.toContain('No model calls');
     expect(notice).not.toContain('Est. $');
+    const coverage = { unverified: true, pendingInvocations: 0, unknownCalls: 1 };
+    const empty = 'No open USD receipts for this conversation.';
+    const reviewed = costNotice(0, [], { coverage, receipts: [] });
+    expect(reviewed).toContain(empty);
+    expect(reviewed).not.toContain('No-charge');
+    expect(costNotice(0, [], { coverage, noChargeAttempt: 'unconfirmed' })).toContain(
+      '$0 reserved · outcome unconfirmed',
+    );
+    const mixed = costNotice(500, [], {
+      coverage,
+      noChargeAttempt: 'settled',
+      routeHeldMicrocents: 1,
+    });
+    expect(mixed).toContain('No-charge attempt on record · $0 reserved · settled at $0');
+    expect(mixed).toContain('Provider receipts hold $0.00000001');
+    expect(costNotice(500, [], { coverage, receipts: [] })).toContain(empty);
+    expect(costNotice(0, [], { coverage })).not.toContain(empty);
+    expect(costNotice(0, [], { coverage, receipts: [], routeHeldMicrocents: 1 })).not.toContain(
+      empty,
+    );
+    expect(costNotice(0, [], { coverage, receipts: [], durabilityBroken: true })).not.toContain(
+      empty,
+    );
   });
 
   it('formats the cumulative spend in USD (micro-cents → $X.XXXX)', () => {
