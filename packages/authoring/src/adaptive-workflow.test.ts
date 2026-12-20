@@ -29,7 +29,8 @@ describe('one read-only project assignment', () => {
   it('round-trips only the capability, never the brief, live choice or report', () => {
     const yaml = adaptiveJobDocument(job);
     expect(yaml).not.toMatch(/private|inherit|one call at a time/u);
-    expect(yaml).toContain('Batch independent reads');
+    expect(yaml).not.toContain('Batch independent reads');
+    expect(yaml).toContain('Reserve a request for the report.');
     const parsed = detectAndParse(yaml, 'proposal', 'project.relavium.yaml');
     expect(() => validateGeneratedArtifact(parsed)).not.toThrow();
     expect(serializeAuthored(parsed)).toBe(yaml);

@@ -1462,7 +1462,15 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
       const { gaps: required, optionalOmissions = [] } = this.view.observation;
       const gaps = [...required, ...optionalOmissions];
       const guidance = this.#guidance.get(a.id);
-      const packet = assignmentPacket(job, plan, this.#receipts, gaps, guidance, this.#historical);
+      const packet = assignmentPacket(
+        job,
+        plan,
+        this.#receipts,
+        gaps,
+        guidance,
+        this.#historical,
+        route.parallelToolCalls,
+      );
       const source = job.answer ? a.id : a.continueFrom?.id;
       const history = source
         ? this.#history.get(source)

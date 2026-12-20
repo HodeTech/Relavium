@@ -180,6 +180,7 @@ export function inspectRoutes(check: object = {}) {
 }
 
 export interface WorkerRoute {
+  readonly parallelToolCalls?: true;
   readonly reasoningFacts: ReasoningFacts;
   readonly recipient: string;
   readonly inspect: (pages: CatalogRead) => boolean;
@@ -1060,6 +1061,9 @@ export class WorkerChoices {
       if (!returns()) return issue;
       if (grant && scope === 'task') grant.owner = owner;
       return {
+        ...(entry.connectionCapabilities?.parallelToolCalls
+          ? { parallelToolCalls: true as const }
+          : {}),
         reasoningFacts: reasoningFacts(entry.modelId, entry.provider, entry),
         recipient: local(entry, undefined).connection + ' · ' + entry.modelId,
         model: entry.modelId,

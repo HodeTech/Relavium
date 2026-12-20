@@ -66,11 +66,12 @@ export function assignmentPacket(
   gaps: readonly string[],
   guidance?: string,
   historical = false,
+  parallelToolCalls = false,
 ) {
   const { assignment: a, answer } = task;
   const format =
     a.role === 'scout'
-      ? 'Inspect each exact input path once with its granted tool. For a single input, make just one call. Batch independent reads when possible. Return only JSON. Example for one input with id root: {"examined":["root"],"areas":[{"input":"root","detail":"observed paths and review area"}],"uncertainty":[]}. Copy inputs[].id exactly, once each in examined. Each area.input must be an assigned ID, never a discovered path. Put actual paths in detail. Only an empty unfiltered directory listing permits zero areas.'
+      ? 'Inspect each exact input path once with its granted tool. For a single input, make just one call. Return only JSON. Example for one input with id root: {"examined":["root"],"areas":[{"input":"root","detail":"observed paths and review area"}],"uncertainty":[]}. Copy inputs[].id exactly, once each in examined. Each area.input must be an assigned ID, never a discovered path. Put actual paths in detail. Only an empty unfiltered directory listing permits zero areas.'
       : a.role === 'synthesis'
         ? 'Return {observations:[{source:jobId,detail:string}],hypotheses:string[],disagreements:string[],uncertainty:string[],omissions:string[]}. Cite each report. Compare actual findings and record conflicting values even when individual reviewers did not label them as disagreements. Copy the supplied gap IDs exactly into omissions.'
         : 'Return {scope:jobId,examined:inputId[],conclusion:{kind:"findings",items:[{evidenceId:inputId,detail:string}]} OR {kind:"no-findings",basis:string},uncertainty:string[],omissions:inputId[]}. Examine each input with its read tool. Check exact wording, inclusive vs exclusive limits and line numbers including blank lines.';
@@ -81,6 +82,14 @@ export function assignmentPacket(
   });
   const packet = JSON.stringify({
     format,
+    ...(a.role === 'synthesis'
+      ? {}
+      : {
+          reads:
+            parallelToolCalls && a.inputs.length > 1
+              ? 'Batch independent reads within the offered limits. Reserve a request for the report.'
+              : 'Use one tool call per response. Reserve a request for the report.',
+        }),
     ...(historical
       ? {
           history:

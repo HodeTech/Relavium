@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { assignmentPacket } from './adaptive-report.js';
 import { AdaptiveEvidence } from './adaptive-evidence.js';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -29,6 +30,36 @@ const plan: AdaptivePlan = {
   reviewers: [inherit],
 };
 const start = { action: 'start' as const, operation: 'begin', plan };
+it('only recommends batching for multiple inputs on a parallel route', () => {
+  const packet = (parallel?: boolean, inputs = plan.scout.inputs) =>
+    assignmentPacket(
+      {
+        assignment: {
+          ...plan.scout,
+          id: 'scout',
+          role: 'scout',
+          inputs,
+          dependsOn: [],
+          covers: [],
+          optional: false,
+        },
+        revision: 1,
+        attempt: 1,
+      },
+      plan,
+      new Map(),
+      [],
+      undefined,
+      false,
+      parallel,
+    );
+  const inputs = [...plan.scout.inputs, { kind: 'directory' as const, id: 'src', path: 'src' }];
+  expect(packet(undefined, inputs)).toContain('one tool call per response');
+  expect(packet(false, inputs)).not.toContain('Batch independent reads');
+  expect(packet(true)).not.toContain('Batch independent reads');
+  expect(packet(true, inputs)).toContain('Batch independent reads');
+});
+
 function setup(
   options: Partial<ProjectOptions> = {},
   permission: 'task' | 'chat' | 'discover' = 'chat',

@@ -24,6 +24,22 @@ const inquiry = call('delegation_status', {
   inquiry: { purpose: 'workflow', tools: true },
 });
 describe('interactive project origin', () => {
+  it('requires a reviewed plan for a direct start with a separate approval sentence', () => {
+    const direct =
+      'Start a dynamic project review workflow with run_workflow for DEMO-421. Discover the project first, select reviewers from the findings and combine their results.';
+    const gate = ' Ask for approval before starting.';
+    const request = direct + gate + ' Read only, no edits or commands.';
+    expect(adaptiveIntent(request)).toBe('review');
+    for (const text of [
+      'Translate ' + request,
+      '“' + request + '”',
+      direct + ' Do not run.' + gate,
+      direct + ' Preview first.' + gate,
+      direct + ' Ask for approval before starting another task.',
+      direct + gate + ' Explain before running.',
+    ])
+      expect(adaptiveIntent(text)).toBe('preview');
+  });
   it.each([
     'Inspect the project, split up the review and run the independent jobs in parallel.',
     'Projeyi keşfet, görevleri bağımsız parçalara böl ve paralel çalıştır.',

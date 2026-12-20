@@ -46,9 +46,7 @@ function agent(id: string, job: AdaptiveOccurrence, fixed = false) {
               ? [
                   'Inspect each input once. Do not follow discovered paths. Put paths in area details and copy the assigned ID into input. After inspection return the requested JSON immediately.',
                 ]
-              : [
-                  'Batch independent reads within the offered limits to leave enough requests for the report.',
-                ]),
+              : ['Respect the available tool limits. Reserve a request for the report.']),
             ...(assignment.tools.includes('read_file') ? ['Read a file with read_file.'] : []),
             ...(assignment.tools.includes('list_directory')
               ? ['Inspect a directory with list_directory.']

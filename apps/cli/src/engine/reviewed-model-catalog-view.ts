@@ -408,7 +408,18 @@ function projectReviewed(
             ...(tools === true && roundTrip && key?.catalogToolQualification === true
               ? { toolsQualified: true }
               : {}),
-            connectionCapabilities: { streaming, tools, reasoning },
+            connectionCapabilities: {
+              streaming,
+              tools,
+              reasoning,
+              ...(tools === true &&
+              declared?.capabilities?.tools === true &&
+              declared.capabilities.parallel_tools === true &&
+              model.capabilities?.parallel_tools === true &&
+              profile?.compat.parallel_tools === 'boolean'
+                ? { parallelToolCalls: true as const }
+                : {}),
+            },
             ...(promptCache === undefined ? {} : { promptCacheSupported: promptCache }),
             effortTiers: decision.controls.effortTiers,
             lifecycle: decision.lifecycle,

@@ -39,6 +39,7 @@ export interface ModelPickerEntry extends ModelCatalogEntry {
   readonly connectionCapabilities?: {
     readonly streaming: boolean | undefined;
     readonly tools: boolean | undefined;
+    readonly parallelToolCalls?: true;
     readonly reasoning: boolean | undefined;
   };
   readonly effortTiers?: readonly ReasoningEffort[];

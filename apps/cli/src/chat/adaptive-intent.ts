@@ -57,6 +57,12 @@ export function adaptiveIntent(raw: string): ProjectIntent | undefined {
   const scoped = /^(?:please\s+)?(?:run|execute|start|launch)\b/u.test(text)
     ? text
         .replace(/\bread[-‐\s]only\b/gu, 'read-restricted')
+        // A standalone request for pre-start approval still needs the
+        // plan card. Leave every other "before" and negative clause intact.
+        .replace(
+          /([.!]\s+)ask for approval before starting(?=\s*(?:[.!](?:\s|$)|$))/u,
+          '$1ask for approval',
+        )
         // Only a complete, sentence-final file restriction qualifies.
         // A coordinated negation can also forbid execution itself.
         .replace(

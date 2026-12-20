@@ -205,7 +205,7 @@ export function authoredSystemPrompt(source: AuthoredSystemPromptSource): Author
             ...(source.mode === 'linked'
               ? []
               : [
-                  'To revise, send one adaptive object with action "revise", operation, run, base, reason and tasks. No plan field. Each review needs dependsOn ["scout"] or another dependency. Copy relevant IDs from requiredIds into covers. Use only granted reads for the exact paths from discovery. Only a directory can use ".". Join with omissions [] after all required outcomes are covered.',
+                  'To revise, send one adaptive object with action "revise", operation, run, base, reason and tasks. No plan field. Each review needs dependsOn ["scout"] or another dependency. Copy relevant IDs from requiredIds into covers. Use only granted reads for the exact paths from discovery. Only a directory can use ".". Budget one request per input and one per report. Split large reviews across revisions and allow for synthesis. Join with omissions [] after all required outcomes are covered.',
                 ]),
             'Report actual outcomes, gaps, uncertainty and costs. Compare findings directly and flag conflicting values even if a synthesis lists no disagreements. Stop calling tools once the final report arrives.',
           ]),

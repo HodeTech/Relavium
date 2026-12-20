@@ -308,6 +308,11 @@ it.each(['turn_limit', 'budget_exceeded'] as const)(
         const built = host.built();
         if (active === undefined || built === undefined) throw new Error('Expected an active chat');
         expect(active.store.getSnapshot().state.sessionTurnCap).toBe(limited ? 1 : undefined);
+        // Establish a real charged turn before testing rejection of the much larger queued draft.
+        expect(built.session.lastRequestComposition()).toBeDefined();
+        expect(
+          host.sessions.loadFull(built.sessionId)?.messages.filter((m) => m.role === 'user'),
+        ).toHaveLength(1);
         const completion = vi.fn();
         const unsubscribe = built.handle.subscribe((event) => {
           if (event.type === 'session:turn_completed') completion(event.error?.code);
@@ -363,7 +368,7 @@ it.each(['turn_limit', 'budget_exceeded'] as const)(
       },
       limited
         ? { maxTurns: 1 }
-        : { maxTokens: 32, maxCostMicrocents: 500_000, onExceed: 'fail', strictCostCap: true },
+        : { maxTokens: 32, maxCostMicrocents: 650_000, onExceed: 'fail', strictCostCap: true },
     );
   },
 );
