@@ -757,7 +757,7 @@ export const mutations = [
       });`,
     '      command.exitOverride();',
     ['apps/cli/src/run.test.ts'],
-    45,
+    48,
     'SECRETS_CAUSAL_RUN_COMMANDER_OPACITY: human keeps parser values opaque',
     'SECRETS_CAUSAL_RUN_COMMANDER_OPACITY',
     ['human verbose', 'JSON', 'JSON verbose'].map((mode) => ({
@@ -984,14 +984,16 @@ export const mutations = [
   control(
     'provider-header-dormant-wire',
     'apps/cli/src/engine/providers.ts',
-    '      fetch: getValidatedFetch(),',
+    `      fetch,
+      fetchChecksBeforeDispatch: isValidatedFetch(fetch),`,
     `      fetch: async (input, init, options) => {
         const request = new Request(input, init);
         for (const [name, value] of Object.entries(row.defaultHeaders)) {
           request.headers.set(name, value);
         }
-        return getValidatedFetch()(request, undefined, options);
-      },`,
+        return fetch(request, undefined, options);
+      },
+      fetchChecksBeforeDispatch: isValidatedFetch(fetch),`,
     ['apps/cli/src/engine/provider-headers.test.ts'],
     18,
     'custom openai generate: FS_CAUSAL_PROVIDER_HEADER_WIRE keeps legacy maps inert with a positive protocol outcome',
