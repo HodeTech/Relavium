@@ -370,7 +370,14 @@ On the desktop, stdio MCP servers are managed as child processes by the Rust bac
 
 A `stdio` MCP server is a **local program the artifact chooses**. Before any surface spawns one, the user must
 have consented to that exact program on that machine ([ADR-0084](../../decisions/0084-consent-before-a-local-mcp-spawn.md)).
-Network transports need no consent — there is no local process — and this is a **host** decision at one
+Authored stdio references recheck the registration and credential revisions
+at send time. The spawn decision covers the program. Tool grants and the
+authored allowlist still govern the namespaced registry. A built-in chat
+attachment also checks the specific approved tool name and its live proof
+under the operator claim at dispatch. The manager passes through the host
+admission check for that connection.
+
+Network transports need no spawn consent. This is a **host** decision at one
 chokepoint, never an engine one: `packages/core` neither knows nor asks.
 
 This section is the contract, not one surface's implementation. The Node hosts (CLI, VS Code) implement it
@@ -536,7 +543,8 @@ The writer contract is in [config](../contracts/config-spec.md#mcp-registration-
 
 Bearer is supported over certificate-validated public HTTPS with Streamable
 HTTP or its supported legacy SSE transport. Reject Bearer on stdio, WebSocket,
-plaintext HTTP and any declaration with `allow_local_endpoint`. An
+plaintext HTTP and any declaration with `allow_local_endpoint: true`.
+An explicit `false` leaves the public HTTPS requirement in force. An
 unauthenticated admitted local server retains its existing transport policy.
 Reject redirects. Qualify continuation paths from the approved connection.
 A continuation may send a credential only to the exact endpoint or another
