@@ -1071,11 +1071,15 @@ function ContentColumn(
   );
 }
 
-function reportLabels(chips: ResultChips, width: number): string {
+function reportLabels(chips: ResultChips, width: number, plain: boolean): string {
   const available = Math.floor((width - chips.labels.length + 1) / chips.labels.length);
   return chips.labels
     .map((text, index) =>
-      clipLine(String(index + 1) + '. ' + text.replace(/\s+/gu, ' '), available),
+      clipLine(
+        String(index + 1) + '. ' + text.replace(/\s+/gu, ' '),
+        available,
+        plain ? '...' : '…',
+      ),
     )
     .join(' ');
 }
@@ -1387,7 +1391,7 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
                 plain,
               )}
             />
-            <Text>{reportLabels(props.resultChips, grid.content)}</Text>
+            <Text>{reportLabels(props.resultChips, grid.content, plain)}</Text>
           </Box>
         )}
         {/* The context-aware hint (2.5.C S6): at an EMPTY idle prompt the `/` palette is the command-discovery entry point and the key that

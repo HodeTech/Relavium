@@ -1568,3 +1568,47 @@ it('keeps a complete stop action after long commands in the plain host form', ()
   expect(busy.text).toMatch(/^~ ! run x+\.{3} \| Esc cancels it$/u);
   expect(busy.text.length).toBeLessThanOrEqual(68);
 });
+
+it.each([false, true])(
+  'marks only the actual error after a tool notice (written %s)',
+  (written) => {
+    const rows = wrapTranscript(
+      [
+        {
+          role: 'assistant',
+          text: '',
+          summary: {
+            stopReason: 'error',
+            errorCode: 'tool_failed',
+            tokensUsed: { input: 0, output: 0 },
+            toolStop: { ...(written ? { written: true } : {}), limit: 'correction_limit' },
+          },
+        },
+      ],
+      200,
+    );
+    const marked = rows.flatMap((row) =>
+      row.outcome ? [row.text.slice(row.outcome.start, row.outcome.end)] : [],
+    );
+    expect(marked).toEqual(['error: tool_failed']);
+  },
+);
+
+it('leaves provider prose unmarked when the summary has no error code label', () => {
+  const rows = wrapTranscript(
+    [
+      {
+        role: 'assistant',
+        text: '',
+        summary: {
+          stopReason: 'error',
+          tokensUsed: { input: 0, output: 0 },
+          errorCode: 'provider_auth',
+          errorMessage: SCOPED_REFUSAL_NOTICE[401],
+        },
+      },
+    ],
+    80,
+  );
+  expect(rows.find((row) => row.style === 'summary')?.outcome).toBeUndefined();
+});

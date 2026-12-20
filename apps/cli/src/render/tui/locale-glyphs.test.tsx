@@ -1,8 +1,9 @@
 import './force-color.js';
 import { Box } from 'ink';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render } from 'ink-testing-library';
 
+import { DiagnosticController } from '../../diagnostics/controller.js';
 import { captureIo } from '../../test-support.js';
 import { stripTerminalControls } from '../sanitize.js';
 import { createSurfaceDisplay } from '../surface-display.js';
@@ -12,6 +13,11 @@ import { emptyEditor } from './chat-input.js';
 import { transcriptDocument, transcriptRows, transcriptSelectionText } from './chat-projection.js';
 import { createChatStore } from './chat-store.js';
 import { CheckpointCardHost } from './checkpoint-card-view.js';
+import { withDiagnosticStatus } from './diagnostic-status.js';
+import { StatusRow } from './home-landing.js';
+import { PromptEditor } from './prompt-view.js';
+import { InstructionConsentHost } from './instruction-consent-view.js';
+import { instructionRequest, reviewRequest } from './surface-matrix/instruction-fixture.js';
 import { waitFor } from './harness-util.js';
 import { INITIAL_SCROLL } from './scroll.js';
 import { FULLSCREEN_TRANSCRIPT_BOUND, type TranscriptEntry } from './session-view-model.js';
@@ -175,4 +181,71 @@ it('adapts summary separators and token labels only on screen while keeping mode
   expect(rows[1]?.text).toBe('error: provider_auth | 1 in 2 out');
   expect(rows[2]?.text).toMatch(/^-> Provider authentication/u);
   expect(transcriptDocument(transcript)).toContain('error: provider_auth · ↑1 ↓2');
+});
+
+it.each([true, false])(
+  'keeps consent and both review sheets plain at 80 columns (colour %s)',
+  async (color) => {
+    const size = { cols: 80, rows: 24 };
+    for (const kind of ['instruction-consent', 'model-review', 'project-review'] as const) {
+      const store = createChatStore(color, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+      const controller = new AbortController();
+      const request = kind === 'instruction-consent' ? instructionRequest() : reviewRequest(kind);
+      const answer = store
+        .requestInstructionConsent(request, controller.signal)
+        .catch(() => undefined);
+      const card = (
+        <InstructionConsentHost store={store} size={size} color={color} hasCustody={() => true} />
+      );
+      const mount = mountInk(color ? paintRoot(card, displayForC(true)) : card, {
+        renderer: 'alt',
+        color,
+        size,
+      });
+      try {
+        await mount.settle();
+        const frame = mount.frame().join('\n');
+        expect(frame).toContain(' | ');
+        expect(frame).not.toMatch(/[·↑↓←→]/u);
+        if (kind === 'instruction-consent') expect(frame).toContain('Skip for now');
+        else expect(frame).toContain('Left/Right page');
+        if (kind === 'model-review') {
+          expect(frame).toContain('Up/Down model');
+          expect(frame).toContain('PgUp/PgDn jump');
+          expect(frame).toContain('Esc cancel');
+        }
+      } finally {
+        controller.abort();
+        await answer;
+        mount.unmount();
+      }
+    }
+  },
+);
+
+it('keeps a keyless diagnostics label and overflow markers plain under a coloured C locale', () => {
+  const current = new DiagnosticController(() => {
+    throw new Error('Unexpected diagnostic connection');
+  });
+  vi.spyOn(current, 'status').mockReturnValue('Diagnostics on');
+  const capture = render(
+    paintRoot(
+      withDiagnosticStatus(
+        <Box flexDirection="column">
+          <StatusRow color cols={80} status={{ kind: 'keyless', line: 'Connect a provider' }} />
+          <PromptEditor
+            color
+            editor={{ text: 'first\nsecond\nthird\nfourth\nfifth', cursor: 0 }}
+            maxRows={3}
+          />
+        </Box>,
+        { current },
+      ),
+      displayForC(true),
+    ),
+  );
+  const frame = stripTerminalControls(capture.lastFrame() ?? '');
+  expect(frame).toContain('Diagnostics on | Connect a provider');
+  expect(frame).toContain('3 more');
+  expect(frame).not.toMatch(/[·▼▲]/u);
 });

@@ -44,6 +44,8 @@ const witnesses: Readonly<Record<string, readonly PaintExpectation[]>> = {
   'chat.approval-file-edit': [allow, deny],
   'standalone-chat.approval-command': [allow, deny],
   'chat.full-view': [deny, decision('[Ctrl+C]', 'stops the turn', '33')],
+  'chat.model-review': [decision('Enter', 'review'), decision('Esc', 'cancel')],
+  'standalone-chat.project-review': [decision('Esc', 'cancel')],
   'chat.instruction-consent': [
     decision('[Ctrl+Y]', 'Approve this text', '32'),
     decision('[Ctrl+N]', 'Skip for now', '31'),

@@ -35,7 +35,7 @@ import {
   type ReportState,
 } from './report-fixture.js';
 import { chatExportSurface } from './export-fixture.js';
-import { contextSurfacePort, instructionRequest } from './instruction-fixture.js';
+import { contextSurfacePort, instructionRequest, reviewRequest } from './instruction-fixture.js';
 import {
   driveOperatorSettings,
   driveSettings,
@@ -908,6 +908,24 @@ export const CHAT_SURFACES: readonly ChatSurface[] = chatSurfaces([
       );
     },
   },
+  ...(['model-review', 'project-review'] as const).map((name): ChatSurfaceDefinition => {
+    const landmark = name === 'model-review' ? 'Compact model' : 'Review project plan';
+    return {
+      name,
+      title:
+        name === 'model-review'
+          ? 'Model selection and permission review'
+          : 'Project workflow plan review',
+      exitKey: 'Esc',
+      landmark,
+      belowFloor: /Enlarge to 80x24/u,
+      open: async (m) => {
+        const signal = new AbortController().signal;
+        void m.store.requestInstructionConsent(reviewRequest(name), signal).catch(() => undefined);
+        await m.until(() => m.text().includes(landmark) || m.text().includes('Enlarge to 80x24'));
+      },
+    };
+  }),
   {
     name: 'report-context',
     title: 'The /context report with a loaded instruction',

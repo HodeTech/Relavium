@@ -173,13 +173,14 @@ export function StatusRow(
   props: Readonly<{ status: LandingStatus; cols: number; color: boolean }>,
 ): ReactElement {
   const { status } = props;
+  const plain = usePlainGlyphs(props.color);
   const diagnostic = useDiagnosticStatus();
   if (status.kind === 'facts')
     return <FactsRow facts={status.facts} cols={props.cols} color={props.color} />;
   if (status.kind === 'keyless')
     return (
       <Text {...colorProps(props.color, ROLE_COLOUR.accent)} wrap="truncate-end">
-        {diagnostic ? diagnostic + ' · ' : ''}
+        {diagnostic ? diagnostic + legendSeparator(plain) : ''}
         {status.line}
       </Text>
     );

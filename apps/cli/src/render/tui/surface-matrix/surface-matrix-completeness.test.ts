@@ -61,6 +61,171 @@ it.each(
   }
 });
 
+// Keep these obligations independent of both inventories. Removing a row and its
+// fixture together must still leave a failing test for a promised state.
+const REQUIRED_NON_COMMAND_SURFACES = [
+  'run-app.live',
+  ...[
+    'agents-detail',
+    'agents-empty',
+    'agents-unreadable',
+    'budget-card',
+    'doctor-detail',
+    'doctor-done',
+    'doctor-empty',
+    'doctor-error',
+    'doctor-line',
+    'doctor-running',
+    'empty-keyed',
+    'empty-keyless',
+    'empty-title',
+    'exit-guard',
+    'export-card',
+    'export-done',
+    'export-done-failed',
+    'first-run-setup',
+    'gate-card',
+    'gate-card-list',
+    'import-done',
+    'import-done-failed',
+    'import-path',
+    'init-done',
+    'init-done-failed',
+    'init-refused',
+    'loading',
+    'mcp-consent-card',
+    'mention',
+    'mode-confirm',
+    'mode-done',
+    'native-env-consent',
+    'native-failed-check-card',
+    'native-key-step',
+    'native-keychain-card',
+    'native-popup-busy',
+    'native-popup-chord',
+    'native-popup-done',
+    'native-popup-password',
+    'native-popup-picker',
+    'native-popup-select',
+    'native-popup-text',
+    'node-detail',
+    'notice',
+    'palette',
+    'populated-parked-run',
+    'popup',
+    'popup-populated',
+    'popup-selected-row',
+    'pricing-done',
+    'pricing-done-failed',
+    'pricing-rates',
+    'provider-done',
+    'provider-done-failed',
+    'provider-first-run',
+    'resume-restore',
+    'run-detail',
+    'run-launch-secret',
+    'run-launch-stacked',
+    'run-view',
+    'settings-models-apply',
+    'strip-focus',
+    'strip-focus-parked',
+    'tab-active',
+    'tab-history',
+    'tab-history-here',
+    'unreadable-run-card',
+    'work-mention',
+    'work-palette',
+    'work-prompt',
+    'workflows-detail',
+    'workflows-detail-empty',
+    'workflows-detail-long',
+    'workflows-detail-long-mid',
+    'workflows-detail-run',
+    'workflows-empty',
+    'workflows-overflow',
+    'workflows-unreadable',
+  ].map((name) => 'home.' + name),
+  ...[
+    'approval-command',
+    'approval-file-edit',
+    'attachment',
+    'continue-checkpoint',
+    'details-view',
+    'dock',
+    'doctor-done',
+    'doctor-line',
+    'full-view',
+    'idle',
+    'instruction-consent',
+    'mention',
+    'mode-confirm',
+    'mode-done',
+    'model-review',
+    'palette',
+    'permissions-armed',
+    'permissions-empty',
+    'popup',
+    'popup-rich',
+    'project-review',
+    'question-card',
+    'queue',
+    'reasoning-panel',
+    'report-cost-done',
+    'report-cost-error',
+    'report-cost-held',
+    'report-cost-loading',
+    'report-cost-release',
+    'report-workflows-empty',
+    'report-workflows-error',
+    'report-workflows-loading',
+    'reverse-search',
+    'running-turn',
+    'settings-effect',
+    'settings-form',
+    'settings-mode-use',
+    'settings-models-apply',
+    'web-review',
+  ].flatMap((name) => ['chat.' + name, 'standalone-chat.' + name]),
+];
+
+function requireStateMounts(mounts: readonly string[]) {
+  const ids = new Set(mounts);
+  for (const id of REQUIRED_NON_COMMAND_SURFACES) {
+    if (!ids.has(id)) throw new Error('Missing state ' + id);
+  }
+}
+
+// Witness names follow the command, with these host-specific exceptions.
+// This reverse lookup is deliberately separate from the command registry.
+const aliases: Readonly<Record<string, string>> = {
+  'native-provider-list': 'providers',
+  'settings-operator': 'settings',
+  'resume-picker': 'resume',
+  'run-launch': 'run',
+  'mode-flow': 'mode',
+  'permissions-popup': 'permissions',
+  'doctor-checks': 'doctor',
+  'export-confirm': 'export',
+};
+
+function requireWitnesses(
+  host: string,
+  witnesses: Readonly<Record<string, string>>,
+  mounts: readonly string[],
+) {
+  const seen = new Set<string>();
+  for (const [name, witness] of Object.entries(witnesses)) {
+    const id = host + '.' + witness;
+    if (seen.has(id) || mounts.filter((entry) => entry === id).length !== 1)
+      throw new Error('Expected one witness and mount for ' + id);
+    seen.add(id);
+    const command =
+      aliases[witness] ??
+      witness.replace(/^(?:report|settings)-/u, '').replace(/-(?:card|list)$/u, '');
+    if (name !== command) throw new Error('Incorrect witness for /' + name + ': ' + id);
+  }
+}
+
 describe('the surface matrix is complete', () => {
   const productIds = PRODUCT_SURFACES.map((surface) => surface.id);
   const registered = [
@@ -76,6 +241,22 @@ describe('the surface matrix is complete', () => {
 
   it('mounts exactly the product inventory', () => {
     expect([...registered].sort()).toEqual([...productIds].sort());
+    requireStateMounts(registered);
+  });
+
+  it('rejects lost states, swapped commands and duplicate witnesses or mounts', () => {
+    expect(() => requireStateMounts(registered.filter((id) => id !== 'chat.model-review'))).toThrow(
+      'Missing state chat.model-review',
+    );
+    expect(() =>
+      requireWitnesses('chat', { cost: 'report-agent', agent: 'report-cost' }, registered),
+    ).toThrow('Incorrect witness for /cost');
+    expect(() =>
+      requireWitnesses('chat', { cost: 'report-cost', agent: 'report-cost' }, registered),
+    ).toThrow('Expected one witness');
+    expect(() =>
+      requireWitnesses('chat', { cost: 'report-cost' }, [...registered, 'chat.report-cost']),
+    ).toThrow('Expected one witness');
   });
 
   it('every entry names its exit key and a landmark, and its id begins with its host', () => {
@@ -131,9 +312,10 @@ it.each(['home', 'home-chat', 'standalone-chat'] as const)(
     expect(placed('instant')).toEqual(instant.sort());
     expect(placed('popup')).toEqual(Object.keys(witnesses).sort());
     expect(commands.length).toBe(instant.length + Object.keys(witnesses).length);
-    const registered = new Set([...ALL_SURFACES, ...DRIVER_ENTRIES].map(({ id }) => id));
-    for (const [name, witness] of Object.entries(witnesses)) {
-      expect(registered.has(`${host}.${witness}`), name + ' → ' + witness).toBe(true);
-    }
+    requireWitnesses(
+      host,
+      witnesses,
+      [...ALL_SURFACES, ...DRIVER_ENTRIES].map(({ id }) => id),
+    );
   },
 );

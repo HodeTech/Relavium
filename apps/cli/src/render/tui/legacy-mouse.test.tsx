@@ -242,3 +242,45 @@ it('retires delayed reports and partial UTF-8 with the raw input owner', async (
     vi.useRealTimers();
   }
 });
+
+it('flushes partial delimiters without losing the paste boundary across delayed reads', () => {
+  const reader = legacyMouseFilter();
+  const start = '\x1b[200~';
+  const end = '\x1b[201~';
+  for (const split of [1, 2, 3, 4, 5]) {
+    expect(reader.push(start.slice(0, split))).toBe('');
+    expect(reader.flushDelay()).toBe(split === 1 ? 20 : 200);
+    expect(reader.flush()).toBe(start.slice(0, split));
+    if (split === 5) expect(reader.push('~' + REPORT)).toBe('~' + REPORT);
+    else expect(reader.push(start + REPORT)).toBe(start + REPORT);
+    expect(reader.push(end.slice(0, split))).toBe('');
+    expect(reader.flushDelay()).toBe(split === 1 ? 20 : 200);
+    expect(reader.flush()).toBe(end.slice(0, split));
+    expect(reader.push(end.slice(split) + REPORT + 'x')).toBe(end.slice(split) + 'x');
+  }
+});
+
+it('wakes the native reader after 200 ms for a truncated paste prefix', async () => {
+  const input = new OwnedTtyInput();
+  const channel = withoutLegacyMouse(input);
+  const read: unknown[] = [];
+  const consume = () => {
+    const item: unknown = channel.read();
+    if (item) read.push(item);
+  };
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    channel.setRawMode(true);
+    channel.addListener('readable', consume);
+    input.push('\x1b[20');
+    consume();
+    await vi.advanceTimersByTimeAsync(199);
+    expect(read).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read).toEqual(['\x1b[20']);
+  } finally {
+    channel.removeListener('readable', consume);
+    input.destroy();
+    vi.useRealTimers();
+  }
+});

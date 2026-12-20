@@ -903,16 +903,18 @@ function entryRows(
     const text = contentOfLine(line);
     const code = entry.summary?.errorCode;
     if (line.style === 'summary' && code !== undefined) {
-      const lead = 'error: ' + code;
-      const stopped = entry.summary?.stoppedAtCheckpoint !== undefined;
-      const end = text.startsWith(lead) ? lead.length : (text.split(/[ ·]/u, 1)[0]?.length ?? 0);
-      rows.push(
-        ...markedRows(text, line.style, cols, {
-          start: 0,
-          end,
-          role: stopped ? 'attention' : 'failure',
-        }),
-      );
+      const stopped = code === 'turn_limit' && entry.summary?.stoppedAtCheckpoint !== undefined;
+      const label = stopped ? 'stopped at a checkpoint' : 'error: ' + code;
+      const start = text.indexOf(label);
+      if (start < 0) rows.push(...hangingRows(text, line.style, cols));
+      else
+        rows.push(
+          ...markedRows(text, line.style, cols, {
+            start,
+            end: start + label.length,
+            role: stopped ? 'attention' : 'failure',
+          }),
+        );
     } else rows.push(...hangingRows(text, line.style, cols));
   }
   const head = rows[0];

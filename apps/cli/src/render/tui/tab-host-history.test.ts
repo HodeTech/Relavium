@@ -1155,3 +1155,21 @@ describe('the node table of a run detail is a table: its cells line up from row 
     );
   });
 });
+
+it('keeps focus on a newly pinned run that is no longer in the ordinary page', () => {
+  const run = summary(2, 'cancelled');
+  const store = new Set<string>();
+  const r = rig({ pinStore: store });
+  r.press('', DOWN);
+  r.press('', DOWN);
+  const read = r.port.read;
+  vi.spyOn(r.port, 'read').mockImplementation((query) => ({
+    ...read(query),
+    pinned: rowsOf([run], store),
+    rows: rowsOf([summary(0, 'completed'), summary(1, 'failed')]),
+  }));
+  r.press('p');
+  expect(store.has(run.id)).toBe(true);
+  expect(r.state.history?.focus).toBe('pin:' + run.id);
+  expect(r.cursor()).toBe(0);
+});

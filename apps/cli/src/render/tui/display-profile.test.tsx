@@ -6,7 +6,7 @@ vi.hoisted(() => {
 });
 import { expect, it, afterAll } from 'vitest';
 afterAll(() => vi.unstubAllEnvs());
-import { SurfacePalette, Text } from './text.js';
+import { BackdropDim, SurfacePalette, Text } from './text.js';
 import { mountInk } from './surface-matrix/mount.js';
 
 it.each([
@@ -67,3 +67,34 @@ it('restores a parent foreground after a nested outcome and leaves the next cell
     m.unmount();
   }
 });
+
+it.each(['terminal', 'pastel-light', 'off'] as const)(
+  'uses the selected palette for both dim hints and dim backdrops in %s',
+  async (profile) => {
+    const m = mountInk(
+      <SurfacePalette.Provider value={profile}>
+        <Text>
+          <Text dimColor>A</Text>
+          <BackdropDim dimmed>
+            <Text color="cyan" bold>
+              B
+            </Text>
+          </BackdropDim>
+          C
+        </Text>
+      </SurfacePalette.Provider>,
+      { size: { cols: 80, rows: 24 }, renderer: 'alt', color: profile !== 'off' },
+    );
+    try {
+      await m.settle();
+      const row = m
+        .cells()
+        .flat()
+        .filter((c) => c.char && 'ABC'.includes(c.char));
+      expect(row.map((c) => c.style.dim)).toEqual([profile !== 'off', profile !== 'off', false]);
+      expect(row[1]?.style.bold).toBe(false);
+    } finally {
+      m.unmount();
+    }
+  },
+);

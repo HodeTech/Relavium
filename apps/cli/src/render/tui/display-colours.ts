@@ -71,14 +71,17 @@ const END = '\u001b[39m';
 // Ink normally asks Chalk to infer colour depth again from process globals.
 // Render only the closed role table at the depth chosen for this invocation.
 // A nested colour restores its parent's foreground without resetting emphasis.
-function brush(code: string) {
+function brush(code: string, end = END) {
   const open = '\u001b[' + code + 'm';
   return (text: string): string => {
     if (!text) return text;
-    const body = text.includes(END) ? text.replaceAll(END, END + open) : text;
-    return open + body.replace(/\r?\n/gu, (newline) => END + newline + open) + END;
+    const body = text.includes(end) ? text.replaceAll(end, end + open) : text;
+    return open + body.replace(/\r?\n/gu, (newline) => end + newline + open) + end;
   };
 }
+
+/** The foreground and dim both follow the resolved invocation, including an explicit --color. */
+export const dimBrush = brush('2', '\u001b[22m');
 
 const brushes = new Map<string, (text: string) => string>();
 for (const [tone, code] of Object.entries(ANSI)) brushes.set(tone, brush(String(code)));

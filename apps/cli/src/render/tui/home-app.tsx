@@ -773,20 +773,23 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     if (notifications === undefined) return;
     const sync = (): void => {
       notifications.hold(
-        notificationHeld(
-          controller.getSnapshot(),
-          propsRef.current.nativePrompt?.getSnapshot() ?? emptyPrompt,
-          propsRef.current.popups?.getSnapshot() ?? CLOSED_POPUPS,
-          liveOverlays(),
-          getSizeRef.current(),
-        ),
+        controller.discard.getSnapshot() !== undefined ||
+          notificationHeld(
+            controller.getSnapshot(),
+            propsRef.current.nativePrompt?.getSnapshot() ?? emptyPrompt,
+            propsRef.current.popups?.getSnapshot() ?? CLOSED_POPUPS,
+            liveOverlays(),
+            getSizeRef.current(),
+          ),
       );
     };
     const popups = props.popups;
     return watchHomeSources(
       controller,
       props.nativePrompt,
-      popups === undefined ? [] : [popups.subscribe],
+      popups === undefined
+        ? [controller.discard.subscribe]
+        : [controller.discard.subscribe, popups.subscribe],
       sync,
     );
     // `size` re-runs it on a resize: the hint row is not drawn below the floor.

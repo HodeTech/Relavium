@@ -15,7 +15,16 @@ import type { InstructionRiskReason } from '../../instructions/risk.js';
 import { formatLineChanges } from '../notation.js';
 import { redactSourceExcerpt } from '../sanitize.js';
 import type { ChatKey } from './chat-input.js';
-import { exitKey, legendItems, renderedLegendRows, type LegendRender, waitMark } from './legend.js';
+import { plainFormInForce } from './glyphs.js';
+import { clipLine } from './sheet-frame.js';
+import {
+  exitKey,
+  legendItems,
+  legendSeparator,
+  renderedLegendRows,
+  type LegendRender,
+  waitMark,
+} from './legend.js';
 import { scrubConsentText } from './run-card-model.js';
 import {
   initialToolReview,
@@ -183,7 +192,7 @@ export function instructionDiffRows(
 }
 
 function clip(text: string, width: number): string {
-  return displayWidth(text) <= width ? text : `${fitColumns(text, Math.max(0, width - 1))}…`;
+  return clipLine(text, width, plainFormInForce() ? '...' : '…');
 }
 
 function findings(source: InstructionSource): readonly string[] {
@@ -199,18 +208,19 @@ function findings(source: InstructionSource): readonly string[] {
 }
 
 function disclosures(question: InstructionCardQuestion, width: number): readonly string[] {
+  const separator = legendSeparator(plainFormInForce());
   const { tokens, tokensRead } = question;
-  const estimate = `${instructionSize(question.size)} · ${COUNT.format(tokens)} estimated tokens`;
+  const estimate = `${instructionSize(question.size)}${separator}${COUNT.format(tokens)} estimated tokens`;
   const read =
     tokensRead === undefined || tokensRead >= tokens
       ? ''
-      : ` · ${COUNT.format(tokensRead)} at current limit`;
+      : `${separator}${COUNT.format(tokensRead)} at current limit`;
   const lines = [
     `File ${question.name}`,
     question.origin,
     ...question.findings,
     estimate + read,
-    'Approval log · ~/.relavium/instruction-consent.ndjson',
+    `Approval log${separator}~/.relavium/instruction-consent.ndjson`,
     'A risky change can require approval again. Withdraw in /context with [t].',
   ];
   lines.push(...(question.detailLines ?? []));
@@ -411,6 +421,8 @@ export function projectInstructionCard(
 ): InstructionCardFrame {
   const width = Math.max(1, Math.min(96, size.cols - 2));
   const bodyRows = reviewRows(size.rows);
+  const plain = plainFormInForce();
+  const separator = legendSeparator(plain);
   const project = card.request.projectReview;
   if (project) {
     const perPage = Math.max(1, bodyRows - 1);
@@ -422,19 +434,23 @@ export function projectInstructionCard(
     );
     const ready = required.every((key) => card.inspected.has(key));
     const keyRows = [
-      legendItems([
-        { keys: '← →', verb: 'page' },
-        { keys: 'Esc', verb: 'cancel' },
-      ]),
+      legendItems(
+        [
+          { keys: '←/→', verb: 'page' },
+          { keys: 'Esc', verb: 'cancel' },
+        ],
+        plain,
+      ),
       legendItems(
         ready
           ? [{ keys: 'Ctrl+Y', role: 'ok', verb: project.action, ...waitMark(locked) }]
           : [{ keys: '→', verb: 'review every page' }],
+        plain,
       ),
     ];
     return {
       rows: [
-        fitColumns(project.title + ' · ' + String(page + 1) + ' / ' + String(pages), width),
+        fitColumns(project.title + separator + String(page + 1) + ' / ' + String(pages), width),
         ...body.slice(page * perPage, (page + 1) * perPage),
       ],
       required,
@@ -454,10 +470,10 @@ export function projectInstructionCard(
     const shown =
       position === undefined
         ? ''
-        : ` · ${COUNT.format(position.above + 1)}–${COUNT.format(position.total - position.below)} of ${COUNT.format(position.total)}`;
+        : `${separator}${COUNT.format(position.above + 1)}${plain ? '-' : '–'}${COUNT.format(position.total - position.below)} of ${COUNT.format(position.total)}`;
     return {
       rows: [
-        `Instruction ${card.textKind === 'changes' ? 'changes' : 'text'} · ${COUNT.format(card.selected + 1)}/${COUNT.format(questions.length)}${shown}`,
+        `Instruction ${card.textKind === 'changes' ? 'changes' : 'text'}${separator}${COUNT.format(card.selected + 1)}/${COUNT.format(questions.length)}${shown}`,
         ...(page?.rows ?? []),
         ...(card.textReview.message === '' ? [] : [card.textReview.message]),
       ],
@@ -474,6 +490,7 @@ export function projectInstructionCard(
         exitKey.step(['b', 'Esc']),
         width,
         displayWidth,
+        plain,
       ),
       required: [],
       disclosed: undefined,
@@ -487,7 +504,7 @@ export function projectInstructionCard(
     const lastPage = Math.max(0, Math.ceil(lines.length / bodyRows) - 1);
     const page = Math.min(lastPage, card.page);
     const rows = [
-      `Instruction details · ${COUNT.format(card.selected + 1)}/${COUNT.format(questions.length)} · page ${COUNT.format(page + 1)}/${COUNT.format(lastPage + 1)}`,
+      `Instruction details${separator}${COUNT.format(card.selected + 1)}/${COUNT.format(questions.length)}${separator}page ${COUNT.format(page + 1)}/${COUNT.format(lastPage + 1)}`,
       ...lines.slice(page * bodyRows, (page + 1) * bodyRows),
     ];
     return {
@@ -507,6 +524,7 @@ export function projectInstructionCard(
         exitKey.step(['b', 'Esc']),
         width,
         displayWidth,
+        plain,
       ),
     };
   }
@@ -534,12 +552,12 @@ export function projectInstructionCard(
     card.request.ledgerUnreadable
       ? 'Local approval history unavailable. You may be asked again.'
       : 'Approving saves a fingerprint locally. Risky changes can prompt again.',
-    'Withdraw later · /context then [t] · [r] revisits skipped files',
+    `Withdraw later${separator}/context then [t]${separator}[r] revisits skipped files`,
   ];
   const available = card.request.available;
   if (available && available.owned + available.approved + available.autoAccepted > 0)
     rows.push(
-      `${COUNT.format(questions.length)} pending · ${COUNT.format(available.approved)} approved · ${COUNT.format(available.autoAccepted)} auto-accepted · ${COUNT.format(available.owned)} global by ownership`,
+      `${COUNT.format(questions.length)} pending${separator}${COUNT.format(available.approved)} approved${separator}${COUNT.format(available.autoAccepted)} auto-accepted${separator}${COUNT.format(available.owned)} global by ownership`,
     );
   // Reserve the legend, omitted count and mandatory review instruction even
   // when every source needs disclosure. The detail pages preserve full names.
@@ -569,7 +587,7 @@ export function projectInstructionCard(
         (total, member) => total + (questions[member]?.tokensRead ?? 0),
         0,
       );
-      const row = `${question.catalogGroup} · ${COUNT.format(group.length)} skills · ${instructionSize(bytes)} · ~${COUNT.format(estimated)} catalog tokens`;
+      const row = `${question.catalogGroup}${separator}${COUNT.format(group.length)} skills${separator}${instructionSize(bytes)}${separator}~${COUNT.format(estimated)} catalog tokens`;
       if (rows.length < summaryLimit) rows.push(clip(row, width));
       else omitted += group.length;
       for (const member of group) {
@@ -592,12 +610,12 @@ export function projectInstructionCard(
           : question.onDemand === 'scoped'
             ? 'on a match'
             : estimate + read;
-    const summary = `${question.origin} · ${name} · ${instructionSize(size)} · ${delivery}${question.shadowsGlobal === true ? ' · shadows yours' : ''}`;
+    const summary = `${question.origin}${separator}${name}${separator}${instructionSize(size)}${separator}${delivery}${question.shadowsGlobal === true ? separator + 'shadows yours' : ''}`;
     const link = question.link === undefined ? undefined : `  Resolves to ${question.link}`;
     const needsRows = link === undefined ? 1 : 2;
     const shown = rows.length + needsRows <= summaryLimit;
     const tag = changes === undefined ? reasons[0] : `changed ${changes}`;
-    const summaryLine = tag === undefined ? summary : `${summary} · ${tag}`;
+    const summaryLine = tag === undefined ? summary : `${summary}${separator}${tag}`;
     if (shown) {
       rows.push(clip(summaryLine, width));
       if (link !== undefined) rows.push(clip(link, width));
@@ -633,20 +651,23 @@ export function projectInstructionCard(
   const keyRows: LegendRender[] = [];
   if (!pending)
     keyRows.push(
-      legendItems([
-        {
-          keys: 'Ctrl+Y',
-          role: 'ok',
-          verb: hidden
-            ? 'Approve anyway'
-            : only?.renewal
-              ? 'Renew approval'
-              : previouslyApproved
-                ? 'Approve changed text'
-                : 'Approve this text',
-          ...waitMark(locked),
-        },
-      ]),
+      legendItems(
+        [
+          {
+            keys: 'Ctrl+Y',
+            role: 'ok',
+            verb: hidden
+              ? 'Approve anyway'
+              : only?.renewal
+                ? 'Renew approval'
+                : previouslyApproved
+                  ? 'Approve changed text'
+                  : 'Approve this text',
+            ...waitMark(locked),
+          },
+        ],
+        plain,
+      ),
     );
   keyRows.push(
     ...renderedLegendRows(
@@ -660,6 +681,7 @@ export function projectInstructionCard(
       exitKey.decide('skips for now'),
       width,
       displayWidth,
+      plain,
     ),
   );
   return {

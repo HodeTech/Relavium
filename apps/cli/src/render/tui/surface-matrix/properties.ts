@@ -168,7 +168,20 @@ export function stylesBefore(raw: string, index: number): ReadonlySet<string> {
   const rowStart = raw.lastIndexOf('\n', index - 1) + 1;
   const active = new Set<string>();
   for (const match of raw.slice(rowStart, index).matchAll(SGR)) {
-    for (const code of (match[1] ?? '').split(/[;:]/u)) {
+    const parameters = (match[1] ?? '').split(';');
+    for (let i = 0; i < parameters.length; i++) {
+      const part = parameters[i] ?? '';
+      // A colon subparameter belongs to its selector. Semicolon-form
+      // RGB and indexed colours consume their own following parameters.
+      const code = part.split(':', 1)[0];
+      if (code === '38' || code === '48' || code === '58') {
+        if (!part.includes(':')) {
+          const mode = parameters[i + 1];
+          if (mode === '2') i += 4;
+          else if (mode === '5') i += 2;
+        }
+        continue;
+      }
       switch (code === '' ? '0' : code) {
         case '0':
           active.clear();

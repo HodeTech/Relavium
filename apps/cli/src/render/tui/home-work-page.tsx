@@ -135,7 +135,7 @@ export interface SectionsModel {
 }
 
 export function buildSections(input: SectionsInput): SectionsModel {
-  return withGlyphForm(!input.color, () => sectionsIn(input));
+  return withGlyphForm(!input.color || plainFormInForce(), () => sectionsIn(input));
 }
 
 /** A marker line: `▲ N more` above the window, `▼ N more` below it, and where the rest are when `↓` cannot reach them. */
@@ -424,7 +424,7 @@ function paletteBlockRows(palette: OpenPalette, maxRows: number, color: boolean)
   const lines =
     rows.length === 0
       ? 1
-      : withGlyphForm(!color, () =>
+      : withGlyphForm(!color || plainFormInForce(), () =>
           paletteLines(
             rows.length,
             palette.state.index,
@@ -459,7 +459,7 @@ export function workBottomBlock(input: {
       rows:
         1 +
         EXIT_GUARD_RULE_ROWS +
-        withGlyphForm(!input.color, () =>
+        withGlyphForm(!input.color || plainFormInForce(), () =>
           exitGuardLines(exitGuard, input.hostedRun, HOSTED_RUN_EXIT_BOUND_MS / 1000),
         ).length,
     };

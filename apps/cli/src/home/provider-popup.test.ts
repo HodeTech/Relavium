@@ -1767,9 +1767,16 @@ describe('MVP-11 unit 6, round 1 second pass (W7): the first run’s ways out, i
       r.esc();
       await r.until((s) => s.kind === 'password');
       expect(legendOf(r.snapshot())).toBe('Enter check · Esc skip setup · [Ctrl+C] close');
-      // A second, independently reported press can skip immediately.
+      // The displayed skip lock applies even to a new, independently reported press.
       r.show();
       r.advance(1);
+      expect(r.channel.ui.lock.read()).toBe(true);
+      r.key({ ...ESC, eventType: 'press' });
+      await r.flush();
+      if (existsSync(r.path))
+        expect(readFileSync(r.path, 'utf8')).not.toContain('first_run_setup_skipped = true');
+      expect(r.snapshot().kind).toBe('password');
+      r.advance(APPROVAL_LOCKOUT_MS + 1);
       r.key({ ...ESC, eventType: 'press' });
       expect((await running).notice).toBe(setupSkippedNotice('home'));
       expect(readFileSync(r.path, 'utf8')).toContain('first_run_setup_skipped = true');

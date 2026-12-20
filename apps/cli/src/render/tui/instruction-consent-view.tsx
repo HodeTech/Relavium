@@ -150,10 +150,13 @@ export function InstructionConsentHost(
   });
   if (card === undefined || projection === undefined) return null;
   if (!reviewTerminalFits(props.size) || blocked === frame) {
-    const escape =
-      card.screen === 'sheet'
-        ? exitKey.decide('skips for now', ['Ctrl+N', 'Esc'])
-        : exitKey.step(['b', 'Esc']);
+    const escape = card.request.modelReview
+      ? exitKey.decide('cancel', 'Ctrl+N')
+      : card.request.projectReview
+        ? exitKey.decide('cancel', ['Ctrl+N', 'Esc'])
+        : card.screen === 'sheet'
+          ? exitKey.decide('skips for now', ['Ctrl+N', 'Esc'])
+          : exitKey.step(['b', 'Esc']);
     return (
       <Text>
         {legendRows(

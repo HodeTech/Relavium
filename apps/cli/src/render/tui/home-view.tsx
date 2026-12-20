@@ -691,7 +691,7 @@ function HomeViewBody(props: Readonly<HomeViewProps>): ReactElement {
     return (
       <Box flexDirection="column">
         <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
-          {tooSmallMessage(cols, rows)}
+          {tooSmallMessage(cols, rows, true)}
         </Text>
         {exitGuard === undefined ? (
           <Text>

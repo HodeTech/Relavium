@@ -710,8 +710,8 @@ function pinSelected(
     state,
     context.history,
     { ...read.query },
-    // The run stays where it was in the page; in the pinned section it may be gone, and then it is the page's row.
-    [state.focus, runId === undefined ? undefined : `row:${runId}`],
+    // The reread can move the run into or out of the pinned section.
+    runId === undefined ? [state.focus] : [state.focus, `row:${runId}`, `pin:${runId}`],
     state.cursor,
   );
   return withHistoryMessage(

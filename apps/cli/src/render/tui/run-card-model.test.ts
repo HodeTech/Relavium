@@ -462,6 +462,23 @@ describe('an overdue gate, answered in both orders', () => {
 });
 
 describe('a re-read of the gates', () => {
+  it('cannot infer that parallel gates settled when their reread is unavailable', async () => {
+    const card = createRunCard({
+      runId: RUN,
+      gates: [gate('first'), gate('other')],
+      resume: () => Promise.resolve({ kind: 'settled', message: 'Already resolved.' }),
+      guard: OFF,
+      painted: () => true,
+      reread: () => undefined,
+    });
+    expect(press(card, ctrl('y'))).toMatchObject({ kind: 'answered', gateId: 'first' });
+    await vi.waitFor(() =>
+      expect(state(card)).toMatchObject({ phase: 'unverified', refused: true, gates: [] }),
+    );
+    expect(state(card).notice).toContain('Could not verify');
+    expect(press(card, ctrl('y'))).toEqual({ kind: 'ignored' });
+  });
+
   it('keeps the cursor on its gate, and mints no new frame when nothing changed', () => {
     const { card } = rig([gate('a'), gate('b'), gate('c')]);
     card.input('', DOWN);

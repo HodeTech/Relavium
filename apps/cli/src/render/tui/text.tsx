@@ -1,4 +1,4 @@
-import { foregroundBrush, type EffectivePalette } from './display-colours.js';
+import { dimBrush, foregroundBrush, type EffectivePalette } from './display-colours.js';
 import { Text as InkText, Transform } from 'ink';
 import {
   useSyncExternalStore,
@@ -16,8 +16,8 @@ import {
  * `ink` (`text-import-guard.test.ts` pins that), every view imports `Text` from here, and a host that opens a popup wraps its body, not the
  * popup's slot, in {@link BackdropDim}.
  *
- * **Applied at paint time, to the element and to nothing else.** The context is read where the `Text` element is drawn and becomes ONE prop
- * of ink's `Text` (`dimColor`). Nothing here, and no view, builds a dimmed string in advance: a wrap cache, a projection or a markdown layout
+ * **Applied at paint time, to the element and to nothing else.** The context is read where the `Text` element is drawn. An explicit palette
+ * applies dim in a Transform. The fallback uses Ink’s `dimColor`. No view builds a dimmed string in advance, so a wrap cache, a projection or a markdown layout
  * is the same bytes with the popup open and closed, so dimming can neither enter a cache key nor survive the popup's close.
  *
  * **Why a dimmed backdrop draws no bold.** SGR 22 closes bold AND dim, and that is not the whole trap: ink composes its frame cell by cell and
@@ -28,9 +28,8 @@ import {
  * drops its bold (`emphasis-view.tsx`); inverse, underline, italic and colour do not share a close code with dim and stay. The dimmed backdrop
  * keeps its words, its markers, its inverse rows and its colours, and loses only the weight of its bold.
  *
- * **Colour off.** chalk's level is 0 under `NO_COLOR`, `--no-color`, `FORCE_COLOR=0` and `TERM=dumb`, and there `dimColor` prints nothing. The
- * hosts therefore ask for the dim only with colour on, and with colour off the backdrop is simply not dimmed (the popup is opaque and framed
- * anyway); nothing writes a dim sequence by hand.
+ * **Colour off.** A resolved palette overrides Chalk's process-level detection for dim as well as foreground. A colour-off surface
+ * uses neither. Without an invocation palette, the Ink props remain authoritative.
  */
 
 export const SurfacePalette = createContext<EffectivePalette | undefined>(undefined);
@@ -74,13 +73,19 @@ export function Text(props: Readonly<TextProps>): ReactElement | null {
   const dimmed = useBackdropDim();
   const palette = useContext(SurfacePalette);
   const { color, backgroundColor, ...base } = props;
-  const brush = palette && foregroundBrush(palette, color);
+  const foreground = palette && foregroundBrush(palette, color);
+  const dim = dimmed || props.dimColor;
+  const brush =
+    palette && palette !== 'off' && dim
+      ? (text: string) => dimBrush(foreground ? foreground(text) : text)
+      : foreground;
   return (
     <InkText
       {...base}
       {...(color && palette === undefined ? { color } : {})}
       {...(backgroundColor && palette !== 'off' ? { backgroundColor } : {})}
       {...(dimmed ? { dimColor: true, bold: false } : {})}
+      {...(palette ? { dimColor: false } : {})}
     >
       {brush && base.children != null ? (
         <Transform transform={brush}>{base.children}</Transform>

@@ -38,7 +38,11 @@ function mount(size: { readonly cols: number; readonly rows: number }, inline = 
       subscribeResize={() => () => {}}
     />,
   );
-  return { notifications, frame: (): string => withoutStyles(harness.lastFrame() ?? '') };
+  return {
+    controller,
+    notifications,
+    frame: (): string => withoutStyles(harness.lastFrame() ?? ''),
+  };
 }
 
 describe('a notification raised while the terminal is below the Home’s floor is held', () => {
@@ -52,6 +56,7 @@ describe('a notification raised while the terminal is below the Home’s floor i
     m.notifications.notify(SAID);
     await settleFrames();
     expect(m.notifications.getSnapshot().queued, 'unspent').toBe(1);
+    expect(m.frame()).toContain(' | ' + String(cols) + 'x' + String(rows));
     expect(m.frame()).not.toContain(SAID);
   });
 
@@ -75,4 +80,20 @@ describe('a notification raised while the terminal is below the Home’s floor i
     await settleFrames();
     expect(m.frame()).toContain(SAID);
   });
+});
+
+it('holds a notification during discard review and releases it on Keep', async () => {
+  const m = mount({ cols: 80, rows: 24 });
+  await settleFrames();
+  m.controller.handlePaste('draft');
+  m.controller.handleKey('c', { ctrl: true });
+  await settleFrames();
+  expect(m.frame()).toContain('Discard this draft?');
+  expect(m.frame()).toContain(' | [Ctrl+N] Keep | ');
+  m.notifications.notify(SAID);
+  expect(m.notifications.getSnapshot().queued).toBe(1);
+  expect(m.frame()).not.toContain(SAID);
+  m.controller.discard.keep();
+  await settleFrames();
+  expect(m.frame()).toContain(SAID);
 });

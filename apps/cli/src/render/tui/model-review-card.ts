@@ -7,7 +7,8 @@ import type {
   InstructionKeyResult,
 } from './instruction-consent-card.js';
 import { fitColumns, wrapWords } from './viewport.js';
-import { legendItems, waitMark } from './legend.js';
+import { plainFormInForce } from './glyphs.js';
+import { legendItems, legendSeparator, type LegendItem, waitMark } from './legend.js';
 import type { ChatKey } from './chat-input.js';
 
 export interface ModelReviewState {
@@ -42,6 +43,9 @@ export function modelReviewFrame(
   height: number,
   locked: boolean,
 ): InstructionCardFrame {
+  const plain = plainFormInForce();
+  const separator = legendSeparator(plain);
+  const keyRow = (items: readonly LegendItem[]) => legendItems(items, plain);
   const choice = review.options[card.selected];
   const count = String(state.selected.length) + ' selected';
   const summary =
@@ -52,15 +56,15 @@ export function modelReviewFrame(
           ? 'One assignment per choice on your next message'
           : 'One assignment per choice this turn'
       : scopeLabels[state.scope]) +
-    ' · ' +
+    separator +
     count +
-    ' · ' +
+    separator +
     (state.effort ? 'Only ' + state.effort : 'All supported efforts');
   const lines = state.verifying
     ? ['Checking the selected accounts locally. No model request.']
     : state.confirming
       ? [
-          'Review · ' + purposeLabel[review.purpose] + ' · ' + summary,
+          'Review' + separator + purposeLabel[review.purpose] + separator + summary,
           'Share model IDs, capabilities, limits and rates with the current chat model. Connection names stay here.',
           ...(state.scope === 'discover'
             ? [
@@ -89,26 +93,28 @@ export function modelReviewFrame(
             const row = review.options[index];
             return row
               ? [
-                  scrubConsentText(row.title) + ' · ' + scrubConsentText(row.connection),
+                  scrubConsentText(row.title) + separator + scrubConsentText(row.connection),
                   scrubConsentText(row.facts),
                 ]
               : [];
           }),
         ]
       : [
-          'Review models for this task · ' + purposeLabel[review.purpose],
+          'Review models for this task' + separator + purposeLabel[review.purpose],
           ...(state.failed ? ['Account unavailable. Check Models and try again.'] : []),
           summary,
           ...(state.editing || state.search
             ? [
-                (state.editing ? 'Find · ' : 'Filter · ') +
+                (state.editing ? 'Find' : 'Filter') +
+                  separator +
                   (state.search ? scrubConsentText(state.search) : 'Type a model or account'),
               ]
             : []),
           String((state.matches ? state.matches.indexOf(card.selected) : card.selected) + 1) +
             ' of ' +
             String(state.matches?.length ?? review.options.length) +
-            (state.selected.includes(card.selected) ? ' · Selected' : ' · Not selected'),
+            separator +
+            (state.selected.includes(card.selected) ? 'Selected' : 'Not selected'),
           choice ? scrubConsentText(choice.title) : 'No matching models. Change the filter.',
           choice ? scrubConsentText(choice.connection) : '',
           choice ? scrubConsentText(choice.facts) : '',
@@ -124,15 +130,15 @@ export function modelReviewFrame(
   const required = state.confirming ? Array.from({ length: pages }, (_, i) => id(i)) : ['select'];
   const ready = state.confirming && required.every((key) => card.inspected.has(key));
   const keys = state.verifying
-    ? [legendItems([{ keys: 'Ctrl+N', verb: 'cancel' }])]
+    ? [keyRow([{ keys: 'Ctrl+N', verb: 'cancel' }])]
     : state.confirming
       ? [
-          legendItems([
-            { keys: '← →', verb: 'page' },
+          keyRow([
+            { keys: '←/→', verb: 'page' },
             { keys: 'Esc', verb: 'edit' },
             { keys: 'Ctrl+N', role: 'danger', verb: 'cancel' },
           ]),
-          legendItems(
+          keyRow(
             ready
               ? [{ keys: 'Ctrl+Y', role: 'ok', verb: 'allow', ...waitMark(locked) }]
               : [{ keys: '→', verb: 'review every page' }],
@@ -140,22 +146,22 @@ export function modelReviewFrame(
         ]
       : state.editing
         ? [
-            legendItems([
+            keyRow([
               { keys: 'Enter', verb: 'apply' },
               { keys: 'Esc', verb: 'clear' },
             ]),
-            legendItems([{ keys: 'Ctrl+N', verb: 'cancel' }]),
+            keyRow([{ keys: 'Ctrl+N', verb: 'cancel' }]),
           ]
         : [
-            legendItems([
+            keyRow([
               { keys: '/', verb: 'find' },
-              { keys: '↑ ↓', verb: 'model' },
+              { keys: '↑/↓', verb: 'model' },
               { keys: 'Space', verb: 'select' },
               { keys: 'Tab', verb: 'scope' },
-              { keys: '← →', verb: 'page' },
+              { keys: '←/→', verb: 'page' },
             ]),
-            legendItems([
-              { keys: 'PgUp PgDn', verb: 'jump' },
+            keyRow([
+              { keys: 'PgUp/PgDn', verb: 'jump' },
               { keys: 'e', verb: 'effort' },
               { keys: 'Enter', verb: 'review' },
               { keys: 'Esc', verb: 'cancel' },

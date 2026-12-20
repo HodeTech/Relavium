@@ -391,16 +391,20 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     previous?: RunCardGate,
   ): void => {
     const current = readCurrent(reason, fallback);
-    // A finished run no longer appears in the parked list. The host
-    // still verified the no-op. A lagging read cannot reopen that gate.
+    // A lagging read cannot reopen the resolved gate. An unavailable
+    // read cannot attest that there are no other parallel gates.
     const gates =
-      reason === 'settled' && previous
-        ? (current ?? []).filter((gate) => !sameGate(gate, previous))
+      reason === 'settled' && previous && current !== undefined
+        ? current.filter((gate) => !sameGate(gate, previous))
         : current;
     if (disposed) return;
     guard.begin();
     if (!gates) {
-      unverified('Could not verify the gate. Check the run in /workflows.');
+      unverified(
+        reason === 'settled'
+          ? plain(message) + ' Could not verify other gates. Check /workflows.'
+          : 'Could not verify the gate. Check the run in /workflows.',
+      );
       return;
     }
     const cursor = cursorAfter(gates, previous?.gateId, 0);

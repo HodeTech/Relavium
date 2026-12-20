@@ -3000,6 +3000,17 @@ describe('answer chords in the real host', () => {
     });
 
     describe('Ctrl+R opens the reason box on the card, and the box owns the keyboard', () => {
+      it('keeps masked file facts without offering inspection or approval keys during denial', async () => {
+        const f = fixture(host, true, false);
+        await f.ready();
+        await open(f, request, preview, 'denial-locked');
+        await press(f, CTRL_R);
+        await vi.waitFor(() => expect(f.lastFrameWith('Reason to deny:')).toBeDefined());
+        const frame = f.lastFrameWith('Reason to deny:') ?? '';
+        expect(frame).toContain('masked');
+        expect(frame).not.toMatch(/\[v\]|\[r\]|Allow (?:is |stays )?locked/u);
+      });
+
       it('opens it on the card screen, takes letters and chords as typing, and Enter denies with the typed reason', async () => {
         const f = fixture(host, true, false);
         await f.ready();

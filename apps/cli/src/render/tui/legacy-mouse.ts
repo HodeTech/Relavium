@@ -15,8 +15,20 @@ const END = ESC + '[201~';
 export function legacyMouseFilter() {
   let partial = '';
   let pasting = false;
+  let forwarded = '';
 
   function push(chunk: string, previouslyDecoded = false): string {
+    // Ink keeps a pending paste and the five-byte start prefix across reads.
+    // Remember a flushed prefix only for matching, never return it twice.
+    if (forwarded) {
+      const suffix = (pasting ? END : PASTE).slice(forwarded.length);
+      if (chunk.startsWith(suffix)) pasting = !pasting;
+      else if (suffix.startsWith(chunk)) {
+        forwarded += chunk;
+        return chunk;
+      }
+      forwarded = '';
+    }
     const text = partial + chunk;
     partial = '';
     let result = '';
@@ -62,22 +74,16 @@ export function legacyMouseFilter() {
   }
   return {
     push,
-    // A paste marker, like Ink's own paste state, can be split arbitrarily.
-    flushDelay: () =>
-      pasting || !partial
-        ? undefined
-        : partial === ESC
-          ? 20
-          : partial === ESC + '[' || partial.startsWith(LEGACY)
-            ? 200
-            : undefined,
+    flushDelay: () => (!partial ? undefined : partial === ESC ? 20 : 200),
     flush: () => {
       const key = partial;
+      if (pasting || key === PASTE.slice(0, -1)) forwarded = key;
       partial = '';
       return key;
     },
     reset: () => {
       partial = '';
+      forwarded = '';
       pasting = false;
     },
   };

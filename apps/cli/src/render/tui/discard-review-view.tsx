@@ -1,6 +1,6 @@
 import { Box, type DOMElement } from 'ink';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import { EmphText } from './emphasis-view.js';
 import { DecisionLegend } from './decision-legend.js';
 import { exitKey, renderedLegendRows, waitMark } from './legend.js';
@@ -14,7 +14,7 @@ import {
 import type { DiscardPrompt, DiscardReview } from './discard-review.js';
 
 export const KEEP_BELOW_FLOOR = 'Esc or Ctrl+C keeps your work. Resize to review.';
-export function discardKeys(verb: string, locked: boolean, width: number) {
+export function discardKeys(verb: string, locked: boolean, width: number, plain = false) {
   return renderedLegendRows(
     [
       { keys: 'Ctrl+Y', verb, role: 'danger', ...waitMark(locked) },
@@ -23,6 +23,7 @@ export function discardKeys(verb: string, locked: boolean, width: number) {
     exitKey.close(['Ctrl+C', 'Esc'], 'keep'),
     width,
     displayWidth,
+    plain,
   );
 }
 
@@ -35,6 +36,7 @@ export function DiscardReviewView(props: {
   readonly color: boolean;
 }): ReactElement {
   const { review, frame } = props;
+  const plain = usePlainGlyphs(props.color);
   const current = useRef(props);
   current.current = props;
   const ref = useRef<DOMElement>(null);
@@ -66,7 +68,7 @@ export function DiscardReviewView(props: {
       </Box>
     );
   const width = size.cols - 2;
-  const rows = discardKeys(frame.verb, locked, width);
+  const rows = discardKeys(frame.verb, locked, width, plain);
   return (
     <Box flexDirection="column" ref={ref} paddingX={1}>
       <EmphText emphasis="bold">{wrapText(frame.question, width).join('\n')}</EmphText>

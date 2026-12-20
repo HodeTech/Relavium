@@ -1,6 +1,6 @@
 import { ROLE_COLOUR } from './display-colours.js';
 import { Box } from 'ink';
-import { Text } from './text.js';
+import { Text, usePlainGlyphs } from './text.js';
 import type { ReactElement } from 'react';
 
 import type { EditorState } from './chat-input.js';
@@ -143,13 +143,14 @@ function WindowedRows(
   }>,
 ): ReactElement {
   const { color } = props;
+  const plain = usePlainGlyphs(color);
   return (
     <Box flexDirection="column">
       {props.lines.map((line, position) =>
         line.kind === 'more' ? (
           <Text key={`more-${String(position)}`} {...dimProps(color)} wrap="truncate-end">
             {props.hang}
-            {withGlyphForm(!color, () =>
+            {withGlyphForm(plain, () =>
               line.side === 'above' ? moreAboveText(line.count) : moreBelowText(line.count),
             )}
           </Text>

@@ -656,7 +656,9 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       return;
     }
     if (key.eventType === 'release') return;
-    const held = key.eventType === 'repeat' || (key.eventType !== 'press' && at < escapeUntil);
+    // Skipping persists a preference. Even an explicitly reported press
+    // must respect the wait displayed on the newly returned setup list.
+    const held = key.eventType === 'repeat' || at < escapeUntil;
     escapeUntil = at + STEP_BACK_HOLD_MS;
     if (canSkipSetup() && (held || at <= skipShownAt || visibility?.(snapshot) === false)) return;
     if (at < backHeldUntil) {

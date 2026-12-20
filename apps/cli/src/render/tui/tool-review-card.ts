@@ -347,29 +347,21 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
         ];
   // While editing a reason the inspection keys type text. Keep the
   // facts without advertising those keys or implying an available grant.
-  if (input.commandFacts && input.denialOpen) {
-    const omissions: string[] = [];
-    if (input.shortenedTarget)
-      omissions.push(`Target shortened (${input.targetHiddenBytes} bytes omitted)`);
-    if (document?.masks.length) omissions.push(`${document.masks.length} masked`);
-    const hidden = input.linesNotShown ?? 0;
-    if (hidden > 0) omissions.push(`${hidden} row${hidden === 1 ? '' : 's'} not shown`);
-    if (omissions.length) warnings.push(glyph('warning') + ' ' + omissions.join(separator()));
-    return warnings.flatMap((warning) => wrapWords(warning, input.columns));
-  }
   const folders = directoryFacts(document);
-  if (input.denialOpen && folders.length > 0 && document !== undefined) {
-    // A reason field owns the keys. Keep the facts, drop instructions for
-    // inspection and grants until the reader returns to the decision.
+  if (input.denialOpen) {
     const facts = [...folders];
     if (input.shortenedTarget)
       facts.push(`Target shortened (${input.targetHiddenBytes} bytes omitted)`);
-    if (document.masks.length > 0) facts.push(`${document.masks.length} masked`);
+    if (document?.masks.length) facts.push(`${document.masks.length} masked`);
     if (input.changesNotShown > 0) facts.push(`${input.changesNotShown} changed lines not shown`);
-    const diff = document.preview.diff;
+    const diff = document?.preview.diff;
+    const hidden = input.linesNotShown ?? 0;
+    if (!diff && hidden > 0) facts.push(`${hidden} row${hidden === 1 ? '' : 's'} not shown`);
     const endings = diff && endingsWarning(diff);
     if (endings) facts.push(endings);
-    return wrapWords(facts.join(separator()), input.columns);
+    if (facts.length)
+      warnings.push((input.commandFacts ? glyph('warning') + ' ' : '') + facts.join(separator()));
+    return warnings.flatMap((warning) => wrapWords(warning, input.columns));
   }
   warnings.push(...folders);
   const factRows = warnings.length;

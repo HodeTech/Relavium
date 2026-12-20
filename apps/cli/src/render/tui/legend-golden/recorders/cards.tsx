@@ -13,7 +13,8 @@ import {
   projectInstructionCard,
   reduceInstructionKey,
 } from '../../instruction-consent-card.js';
-import { instructionRequest } from '../../surface-matrix/instruction-fixture.js';
+import { withGlyphForm } from '../../glyphs.js';
+import { instructionRequest, reviewRequest } from '../../surface-matrix/instruction-fixture.js';
 import {
   initialQuestionCard,
   reduceQuestionKey,
@@ -289,6 +290,20 @@ const instructionConsent: Recorder = () => {
     { cols: 80, rows: 24 },
     { cols: 100, rows: 30 },
   ]) {
+    for (const review of ['model-review', 'project-review'] as const) {
+      const card = openInstructionCard(reviewRequest(review));
+      for (const plain of [true, false]) {
+        const frame = withGlyphForm(plain, () => projectInstructionCard(card, size, false));
+        states[label({ columns: size.cols, review, plain })] = frame.keys;
+        const next = card.models
+          ? { ...card, models: { ...card.models, selected: [0], confirming: true } }
+          : { ...card, inspected: new Set(frame.required) };
+        states[label({ columns: size.cols, review, plain, confirm: true })] = withGlyphForm(
+          plain,
+          () => projectInstructionCard(next, size, false),
+        ).keys;
+      }
+    }
     for (const hidden of [false, true]) {
       const card = openInstructionCard(instructionRequest(hidden));
       for (const held of [false, true]) {
