@@ -77,7 +77,11 @@ confirmed zero estimate.
 
 Each ordinary phase retains its five-minute outer watchdog. The one complete permanent
 cohort pins 652 cases and 71 joined native children, including Wave 2's two DB readiness
-controls. MVP-12 Step 4 adds four write refusals and a smaller batch hint
+controls. The MVP-12 change from 631 to 652 includes 21 cases. The first
+13 are described below. Setup and task restoration added one, chat naming
+and recovery added three, log and parser coverage added two, and closed
+output and native usage added one each. The native child count stayed at 71.
+MVP-12 Step 4 adds four write refusals and a smaller batch hint
 in `render/tui/session-view-model` without extra children. Step 3 adds two repeated-dispatch cases in `render/tui/session-view-model`,
 two cases in `chat/repl-info` for the usage hold and connection disclosure and
 one exit case and two pinned drag-copy cases in `commands/chat`. A session listing case in `commands/chat-list`
