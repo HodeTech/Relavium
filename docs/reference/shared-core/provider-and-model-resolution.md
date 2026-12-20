@@ -695,7 +695,8 @@ and the request omits a cap, use at most 4,096 tokens and half the effective
 window, respecting any tighter model or account limit. Quote and send the
 same allowance. Cap the serialized body at four bytes per input token
 of that context, up to 8 MiB. This estimate cannot guarantee a particular
-tokenization. Keep the original token limits for reported usage. Charged,
+tokenization. Check reported input and output separately and enforce the
+shared window on their sum and on any reported total. Charged,
 unpriced and catalog connections retain their existing byte checks.
 
 For governed generation the physical concurrency ceiling is eight per

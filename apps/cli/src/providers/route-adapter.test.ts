@@ -22,7 +22,7 @@ const request = {
   temperature: 0,
   exactOneShot: true as const,
 };
-const reply = JSON.stringify({
+const response = {
   id: 'controlled-reply',
   model,
   choices: [
@@ -34,12 +34,13 @@ const reply = JSON.stringify({
     completion_tokens: 4,
     total_tokens: 20,
   },
-});
+};
+const reply = JSON.stringify(response);
 async function* unusedBody() {
   yield await Promise.resolve(new Uint8Array());
 }
 
-function fixture(body: AsyncIterable<Uint8Array> = unusedBody(), shared?: number) {
+function fixture(body: AsyncIterable<Uint8Array> = unusedBody(), shared?: number | 'local') {
   const definition = ProviderDefinitionV1Schema.parse({
     schema_version: 1,
     id: 'offline-title',
@@ -89,7 +90,8 @@ function fixture(body: AsyncIterable<Uint8Array> = unusedBody(), shared?: number
     undefined,
     undefined,
     undefined,
-    shared === undefined ? undefined : { context: shared },
+    typeof shared === 'number' ? { context: shared } : undefined,
+    shared === 'local' ? { defaultOutput: 28 } : undefined,
   );
   if (!provider) throw new Error('Missing fixture adapter.');
   return {
@@ -199,6 +201,27 @@ it('stops a keyless one-shot before native dispatch when cancellation arrives du
   ).rejects.toBeDefined();
   expect(route.openConnection).not.toHaveBeenCalled();
 });
+
+it.each([4092, 4093])(
+  'checks the combined local window for a one-shot reply with %i input tokens',
+  async (input) => {
+    const usage = { ...response.usage, prompt_tokens: input, total_tokens: input + 4 };
+    const route = fixture(
+      {
+        async *[Symbol.asyncIterator]() {
+          yield await Promise.resolve(
+            new TextEncoder().encode(JSON.stringify({ ...response, usage })),
+          );
+        },
+      },
+      'local',
+    );
+    const call = route.provider.generate(request, '');
+    if (input === 4092) await expect(call).resolves.toBeDefined();
+    else await expect(call).rejects.toMatchObject({ llmError: { code: 'route_usage_limit' } });
+    expect(route.openConnection).toHaveBeenCalledOnce();
+  },
+);
 
 it('explains a refusal of a shared prompt and completion window before dispatch', async () => {
   const route = fixture(undefined, 64);

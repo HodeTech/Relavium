@@ -157,9 +157,7 @@ export function buildProviderRouteAdapter(
                   : maxInputTokens,
               ...(sharedWindow === undefined ? {} : { sharedWindow }),
               ...(facts === undefined ? {} : { facts }),
-              ...(localText?.defaultOutput === undefined
-                ? {}
-                : { localDefault: localText.defaultOutput }),
+              ...(localText === undefined ? {} : { localText }),
               reportedInputLimit: maxInputTokens,
               ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),
               ...(accountContextLimit === undefined ? {} : { accountContextLimit }),
@@ -176,7 +174,7 @@ function buildRouteAdapter(
   {
     maxRequestBytes,
     reportedInputLimit,
-    localDefault,
+    localText,
     accountOutputLimit,
     accountContextLimit,
     accountCapabilities,
@@ -187,7 +185,7 @@ function buildRouteAdapter(
     readonly facts?: CatalogFeatures;
     readonly maxRequestBytes?: number;
     readonly reportedInputLimit?: number;
-    readonly localDefault?: number;
+    readonly localText?: { readonly defaultOutput: number | undefined };
     readonly accountOutputLimit?: number;
     readonly accountContextLimit?: number;
     readonly accountCapabilities?: DeclaredModel['capabilities'];
@@ -255,6 +253,10 @@ function buildRouteAdapter(
     },
     deps,
   );
+  // Both routes share a token window. Only the catalog deployment uses
+  // the tighter serialized-body rule in fitsSharedWindow below.
+  const sharedContextLimit = sharedWindow?.context ?? (localText ? reportedInputLimit : undefined);
+  const defaultOutput = localText?.defaultOutput ?? sharedWindow?.preferred;
   return createProfiledProvider({
     id: route.provider,
     model,
@@ -282,9 +284,8 @@ function buildRouteAdapter(
         ? { defaultChatOutput: Math.min(DEFAULT_OUTPUT_TOKENS_ESTIMATE, reportedInputLimit) }
         : {}
       : { outputLimit: entry.limits.max_output_tokens }),
-    ...(sharedWindow === undefined ? {} : { sharedContextLimit: sharedWindow.context }),
-    ...(localDefault === undefined ? {} : { defaultChatOutput: localDefault }),
-    ...(sharedWindow?.preferred === undefined ? {} : { defaultChatOutput: sharedWindow.preferred }),
+    ...(sharedContextLimit === undefined ? {} : { sharedContextLimit }),
+    ...(defaultOutput === undefined ? {} : { defaultChatOutput: defaultOutput }),
     ...(reportedInputLimit === undefined ? {} : { reportedInputLimit }),
     ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),
     async fetch(...args) {

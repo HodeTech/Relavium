@@ -108,6 +108,7 @@ it
     'hosted',
     'large-input',
     'large-total-only',
+    'combined-overflow',
     'invalid-usage',
     'large-reasoning',
     'contradictory',
@@ -150,6 +151,8 @@ it
         });
       } else req.resume();
       res.setHeader('Content-Type', 'text/event-stream');
+      const promptTokens =
+        source === 'large-input' ? 32769 : source === 'combined-overflow' ? 32767 : 4;
       const message = {
         id: 'reply',
         model,
@@ -160,9 +163,9 @@ it
             : source === 'large-total-only'
               ? { total_tokens: 40_000 }
               : {
-                  prompt_tokens: source === 'large-input' ? 32769 : 4,
+                  prompt_tokens: promptTokens,
                   completion_tokens: 2,
-                  total_tokens: source === 'large-input' ? 32771 : 6,
+                  total_tokens: promptTokens + 2,
                   ...(source === 'large-reasoning' || source === 'contradictory'
                     ? {
                         completion_tokens_details: {
@@ -361,6 +364,7 @@ it
     if (
       source === 'large-input' ||
       source === 'large-total-only' ||
+      source === 'combined-overflow' ||
       source === 'invalid-usage' ||
       source === 'large-reasoning' ||
       source === 'contradictory'
