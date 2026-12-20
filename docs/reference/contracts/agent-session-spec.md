@@ -182,8 +182,13 @@ acceptance cases live in the ADR and are not restated here.
   (`denied` for a refusal fed back to the model: the `media_scope_denied` read
   refusal and, since MVP-3b ([ADR-0117](../../decisions/0117-a-denied-tool-call-returns-to-the-model.md)),
   every user, approval and mode refusal — the engine records `denied` for any
-  `tool_denied` dispatch error). No producer writes `cancelled` into a
-  completed turn, yet the schema accepts it and a restored row can carry it; it
+  `tool_denied` dispatch error). A chat Web search rejected locally for
+  `maxResults` alone also records `denied` when the model receives the
+  fixed correction before any send. Earlier Web `error` receipts remain
+  ambiguous on resume and retain the
+  [network transfer restriction](delegation-io.md#status-and-control).
+  No producer writes `cancelled` into a completed turn, yet the
+  schema accepts it and a restored row can carry it; it
   is rendered as specified and tested at the projection level and from restored
   rows, since no live session path can yet emit it. Receipts grant no policy,
   filesystem, approval, replay or retry authority for any value.

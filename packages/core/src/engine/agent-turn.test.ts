@@ -19,6 +19,7 @@ import { describe, expect, it } from 'vitest';
 import { ABSOLUTE_TOOL_ROUNDS, ADMISSION_CEILINGS } from '../limits.js';
 import type { CommitmentOrigin } from './budget-governor.js';
 import {
+  ToolArgsInvalidError,
   ToolCancelledError,
   ToolCommandStoppedError,
   ToolDeniedByUserError,
@@ -320,6 +321,33 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
       expect(retry).not.toContain('private');
     },
   );
+
+  it('records only the local Web count correction as a content-free refusal', async () => {
+    const provider = recordingProvider('anthropic', [
+      [
+        { type: 'tool_call_start', id: 'a', name: 'web_search' },
+        { type: 'tool_call_delta', id: 'a', argsJsonDelta: '{"query":"private","maxResults":11}' },
+        { type: 'tool_call_end', id: 'a' },
+        STOP('tool_use'),
+      ],
+      [STOP()],
+    ]);
+    const result = await runAgentTurn(
+      baseParams(provider, {
+        networkRecipientsCurrent: () => true,
+        sessionToolCallId: () => 'session-tool:42:0',
+        registry: stubRegistry(() => {
+          throw new ToolArgsInvalidError('web_search', ['maxResults'], 'invalid count');
+        }),
+      }),
+    );
+    expect(result.toolHistory).toMatchObject([
+      { call: { name: 'web_search', argsBytes: 0 }, result: { outcome: 'denied', resultBytes: 0 } },
+    ]);
+    const retry = JSON.stringify(provider.calls[1]?.messages);
+    expect(retry).toContain('Omit maxResults');
+    expect(retry).not.toContain('private');
+  });
 
   it.each(['write_file', 'edit_file'])(
     'records a local batch write refusal for %s',

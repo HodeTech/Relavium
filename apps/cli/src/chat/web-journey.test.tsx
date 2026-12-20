@@ -16,6 +16,7 @@ import { onTestFinished, vi, it, expect, describe } from 'vitest';
 import { scriptedResolver, textTurn, stop } from './test-support.js';
 import { composeNetworkProfiles } from '../web/installed-profiles.js';
 import { chatWebRecipients } from './http-review.js';
+import { LiveEvidence } from './live-evidence.js';
 import { createStartingModeRuntime } from './starting-mode.js';
 import { loadInitialChatConfig } from './chat-http.js';
 import { offlineMcpEndpoint } from '../mcp/network-fixture.test-support.js';
@@ -947,6 +948,27 @@ describe.skipIf(process.platform === 'win32')('public research in a fresh projec
       expect(feedback).toContain('Omit maxResults');
       expect(feedback).not.toContain(query);
       expect(f.sends).toEqual([]);
+      const { store } = deps.openSessionStore();
+      const [session] = store.listSessions();
+      const full = session && store.loadFull(session.id);
+      if (!full) throw new Error('Missing persisted Web session');
+      const resumed = new LiveEvidence(
+        { provider: 'test', model: 'main' },
+        () => true,
+        () => undefined,
+      );
+      resumed.restoreNetwork(full.messages);
+      expect(resumed.networkResult()).toBe(false);
+      // Older errors also cover server failures, even when the receipt has zero bytes.
+      resumed.restoreNetwork(
+        full.messages.map((row) => ({
+          ...row,
+          content: row.content.map((part) =>
+            part.type === 'tool_result' ? { ...part, outcome: 'error' as const } : part,
+          ),
+        })),
+      );
+      expect(resumed.networkResult()).toBe(true);
     },
   );
   it('stops before sending a phrase if discovery changed', async () => {

@@ -1711,7 +1711,7 @@ function toolFailureMessage(
   attemptNumber: number,
   /** The measured span of a dispatch that RAN and threw; `undefined` for a refusal or when nothing was measured. */
   durationMs: number | undefined,
-): { message: LlmMessage; withholdArguments: boolean } {
+): { message: LlmMessage; withholdArguments: boolean; outcome: 'denied' | 'error' } {
   // No registry outcome ⇒ no sanitized payload (resolve / grant / policy / args rejected before dispatch).
   // Announce the attempted call with a REDACTED (empty) input — never the raw model args — then classify.
   // `toolId` is the id the failure is attributed to: a registered tool's, or the fixed `unknown_tool` — never the
@@ -1808,6 +1808,9 @@ function toolFailureMessage(
         content: [{ type: 'tool_result', toolCallId: call.id, result: text, isError: true }],
       },
       withholdArguments: paused || feedback !== undefined,
+      // Only a local Web limit or a rejected result count can supply this feedback.
+      // An error receipt could also mean a server responded and restricts a resumed chat.
+      outcome: err.code === 'tool_denied' || feedback !== undefined ? 'denied' : 'error',
     };
   }
   const { code, retryable } =
@@ -2120,9 +2123,9 @@ async function dispatchToolCalls(
       }
       const name = attributedToolId(err, call, params.registry);
       // Either a model-correctable result to feed back, or a classified throw — see `toolFailureMessage`.
-      let failure: LlmMessage;
+      let failure: ReturnType<typeof toolFailureMessage>;
       try {
-        const refusal = toolFailureMessage(
+        failure = toolFailureMessage(
           usage.completedNetworkRequest === true,
           err,
           call,
@@ -2132,8 +2135,7 @@ async function dispatchToolCalls(
           attemptNumber,
           failedDurationMs,
         );
-        failure = refusal.message;
-        if (refusal.withholdArguments) withheld.add(call);
+        if (failure.withholdArguments) withheld.add(call);
       } catch (fatal) {
         if (refusal !== undefined) (usage.toolStop ??= {}).refusal = refusal;
         // ADR-0119: a fatal tool failure ends the turn, but the call DID dispatch. Record it before the throw so a
@@ -2163,22 +2165,14 @@ async function dispatchToolCalls(
         }
         throw fatal;
       }
-      const part = failure.content.find((entry) => entry.type === 'tool_result');
+      const part = failure.message.content.find((entry) => entry.type === 'tool_result');
       if (id !== undefined && part?.type === 'tool_result') {
         const recordedPart = part;
         recordDispatchedCallOrThrow(history, () =>
-          sessionToolHistoryEntry(
-            params,
-            id,
-            name,
-            call,
-            recordedPart,
-            [],
-            err instanceof ToolDispatchError && err.code === 'tool_denied' ? 'denied' : 'error',
-          ),
+          sessionToolHistoryEntry(params, id, name, call, recordedPart, [], failure.outcome),
         );
       }
-      results.push(failure);
+      results.push(failure.message);
       correctable = true;
       if (err instanceof ToolCommandStoppedError) {
         stopped += 1;
