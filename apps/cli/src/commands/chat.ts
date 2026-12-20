@@ -5550,6 +5550,7 @@ export function createChatLineHandler(
           () => workerChoices?.close(),
         ],
         () => delegationHost?.close(),
+        workOwner?.cleanupUncertain,
       ),
     cancelOnce,
     shouldStop: () => stop,

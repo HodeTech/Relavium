@@ -36,10 +36,13 @@ import { noInstructions } from '../instructions/options.js';
 import { createSessionPersister } from '../chat/persister.js';
 import { loadSessionActivity } from '../chat/session-activity.js';
 import { buildChatSession } from '../chat/session-host.js';
+import { SessionWorkOwner } from '../chat/session-work-owner.js';
 import { scriptedResolver, stop, textTurn } from '../chat/test-support.js';
 import { resolveConfig } from '../config/resolve.js';
 import { createDelegationPort } from '../delegation/port.js';
 import { createDelegationSessionFactory } from '../delegation/session.js';
+import { createCliInvocation } from '../process/invocation.js';
+import { FATAL_TERMINATION_MS } from '../process/invocation-registry.js';
 import { createChatStore } from '../render/tui/chat-store.js';
 import {
   FULLSCREEN_TRANSCRIPT_BOUND,
@@ -92,6 +95,7 @@ async function openChat(
   withdrawn = false,
   launches?: {
     readonly adaptive?: boolean;
+    readonly workOwner?: SessionWorkOwner;
     readonly rootTools?: string[];
     readonly inline: boolean;
     readonly cap?: number;
@@ -172,7 +176,7 @@ async function openChat(
   const policies = vi.spyOn(built.session, 'setTurnPolicy');
   const handler = createChatLineHandler(
     {
-      built,
+      built: launches?.workOwner ? { ...built, workOwner: launches.workOwner } : built,
       ...(modelCatalog ? { modelCatalog } : {}),
       ...(withdrawn ? { autoAcceptance: acceptance } : {}),
       opened: { store, db: client.db, close: () => undefined },
@@ -233,6 +237,38 @@ async function openChat(
 }
 
 describe('delegated result delivery into the parent chat', () => {
+  it.each(['chat', 'home'] as const)(
+    'retains a failed tree close until the finite exit deadline (%s)',
+    async (surface) => {
+      const exit = vi.fn();
+      const invocation = createCliInvocation({ exit, setExitCode: vi.fn() });
+      const cleanup = vi.fn(() => Promise.resolve());
+      const workOwner = new SessionWorkOwner(invocation, surface, { cancel: vi.fn(), cleanup });
+      const providers = scriptedResolver([], 'openai');
+      const chat = await openChat(providers, false, false, {
+        workOwner,
+        inline: surface === 'chat',
+        children: providers,
+      });
+      const host = chat.handler.delegationHost;
+      if (!host) throw new Error('Missing delegation host');
+      const close = host.close.bind(host);
+      const failure = new Error('private worker cleanup');
+      vi.spyOn(host, 'close').mockImplementationOnce(async () => {
+        await close();
+        throw failure;
+      });
+      vi.useFakeTimers();
+      await chat.close();
+      expect(workOwner.hasCleanupUncertainty).toBe(true);
+      expect(workOwner.firstFailure?.cause).toBe(failure);
+      await vi.advanceTimersByTimeAsync(FATAL_TERMINATION_MS);
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(invocation.registry.activeOwners).toBe(1);
+      expect(exit).toHaveBeenCalledExactlyOnceWith(9);
+    },
+  );
+
   it.each([
     'delivered',
     'uncertain',

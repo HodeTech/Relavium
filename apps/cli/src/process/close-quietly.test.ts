@@ -102,3 +102,44 @@ it.each(['throw', 'reject'])('still joins the worker tree on close failure (%s)'
   expect(join).toHaveBeenCalledOnce();
   expect(writeErr).toHaveBeenCalledExactlyOnceWith('warning: delegation teardown failed\n');
 });
+
+it('reports each failed delegation cleanup to the owner and still joins the tree', async () => {
+  const writeErr = vi.fn();
+  const uncertain = vi.fn();
+  const release = vi.fn();
+  const watchFailure = new Error('private watch failure');
+  const joinFailure = new Error('private join failure');
+  await closeDelegationsQuietly(
+    { writeErr },
+    [
+      () => {
+        throw watchFailure;
+      },
+      release,
+    ],
+    () => Promise.reject(joinFailure),
+    uncertain,
+  );
+  expect(release).toHaveBeenCalledOnce();
+  expect(uncertain.mock.calls).toEqual([[watchFailure], [joinFailure]]);
+  expect(writeErr).not.toHaveBeenCalled();
+});
+
+it('still joins after both a release and its failure observer throw', async () => {
+  const writeErr = vi.fn();
+  const join = vi.fn(() => Promise.resolve());
+  await closeDelegationsQuietly(
+    { writeErr },
+    [
+      () => {
+        throw new Error('private release');
+      },
+    ],
+    join,
+    () => {
+      throw new Error('private observer');
+    },
+  );
+  expect(join).toHaveBeenCalledOnce();
+  expect(writeErr).toHaveBeenCalledExactlyOnceWith('warning: delegation teardown failed\n');
+});

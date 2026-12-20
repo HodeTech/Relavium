@@ -39,16 +39,35 @@ export function closeQuietly(
   }
 }
 
-/** Both chat hosts must still emit their terminal and release stores if a child close fails. */
+/** Keep the remaining releases reachable. An owned chat needs positive
+ * cleanup evidence before retirement, even if its other resources close. */
 export async function closeDelegationsQuietly(
   io: Pick<CliIo, 'writeErr'>,
   retire: readonly (() => void)[],
   join: () => Promise<void> | undefined,
+  cleanupUncertain?: (cause: unknown) => void,
 ): Promise<void> {
-  for (const release of retire) closeQuietly(io, 'delegation', release);
+  const report = (cause: unknown) => {
+    if (cleanupUncertain) {
+      try {
+        cleanupUncertain(cause);
+        return;
+      } catch {
+        // Even a failed observer cannot prevent the remaining releases.
+      }
+    }
+    warnTeardown(io, 'delegation');
+  };
+  for (const release of retire) {
+    try {
+      release();
+    } catch (cause) {
+      report(cause);
+    }
+  }
   try {
     await join();
-  } catch {
-    warnTeardown(io, 'delegation');
+  } catch (cause) {
+    report(cause);
   }
 }
