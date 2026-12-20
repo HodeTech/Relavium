@@ -535,3 +535,24 @@ describe('fallback usage requires provider invocation', () => {
     });
   }
 });
+
+it.each(['generate', 'stream'] as const)(
+  'does not retry an uninstrumented custom fetch after a possible %s send',
+  async (path) => {
+    const fetch = vi.fn(() => Promise.reject(new Error('connection lost')));
+    const provider = createCustomOpenAiProvider({
+      providerId: 'openai',
+      baseURL: 'https://fixture.example/v1',
+      fetch,
+    });
+    const onProviderInvoked = vi.fn();
+    const chain = new FallbackChain([{ provider, model: request.model, maxAttempts: 2 }], {
+      keyFor: () => 'fixture',
+      sleep: () => Promise.resolve(),
+      onProviderInvoked,
+    });
+    await failureOf(chain, path);
+    expect(onProviderInvoked).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledOnce();
+  },
+);

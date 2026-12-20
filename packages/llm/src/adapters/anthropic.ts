@@ -60,7 +60,8 @@ import {
   readRetryAfter,
 } from './shared.js';
 import {
-  chatDispatchObserver,
+  captureInvocationOptions,
+  retiringStream,
   ProviderInvocationWork,
   trackNativeInvocation,
   type ProviderFetch,
@@ -714,7 +715,11 @@ function buildCommonBody(
 }
 
 /** Bridge the host's `AbortSignalLike` (a real `AbortSignal` at runtime) to the SDK's signal option. */
-function buildRequestOptions(req: LlmRequest): { signal?: AbortSignal } {
+function buildRequestOptions(
+  req: LlmRequest,
+  work?: ProviderInvocationWork,
+): { signal?: AbortSignal } {
+  if (work) return { signal: work.signal };
   return isAbortSignal(req.signal) ? { signal: req.signal } : {};
 }
 
@@ -880,6 +885,7 @@ async function* streamChunks(
   openClient: () => Promise<Anthropic>,
   req: LlmRequest,
   capPlan: PreparedOutputCapPlan,
+  work?: ProviderInvocationWork,
 ): AsyncIterable<StreamChunk> {
   const toolIdByIndex = new Map<number, string>();
   const reasoningByIndex = new Map<number, ReasoningBlock>();
@@ -896,7 +902,7 @@ async function* streamChunks(
     const working = mutableOwnedRequest(req);
     const body = { ...buildCommonBody(working, capPlan), stream: true as const };
     evidence = requestEvidenceFields(req, body.max_tokens, Object.hasOwn(body, 'thinking'));
-    const requestOptions = buildRequestOptions(working);
+    const requestOptions = buildRequestOptions(working, work);
     const client = await openClient();
     sdkStream = await client.messages.create(body, requestOptions);
   } catch (err) {
@@ -981,31 +987,19 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
     key: string,
     maxRetries = deps.maxRetries ?? 0,
     work?: ProviderInvocationWork,
-    chatDispatched?: () => void,
     discovery?: () => boolean,
   ): Promise<Anthropic> => {
     const { default: Client } = await import('@anthropic-ai/sdk');
-    work?.assertActive();
     if (signal?.aborted)
       throw new LlmProviderError(
         makeLlmError({ provider: PROVIDER, kind: 'cancelled', message: 'request aborted' }),
       );
+    work?.assertActive();
     const nativeFetch = deps.fetch ?? globalThis.fetch;
     const transport = discovery
       ? discoveryFetch(nativeFetch, discovery, signal, 'anthropic')
       : deps.fetch;
-    let sdkFetch = work?.bindFetch(transport ?? nativeFetch) ?? transport;
-    if (chatDispatched !== undefined) {
-      let report: (() => void) | undefined = chatDispatched;
-      sdkFetch = (input, init) => {
-        if (init?.signal?.aborted !== true) {
-          const observer = report;
-          report = undefined;
-          observer?.();
-        }
-        return nativeFetch(input, init);
-      };
-    }
+    const sdkFetch = work?.bindFetch(transport ?? nativeFetch) ?? transport;
     return new Client({
       apiKey: key,
       // SDK diagnostics can include the request body, including private tool content.
@@ -1037,22 +1031,25 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
       let evidence: ReturnType<typeof requestEvidenceFields>;
       let message: Anthropic.Message;
+      const work =
+        options === undefined ? undefined : new ProviderInvocationWork(options, req.signal);
       try {
         const working = mutableOwnedRequest(req);
         const body = { ...buildCommonBody(working, owned.plan), stream: false as const };
         evidence = requestEvidenceFields(req, body.max_tokens, Object.hasOwn(body, 'thinking'));
-        const requestOptions = buildRequestOptions(working);
+        const requestOptions = buildRequestOptions(working, work);
         const client = await createClient(
           req.signal,
           key,
           options !== undefined || req.exactOneShot === true ? 0 : undefined,
-          undefined,
-          chatDispatchObserver(options),
+          work,
         );
         message = await client.messages.create(body, requestOptions);
       } catch (err) {
         if (err instanceof LlmProviderError) throw err; // a pre-egress guard error — keep its classification
         throw new LlmProviderError({ ...anthropicErrorToLlmError(err) });
+      } finally {
+        work?.retire();
       }
       const usage = mapUsage(message.usage);
       if (isNativeContextOverflow(message.stop_reason)) {
@@ -1109,18 +1106,18 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
       assertSupported(PROVIDER, SUPPORTS, req); // fail fast on an unsupported feature or no streaming
       assertStreamable(PROVIDER, SUPPORTS);
       assertMediaCapabilities(PROVIDER, SUPPORTS, req); // per-modality input/output gate (ADR-0031, 1.AE)
-      return streamChunks(
-        () =>
-          createClient(
-            req.signal,
-            key,
-            options === undefined ? undefined : 0,
-            undefined,
-            chatDispatchObserver(options),
-          ),
-        req,
-        owned.plan,
-      );
+      const captured = captureInvocationOptions(options);
+      if (captured === undefined)
+        return streamChunks(() => createClient(req.signal, key), req, owned.plan);
+      return retiringStream(async function* (setWork) {
+        const work = new ProviderInvocationWork(captured, req.signal);
+        setWork(work);
+        try {
+          yield* streamChunks(() => createClient(req.signal, key, 0, work), req, owned.plan, work);
+        } finally {
+          work.retire();
+        }
+      });
     },
     /**
      * Live model discovery (ADR-0064 §1) over the SDK's `models.list()` — a rich, auto-paginating
@@ -1142,7 +1139,7 @@ export function createAnthropicAdapter(deps: AnthropicAdapterDeps = {}): LlmProv
         options,
         classify: anthropicErrorToLlmError,
         collect: async (innerSignal, work) => {
-          const client = await createClient(innerSignal, key, undefined, work, undefined, current);
+          const client = await createClient(innerSignal, key, undefined, work, current);
           const listings: ModelListing[] = [];
           const seen = new Set<string>();
           let rawCount = 0;

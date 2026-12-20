@@ -42,6 +42,8 @@ export interface FetchWorkOptions extends EgressWorkOptions {
   readonly assertChatDispatch?: () => void;
   readonly dispatchHold?: (() => Promise<void> | undefined) | undefined;
   readonly protectResponseCredential?: (value: string) => void;
+  /** Notify a keyless one-shot before the first eager body pull. */
+  readonly onReceiptHeaders?: () => void;
 }
 
 export type FetchLike = (
@@ -79,12 +81,19 @@ export interface ProviderFetchPolicy {
   ) => Promise<Readonly<Record<string, string>>>;
 }
 
+// Only the exact validated transport implements the third-argument
+// dispatch protocol. A replacement fetch may silently discard it.
+const validatedFetches = new WeakSet<FetchLike>();
+export function isValidatedFetch(fetch: FetchLike): boolean {
+  return validatedFetches.has(fetch);
+}
+
 /** Build the validated `fetch`. `deps` default to Node's real DNS + pinned-HTTPS connect. */
 export function createValidatedFetch(
   deps: EgressDeps = nodeEgressDeps,
   policy?: ProviderFetchPolicy,
 ): FetchLike {
-  return async (input, init, options) => {
+  const fetch: FetchLike = async (input, init, options) => {
     let work: EgressWorkScope | undefined;
     try {
       const signal = composeEgressSignal(
@@ -165,7 +174,7 @@ export function createValidatedFetch(
           hop.dispose();
           throw new SafeEgressError('insecure_url', 'the approved provider route may not redirect');
         }
-        return toResponse(hop, admitted, signal, policy);
+        return toResponse(hop, admitted, signal, policy, options?.onReceiptHeaders);
       });
       return await raceCancellation(raw, signal);
     } catch (err) {
@@ -181,6 +190,8 @@ export function createValidatedFetch(
       work?.seal();
     }
   };
+  validatedFetches.add(fetch);
+  return fetch;
 }
 
 interface NormalizedRequest {
@@ -299,6 +310,7 @@ function toResponse(
   work: EgressWorkScope,
   signal: AbortSignal,
   policy?: ProviderFetchPolicy,
+  onReceiptHeaders?: () => void,
 ): Response {
   // `new Response(..., { status })` throws a RangeError for a status outside [200, 599]. A hostile custom endpoint
   // can emit a `999` (or a malformed line ⇒ `statusCode ?? 0`), so guard it into the typed, reason-only failure —
@@ -324,6 +336,7 @@ function toResponse(
         : policy;
     if (bodyPolicy !== undefined && Number(headers.get('content-length')) > bodyPolicy.maxBytes)
       throw new SafeEgressError('too_large', 'the provider response exceeds the configured limit');
+    if (hop.status < 300) onReceiptHeaders?.();
     prepared = hopBodyToStream(hop, work, signal, bodyPolicy);
     return new Response(prepared.stream, { status: hop.status, headers });
   } catch (err) {

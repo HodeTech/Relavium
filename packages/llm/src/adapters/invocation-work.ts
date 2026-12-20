@@ -141,6 +141,8 @@ export interface ProviderFetchWorkOptions extends LlmInvocationOptions {
   readonly assertChatDispatch?: () => void;
   readonly dispatchHold?: DispatchHold | undefined;
   readonly protectResponseCredential?: (value: string) => void;
+  /** Notify a keyless one-shot before the first eager body pull. */
+  readonly onReceiptHeaders?: () => void;
 }
 
 export type ProviderFetch = (

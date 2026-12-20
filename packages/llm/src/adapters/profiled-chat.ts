@@ -438,23 +438,61 @@ function chatUsage(
   return interruptedUsage(usage, authoritative);
 }
 
-/** A transport may return a buffered receipt after withdrawal. Read only that
- * response, with no new dispatch, retry or unbounded wait for more bytes. */
-async function lateReceipt(response: Response): Promise<unknown> {
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('missing response');
-  let cancelled: Promise<void> | undefined;
+/** Keep admission and new work on the original cancellation signal. Only
+ * a keyless one-shot with headers in hand may finish reading one receipt.
+ * The caller's deadline still wins publication and the transport retains
+ * its own limits, including any shorter timeout. */
+async function keylessCompletion(
+  binding: ProfiledRouteBinding,
+  work: ProviderInvocationWork,
+  post: (route: ProfiledRouteBinding) => Promise<Response>,
+): Promise<unknown> {
+  const transport = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let expired = false;
+  let receiving = false;
   const cancel = () => {
-    cancelled ??= reader.cancel().catch(() => {});
+    expired = true;
+    transport.abort();
+    // Request native cleanup without waiting for a foreign cancel hook.
+    // The validated transport retains its own socket and iterator work.
+    void reader?.cancel().catch(() => undefined);
   };
-  const timer = setTimeout(cancel, 50);
+  const withdraw = () => {
+    // A socket can still be connecting after the dispatch marker.
+    if (receiving) timer = setTimeout(cancel, 50);
+    else transport.abort();
+  };
+  const onReceiptHeaders = () => {
+    if (receiving) return;
+    receiving = true;
+    // A transport can acknowledge its original request even after it was
+    // cancelled. Bound the read from the first moment a body is available.
+    if (work.signal.aborted) withdraw();
+  };
+  work.signal.addEventListener('abort', withdraw, { once: true });
   try {
+    const response = await post({
+      ...binding,
+      fetch(input, init, scope) {
+        const signal = transport.signal;
+        return binding.fetch(
+          input,
+          { ...init, signal },
+          scope && { ...scope, signal, onReceiptHeaders },
+        );
+      },
+    });
+    onReceiptHeaders();
+    reader = response.body?.getReader();
+    if (!reader) throw new Error('missing response');
     const decoder = new TextDecoder('utf-8', { fatal: true });
     let text = '';
     let bytes = 0;
-    for (let i = 0; i < 256; i++) {
+    for (let i = 0; !expired && i < 256; i++) {
       const chunk = await reader.read();
-      if (cancelled) break;
+      if (expired) break;
       if (chunk.done) return JSON.parse(text + decoder.decode());
       const value: unknown = chunk.value;
       if (!(value instanceof Uint8Array)) break;
@@ -464,11 +502,10 @@ async function lateReceipt(response: Response): Promise<unknown> {
     }
     throw new Error('incomplete response');
   } finally {
+    work.signal.removeEventListener('abort', withdraw);
     clearTimeout(timer);
     cancel();
-    // cancel closes the reader synchronously. Its underlying transport
-    // cleanup can stay pending indefinitely and has its own rejection handler.
-    reader.releaseLock();
+    reader?.releaseLock();
   }
 }
 
@@ -501,16 +538,11 @@ export function createProfiledChatAdapter(source: ProfiledRouteBinding): LlmProv
         let usage: UsageEvidence | undefined;
         try {
           const value: unknown = await work.retainWork(async () => {
-            const response = await postProfiledRoute(
-              binding,
-              '/chat/completions',
-              body,
-              work,
-              output,
-              options,
-            );
-            if (req.exactOneShot && binding.credentialMode === 'none' && work.signal.aborted)
-              return lateReceipt(response);
+            const post = (route: ProfiledRouteBinding) =>
+              postProfiledRoute(route, '/chat/completions', body, work, output, options);
+            if (req.exactOneShot && binding.credentialMode === 'none')
+              return keylessCompletion(binding, work, post);
+            const response = await post(binding);
             work.assertActive();
             return response.json();
           });

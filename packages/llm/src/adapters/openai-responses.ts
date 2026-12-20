@@ -1,3 +1,4 @@
+import { waitForDispatch } from '../dispatch-hold.js';
 import { requestEvidenceFields } from './request-evidence.js';
 import { z } from 'zod';
 import { RESPONSE_PROTOCOL_NOTICES } from '@relavium/shared';
@@ -937,7 +938,17 @@ export function createResponsesPilot(input: ResponsesPilot): LlmProvider | undef
     effortValues: bounds.efforts,
     fetchChecksBeforeDispatch: true,
     credentialMode: 'none',
-    fetch(url, init, work) {
+    async fetch(url, init, work) {
+      // A pause may arrive after credential resolution. Leave the one-use
+      // approval intact until the hold lifts and recheck it at handoff.
+      if (work) {
+        for (let hold = work.dispatchHold?.(); hold; hold = work.dispatchHold?.()) {
+          await waitForDispatch(hold, work.signal, () =>
+            invalid('openai', 'cancelled', 'The request was stopped.'),
+          );
+          if (work.signal.aborted) break;
+        }
+      }
       if (
         url !== RESPONSES_PILOT_URL + '/responses' ||
         init?.method !== 'POST' ||

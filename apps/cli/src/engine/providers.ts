@@ -47,7 +47,7 @@ import {
   type StandardEnvKeyName,
   type StandardEnvKeyPolicy,
 } from './standard-env-policy.js';
-import { createValidatedFetch, type FetchLike } from './validated-fetch.js';
+import { createValidatedFetch, isValidatedFetch, type FetchLike } from './validated-fetch.js';
 import {
   createReviewedModelResolver,
   type ReviewedModelResolverOptions,
@@ -1383,10 +1383,12 @@ function applyCustomEndpointForRow(
   if (baseURL === KNOWN_PROVIDERS[id].baseUrl) return; // the default endpoint — keep the default adapter
   if (id !== 'openai' && id !== 'deepseek') return; // custom base_url is openai-compatible only this round (§3)
   try {
+    const fetch = getValidatedFetch();
     adapters[id] = createCustomOpenAiProvider({
       providerId: id,
       baseURL,
-      fetch: getValidatedFetch(),
+      fetch,
+      fetchChecksBeforeDispatch: isValidatedFetch(fetch),
     });
     endpointBases[id] = officialBaseIdentity(id, baseURL);
     discoveryBases[id] = baseURL;

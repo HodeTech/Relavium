@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { withChatDispatchObserver } from './invocation-work.js';
 import { clearCatalogRefresh, installCatalogRefresh } from '../catalog/lookup.js';
 import { catalogModelFixture as catModel } from '../conformance/fixtures/catalog.js';
 import { UnsupportedCapabilityError } from '../errors.js';
@@ -1624,5 +1625,42 @@ it.each([
     await expect(
       adapter.generate({ model: 'claude-sonnet-4-6', messages: [], exactOneShot: true }, 'fixture'),
     ).resolves.toMatchObject({ stopReason: expected });
+  },
+);
+
+it.each([
+  ['generate', true],
+  ['generate', false],
+  ['stream', true],
+  ['stream', false],
+] as const)(
+  'preserves the invocation hold through the Anthropic %s SDK transport (cancel %s)',
+  async (method, cancel) => {
+    const fetch = vi.fn(() => Promise.reject(new Error('fixture')));
+    const adapter = createAnthropicAdapter({ fetch });
+    const controller = new AbortController();
+    const request = { model: 'claude-sonnet-4-6', messages: [], signal: controller.signal };
+    const observed = vi.fn();
+    const hold = vi.fn<() => Promise<void> | undefined>().mockImplementationOnce(() => {
+      if (!cancel) return Promise.resolve();
+      controller.abort();
+      return new Promise<void>(() => {});
+    });
+    const options = withChatDispatchObserver(
+      { retainWork: (factory) => factory() },
+      observed,
+      undefined,
+      undefined,
+      hold,
+    );
+    if (method === 'generate')
+      await expect(adapter.generate(request, 'fixture', options)).rejects.toBeDefined();
+    else
+      expect(await collect(adapter.stream(request, 'fixture', options))).toMatchObject([
+        { type: 'error' },
+      ]);
+    expect(hold).toHaveBeenCalledTimes(cancel ? 1 : 2);
+    expect(observed).toHaveBeenCalledTimes(cancel ? 0 : 1);
+    expect(fetch).toHaveBeenCalledTimes(cancel ? 0 : 1);
   },
 );
