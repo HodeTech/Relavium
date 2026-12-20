@@ -1005,6 +1005,13 @@ partial counts from completed calls. A confirmed zero still displays as zero.
 Worker calls and later receipts affect the session totals in `/cost` without
 rewriting a completed reply.
 
+If the model finishes without text or tool activity, Home and standalone
+chat show a notice with the turn summary. The notice identifies an output
+limit or content filter when the provider reports one. Whitespace alone
+counts as empty. The notice stays in the live view and its `/copy` text.
+It creates no saved assistant message and triggers no retry. A tool-only
+turn keeps its tool rows.
+
 ### Reasoning & live-turn feedback (2.5.H)
 
 The reasoning panel starts collapsed. Press **Ctrl+T** during a turn or use

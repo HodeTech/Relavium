@@ -25,7 +25,7 @@ A **surface** is a place the CLI draws itself and takes the keyboard. **Who star
 
 A **notification** appears on the hint row or in the popup legend beside the way back. Full screen normally shows it for three seconds. Inline waits for the next deliberate interaction. Repeating a key can leave the same message in place. A warning takes precedence over a clipboard acknowledgement. A decision keeps its keys. These messages stay out of the transcript ([notification channel](../../../apps/cli/src/popups/notifications.ts)).
 
-An inline sheet also writes a single short announcement to terminal history when the question first appears. Returning to an earlier question or resizing does not repeat that line. See [accessibility](accessibility.md#colour-shape-and-motion).
+An inline sheet also writes a single short announcement to terminal history when the question first appears. Returning to an earlier question or resizing does not repeat that line. Home remembers up to 1,000 recent workflow decisions for the current session. A change to the question, available actions, deadline or amount prompts a fresh announcement. Reopening a card still requires a fresh review before answering. See [accessibility](accessibility.md#colour-shape-and-motion).
 
 ### 1.2 The rule that picks a class
 

@@ -7726,3 +7726,10 @@ runs used tmux and the built CLI. In the final two terminal traces neither
 Home nor the inline export path emitted a scrollback clear. The physical
 Terminal window could not be inspected through Computer Use. This run
 does not qualify physical assistive technology, Linux or Windows.
+
+### CLI acceptance corrections on 20–21 December 2026
+
+The [F01–F12 correction record](cli-uat-corrections.md) tracks the retests
+after `fb1663642`, two review rounds and a separate security review.
+It distinguishes the export verification fix from the remaining package,
+platform, provider and participant checks. Release stays on hold.
