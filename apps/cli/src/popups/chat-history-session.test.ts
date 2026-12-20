@@ -568,7 +568,112 @@ it('rejects a stale restore even when the new removal has the same timestamp', a
   expect(ui.history.changed).not.toHaveBeenCalled();
 });
 
-it.each(['second connection', 'transaction', 'admission', 'held'])(
+it.each(['alt', 'inline'] as const)(
+  'allows an idle Home and requires fresh consent for the exact selection after contention (%s)',
+  async (renderer) => {
+    const ui = rig(renderer);
+    for (let i = 0; i < 9; i++) seed(String(i));
+    const peer = createClient(client.path);
+    try {
+      await ui.open();
+      ui.actions('all');
+      await ui.arm();
+      peer.sqlite.exec('BEGIN IMMEDIATE');
+      await ui.yes();
+      expect(ui.draw()).toContain('9 selected');
+      expect(ui.draw()).toContain('Review again');
+      expect(ui.draw()).not.toContain('Close other');
+      expect(ui.history.changed).not.toHaveBeenCalled();
+      peer.sqlite.exec('ROLLBACK');
+      seed('new');
+      await ui.yes();
+      expect(ui.chats.prepare).toHaveBeenCalledTimes(1);
+      ui.key('v');
+      await ui.ready();
+      expect(ui.draw()).toContain('Selected · 9 chats');
+      expect(ui.step().state.chordArmed).not.toBe(true);
+      await ui.yes();
+      expect(ui.store.list('move').rows).toHaveLength(10);
+      await ui.arm();
+      await ui.yes();
+      expect(ui.draw()).toContain('Moved 9 chats');
+      expect(ui.store.list('move').rows.map((row) => row.id)).toEqual(['new']);
+      ui.key('d');
+      await ui.ready();
+      ui.enter();
+      await ui.arm();
+      peer.sqlite.exec('BEGIN IMMEDIATE');
+      await ui.yes();
+      expect(ui.draw()).toContain('1 selected');
+      peer.sqlite.exec('ROLLBACK');
+      ui.key('v');
+      await ui.ready();
+      expect(ui.draw()).toContain('Restore chats');
+      ui.esc();
+      expect(ui.draw()).toContain('1 selected');
+      ui.enter();
+      await ui.arm();
+      await ui.yes();
+      expect(ui.draw()).toContain('Restored 1 chat');
+    } finally {
+      peer.sqlite.close();
+    }
+  },
+);
+
+it('returns from a fresh review to an up-to-date list with the same selection', async () => {
+  const ui = rig();
+  seed('a', 'First');
+  seed('b', 'Second');
+  seed('c', 'Third');
+  await ui.open();
+  ui.enter();
+  await ui.arm();
+  const other = ui.store.list('move').rows.filter((row) => row.id === 'a');
+  (await ui.store.prepare('move', other)).publish();
+  await ui.yes();
+  expect(ui.draw()).toContain('History changed');
+  ui.key('v');
+  await ui.ready();
+  expect(ui.draw()).toContain('Selected · 1 chat');
+  ui.esc();
+  expect(ui.draw()).toContain('1 selected');
+  expect(ui.draw()).not.toContain('First');
+  expect(ui.draw()).toContain('Second');
+  expect(ui.history.changed).not.toHaveBeenCalled();
+});
+
+it('refuses a fresh review if a selected chat changed during contention', async () => {
+  const ui = rig();
+  seed('a');
+  await ui.open();
+  ui.enter();
+  await ui.arm();
+  const peer = createClient(client.path);
+  try {
+    peer.sqlite.exec('BEGIN IMMEDIATE');
+    await ui.yes();
+  } finally {
+    peer.sqlite.close();
+  }
+  createChatNameStore(client.db).rename({
+    id: 'a',
+    workingDir: cwd,
+    verify: () => true,
+    expectedRevision: 0,
+    name: { value: 'New title', comparison: 'New title' },
+  });
+  ui.key('v');
+  await ui.ready();
+  expect(ui.draw()).toContain('History changed');
+  expect(ui.draw()).not.toContain('Review again');
+  expect(ui.history.changed).not.toHaveBeenCalled();
+  ui.key('r');
+  await ui.ready();
+  expect(ui.draw()).toContain('0 selected');
+});
+
+it.each(['competing writer', 'transaction', 'admission', 'held'])(
   'refuses on %s with no partial change',
   async (reason) => {
     const ui = rig();
@@ -578,9 +683,9 @@ it.each(['second connection', 'transaction', 'admission', 'held'])(
     ui.actions('page');
     ui.enter();
     await ui.arm();
-    const peer = reason === 'second connection' ? createClient(client.path) : undefined;
+    const peer = reason === 'competing writer' ? createClient(client.path) : undefined;
     try {
-      if (peer) peer.sqlite.prepare('SELECT id FROM agent_sessions').get();
+      peer?.sqlite.exec('BEGIN IMMEDIATE');
       if (reason === 'transaction') client.sqlite.pragma('query_only = ON');
       if (reason === 'admission')
         ui.admit.mockImplementationOnce(() => {
@@ -589,9 +694,9 @@ it.each(['second connection', 'transaction', 'admission', 'held'])(
       if (reason === 'held') ui.held.add('b');
       await ui.yes();
       const output = ui.draw();
-      expect(output).toContain('Reread history');
+      expect(output).toContain(peer || reason === 'held' ? 'Start over' : 'Reread history');
       expect(output).not.toContain('private fixture');
-      if (peer) expect(output).toContain('open elsewhere');
+      if (peer) expect(output).toContain('History is busy');
     } finally {
       peer?.sqlite.close();
       client.sqlite.pragma('query_only = OFF');

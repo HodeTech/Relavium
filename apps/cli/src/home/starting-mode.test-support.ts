@@ -96,6 +96,7 @@ export async function fixture(
     readonly seedAgent?: AgentDefinition;
     readonly refuseFreshAttempt?: number;
     readonly claimWriter?: boolean;
+    readonly fileHistory?: boolean;
     readonly buildResumed?: typeof buildResumedChatSession;
     readonly beforeFreshReturn?: (
       built: BuiltChatSession,
@@ -123,7 +124,9 @@ export async function fixture(
   if (options.domains !== undefined) writeDomains(...options.domains);
   const hintRecorded = () =>
     /default_mode_hint_shown\s*=\s*true/.test(readFileSync(configPath, 'utf8'));
-  const client = createClient(':memory:');
+  const client = createClient(
+    options.fileHistory ? join(home, '.relavium', 'history.db') : ':memory:',
+  );
   runMigrations(client.db);
   const store = createSessionStore(client.db);
   if (options.seedAgent !== undefined) {
@@ -311,8 +314,12 @@ export async function fixture(
       close: () => undefined,
       ...(options.claimWriter
         ? {
-            claimSessionWriter: (sessionId: string) =>
-              claimSessionWriter(join(home, '.relavium'), sessionId),
+            claimSessionWriter: (sessionId: string, intent?: 'fresh' | 'existing') =>
+              claimSessionWriter(
+                join(home, '.relavium'),
+                sessionId,
+                intent === 'fresh' ? undefined : client.db,
+              ),
           }
         : {}),
     }),

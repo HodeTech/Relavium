@@ -24,7 +24,9 @@ export interface OpenedSessionStore {
    */
   readonly reconcileInterruptedRuns?: () => Promise<void>;
   readonly close: () => void;
-  readonly claimSessionWriter?: (sessionId: string) => () => void;
+  /** Existing chats cross the selective history writer boundary before adoption.
+   * A fresh chat already starts with an atomic insert and cannot be selected. */
+  readonly claimSessionWriter?: (sessionId: string, intent?: 'fresh' | 'existing') => () => void;
 }
 
 export interface SessionWriterResume {
@@ -41,7 +43,7 @@ export function sessionWriterFor(
   const claim = opened.claimSessionWriter;
   if (claim === undefined) return {};
   return {
-    claimSessionWriter: () => claim(id),
+    claimSessionWriter: () => claim(id, resume ? 'existing' : 'fresh'),
     ...(resume === undefined
       ? {}
       : {
@@ -86,6 +88,7 @@ export function openSessionStore(
     reconcileInterruptedRuns: () =>
       reconcileInterruptedRuns(opened.db, terminalOutboxPath(homeDir)),
     close: opened.close,
-    claimSessionWriter: (id) => claimSessionWriter(globalConfigDir(homeDir), id),
+    claimSessionWriter: (id, intent) =>
+      claimSessionWriter(globalConfigDir(homeDir), id, intent === 'fresh' ? undefined : opened.db),
   };
 }

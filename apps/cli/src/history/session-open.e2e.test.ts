@@ -6,6 +6,7 @@ import type { AgentSessionRecord, SessionMessage } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { globalConfigDir } from '../config/paths.js';
+import { sessionWriterHeld } from './session-writer.js';
 import { openSessionStore, sessionWriterFor } from './session-open.js';
 
 /**
@@ -55,6 +56,38 @@ describe('openSessionStore (2.M)', () => {
   });
   afterEach(() => {
     rmSync(home, { recursive: true, force: true });
+  });
+
+  it('orders takeover after history publication and releases the session claim on contention', () => {
+    const host = openSessionStore(home);
+    const peer = openSessionStore(home);
+    const id = 'takeover';
+    const root = globalConfigDir(home);
+    try {
+      host.db.$client.pragma('busy_timeout = 345');
+      peer.db.$client.exec('BEGIN IMMEDIATE');
+      expect(() => host.claimSessionWriter?.(id)).toThrow('History is busy');
+      expect(sessionWriterHeld(root, id)).toBe(false);
+      const fresh = sessionWriterFor(host, 'new').claimSessionWriter?.();
+      try {
+        expect(sessionWriterHeld(root, 'new')).toBe(true);
+      } finally {
+        fresh?.();
+      }
+      expect(host.db.$client.pragma('busy_timeout', { simple: true })).toBe(345);
+      peer.db.$client.exec('ROLLBACK');
+      const release = host.claimSessionWriter?.(id);
+      try {
+        expect(sessionWriterHeld(root, id)).toBe(true);
+        expect(host.db.$client.inTransaction).toBe(false);
+        expect(host.db.$client.pragma('busy_timeout', { simple: true })).toBe(345);
+      } finally {
+        release?.();
+      }
+    } finally {
+      peer.close();
+      host.close();
+    }
   });
 
   it('persists a session + transcript that a fresh connection reads back over the shared history.db', () => {

@@ -38,6 +38,8 @@ const MOVE = 4;
 const RESTORE = 5;
 const reading: PopupContent = { kind: 'loading', what: 'Reading history' };
 const reread: PopupControl = { key: 'r', verb: 'Reread history', firstPressOnly: true };
+const startOver: PopupControl = { key: 'r', verb: 'Start over', firstPressOnly: true };
+const reviewAgain: PopupControl = { key: 'v', verb: 'Review again', firstPressOnly: true };
 const search: PopupControl = { key: '/', verb: 'search', firstPressOnly: true };
 const actions: PopupControl = { key: 'a', verb: 'actions', firstPressOnly: true };
 const reviewStep = (verb: string): PopupStep => ({
@@ -50,13 +52,15 @@ const reviewStep = (verb: string): PopupStep => ({
   closeGivesWay: true,
 });
 
-function problem(cause: unknown): PopupContent {
+function problem(cause: unknown, count = 0): PopupContent {
   const code = cause instanceof HistoryArchiveError ? cause.code : 'storage';
   if (code === 'busy')
     return {
       kind: 'error',
-      what: 'Local history is open elsewhere.',
-      next: 'Close other Relavium instances. Reread and review again.',
+      what: 'History is busy. Nothing changed.',
+      next: count
+        ? String(count) + ' selected. Wait a moment, then review again.'
+        : 'Wait a moment, then reread history.',
     };
   if (code === 'unsettled')
     return {
@@ -73,8 +77,12 @@ function problem(cause: unknown): PopupContent {
   if (code === 'changed')
     return {
       kind: 'error',
-      what: 'History changed or no eligible items remain.',
-      next: 'Reread history and review a new selection.',
+      what: count
+        ? 'History changed. Nothing applied.'
+        : 'History changed or no eligible items remain.',
+      next: count
+        ? String(count) + ' selected. Review again or start over.'
+        : 'Reread history and review a new selection.',
     };
   return {
     kind: 'error',
@@ -121,10 +129,12 @@ export function openChatHistory(
   const selected = new Map<string, ChatHistoryRow>();
   let reviewing: AbortController | undefined;
   let prepared: ChatHistoryReview | undefined;
+  let retryAvailable = false;
   const view = () => ({ kind, ...scope, page: cursors.length + 1, data, selected });
 
   function resetSelection(): void {
     selected.clear();
+    retryAvailable = false;
     actionTarget = undefined;
     pendingScope = undefined;
     cursors = [];
@@ -163,7 +173,7 @@ export function openChatHistory(
     ctx.goToStep(LIST);
   }
 
-  function readPage(ctx: PopupContext, pages: readonly ChatHistoryCursor[]): void {
+  function readPage(ctx: PopupContext, pages: readonly ChatHistoryCursor[], retry = false): void {
     ctx.setContent(LIST, reading, [], false);
     ctx.goToStep(LIST);
     startPopupWork(
@@ -173,12 +183,17 @@ export function openChatHistory(
         if (ctx.signal.aborted) return;
         try {
           admit();
+          port.refreshFromPeer?.();
           const cursor = pages.at(-1);
           const result = chats.list(scope.action, {
             limit: PAGE_SIZE,
             query: scope.query,
             ...(cursor ? { cursor } : {}),
           });
+          if (retry && cursor && !result.rows.length) {
+            readPage(ctx, [], true);
+            return;
+          }
           if (
             (cursor && !result.rows.length) ||
             result.rows.some((row) => {
@@ -191,6 +206,7 @@ export function openChatHistory(
           data = result;
           cursors = pages;
           showList(ctx);
+          if (retry) review(ctx, [...selected.values()]);
         } catch (cause) {
           fail(ctx, cause);
         }
@@ -303,7 +319,7 @@ export function openChatHistory(
     const review = prepared;
     const { action } = scope;
     if (!review || ctx.stepIndex() !== (action === 'move' ? MOVE : RESTORE)) return;
-    resetSelection();
+    prepared = undefined;
     ctx.setContent(
       LIST,
       { kind: 'loading', what: (action === 'move' ? 'Moving ' : 'Restoring ') + copy.plural },
@@ -322,9 +338,21 @@ export function openChatHistory(
           return review.publish();
         });
         if (!committed.ok) {
-          fail(ctx, committed.cause);
+          const { cause } = committed;
+          if (
+            cause instanceof HistoryArchiveError &&
+            (cause.code === 'busy' || cause.code === 'changed')
+          ) {
+            // Keep inert identities only. Even "all" becomes the exact reviewed
+            // rows, with fresh eligibility checks and a new confirmation.
+            selected.clear();
+            for (const row of review.rows) selected.set(row.id, row);
+            retryAvailable = true;
+            ctx.setContent(LIST, problem(cause, selected.size), [reviewAgain, startOver], false);
+          } else fail(ctx, cause);
           return;
         }
+        resetSelection();
         // A refresh failure cannot turn a committed operation into an invitation to retry.
         const { count, connectionVerified } = committed.value;
         // The receipt offers both destinations. Reread returns to saved chats
@@ -399,7 +427,7 @@ export function openChatHistory(
         {
           name: kind === 'chats' ? 'Chats' : 'Runs',
           content: reading,
-          legendKeep: ['Enter', 'Space', 'a', 'd', 'r'],
+          legendKeep: ['Enter', 'Space', 'a', 'd', 'v', 'r'],
         },
         { name: 'Actions', content: reading, back: LIST },
         {
@@ -419,6 +447,18 @@ export function openChatHistory(
     {
       control(ctx, key, row) {
         if (ctx.stepIndex() !== LIST) return;
+        if (retryAvailable) {
+          if (key === 'v') {
+            retryAvailable = false;
+            // Refresh the page behind the review too. Esc must not reveal
+            // stale, unselected items moved by another terminal.
+            readPage(ctx, cursors, true);
+          } else if (key === 'r') {
+            resetSelection();
+            readPage(ctx, []);
+          }
+          return;
+        }
         if (key === ' ') {
           const target = focused(row);
           if (!target) return;
@@ -444,6 +484,7 @@ export function openChatHistory(
       enter(ctx, row, entry) {
         const step = ctx.stepIndex();
         if (step === LIST) {
+          if (retryAvailable) return;
           const target = focused(row);
           if (selected.size) review(ctx, [...selected.values()]);
           else if (target && !target.blocked) review(ctx, [target]);

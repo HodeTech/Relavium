@@ -5,9 +5,56 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { claimTitleWriter, claimSessionWriter, sessionWriterHeld } from './session-writer.js';
+import {
+  claimTitleWriter,
+  claimSessionWriter,
+  homeWriterClaims,
+  sessionWriterHeld,
+} from './session-writer.js';
 
 describe('conversation writer ownership', () => {
+  it('protects retiring and recovered work until the same Home adopts it or exits', () => {
+    const root = mkdtempSync(join(tmpdir(), 'relavium-held-work-'));
+    let retiring = true;
+    let held = true;
+    let active = true;
+    const claims = homeWriterClaims(
+      () => held,
+      () => retiring,
+      () => active,
+      (release) => release(),
+    );
+    const peer = () => claimSessionWriter(root, 'chat');
+    const open = () => claims.retain('chat', peer)();
+    try {
+      const release = open();
+      release();
+      claims.prune();
+      expect(peer).toThrow();
+      expect(open).toThrow();
+      retiring = false;
+      claims.prune();
+      expect(open).toThrow();
+      active = false;
+      claims.prune();
+      expect(peer).toThrow();
+      const adopted = open();
+      expect(open).toThrow();
+      expect(peer).toThrow();
+      adopted();
+      held = false;
+      claims.prune();
+      peer()();
+      held = true;
+      open()();
+      claims.close();
+      peer()();
+    } finally {
+      claims.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('refuses a second writer for the same session while unrelated conversations remain available', () => {
     const root = mkdtempSync(join(tmpdir(), 'relavium-session-writer-'));
     try {

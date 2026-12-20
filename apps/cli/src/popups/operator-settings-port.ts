@@ -57,6 +57,8 @@ export interface HistoryMaintenancePort extends HistoryArchiveStore {
   readonly chats?: ChatHistoryStore;
   readonly workflows?: ChatHistoryStore;
   readonly activity?: ChatHistoryStore;
+  /** Home polling pauses while the picker is open. Reconcile a peer commit on reread. */
+  refreshFromPeer?(): void;
   workflowsChanged?(action: ChatHistoryAction, ids: readonly string[]): void;
   chatsChanged?(action: ChatHistoryAction, ids: readonly string[]): void;
   readonly projectRoot: string;

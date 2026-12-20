@@ -198,7 +198,7 @@ import {
   type SessionWriterResume,
 } from '../history/session-open.js';
 import { activityHistoryLabel, consistentHistoryWorkers } from '../chat/session-activity.js';
-import { retainSessionWriter, sessionWriterHeld } from '../history/session-writer.js';
+import { homeWriterClaims, sessionWriterHeld } from '../history/session-writer.js';
 import { CliError, toCliError } from '../process/errors.js';
 import { acknowledgeWrite, type CliIo } from '../process/io.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -623,10 +623,23 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   let unsubscribeSignals: (() => void) | undefined;
   let unsubscribeProcessExit: (() => void) | undefined;
   let disposeJobControl: (() => void) | undefined;
+  const writerClaims = homeWriterClaims(
+    (id) => controller?.heldChatIds?.().includes(id) === true,
+    (id) => retiringChats.has(id),
+    (id) => controller?.getSnapshot().session?.sessionId === id,
+    (release) => closeQuietly(deps.io, 'persister', release),
+  );
+  let stopWatchingClaims: (() => void) | undefined;
   let dbClosed = false;
   const closeDb = (): void => {
     if (dbClosed) return;
     dbClosed = true;
+    stopWatchingClaims?.();
+    writerClaims.close();
+    lastSavedSessionId = visibleResumeTarget(
+      lastSavedSessionId,
+      (id) => opened.store.loadSession(id) !== undefined,
+    );
     closeQuietly(deps.io, 'session store', () => opened.close());
   };
   const controls =
@@ -1522,7 +1535,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           retainForReseat ??
           (writer.claimSessionWriter === undefined
             ? undefined
-            : retainSessionWriter(writer.claimSessionWriter));
+            : writerClaims.retain(built.sessionId, writer.claimSessionWriter));
         let terminal: AgentSessionRecord | undefined;
         persister = createSessionPersister(
           {
@@ -1790,6 +1803,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               const count = retiringChats.get(id) ?? 1;
               if (count === 1) retiringChats.delete(id);
               else retiringChats.set(id, count - 1);
+              writerClaims.prune();
             });
           announceRestart(restart);
           return teardownWork;
@@ -2987,12 +3001,29 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         }),
         loadNode: createNodeDetailLoader({ reader: runReader, loadSnapshot: frozenSnapshot }),
       };
+      const checkVisibleHistory = () => {
+        const visible = (id: string) => opened.store.loadSession(id) !== undefined;
+        lastSavedSessionId = visibleResumeTarget(lastSavedSessionId, visible);
+        if (resumeMemory.current && !visibleResumeTarget(resumeMemory.current.row.id, visible)) {
+          delete resumeMemory.current;
+          delete resumeMemory.confirmed;
+          delete resumeMemory.notice;
+        }
+        const last = hostedRuns.snapshot().last;
+        if (last && !runReader.loadRunSummariesByIds([last.runId]).has(last.runId))
+          hostedRuns.forgetHistoryResult(last.runId);
+      };
+      let observedVersion: number | undefined;
       // The token adds the hosted run's id to the probe's pair: a leg that starts or ends changes what the Active tab labels `hosted`, and
       // which runs the strip shows as parked. The Active tab's poll and the strip's idle refresh both compare it.
-      const changeToken = (): ChangeToken => ({
-        ...changeProbe.token(),
-        hostedRunId: hostedRuns.snapshot().active?.runId,
-      });
+      const changeToken = (): ChangeToken => {
+        const token = changeProbe.token();
+        if (observedVersion !== token.dataVersion) {
+          observedVersion = token.dataVersion;
+          checkVisibleHistory();
+        }
+        return { ...token, hostedRunId: hostedRuns.snapshot().active?.runId };
+      };
       // The Home's one open adapter for a popup the controller routed (ADR-0148 §2): on the Home's popup host, while the Home takes input. The
       // popup's code is loaded the first time it is asked for, never at start, and a load that fails is the Home's own fault (its work owner),
       // never swallowed.
@@ -3172,6 +3203,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               );
           },
           history: {
+            refreshFromPeer() {
+              const before = observedVersion;
+              if (changeToken().dataVersion !== before) controller?.refreshChatHistory?.();
+            },
             chats: createChatHistoryStore(opened.db, here, historyControls),
             workflows: createWorkflowHistoryStore(opened.db, here, historyControls),
             activity: createActivityHistoryStore(opened.db, here, {
@@ -3197,19 +3232,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             projectRoot: here,
             database: opened.db.$client.name,
             changed: () => {
-              const visible = (id: string) => opened.store.loadSession(id) !== undefined;
-              lastSavedSessionId = visibleResumeTarget(lastSavedSessionId, visible);
-              if (
-                resumeMemory.current &&
-                !visibleResumeTarget(resumeMemory.current.row.id, visible)
-              ) {
-                delete resumeMemory.current;
-                delete resumeMemory.confirmed;
-                delete resumeMemory.notice;
-              }
-              const last = hostedRuns.snapshot().last;
-              if (last && !runReader.loadRunSummariesByIds([last.runId]).has(last.runId))
-                hostedRuns.forgetHistoryResult(last.runId);
+              checkVisibleHistory();
               refreshHistory();
             },
           },
@@ -3575,6 +3598,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         });
       }
       const actualController = controller;
+      stopWatchingClaims = actualController.subscribe(writerClaims.prune);
       const inputController: HomeController =
         ownership === undefined
           ? actualController

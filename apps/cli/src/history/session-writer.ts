@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { createClient } from '@relavium/db';
+import { createClient, type Db } from '@relavium/db';
 
 import { CliError } from '../process/errors.js';
 
@@ -15,7 +15,7 @@ function heldSession(): CliError {
 }
 
 /** Retain the same OS claim across a Home model switch while its writers run in sequence. */
-export function retainSessionWriter(acquire: () => () => void): () => () => void {
+function retainSessionWriter(acquire: () => () => void): () => () => void {
   let users = 0;
   let close: (() => void) | undefined;
   return () => {
@@ -35,14 +35,79 @@ export function retainSessionWriter(acquire: () => () => void): () => () => void
   };
 }
 
+/** Home may keep a draft or paused queue after the persister has closed.
+ * Keep its existing OS claim until the controller releases that identity
+ * or the same Home takes it back for adoption. No new lock file is needed. */
+export function homeWriterClaims(
+  held: (id: string) => boolean,
+  retiring: (id: string) => boolean,
+  active: (id: string) => boolean,
+  close: (release: () => void) => void,
+) {
+  const parked = new Map<string, () => void>();
+  let closed = false;
+  const prune = () => {
+    for (const [id, release] of parked) {
+      if (!closed && (retiring(id) || held(id))) continue;
+      parked.delete(id);
+      close(release);
+    }
+  };
+  return {
+    prune,
+    retain(id: string, acquire: () => () => void) {
+      return retainSessionWriter(() => {
+        if (closed) throw heldSession();
+        const saved = parked.get(id);
+        if (saved && (retiring(id) || active(id))) throw heldSession();
+        const release = saved ?? acquire();
+        parked.delete(id);
+        return () => {
+          if (!closed && (retiring(id) || held(id))) parked.set(id, release);
+          else release();
+        };
+      });
+    },
+    close() {
+      closed = true;
+      prune();
+    },
+  };
+}
+
+// A host that takes its claim after maintenance's final probe must
+// observe the commit before adoption. Never wait on the opposite lock.
+function admitHistoryWriter(db: Db): void {
+  const client = db.$client;
+  const timeout: unknown = client.pragma('busy_timeout', { simple: true });
+  if (
+    client.inTransaction ||
+    typeof timeout !== 'number' ||
+    !Number.isSafeInteger(timeout) ||
+    timeout < 0
+  )
+    throw new CliError('invalid_invocation', 'Could not verify access to local history.');
+  try {
+    client.pragma('busy_timeout = 0');
+    client.transaction(() => {}).immediate();
+  } catch (cause) {
+    if (cause instanceof Error && 'code' in cause && cause.code === 'SQLITE_BUSY')
+      throw new CliError('invalid_invocation', 'History is busy. Wait a moment and try again.');
+    throw new CliError('invalid_invocation', 'Could not verify access to local history.');
+  } finally {
+    client.pragma(`busy_timeout = ${String(timeout)}`);
+  }
+}
+
 /** SQLite holds the operator's per-session writer lock until close or process exit. */
-export function claimSessionWriter(root: string, sessionId: string): () => void {
+export function claimSessionWriter(root: string, sessionId: string, history?: Db): () => void {
   const release = takeWriter(root, sessionId, true);
   if (!release) throw heldSession();
   try {
     // Takeover is safe only when an accounting child of a previous host
     // has also stopped writing. Keep the primary lock across this probe.
     takeWriter(root, sessionId, false, true)?.();
+    if (history) admitHistoryWriter(history);
     return release;
   } catch (error) {
     release();

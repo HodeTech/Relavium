@@ -1,3 +1,7 @@
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { createClient, createChatHistoryStore } from '@relavium/db';
+import { sessionWriterHeld } from '../history/session-writer.js';
 import { expect, it, vi } from 'vitest';
 import { currentStep, highlightedRow } from '../popups/popup-reducer.js';
 import { fixture } from './starting-mode.test-support.js';
@@ -56,3 +60,39 @@ it.each([false, true])(
   },
   30000,
 );
+
+it('orders a peer removal after chat retirement and suppresses the stale exit hint', async () => {
+  const f = await fixture({ claimWriter: true, fileHistory: true });
+  const peer = createClient(f.client.path);
+  const writerHeld = (id: string) => sessionWriterHeld(join(f.home, '.relavium'), id);
+  const history = createChatHistoryStore(peer.db, f.cwd, {
+    uuid: randomUUID,
+    now: Date.now,
+    heldSessions: () => new Set(),
+    writerHeld,
+  });
+  let id = '';
+  try {
+    f.command('test');
+    id = (await f.ready()).sessionId;
+    expect(writerHeld(id)).toBe(true);
+    expect(history.list('move').rows).toContainEqual(
+      expect.objectContaining({ id, blocked: 'inUse' }),
+    );
+    f.command('/exit');
+    await vi.waitFor(
+      () => {
+        expect(f.props.controller.getSnapshot().mode).toBe('home');
+        expect(writerHeld(id)).toBe(false);
+      },
+      { timeout: 5000 },
+    );
+    const review = await history.prepare('move', 'all');
+    expect(review.publish().count).toBe(1);
+    expect(f.store.loadSession(id)).toBeUndefined();
+  } finally {
+    peer.sqlite.close();
+    await f.close();
+  }
+  expect(f.stdout.frames.join('')).not.toContain('relavium chat resume ' + id);
+}, 30000);
