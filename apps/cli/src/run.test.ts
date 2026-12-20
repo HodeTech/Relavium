@@ -171,6 +171,27 @@ describe('run', () => {
     expect(err().toLowerCase()).toContain('unknown command');
   });
 
+  it.each(['pipe', 'CI', 'JSON'])(
+    'keeps rejected parser tokens and suggestions out of %s',
+    async (mode) => {
+      for (const [token, kind] of [
+        ['provieder', 'command'],
+        ['--verssion', 'option'],
+      ] as const) {
+        const { io, err, out } = captureIo(mode === 'CI' ? { CI: 'true' } : {});
+        const flags = mode === 'JSON' ? ['--json'] : [];
+        expect(await run(argv(...flags, token), io)).toBe(2);
+        expect(out()).toBe('');
+        expect(err()).toContain('Unknown ' + kind);
+        expect(err()).toContain('relavium --help');
+        expect(err()).not.toContain(token);
+        expect(err()).not.toContain('Did you mean');
+        if (mode === 'JSON')
+          expect(JSON.parse(err())).toMatchObject({ code: 'invalid_invocation' });
+      }
+    },
+  );
+
   it('exits 2 when a required argument is missing', async () => {
     const { io } = captureIo();
     expect(await run(argv('run'), io)).toBe(2);
@@ -306,8 +327,8 @@ describe('run parser diagnostics (ADR-0107)', () => {
     expect(await run(argv('provider', 'list', '--opaque-provider-option'), unrelated.io)).toBe(
       EXIT_CODES.invalidInvocation,
     );
-    expect(unrelated.err()).toContain('unknown option');
-    expect(unrelated.err()).toContain('--opaque-provider-option');
+    expect(unrelated.err()).toContain('Unknown option');
+    expect(unrelated.err()).not.toContain('--opaque-provider-option');
   });
 
   it('retains Commander code/status while replacing the thrown parser message', async () => {
