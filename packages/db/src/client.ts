@@ -178,6 +178,36 @@ export function openExistingRegistryWriter(
 }
 
 /**
+ * Lock an existing, host-validated, content-free history claim file. Keep
+ * the WAL protocol used by earlier hosts. No schema bindings or migrations
+ * are needed for these short reservations. Never wait on another terminal.
+ */
+export function acquireHistoryClaim(
+  path: string,
+  mode: 'writer' | 'reader' | 'exclusive',
+): () => void {
+  const sqlite = openOwnedExistingSqlite(path, { timeout: 0 });
+  const close = () => {
+    if (sqlite.open) sqlite.close();
+  };
+  try {
+    if (withOwnedSqlite(() => sqlite.pragma('journal_mode = WAL', { simple: true })) !== 'wal')
+      throw new DbOpenError('open_failed', 'History ownership could not be verified.', path);
+    if (mode === 'reader') {
+      withOwnedSqlite(() => sqlite.exec('BEGIN'));
+      withOwnedSqlite(() => sqlite.prepare('SELECT count(*) FROM sqlite_schema').get());
+    } else {
+      if (mode === 'exclusive') withOwnedSqlite(() => sqlite.pragma('locking_mode = EXCLUSIVE'));
+      withOwnedSqlite(() => sqlite.exec('BEGIN IMMEDIATE'));
+    }
+    return close;
+  } catch (cause) {
+    close();
+    throw cause;
+  }
+}
+
+/**
  * Take the process-lifetime claim on an initialized, separate key-custody lock database.
  * The host admits the private pathname. No operation may continue if the OS lock is busy.
  */
