@@ -140,12 +140,23 @@ const duties = [
   String.raw`\s+(?:for|as|to)\s+(?:(?:the|all|a)\s+)?(${dutyNoun})\b`,
   ...Array.from({ length: 2 }, () => String.raw`(?:${nextDuty}(${dutyNoun})\b)?`),
 ].join('');
-const excludedModel = String.raw`(?:(?:the|an?)\s+)?(?!(?:${dutyNoun}|using|use|including|a|the|any|final|separate|an)\b)([\w.-]+)(?:\s+(?:model|agent|provider)\b)?`;
-// Keep a new instruction ("and use …") or a different role assignment
-// outside the list of excluded recipients.
-const nextRecipient = String.raw`\s+(?:and|or|nor)\s+(?!(?:ask|choose|require|select|assign|then|run|skip|avoid|do|never|not)\b)${excludedModel}(?![\w.-]|\s+(?:for|as|to)\b)`;
+// A coordinated list ends before the next instruction. Its conjunction,
+// article and preposition cannot themselves be parsed as a model name.
+const nameJoin = /(?:,\s*(?:(?:and|or|nor)\s+)?|\s+(?:and|or|nor)\s+)/u.source;
+const nameArticle = /(?:(?:the|an?)\s+)?/u.source;
+const excludedModel = String.raw`${nameArticle}(?!(?:${dutyNoun}|using|use|including|a|the|any|final|separate|an|by|with|and|or|nor)\b)[\w.-]+(?:\s+(?:model|agent|provider)\b)?`;
+const anotherName = String.raw`${nameJoin}(?!(?:ask|choose|require|select|assign|then|run|skip|avoid|do|never|not)\b)`;
+const modelList = String.raw`(${excludedModel}(?:${anotherName}${excludedModel})*)`;
+// In "no reviews by A and B for synthesis", B starts a new assignment.
+// In "do not use A and B for synthesis", the shared duty applies to both.
+const repeatedBy = /(?:(?:by|with|using)\s+)?/u.source;
+const byList = String.raw`(${excludedModel}(?:${anotherName}${repeatedBy}${excludedModel}(?![\w.-]|\s+(?:for|as|to)\b))*)`;
+const englishNames = new RegExp(
+  String.raw`(?:^|${nameJoin}${repeatedBy})${nameArticle}([\w.-]+)`,
+  'giu',
+);
 const excludeDutyRecipient = new RegExp(
-  String.raw`\b(?:no|not|never|don['’]t|avoid|skip|without|omit|exclude)\s+(?:(?:use|using|include|including|choose|choosing|assign|assigning|require|requiring)\s+)?(?:(?:the|an?|any)\s+)?(${dutyNoun}|synthesi[sz]ing|reconciling|combining|merging)(?:\s+the\s+(?:results|findings|reports|evidence|project|repo))?\s+(?:with|using|by)\s+${excludedModel}((?:${nextRecipient})*)`,
+  String.raw`\b(?:no|not|never|don['’]t|avoid|skip|without|omit|exclude)\s+(?:(?:use|using|include|including|choose|choosing|assign|assigning|require|requiring)\s+)?(?:(?:the|an?|any)\s+)?(${dutyNoun}|synthesi[sz]ing|reconciling|combining|merging)(?:\s+the\s+(?:results|findings|reports|evidence|project|repo))?\s+(?:with|using|by)\s+${byList}`,
   'giu',
 );
 const negativeCommand =
@@ -165,10 +176,10 @@ const excludeSynthesis = new RegExp(
   'u',
 );
 const excludeRecipient = new RegExp(
-  String.raw`${negativeCommand}(?!${synthesisDirective})${excludedModel}(?:${duties})?`,
+  String.raw`${negativeCommand}(?!${synthesisDirective})${modelList}(?:${duties})?`,
   'giu',
 );
-const excludeFromRole = new RegExp(String.raw`\bno\s+${excludedModel}${duties}`, 'giu');
+const excludeFromRole = new RegExp(String.raw`\bno\s+${modelList}${duties}`, 'giu');
 
 // Share Turkish case markers and verb boundaries across both passes.
 // A formal negative such as "sentezlemeyin" must never match "sentezle".
@@ -177,27 +188,41 @@ const nameStart = /(?<![\p{L}\p{M}\p{N}_.-])/u.source;
 const turkishName = /([\p{L}\p{M}\p{N}_.-]+)/u.source;
 const negativeEnding = /(?:y[ıi]n(?:[ıi]z)?|y[ae]l[ıi]m)?/u.source;
 const instrumental = /(?:['’]y?l[ae]|\s+(?:ile|ajanıyla|modeliyle|(?:ajanı|modeli)\s+ile))/u.source;
-const receiver = String.raw`${nameStart}${turkishName}${instrumental}\s+(?:(?:projeyi|sonuçları|bulguları|raporları|kanıtları)\s+)?`;
+const receiver = String.raw`${nameStart}${turkishName}${instrumental}\s+(?:(?:projeyi|sonuçlar[ıi]|bulgular[ıi]|raporlar[ıi]|kan[ıi]tlar[ıi])\s+)?`;
 const receiverVerbs = /incele|keşfet|birleştir|uzlaştır|sentez yap|sentezle/u.source;
 const excludeTurkishReceiver = new RegExp(
   String.raw`${receiver}(${receiverVerbs})m[ae]${negativeEnding}${wordEnd}`,
   'giu',
 );
+const positiveEnding = /(?:y?[ıiuü]n(?:[ıiuü]z)?|y?[ae]l[ıi]m)?/u.source;
 const requestedTurkishReceiver = new RegExp(
-  String.raw`${receiver}(${receiverVerbs}|sentez(?!\s+yap))(?:y?[ıiuü]n(?:[ıiuü]z)?|y?[ae]l[ıi]m)?${wordEnd}`,
+  String.raw`${receiver}(${receiverVerbs}|sentez(?!\s+yap))${positiveEnding}${wordEnd}`,
   'giu',
 );
 const turkishDuty = /sentezde|incelemelerde|keşifte/u.source;
 const turkishRole =
   /sentez|birleştirme|inceleme\p{L}*|keşif|(?:son|nihai|final) (?:model|ajan|yanıt)/u.source;
-const excludeTurkishModel = new RegExp(
+const turkishJoin = /\s+(?:ve|veya|ya da)\s+/iu;
+const turkishAssignment = String.raw`(?:${turkishDuty}|(?:${turkishRole})\s+(?:için|olarak))`;
+const turkishDuties = String.raw`${turkishAssignment}(?:${turkishJoin.source}${turkishAssignment}){0,2}`;
+// In "Grok ile incele ve Savant kullanma", the conjunction joins two
+// instructions. The preceding imperative belongs to the positive one.
+const turkishModel =
+  String.raw`(?!(?:${receiverVerbs}|yap)${positiveEnding}${wordEnd})` +
+  /[\p{L}\p{M}\p{N}_.-]+(?:['’]y?[ıiuü]|\s+(?:modeli|ajanı)(?:n[ıi])?)?/u.source;
+const turkishNegative = String.raw`(?:(?:kullanma|seçme|atama)${negativeEnding}|olmasın|istemi(?:yorum|yoruz))${wordEnd}`;
+// Always consume a full candidate list, even without a trailing negative.
+// Backtracking to retry every suffix of a long positive list is quadratic.
+const turkishCandidates = new RegExp(
   nameStart +
-    String.raw`(?:(${turkishDuty}|(?:${turkishRole})\s+için)\s+)?` +
-    String.raw`${turkishName}(?:['’]y?[ıiuü]|\s+(?:modeli|ajanı)(?:n[ıi])?)?` +
-    String.raw`(?:\s+(${turkishDuty}|(?:${turkishRole})\s+(?:için|olarak)))?` +
-    String.raw`\s+(?:(?:kullanma|seçme|atama)${negativeEnding}|olmasın|istemi(?:yorum|yoruz))${wordEnd}`,
+    String.raw`(?:(${turkishDuties})\s+)?` +
+    String.raw`(${turkishModel}(?:${turkishJoin.source}${turkishModel})*)` +
+    String.raw`(?:\s+(${turkishDuties}))?` +
+    String.raw`(?:\s+(${turkishNegative}))?`,
   'giu',
 );
+const turkishNames = new RegExp(String.raw`(?:^|${turkishJoin.source})${turkishName}`, 'giu');
+const turkishRoleWord = /^(?:son|nihai|final|model|modeli|ajan|ajanı|sentez|birleştirme)$/iu;
 const excludeTurkishSynthesis = new RegExp(
   String.raw`(?:(?:(?:son|nihai|final) (?:modeli?|ajanı?)|sentez|birleştirme) (?:olmasın|istemiyorum|yok|(?:yapma|kullanma|ekleme|seçme)${negativeEnding})|` +
     String.raw`(?:sonuçları|bulguları) (?:birleştirme|uzlaştırma)${negativeEnding})${wordEnd}`,
@@ -224,7 +249,7 @@ function recipientConstraints(brief: string, role: Role) {
   };
   const excludeNamed = (
     phrase: string,
-    name: string,
+    names: string,
     first?: string,
     second?: string,
     third?: string,
@@ -233,19 +258,22 @@ function recipientConstraints(brief: string, role: Role) {
     // binds the subsequent reviewers. Apply the same mapping on retraction.
     const duty =
       first?.toLowerCase() === 'review' && /\bto\s+review\b/iu.test(phrase) ? 'scout' : first;
-    return exclude(name, duty, second, third);
+    for (const [, name] of names.matchAll(englishNames)) {
+      if (name) exclude(name, duty, second, third);
+    }
+    return ' ';
   };
   const positive = brief
     .normalize('NFKC')
     .replaceAll('İ', 'i')
+    // Keep a single separator between tokens before scanning coordination.
+    // A long gap inside a duty must not be searched again at each offset.
+    .replace(/\s+/gu, ' ')
     // Consume the entire role-first phrase before a generic negative
     // command can mistake its duty for a model or leave a positive tail.
-    .replace(excludeDutyRecipient, (_: string, duty: string, name: string, rest: string) => {
-      for (const [, next] of rest.matchAll(new RegExp(nextRecipient, 'giu'))) {
-        if (next) exclude(next, duty);
-      }
-      return exclude(name, duty);
-    })
+    .replace(excludeDutyRecipient, (_: string, duty: string, names: string) =>
+      excludeNamed('', names, duty),
+    )
     .replace(excludeRecipient, excludeNamed)
     .replace(excludeFromRole, excludeNamed)
     .replace(
@@ -253,11 +281,23 @@ function recipientConstraints(brief: string, role: Role) {
       (_: string, duty: string, name: string) => exclude(name, duty),
     )
     .replace(
-      excludeTurkishModel,
-      (phrase: string, prefix: string | undefined, name: string, suffix?: string) =>
-        /^(?:son|nihai|final|model|modeli|ajan|ajanı|sentez|birleştirme)$/iu.test(name)
-          ? phrase
-          : exclude(name, prefix ?? suffix),
+      turkishCandidates,
+      (
+        phrase: string,
+        prefix: string | undefined,
+        names: string,
+        suffix?: string,
+        negative?: string,
+      ) => {
+        if (!negative) return phrase;
+        const roles = (prefix ?? suffix)?.split(turkishJoin);
+        const recipients = [...names.matchAll(turkishNames)];
+        if (recipients.some((match) => turkishRoleWord.test(match[1] ?? ''))) return phrase;
+        for (const [, name] of recipients) {
+          if (name) exclude(name, roles?.[0], roles?.[1], roles?.[2]);
+        }
+        return ' ';
+      },
     )
     .replace(excludeTurkishReceiver, (_: string, name: string, duty: string) =>
       exclude(name, duty),

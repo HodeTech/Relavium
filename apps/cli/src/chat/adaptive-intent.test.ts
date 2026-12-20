@@ -515,6 +515,7 @@ it.each([
   'Grok ile birleştirme.',
   'Grok ile sentezlemeyin.',
   'Grok ile sonuçları sentezlemeyin.',
+  'Grok İLE SONUÇLARI SENTEZLEMEYİN.',
   'Grok ajanıyla bulguları birleştirmeyin.',
   'Grok’la raporları uzlaştırmayalım.',
   'Grok modeliyle kanıtları sentezlemeyin.',
@@ -616,22 +617,111 @@ it('matches the same scout role in a request and its retraction', () => {
   expect(recipientAllowed(brief, 'scout', { provider: 'other', model: 'savant' })).toBe(true);
 });
 
-it.each(['No reviews by Savant or Grok.', 'Avoid reviews with Savant and the Grok model.'])(
-  'applies a review exclusion to both recipients · %s',
-  (brief) => {
-    for (const model of ['savant', 'grok-4.7']) {
-      const route = { provider: 'other', model };
-      expect(recipientAllowed(brief, 'review', route)).toBe(false);
-      expect(recipientAllowed(brief, 'scout', route)).toBe(true);
-    }
-    expect(recipientAllowed(brief, 'review', { provider: 'other', model: 'third' })).toBe(true);
-    expect(requestedRecipient(brief + ' Use Third for reviews.', 'review')).toBe('third');
-  },
-);
+it.each([
+  'No reviews by Savant or Grok.',
+  'No reviews by Savant or by Grok.',
+  'No reviews with Savant or with Grok.',
+  'Avoid reviews with Savant and the Grok model.',
+  'Do not use Savant or Grok for reviews.',
+  'Use Grok for reviews. Do not use Savant or Grok for reviews.',
+  'No Savant or Grok for reviews.',
+  'İncelemelerde Savant veya Grok kullanmayın.',
+  "Grok'u ve Savant'ı incelemelerde kullanmayın.",
+])('applies a review exclusion to both recipients · %s', (brief) => {
+  for (const model of ['savant', 'grok-4.7']) {
+    const route = { provider: 'other', model };
+    expect(recipientAllowed(brief, 'review', route)).toBe(false);
+    expect(recipientAllowed(brief, 'scout', route)).toBe(true);
+  }
+  expect(recipientAllowed(brief, 'review', { provider: 'other', model: 'third' })).toBe(true);
+  expect(requestedRecipient(brief, 'review')).toBeUndefined();
+  expect(synthesisPreference(brief)).toBe('optional');
+  expect(requestedRecipient(brief + ' Use Third for reviews.', 'review')).toBe('third');
+});
 
 it('keeps a positive assignment after a negative clause', () => {
   expect(requestedRecipient('No reviews by Savant and use Grok for synthesis.', 'synthesis')).toBe(
     'grok',
   );
   expect(requestedRecipient('Grok ile sonuçları sentezleyin.', 'synthesis')).toBe('grok');
+});
+
+it.each([
+  'Do not use Savant or Grok for synthesis.',
+  'Do not use the Savant model or the Grok model for synthesis.',
+  "Grok'u veya Savant'ı sentez için kullanmayın.",
+  'Sentezde Grok ya da Savant kullanmayın.',
+])('withdraws specific recipients without requiring or forbidding synthesis · %s', (brief) => {
+  expect(synthesisPreference(brief)).toBe('optional');
+  for (const model of ['grok-4.7', 'savant']) {
+    expect(recipientAllowed(brief, 'synthesis', { provider: 'other', model })).toBe(false);
+    expect(recipientAllowed(brief, 'review', { provider: 'other', model })).toBe(true);
+  }
+  expect(recipientAllowed(brief, 'synthesis', { provider: 'other', model: 'third' })).toBe(true);
+});
+
+it.each([
+  "Grok'u incelemelerde ve sentezde kullanmayın.",
+  'İncelemelerde ve sentezde Grok kullanmayın.',
+  'İNCELEMELERDE VE SENTEZDE GROK KULLANMAYIN.',
+  "Grok'u veya Savant'ı incelemelerde ve sentezde kullanmayın.",
+  'Do not use Savant or Grok for reviews and synthesis.',
+])('binds every excluded role to its recipient · %s', (brief) => {
+  const route = { provider: 'xai', model: 'grok-4.7' };
+  expect(recipientAllowed(brief, 'synthesis', route)).toBe(false);
+  expect(recipientAllowed(brief, 'review', route)).toBe(false);
+  expect(recipientAllowed(brief, 'scout', route)).toBe(true);
+  expect(synthesisPreference(brief)).toBe('optional');
+});
+
+it.each([
+  "Grok'u veya Savant'ı kullanmayın.",
+  'Grok veya Savant kullanmayın.',
+  'Do not use Savant or Grok.',
+])('keeps unqualified coordinated exclusions on all assignments · %s', (brief) => {
+  for (const role of ['scout', 'review', 'synthesis'] as const) {
+    for (const model of ['savant', 'grok-4.7']) {
+      expect(recipientAllowed(brief, role, { provider: 'other', model })).toBe(false);
+    }
+    expect(recipientAllowed(brief, role, { provider: 'other', model: 'third' })).toBe(true);
+  }
+});
+
+it.each([
+  'No reviews by Savant and Grok for synthesis.',
+  'Do not use Savant for reviews and use Grok for synthesis.',
+  'Do not use Savant and choose Grok for synthesis.',
+  'Do not use Savant or Third for reviews, use Grok for synthesis.',
+  'Savant veya Third kullanmayın ve Grok ile sonuçları sentezleyin.',
+  "Use Grok for synthesis, Savant'ı veya Third'ü kullanmayın.",
+])('preserves a separate positive assignment · %s', (brief) => {
+  expect(requestedRecipient(brief, 'synthesis')).toBe('grok');
+  expect(recipientAllowed(brief, 'synthesis', { provider: 'xai', model: 'grok-4.7' })).toBe(true);
+  expect(recipientAllowed(brief, 'review', { provider: 'other', model: 'savant' })).toBe(false);
+});
+
+it.each(['incele', 'inceleyin', 'keşfet'])(
+  'keeps a positive Turkish scout directive before a separate exclusion · %s',
+  (verb) => {
+    const brief = `Grok ile projeyi ${verb} ve Savant veya Third kullanmayın.`;
+    expect(requestedRecipient(brief, 'scout')).toBe('grok');
+    expect(recipientAllowed(brief, 'review', { provider: 'other', model: 'savant' })).toBe(false);
+  },
+);
+
+it('scans long coordinated clauses without dropping the final recipient or a new directive', () => {
+  const names = 'Savant veya '.repeat(2048);
+  const allowed = { provider: 'xai', model: 'grok-4.7' };
+  expect(
+    recipientAllowed(
+      'Grok incelemeler' + ' '.repeat(8192) + 'için kullanmayın.',
+      'review',
+      allowed,
+    ),
+  ).toBe(false);
+  expect(recipientAllowed(names + 'Grok kullanmayın.', 'review', allowed)).toBe(false);
+  expect(requestedRecipient(names + 'Third. Use Grok for reviews.', 'review')).toBe('grok');
+  expect(
+    recipientAllowed('No ' + 'Savant or '.repeat(2048) + 'Grok for reviews.', 'review', allowed),
+  ).toBe(false);
 });
