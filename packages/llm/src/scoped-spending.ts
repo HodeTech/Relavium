@@ -267,6 +267,20 @@ function* chatResponseChunks(result: LlmResult): Iterable<StreamChunk> {
   };
 }
 
+// Only the host's final serialized-body check can mint this diagnostic.
+// A provider code or message alone is never sufficient.
+const localInputLimits = new WeakSet<LlmError>();
+export function routeInputLimit(provider: LlmError['provider'], message: string) {
+  const error = makeLlmError({
+    provider,
+    kind: 'bad_request',
+    code: 'route_request_limit',
+    message,
+  });
+  localInputLimits.add(error);
+  return new LlmProviderError(error);
+}
+
 /** A governed route accepts only the locally admitted single-use call from the chain. */
 export function protectScopedProvider(
   provider: LlmProvider,
@@ -295,6 +309,20 @@ export function protectScopedProvider(
     let delivered: UsageEvidence | undefined;
     let dispatched = false;
     const scope = {
+      bindLimit(error: LlmError) {
+        const owner = context.owner;
+        if (
+          !dispatched &&
+          attempt.receipt?.kind === 'unsent' &&
+          owner?.kind === 'session' &&
+          !owner.reviewer &&
+          !owner.chatTitle &&
+          owner.inlineSessionId === undefined &&
+          localInputLimits.delete(error)
+        )
+          return { ...error, cause: owner };
+        return error;
+      },
       requireUsageResponse: attempt.quote.requireUsageResponse,
       providerManaged: attempt.quote.estimate.providerManaged === true,
       options: withChatDispatchObserver(
@@ -369,6 +397,10 @@ export function protectScopedProvider(
             !scoped.providerManaged
           )
             throw scopeUncertain(provider.id, providerRefusalStatus(refusal), refusal?.usage);
+          if (refusal) {
+            const bound = scoped.bindLimit(refusal);
+            if (bound !== refusal) throw new LlmProviderError(bound);
+          }
           throw error;
         }
         const receipt = scoped.finish(result.usage);
@@ -420,7 +452,9 @@ export function protectScopedProvider(
               };
               return;
             }
-            yield chunk;
+            yield chunk.type === 'error'
+              ? { ...chunk, error: scoped.bindLimit(chunk.error) }
+              : chunk;
           }
         } catch (error) {
           const refusal = error instanceof LlmProviderError ? error.llmError : undefined;
@@ -429,6 +463,10 @@ export function protectScopedProvider(
             !scoped.providerManaged
           )
             throw scopeUncertain(provider.id, providerRefusalStatus(refusal), refusal?.usage);
+          if (refusal) {
+            const bound = scoped.bindLimit(refusal);
+            if (bound !== refusal) throw new LlmProviderError(bound);
+          }
           throw error;
         } finally {
           scoped.finish();
