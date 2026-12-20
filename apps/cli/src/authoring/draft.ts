@@ -590,7 +590,7 @@ export function makeModelStarterDraft(options: DraftHostOptions): ArtifactDraft 
   const definition = parseWorkflow(AUTHORING_EXAMPLE);
   const agents = (definition.workflow.agents ?? []).map((agent) => {
     if ('$ref' in agent) throw new Error('The starter must be inline.');
-    return { ...agent, ...model };
+    return { ...agent, provider: model.provider, model: model.model };
   });
   return draftFromParsed(
     {
@@ -642,7 +642,8 @@ export function makeAgentStarterDraft(options: DraftHostOptions): ArtifactDraft 
     {
       kind: 'agent',
       name: 'Text reviewer',
-      ...route,
+      provider: route.provider,
+      model: route.model,
       systemPrompt: 'Review the provided text for clarity and suggest concise improvements.',
       tools: [],
     },

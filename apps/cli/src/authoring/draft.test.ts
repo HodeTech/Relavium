@@ -65,8 +65,19 @@ describe('reviewed authoring drafts', () => {
   it('offers configured-model examples and recovers a name collision by renaming', () => {
     const configured = {
       ...options,
-      route: () => ({ provider: 'openai' as const, model: 'fixture-model' }),
+      route: () => {
+        const selected = {
+          provider: 'openai' as const,
+          model: 'fixture-model',
+          route: 'default',
+          routeKey: 'private-key',
+        };
+        return { ...selected, deployment: selected };
+      },
     };
+    for (const starter of [makeModelStarterDraft, makeAgentStarterDraft]) {
+      expect(starter(configured).content).not.toMatch(/deployment|routeKey|private-key/u);
+    }
     expect(makeModelStarterDraft(configured).routes).toEqual(['openai / fixture-model']);
     expect(makeAgentStarterDraft(configured)).toMatchObject({
       kind: 'agent',
