@@ -269,8 +269,8 @@ function readCheckedStateFile(
   file: StateFile,
   limit: number,
   verifyPath: VerifyStatePath,
+  before = fstatSync(file.fd, { bigint: true }),
 ): { bytes: Uint8Array; stat: BigIntStats } {
-  const before = fstatSync(file.fd, { bigint: true });
   if (
     !before.isFile() ||
     before.nlink !== 1n ||
@@ -313,7 +313,9 @@ export function withStateReadBatch<T>(
       folder,
       name,
       'read',
-      (file) => readCheckedStateFile(file, limit, currentStateFilePath),
+      // No intervening caller or await since the descriptor and path matched.
+      // Both are checked again after reading, even on a short read.
+      (file) => readCheckedStateFile(file, limit, currentStateFilePath, file.stat),
       currentStateFilePath,
     ),
   );
