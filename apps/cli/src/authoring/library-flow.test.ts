@@ -1,4 +1,5 @@
 import '../render/tui/force-color.js';
+import { waitForAuthoringPrompt } from './prompt.test-support.js';
 import { mkdtempSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -655,7 +656,7 @@ describe('native source-qualified library review', () => {
           await vi.waitFor(() =>
             expect(get().options.some((entry) => entry.value === value)).toBe(true),
           );
-          await new Promise((resolve) => setTimeout(resolve, 800));
+          await waitForAuthoringPrompt(m);
           const wanted = get().options.findIndex((entry) => entry.value === value);
           for (
             let attempt = 0;

@@ -1,4 +1,6 @@
 import '../render/tui/force-color.js';
+import { POPUP_SELECT_SETTLE_MS } from '../popups/opening-guard.js';
+import { waitForAuthoringPrompt } from './prompt.test-support.js';
 
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -64,8 +66,8 @@ it.each(['home-chat', 'standalone'] as const)(
       await m.typeLine('/create');
       await vi.waitFor(() => expect(m.text()).toContain('Resume unsaved draft'), { timeout: 5000 });
       await m.settle();
-      // Let the native prompt acknowledge the displayed choices before accepting.
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(m.popupFrame()?.spec.id).toBe('create');
+      m.skip(POPUP_SELECT_SETTLE_MS + 1);
       m.key(KEYS.enter);
       await vi.waitFor(() => expect(m.text()).toContain('Plan mode: draft and inspect only.'), {
         timeout: 5000,
@@ -73,7 +75,7 @@ it.each(['home-chat', 'standalone'] as const)(
       expect(m.text()).toContain('Inspect details');
       expect(m.text()).not.toContain('Save to project');
       expect(m.submitted).toEqual([]);
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await waitForAuthoringPrompt(m, true);
       m.key(KEYS.escape);
       await vi.waitFor(() => expect(m.channel?.ui.getSnapshot().active).toBe(false), {
         timeout: 5000,
@@ -233,7 +235,7 @@ it.each(['home-chat', 'standalone'] as const)(
       await vi.waitFor(() => expect(m.text()).toContain('Inspect YAML'), { timeout: 5000 });
       expect(m.channel?.ui.getSnapshot().active).toBe(true);
       expect(m.text()).not.toContain('Save to project');
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await waitForAuthoringPrompt(m, true);
       m.key(KEYS.escape);
       await vi.waitFor(() => expect(m.channel?.ui.getSnapshot().active).toBe(false), {
         timeout: 5000,

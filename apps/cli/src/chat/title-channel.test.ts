@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { AgentSession, noRequestContext } from '@relavium/core';
 import { titleBudget } from '../config/resolve.js';
 import { authoredChatName, project } from './session-title.js';
-import { AgentSchema, SessionContextSchema } from '@relavium/shared';
+import { AgentSchema, CHAT_TITLE_DEADLINE_MS, SessionContextSchema } from '@relavium/shared';
 import { ProviderDefinitionV1Schema } from '@relavium/shared/provider-definition';
 import { createProviderDraftStore } from '@relavium/db/provider-drafts';
 import { prepareProviderRouteReview } from '../providers/route-preview.js';
@@ -547,7 +547,11 @@ describe.skipIf(process.platform === 'win32')('private CLI title accounting', ()
           expect(h.totals().titles?.suggestion.pending).toBe(1);
           if (mode === 'after deadline') {
             // Crossing the publication deadline does not release a received bill.
-            await new Promise<void>((resolve) => setTimeout(resolve, 5250));
+            // A real child owns this SQLite retry, outside the parent timer domain.
+            const deadline = performance.now() + CHAT_TITLE_DEADLINE_MS;
+            await vi.waitFor(() => expect(performance.now()).toBeGreaterThan(deadline), {
+              timeout: CHAT_TITLE_DEADLINE_MS + 1500,
+            });
             expect(h.totals().titles?.suggestion.pending).toBe(1);
           }
           if (mode === 'lost') {
