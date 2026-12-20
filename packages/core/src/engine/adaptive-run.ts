@@ -881,12 +881,15 @@ export class AdaptiveRun {
     this.#changed();
     return true;
   }
-  stop(reason: 'cancelled' | 'interrupted' | 'failed' = 'cancelled') {
+  stop(reason: 'cancelled' | 'interrupted' | 'failed' = 'cancelled', disposition?: string) {
     if (this.terminal || this.#ending) return;
     this.#ending = reason;
     this.#phase = this.#running.size ? 'settling' : reason;
     for (const job of this.#jobs.values()) {
-      if (['running', 'queued', 'blocked', 'question'].includes(job.state)) job.state = 'cancelled';
+      if (['running', 'queued', 'blocked', 'question'].includes(job.state)) {
+        job.state = 'cancelled';
+        if (disposition) job.reason = disposition;
+      }
       delete job.question;
     }
     this.#changed();

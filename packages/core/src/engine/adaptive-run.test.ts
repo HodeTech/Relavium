@@ -279,6 +279,27 @@ describe('interactive workflow ordering', () => {
     expect(r.observe(0)).toMatchObject({ status: 'cancelled' });
     expect(r.observe(0).jobs.at(-1)?.state).toBe('unknown');
   });
+  it('keeps a global stop on affected jobs while draining uncertain deliveries', () => {
+    const r = launch();
+    revise(r, [task('active'), task('next'), task('blocked', ['next'])]);
+    const active = claim(r);
+    const reason = 'Review the conversation budget.';
+    r.stop('failed', reason);
+    expect(r.current(active)).toBe(false);
+    expect(r.claim(0)).toBeUndefined();
+    expect(r.observe(0)).toMatchObject({
+      status: 'settling',
+      jobs: [
+        { state: 'usable' },
+        { state: 'cancelled', reason },
+        { state: 'cancelled', reason },
+        { state: 'cancelled', reason },
+      ],
+    });
+    r.settle(active, { state: 'unknown', reason: 'Lost receipt' }, 0);
+    expect(r.observe(0).status).toBe('failed');
+    expect(r.observe(0).jobs[1]).toMatchObject({ state: 'unknown', reason: 'Lost receipt' });
+  });
   it('retains the earlier vertex for an explicit same-agent assignment', () => {
     const r = launch();
     revise(r, [task('a')]);

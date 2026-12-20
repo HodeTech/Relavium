@@ -833,6 +833,9 @@ export type RunWorkflowRequest =
 /** One node's terminal state in an inline run, in run order. */
 export type InlineWorkflowNodeStatus = import('@relavium/shared').InlineWorkflowNodeReceipt;
 
+/** Host-classified workflow stops. A local failure never acquires global scope from its prose. */
+type WorkflowFailureClass = 'budget' | 'accounting' | 'policy' | 'cancelled' | 'local';
+
 export type RunWorkflowResult =
   | {
       readonly status: 'completed';
@@ -851,6 +854,7 @@ export type RunWorkflowResult =
   | {
       readonly status: 'failed';
       readonly reason: string;
+      readonly failureClass?: WorkflowFailureClass;
       /** The turn's own abort or a cooperative cancellation, not a schema, execution or accounting failure. */
       readonly cancelled?: true;
       readonly partialOutputs?: Readonly<Record<string, unknown>>;
@@ -864,7 +868,11 @@ export type RunWorkflowResult =
       readonly costMicrocents?: number;
     }
   | { readonly status: 'queued'; readonly workflow: string; readonly note: string }
-  | { readonly status: 'refused'; readonly reason: string };
+  | {
+      readonly status: 'refused';
+      readonly reason: string;
+      readonly failureClass?: WorkflowFailureClass;
+    };
 
 export interface ToolDispatchContext extends NotesToolTurn, SkillToolTurn {
   readonly onToolLiveEvent?: ToolLiveObserver;
