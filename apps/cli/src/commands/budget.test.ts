@@ -1142,31 +1142,46 @@ ${secret ? '  inputs: [{name: api_key, type: secret}]\n' : ''}  budget: {max_cos
   return { runId: handle.runId, budgetGates, humanGateId };
 }
 
-it('refuses a sibling before asking for a secret even before the owner sends', async () => {
-  const { runId, humanGateId, budgetGates } = await seedMultipleGates(true);
-  const first = budgetGates[0];
-  if (!first) throw new Error('Missing budget gate.');
-  const leases = createRunLeasePort(reader());
-  const owner = await leases.acquire(runId, 'preparing', 60000);
-  if (!owner) throw new Error('Missing owner.');
-  const events = reader().loadRunEventLogForReplay(runId);
-  try {
-    const options = deps(captureIo().io);
-    await expect(
-      gateCommand({ runId, gate: humanGateId, approve: true }, options),
-    ).rejects.toMatchObject({ code: 'run_owned_elsewhere' });
-    await expect(
-      budgetCommand(
-        { runId, gate: first.gateId, approveAmount: String(first.amount) },
-        deps(captureIo().io),
-      ),
-    ).rejects.toMatchObject({ code: 'run_owned_elsewhere' });
-    expect([calls, keyReads, builds, factories]).toEqual([0, 0, 0, 0]);
-    expect(reader().loadRunEventLogForReplay(runId)).toEqual(events);
-  } finally {
-    await leases.release(runId, owner);
-  }
-});
+it.each([
+  ['ordinary', 'preparing', /held by preparing.*check again in [0-9]+s/u],
+  [
+    'malformed',
+    'private-marker\nlog-line',
+    /^another process owns this run — retry once it finishes or check again in [0-9]+s\.$/u,
+  ],
+] as const)(
+  'refuses a sibling before asking for a secret, even before dispatch (%s owner)',
+  async (_kind, ownerId, expectedMessage) => {
+    const { runId, humanGateId, budgetGates } = await seedMultipleGates(true);
+    const first = budgetGates[0];
+    if (!first) throw new Error('Missing budget gate.');
+    const leases = createRunLeasePort(reader());
+    const owner = await leases.acquire(runId, ownerId, 60000);
+    if (!owner) throw new Error('Missing owner.');
+    const events = reader().loadRunEventLogForReplay(runId);
+    try {
+      const refusal = {
+        code: 'run_owned_elsewhere',
+        exitCode: 6,
+        message: expect.stringMatching(expectedMessage),
+      };
+      const options = deps(captureIo().io);
+      await expect(
+        gateCommand({ runId, gate: humanGateId, approve: true }, options),
+      ).rejects.toMatchObject(refusal);
+      await expect(
+        budgetCommand(
+          { runId, gate: first.gateId, approveAmount: String(first.amount) },
+          deps(captureIo().io),
+        ),
+      ).rejects.toMatchObject(refusal);
+      expect([calls, keyReads, builds, factories]).toEqual([0, 0, 0, 0]);
+      expect(reader().loadRunEventLogForReplay(runId)).toEqual(events);
+    } finally {
+      await leases.release(runId, owner);
+    }
+  },
+);
 
 it('multiple native budget gates require an explicit selection and preserve an ordinary sibling across resumes', async () => {
   const paused = await seedMultipleGates();

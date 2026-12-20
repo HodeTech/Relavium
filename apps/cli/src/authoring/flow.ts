@@ -1284,7 +1284,12 @@ async function reportSaveFailure(
     });
   } else if (!signal.aborted) {
     if (isCliError(cause) && cause.code === 'invalid_invocation') {
-      flow.note(flowText(draftSaveAdvice(cause)));
+      // Review reads the destination again and shows the current recovery actions.
+      flow.note(
+        cause instanceof SlugClashError
+          ? 'Draft kept. No file was written.'
+          : flowText(toUserFacing(cause).message),
+      );
       return true;
     }
     await flow.fail(2, 'Cannot save or prepare the draft.', flowText(toUserFacing(cause).message));

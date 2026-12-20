@@ -22,6 +22,7 @@ import {
   loadRunSnapshot,
   type Db,
   type RunHistoryStore,
+  type RunLeaseSummary,
   type RunResumeSnapshot,
 } from '@relavium/db';
 import { prepareOutputCapPlan } from '@relavium/llm';
@@ -85,7 +86,7 @@ import {
 } from '../process/native-process-owner.js';
 import type { GlobalOptions } from '../process/options.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
-import { sanitizeInline } from '../render/sanitize.js';
+import { redactSourceExcerpt, sanitizeInline } from '../render/sanitize.js';
 import { createMcpSecretResolver, type McpSecretResolver } from '../secrets/mcp-secret.js';
 import type { RunLifetime } from './run-lifetime.js';
 import { canBindMediaJobs } from './media-status.js';
@@ -327,7 +328,7 @@ interface ParkedRun {
   readonly store: RunHistoryStore;
   readonly checkpointer: Checkpointer;
   readonly checkpoint: CheckpointState;
-  readonly liveLease: boolean;
+  readonly liveLease: RunLeaseSummary | undefined;
 }
 
 /** The one gate a request decides, with the request that carries its decision. A media continue decides none. */
@@ -602,7 +603,7 @@ function loadParkedRun(ctx: ResumeContext, reviewed?: ReviewedGate): ParkedRun {
   // lease state. Keep this a synchronous read transaction, before any prompt.
   const parked = opened.db.transaction(() => {
     // Compare the lease at snapshot creation. A long fold cannot see renewals.
-    const liveLease = hasLiveLease(opened.db, runId, Date.now());
+    const liveLease = readLiveLease(opened.db, runId, Date.now());
     const checkpoint = loadVerified(runId);
     if (checkpoint === undefined)
       throw new CliError('invalid_invocation', `run ${runId} has no resumable state`);
@@ -664,7 +665,13 @@ function decideResume(
 
   // The live owner handles dispatch. A pending sibling must wait, including
   // when runs.status still reads paused. Never take secrets or start a server.
-  if (parked.liveLease) throw new CliError('run_owned_elsewhere', MEDIA_RESUME_REFUSALS.liveLease);
+  if (parked.liveLease) {
+    const message =
+      request.kind === 'media'
+        ? MEDIA_RESUME_REFUSALS.liveLease
+        : gateOwnerNotice(parked.liveLease);
+    throw new CliError('run_owned_elsewhere', message);
+  }
 
   const answer = answerFor(request, selection);
   if (answer !== undefined) assertAnswerAdmissible(parked, answer, ctx);
@@ -1002,9 +1009,20 @@ export function selectMediaPark(checkpoint: CheckpointState): MediaSelection {
  * stalled runs (`loadRunLeases`) and writes nothing; it is an early, cheap refusal and not a guarantee, because the lease can be taken
  * between this read and the engine's acquire, which stays the authority and refuses the same way (`run_owned_elsewhere`).
  */
-function hasLiveLease(db: Db, runId: string, nowMs: number): boolean {
+function readLiveLease(db: Db, runId: string, nowMs: number): RunLeaseSummary | undefined {
   const lease = createRunHistoryReader(db).loadRunLeases([runId]).get(runId);
-  return lease !== undefined && lease.expiresAt > nowMs;
+  return lease !== undefined && lease.expiresAt > nowMs ? lease : undefined;
+}
+
+// Keep the holder and retry guidance a gate answer gets on losing the
+// engine's acquire (ADR-0079). Use the same snapshot as the early refusal.
+// A lease can renew, so this is the time to check again, not a promise.
+function gateOwnerNotice(lease: RunLeaseSummary): string {
+  const owner = /^[a-zA-Z0-9_-]{1,64}$/u.test(lease.ownerId)
+    ? ` (held by ${redactSourceExcerpt(lease.ownerId)})`
+    : '';
+  const seconds = Math.max(0, Math.ceil((lease.expiresAt - Date.now()) / 1000));
+  return `another process owns this run${owner} — retry once it finishes or check again in ${String(seconds)}s.`;
 }
 
 function pendingList(pending: readonly { readonly gateId: string }[]): string {

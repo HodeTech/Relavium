@@ -764,6 +764,7 @@ workflow:
           const current = channel.ui.getSnapshot();
           expect(current.kind).toBe('select');
           expect(current.options.map((option) => option.label)).toContain('Rename draft');
+          expect(current.note).toBe('Draft kept. No file was written.');
           expect(current.details.join(' ')).toContain('Rename draft');
           expect(JSON.stringify(current)).not.toContain('--force');
           expect(current.options.map((option) => option.label)).not.toContain('Save to project');
