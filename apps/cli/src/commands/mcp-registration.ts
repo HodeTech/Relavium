@@ -29,6 +29,7 @@ import { McpBearerEndpointError } from '../mcp/endpoint.js';
 import {
   describeMcpRegistrationImpact,
   exactMcpRegistrationReview,
+  mcpRegistrationNotice,
   publishMcpChange,
 } from '../mcp/registration-review.js';
 import { scrubPopupText } from '../popups/popup-text.js';
@@ -448,8 +449,7 @@ export function mcpRegistrationCommand(
           preview,
           ...(saved.cleanupPending !== undefined ? { cleanupPending: saved.cleanupPending } : {}),
         },
-        'MCP registration change saved.' +
-          (saved.cleanupPending ? ' Some cached tool details could not be removed.' : ''),
+        mcpRegistrationNotice(action, saved),
       );
     } catch (error) {
       if (error instanceof McpRegistrationRestrictedError) {

@@ -15,7 +15,23 @@ import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.j
 import { scrubPopupText } from '../popups/popup-text.js';
 import { prepareMcpConnectionReview } from './connection-review.js';
 import { McpBearerEndpointError } from './endpoint.js';
-import { prepareMcpRegistrationReview } from './registration-review.js';
+import { mcpRegistrationNotice, prepareMcpRegistrationReview } from './registration-review.js';
+
+it.each(['remove', 'disable'] as const)(
+  'reports all combinations of disk and display outcomes after %s',
+  (action) => {
+    const verb = action === 'remove' ? 'removed' : 'saved';
+    for (const durability of ['confirmed', 'unconfirmed'] as const) {
+      for (const cleanupPending of [false, true]) {
+        const notice = mcpRegistrationNotice(action, { durability, cleanupPending });
+        expect(notice.toLowerCase()).toContain(verb);
+        expect(notice.includes('Disk sync')).toBe(durability === 'unconfirmed');
+        expect(notice.includes('display cleanup')).toBe(cleanupPending);
+        expect(notice.includes('unconfirmed')).toBe(cleanupPending || durability === 'unconfirmed');
+      }
+    }
+  },
+);
 
 async function withRegistrationContext(
   run: (context: { cwd: string; home: string }) => void | Promise<void>,

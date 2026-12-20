@@ -149,7 +149,24 @@ describe.skipIf(process.platform === 'win32')(
         expect(readFileSync(target, 'utf8')).toBe(saved);
         expect(readFileSync(authored, 'utf8')).toBe(project);
         const removal = { ifRevision: inspectMcpConfigRevision(home), force: true };
-        expect(await run('remove', name, removal)).toMatchObject({ code: 0 });
+        const removed = captureIo({});
+        expect(
+          await executeLazyCommand(
+            'mcp.remove',
+            { positionals: name, options: removal },
+            {
+              io: removed.io,
+              global: {
+                cwd,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          ),
+        ).toBe(0);
+        expect(removed.out()).toContain('MCP registration removed.');
         expect(await run('remove', name, removal)).toMatchObject(conflict);
       } finally {
         vi.unstubAllEnvs();

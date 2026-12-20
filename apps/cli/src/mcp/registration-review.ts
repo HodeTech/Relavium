@@ -389,3 +389,19 @@ export function publishMcpChange(
   const changed = previous?.source === 'operator' && prepared.changed;
   return { ...result, ...(changed ? { cleanupPending: !retireMcpDisplay(home, previous) } : {}) };
 }
+
+/** Display cleanup and durable publication are independent outcomes. */
+export function mcpRegistrationNotice(
+  action: McpRegistrationDraftRequest['action'],
+  result: ReturnType<typeof publishMcpChange>,
+) {
+  const removed = action === 'remove';
+  if (result.cleanupPending) {
+    const change = removed ? 'Removed.' : 'Saved.';
+    return result.durability === 'confirmed'
+      ? change + ' Local display cleanup unconfirmed.'
+      : change + ' Disk sync and display cleanup unconfirmed.';
+  }
+  const notice = removed ? 'MCP registration removed.' : 'MCP registration saved.';
+  return result.durability === 'confirmed' ? notice : notice + ' Disk sync unconfirmed.';
+}

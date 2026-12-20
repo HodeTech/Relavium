@@ -25,6 +25,7 @@ import {
   isMcpCredentialOption,
 } from '../mcp/registration-field-safety.js';
 import {
+  mcpRegistrationNotice,
   validMcpRegistrationName,
   type McpRegistrationDraftRequest,
   type McpRegistrationSelection,
@@ -677,16 +678,10 @@ export function openMcpRegistrationEditor(
         if (change === undefined || step === undefined || context.stepIndex() !== step) return;
         try {
           const result = change.publish(() => context.signal.throwIfAborted());
-          const removed = edit.action === 'remove';
-          const notice = removed ? 'MCP registration removed.' : 'MCP registration saved.';
           context.close(
-            'cleanupPending' in result && result.cleanupPending
-              ? (removed ? 'Removed.' : 'Saved.') + ' Local display cleanup unconfirmed.'
-              : result.durability !== 'confirmed'
-                ? notice + ' Disk sync unconfirmed.'
-                : edit.action === 'add'
-                  ? 'Saved · No tools checked yet.'
-                  : notice,
+            edit.action === 'add' && !result.cleanupPending && result.durability === 'confirmed'
+              ? 'Saved · No tools checked yet.'
+              : mcpRegistrationNotice(edit.action, result),
           );
           refresh(change.namespace);
         } catch (error) {
