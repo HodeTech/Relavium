@@ -296,6 +296,7 @@ to reflect ADR-0220 of 2026-12-14.
 | 0254 | [Keep twelve inspection rows at 80×24](0254-keep-twelve-inspection-rows-at-the-terminal-floor.md) | Accepted | 2026-12-19 |
 | 0255 | [Keep compact chat views separate from execution](0255-keep-compact-chat-views-separate-from-execution.md) | Accepted | 2026-12-19 |
 | 0256 | [Recover individual workflow and agent history items](0256-recover-individual-workflow-and-agent-history-items.md) | Accepted | 2026-12-19 |
+| 0257 | [Bound local chat requests and wait for route capacity](0257-bound-local-chat-requests-and-wait-for-route-capacity.md) | Accepted | 2026-12-20 |
 
 ## Creating a new ADR
 
