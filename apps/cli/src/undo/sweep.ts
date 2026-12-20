@@ -235,6 +235,10 @@ function removeSessionFolder(
   return true;
 }
 
+function claimBusy(cause: unknown): boolean {
+  return cause instanceof Error && 'code' in cause && cause.code === 'SQLITE_BUSY';
+}
+
 export async function sweepEndedUndo(
   home: string,
   retentionDays: number,
@@ -295,14 +299,15 @@ export async function sweepEndedUndo(
           0,
         );
         if (!removed) unfinished = true;
-      } catch {
-        budget.failed = true;
+      } catch (cause) {
+        if (!claimBusy(cause)) budget.failed = true;
         unfinished = true;
       }
     }
     return !unfinished && performance.now() < deadline ? 'complete' : 'incomplete';
-  } catch {
-    budget.failed = true;
+  } catch (cause) {
+    // The zero-timeout root claim deliberately skips a competing writer.
+    if (!claimBusy(cause)) budget.failed = true;
     return 'incomplete';
   } finally {
     // One warning per pass. Reaching the time or name budget is routine.

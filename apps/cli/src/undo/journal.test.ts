@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 
+import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { decodeUndoIndex, encodeUndoRecord, type UndoRecord } from './index-codec.js';
@@ -519,6 +520,34 @@ recordingCase(
       } finally {
         await journal.close();
       }
+    }
+  },
+);
+
+recordingCase(
+  'skips a competing Undo root writer without recording a cleanup failure',
+  async () => {
+    const { options, journal, before, input } = await fixture();
+    try {
+      const capture = await journal.begin(input, before);
+      if ('state' in capture) throw new Error(capture.reason);
+      await capture.voidBeforeEffect();
+      await verifyRecording([], async () => {
+        const competing = new Database(join(options.home, '.relavium', 'undo-v1', '.claim'), {
+          fileMustExist: true,
+        });
+        try {
+          competing.exec('BEGIN EXCLUSIVE');
+          expect(await sweepEndedUndo(options.home, 14, 64 * 1024 * 1024)).toBe('incomplete');
+        } finally {
+          competing.close();
+        }
+        await expect
+          .poll(() => sweepEndedUndo(options.home, 14, 64 * 1024 * 1024))
+          .toBe('complete');
+      });
+    } finally {
+      await journal.close();
     }
   },
 );
