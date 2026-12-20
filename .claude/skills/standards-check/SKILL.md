@@ -52,7 +52,7 @@ Run each check against the changed files. Treat any hit as a fail to resolve or 
    git -C "$R" diff -- 'docs/**' | grep -E '^\+' | grep -iE 'sequenceNumber|cost:updated|input_schema|CREATE TABLE'
    ```
    Any spec body in a non-`reference/` doc is a fail — replace with a relative link.
-7. **Conventional Commits, per-package scope.** Last commit must be `type(scope): summary` with a [documented scope](../../../docs/standards/commit-style.md#scope-per-package) and the canonical Co-Authored-By trailer (truthful Claude/Anthropic or Codex/OpenAI identity, optionally model-versioned — see [commit-style.md](../../../docs/standards/commit-style.md)).
+7. **Conventional Commits, one documented scope.** Last commit must be `type(scope): summary` with a [documented scope](../../../docs/standards/commit-style.md#scope) and the canonical Co-Authored-By trailer (truthful Claude/Anthropic or Codex/OpenAI identity, optionally model-versioned — see [commit-style.md](../../../docs/standards/commit-style.md)).
    ```bash
    git -C "$R" log -1 --pretty=%s | grep -nE '^(feat|fix|refactor|perf|test|docs|chore|build|ci)\([a-z]+\)!?: '
    git -C "$R" log -1 --pretty=%B | grep -nE 'Co-Authored-By: (Claude.*<noreply@anthropic.com>|Codex.*<noreply@openai.com>)'

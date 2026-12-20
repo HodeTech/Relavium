@@ -33,6 +33,30 @@ test('staged compatibility copies match the repository skills', () => {
   checkSkills(new TextDecoder('utf-8', { fatal: true }).decode(index));
 });
 
+test('both skill trees match the staged files locally', () => {
+  const changes = execFileSync(
+    'git',
+    [
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--no-renames',
+      '--untracked-files=all',
+      '--',
+      '.agents/skills',
+      '.claude/skills',
+    ],
+    { cwd: new URL('../../', import.meta.url), encoding: 'utf8' },
+  );
+  // The first column describes staged changes, already compared above.
+  for (const row of changes.split('\0').filter(Boolean))
+    assert.equal(
+      row[1],
+      ' ',
+      'Stage both skill trees before comparing them: ' + JSON.stringify(row.slice(3)),
+    );
+});
+
 function file(tree, path, blob = 'a', mode = '100644') {
   return `${mode} ${blob.repeat(40)} 0\t.${tree}/skills/${path}\0`;
 }

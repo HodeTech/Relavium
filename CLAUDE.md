@@ -214,7 +214,7 @@ These apply to every AI agent in this repo, regardless of model, runner, or tool
    using the condensed MADR form. ADRs are **append-only** — to change one, write a
    new ADR that supersedes it; never rewrite history.
 10. **English, kebab-case files, relative doc links, Mermaid diagrams,
-    Conventional Commits** (scope per package, reference the ADR/task). See
+    Conventional Commits** (one documented scope, reference the ADR/task). See
     [docs/standards/commit-style.md](docs/standards/commit-style.md) and
     [docs/standards/documentation-style.md](docs/standards/documentation-style.md).
 

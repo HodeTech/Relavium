@@ -138,7 +138,7 @@ Never `npm` or `yarn`. `workspace:*` for inter-package deps; no circular deps.
 - Work lands on the long-lived `development` branch and reaches `main`
   through a PR from `development`. Require passing CI before merge. Verify
   [branch enforcement](docs/roadmap/deferred-tasks.md#watch-list) separately. Do not create other branches unless the maintainer asks.
-- Conventional Commits with a per-package scope (`feat(core):`, `fix(llm):`,
+- Conventional Commits with one documented scope (`feat(core):`, `fix(llm):`,
   `docs(decisions):`). Reference the ADR or task the change advances. See
   [docs/standards/commit-style.md](docs/standards/commit-style.md).
 

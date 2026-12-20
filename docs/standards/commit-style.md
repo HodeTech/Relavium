@@ -7,7 +7,7 @@
 Relavium uses **Conventional Commits**. Commits are part of the durable, auditable record
 (the same value the [git-native workflows](architectural-principles.md#5-git-native-version-controllable-workflows)
 principle places on the YAML files), so a commit message explains *what changed and why*,
-scoped to the package it touched.
+scoped to the area that owns the change.
 
 ## Format
 
@@ -32,7 +32,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>
 **breaking change** appends `!` after the scope (`feat(core)!: …`) and explains the break
 in the body under a `BREAKING CHANGE:` line.
 
-## Scope per package
+## Scope
 
 Choose the [workspace](../project-structure.md) or documentation area that owns the change.
 
@@ -41,7 +41,7 @@ Choose the [workspace](../project-structure.md) or documentation area that owns 
 | Shared packages | `llm`, `core`, `shared`, `authoring`, `db`, `mcp`, `ui` |
 | Applications | `cli`, `desktop`, `vscode` |
 | Repository configuration and tools | `repo` for workspace configuration, `tools` for scripts and checks, `website` for website tooling |
-| Documentation | `docs` for cross-cutting work, `architecture`, `decisions`, `roadmap`, `manuals` or `site` for the corresponding collection |
+| Documentation | `docs` for cross-cutting work, `architecture`, `decisions`, `delegation`, `roadmap`, `manuals` or `site` for the corresponding collection |
 
 Use a package scope for documentation specific to that package. The
 historical `api` and `portal` scopes are reserved pending the

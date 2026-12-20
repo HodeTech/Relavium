@@ -24,6 +24,7 @@ node --test tools/ci/skill-parity.test.mjs
 ```
 
 The check compares paths, contents and executable bits in the Git index.
+It also rejects unstaged edits and untracked files in either tree.
 Stage both sides before checking. Only `.claude/skills/README.md` is exempt.
 Use regular files throughout. The same check runs in `pnpm test:acceptance-tools`.
 The [CLI skills reference](../../docs/reference/cli/skills.md) covers discovery,
