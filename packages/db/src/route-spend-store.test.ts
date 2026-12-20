@@ -10,6 +10,7 @@ import {
 import { describe, expect, it } from 'vitest';
 
 import { createClient, runMigrations } from './client.js';
+import { unsettledSessions } from './history-archive-store.js';
 import {
   createRouteSpendStore,
   RouteSpendStateError,
@@ -336,6 +337,81 @@ describe('session accounting for a governed request', () => {
       second.sqlite.close();
       first.sqlite.close();
       rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('allows only verifiable free incomplete receipts after usage retires, across pages', () => {
+    const opened = createClient(':memory:');
+    try {
+      runMigrations(opened.db);
+      const usage = createSessionUsageStore(opened.db);
+      const spending = createRouteSpendStore(opened.db);
+      const sessionId = 'local-session';
+      usage.createFreshSession({
+        id: sessionId,
+        agentSlug: 'chatter',
+        context: { workingDir: '/work', fsScopeTier: 'sandboxed' },
+        createdAt: new Date(now).toISOString(),
+      });
+      const basis = exampleBasis();
+      const price = {
+        ...basis.price,
+        evidenceRef: NON_METERED_ROUTE_EVIDENCE,
+        rates: basis.price.rates.map((rate) => ({ ...rate, amount: '0' })),
+      };
+      const blocked = () => unsettledSessions(opened.db, [sessionId]).has(sessionId);
+      for (let i = 1; i <= 65; i++) {
+        const receipt = usage.beginInvocation({
+          sessionId,
+          model: basis.model,
+          producerId: id(300),
+          dispatchId: id(400 + i),
+          round: 1,
+          chainAttempt: 1,
+        });
+        const evidence =
+          i === 1
+            ? ({ kind: 'partial', reason: 'missing_fields', known: { inputTokens: 10 } } as const)
+            : ({ kind: 'missing', reason: 'not_reported' } as const);
+        spending.reserve({
+          invocationId: id(i),
+          ownerScopeSha256: spendOwnerSha256({ kind: 'session', id: sessionId }),
+          usageSha256: spendUsageSha256(receipt.invocation),
+          now,
+          basis: { ...basis, price },
+          dispatchIntent: true,
+        });
+        spending.settle(id(i), now + 1, {
+          kind: 'measured',
+          from: now,
+          to: now + 1,
+          usage: evidence,
+        });
+        usage.disposition(receipt, { kind: 'incomplete', evidence });
+        if (i === 1) expect(blocked()).toBe(true);
+        usage.retire(receipt);
+      }
+      expect(blocked()).toBe(false);
+      expect(spending.attempt(id(1))?.sessionCostAcknowledgedAt).toBeNull();
+      for (const change of [
+        'basis_sha256=lower(hex(zeroblob(32)))',
+        'usage_sha256=NULL',
+        "outcome_json='{}'",
+        "outcome_json=json_set(outcome_json,'$.to',0)",
+        `outcome_json=json_set(outcome_json,'$.usage',json('{"kind":"complete","usage":{"inputTokens":1,"outputTokens":1}}'))`,
+        "model='other'",
+      ]) {
+        opened.sqlite.exec('SAVEPOINT corrupt');
+        opened.sqlite
+          .prepare('UPDATE route_spend_attempts SET ' + change + ' WHERE id = ?')
+          .run(id(65));
+        expect(blocked(), change).toBe(true);
+        opened.sqlite.exec('ROLLBACK TO corrupt; RELEASE corrupt');
+      }
+      opened.sqlite.exec('UPDATE session_usage_coverage SET unknown_calls=64');
+      expect(blocked()).toBe(true);
+    } finally {
+      opened.sqlite.close();
     }
   });
 

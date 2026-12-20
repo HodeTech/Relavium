@@ -8,13 +8,18 @@ import type { Db, TxDb } from './client.js';
 import { verifyDatabaseLocation } from './database-file-identity.js';
 import { scopeRange } from './effect-journal-store.js';
 import { isRetryableLockError } from './retry.js';
-import { spendOwnerSha256 } from './route-spend-store.js';
+import {
+  spendOwnerSha256,
+  verifiedFreeIncompleteSpend,
+  type RouteSpendAttempt,
+} from './route-spend-store.js';
 import { blockedRunUsage, unsettledRuns } from './run-settlement.js';
 import { SESSION_ACTIVITY_LIMIT } from './session-activity.js';
 import {
   agentSessions,
   chatRemovals,
   historyArchives,
+  routeSpendAttempts,
   runLeases,
   runRemovals,
   runs,
@@ -133,13 +138,50 @@ function outsideDeletedRuns() {
   return sql`NOT EXISTS (SELECT 1 FROM ${runRemovals} WHERE ${runRemovals.runId}=${runs.id})`;
 }
 
+// Recheck only unacknowledged receipts, in bounded pages using the owner index.
+// A session with an invalid receipt remains blocked even if its other rows pass.
+function verifyIncompleteCosts(on: Db | TxDb, owners: Map<string, string>, blocked: Set<string>) {
+  const a = routeSpendAttempts;
+  let after: RouteSpendAttempt | undefined;
+  while (owners.size) {
+    const page: RouteSpendAttempt[] = on
+      .select()
+      .from(a)
+      .where(
+        and(
+          inArray(a.ownerScopeSha256, [...owners.keys()]),
+          eq(a.status, 'settled'),
+          eq(a.unit, 'USD'),
+          isNull(a.sessionCostAcknowledgedAt),
+          after &&
+            sql`(${a.ownerScopeSha256},${a.createdAt},${a.invocationId}) > (${after.ownerScopeSha256},${after.createdAt},${after.invocationId})`,
+        ),
+      )
+      .orderBy(a.ownerScopeSha256, a.createdAt, a.invocationId)
+      .limit(64)
+      .all();
+    for (const row of page) {
+      const id = owners.get(row.ownerScopeSha256);
+      if (id !== undefined && !verifiedFreeIncompleteSpend(row)) {
+        blocked.add(id);
+        owners.delete(row.ownerScopeSha256);
+      }
+    }
+    if (page.length < 64) return;
+    after = page.at(-1);
+  }
+}
+
 // Resolve effects and pending receipts for the whole page using the indexed
 // owner keys. No transcript, arguments, model payload or response is read.
 export function unsettledSessions(on: Db | TxDb, ids: readonly string[]): Set<string> {
   if (!ids.length) return new Set();
+  const owners = new Map<string, string>();
   const values = ids.map((id) => {
     const { from, toExclusive } = scopeRange('session:' + encodeURIComponent(id) + ':');
-    return sql`(${id},${from},${toExclusive},${spendOwnerSha256({ kind: 'session', id })})`;
+    const owner = spendOwnerSha256({ kind: 'session', id });
+    owners.set(owner, id);
+    return sql`(${id},${from},${toExclusive},${owner})`;
   });
   const rows = on.all<{ id: string }>(sql`
   WITH candidates(id,first_scope,after_scope,owner) AS (VALUES ${sql.join(values, sql`, `)})
@@ -151,9 +193,16 @@ export function unsettledSessions(on: Db | TxDb, ids: readonly string[]): Set<st
       WHERE (g.owner_scope_sha256=c.owner OR g.parent_session_scope_sha256=c.owner) AND g.status IN ('claimed','uncertain'))
    OR EXISTS (SELECT 1 FROM route_spend_attempts a
      WHERE (a.owner_scope_sha256=c.owner OR a.parent_session_scope_sha256=c.owner)
-     AND (a.status IN ('reserved','pending_dispatch','uncertain') OR
-       (a.owner_scope_sha256=c.owner AND a.unit='USD' AND a.status='settled' AND a.session_cost_acknowledged_at IS NULL)))`);
+     AND a.status IN ('reserved','pending_dispatch','uncertain'))
+   OR EXISTS (SELECT 1 FROM route_spend_attempts a
+     WHERE a.owner_scope_sha256=c.owner AND a.unit='USD' AND a.status='settled'
+       AND a.session_cost_acknowledged_at IS NULL
+     GROUP BY a.model HAVING count(*) > COALESCE((SELECT u.unknown_calls
+       FROM session_usage_coverage u WHERE u.session_id=c.id AND u.model=a.model
+       AND u.pending_invocations=0),0))`);
   const blocked = new Set(rows.map((row) => row.id));
+  for (const [owner, id] of owners) if (blocked.has(id)) owners.delete(owner);
+  verifyIncompleteCosts(on, owners, blocked);
   // Prior unpriced grants and run-scoped effects may have only a run
   // identity. A retained inline reference on either side can only block
   // its parent, never prove eligibility or authorize access to a run.

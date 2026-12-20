@@ -997,6 +997,17 @@ name by reference. For a filter, use the same
 [visible matches](#bounded-session-discovery) as Resume.
 Damaged metadata prevents review in both cases.
 
+For chat maintenance, check unacknowledged settled USD attempts in pages
+of 64. A measured missing or partial usage record can still prove zero
+charge under the [reviewed non-metered basis](provider-and-model-resolution.md#budget-and-billing-admission).
+Recheck the basis digest, deployment, reservation, observed interval,
+reported quantities and outcome. Require usage identity and sufficient
+incomplete calls for the same session and model, with no pending work.
+Keep the original coverage and accounting records unchanged. This also
+applies to existing chats and their Activity summaries. Complete usage
+still requires actual-cost acknowledgement. Uncertain charges, unresolved
+effects and the separate workflow ledger checks still block maintenance.
+
 #### Title requests
 
 [Migration 0063](../../../packages/db/drizzle/0063_chat_title_authority_and_usage.sql)

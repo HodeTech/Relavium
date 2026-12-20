@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import {
   canonicalJson,
   ownUsageEvidence,
+  UsageEvidenceSchema,
   type UsageEvidence,
   type UsageInvocation,
 } from '@relavium/shared';
@@ -323,10 +324,71 @@ export function previewTitleSpend(row: RouteSpendAttempt, outcome: RouteSpendOut
   return closeOutcome(row, outcome, now);
 }
 
-function closeOutcome(row: RouteSpendAttempt, outcome: RouteSpendOutcome, now: number) {
+/** A reviewed free route settles independently of the token ledger. Recheck
+ * the original evidence for maintenance without acknowledging a cost, changing
+ * usage coverage, or treating an arbitrary zero as a free receipt. */
+export function verifiedFreeIncompleteSpend(row: RouteSpendAttempt): boolean {
+  if (
+    row.status !== 'settled' ||
+    row.unit !== 'USD' ||
+    row.reserved !== 0 ||
+    row.realized !== 0 ||
+    row.billingScopeSha256 !== row.ownerScopeSha256 ||
+    !invocationId.test(row.invocationId) ||
+    !ProviderDigestSchema.safeParse(row.usageSha256).success ||
+    row.dispatchAt === null ||
+    row.finishedAt === null ||
+    row.outcomeJson === null
+  )
+    return false;
+  try {
+    const basis = basisOf(row);
+    if (
+      !nonMeteredTitleBasis(basis) ||
+      canonicalJson(basis) !== row.basisJson ||
+      basis.provider !== row.provider ||
+      basis.route !== row.route ||
+      basis.model !== row.model ||
+      reserveRouteSpend(basis.price, basis.metering, basis.limits, basis.window) !== 0
+    )
+      return false;
+    checkClock(row.createdAt, basis.window.from, basis.window.to);
+    checkClock(row.dispatchAt, row.createdAt);
+    checkClock(row.finishedAt, row.dispatchAt);
+    const raw: unknown = JSON.parse(row.outcomeJson);
+    if (
+      !raw ||
+      typeof raw !== 'object' ||
+      !('usage' in raw) ||
+      !('from' in raw) ||
+      typeof raw.from !== 'number' ||
+      !isCount(raw.from) ||
+      !('to' in raw) ||
+      typeof raw.to !== 'number' ||
+      !isCount(raw.to)
+    )
+      return false;
+    const usage = UsageEvidenceSchema.parse(raw.usage);
+    if (usage.kind === 'complete') return false;
+    const outcome = { kind: 'measured', from: raw.from, to: raw.to, usage } as const;
+    return (
+      canonicalJson(outcome) === row.outcomeJson &&
+      closeOutcome(row, outcome, row.finishedAt, basis).status === 'settled'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function closeOutcome(
+  row: RouteSpendAttempt,
+  outcome: RouteSpendOutcome,
+  now: number,
+  verifiedBasis?: RouteSpendBasis,
+) {
   if (outcome.kind === 'unsent') return { status: 'released' as const, realized: null };
   if (outcome.kind === 'uncertain') return { status: 'uncertain' as const, realized: null };
-  const basis = basisOf(row);
+  const basis = verifiedBasis ?? basisOf(row);
   const inWindow =
     row.dispatchAt !== null &&
     outcome.from >= row.dispatchAt &&
