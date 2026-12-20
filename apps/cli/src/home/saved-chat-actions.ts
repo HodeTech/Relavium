@@ -57,7 +57,7 @@ export function savedChatActions(deps: SavedActions) {
         cwd,
         current,
         claim: opened.claimSessionWriter,
-        expectedRevision: row.nameRevision,
+        expectedRevision: row.nameRevision ?? 0,
       });
     if (decision !== 'export') return {};
     const port = savedChatExportPort(

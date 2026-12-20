@@ -183,15 +183,9 @@ export function verifyAdoptedSessionSpend(
       loaded === undefined ||
       session === undefined ||
       !isDeepStrictEqual(loaded.messages, observed.messages) ||
-      !isDeepStrictEqual(session.agentSnapshot, observed.session.agentSnapshot) ||
-      !isDeepStrictEqual(
-        session.context.modelDeployment,
-        observed.session.context.modelDeployment,
-      ) ||
-      !isDeepStrictEqual(
-        session.context.fallbackDestinations,
-        observed.session.context.fallbackDestinations,
-      ) ||
+      // Compare the parsed record, including workspace, scope and agent identity.
+      // A change can narrow authority without advancing the message sequence.
+      !isDeepStrictEqual(session, observed.session) ||
       session.totalCostMicrocents !== expected.cumulativeCostMicrocents ||
       addRecoveredExposure(
         session.totalConservativeMicrocents,

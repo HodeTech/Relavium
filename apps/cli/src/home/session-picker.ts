@@ -100,7 +100,7 @@ export function sameSelectedChat(
     // name. The stored revision still fences a rename between checks.
     (db
       ? name !== undefined &&
-        row.nameRevision === name.revision &&
+        (row.nameRevision ?? 0) === name.revision &&
         row.title === safeChatTitle(name.title)
       : row.title === safeChatTitle(session.title))
   );
@@ -178,7 +178,7 @@ function sameRow(a: SessionPageRow, b: SessionPageRow | undefined): boolean {
     a.updatedAt === b.updatedAt &&
     a.title === b.title &&
     !!a.clipped === !!b.clipped &&
-    a.nameRevision === b.nameRevision &&
+    (a.nameRevision ?? 0) === (b.nameRevision ?? 0) &&
     a.agentSlug === b.agentSlug
   );
 }

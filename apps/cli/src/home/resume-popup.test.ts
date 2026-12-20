@@ -52,6 +52,7 @@ import {
   RESUME_STEP,
   resumePopup,
   runSessionPicker,
+  sameSelectedChat,
   type SessionPickerMemory,
 } from './session-picker.js';
 
@@ -628,6 +629,46 @@ describe('bounded resume navigation and stale selection', () => {
       nameFixture(db, id(n), cwd, 'x%_ review');
     }
   }
+
+  it('resumes a predecessor without a name row and fences a subsequent rename', async () => {
+    const client = createClient(':memory:');
+    const r = rig();
+    try {
+      runMigrations(client.db);
+      const { cwd } = r.picker;
+      const store = createSessionStore(client.db);
+      const id = 'legacy';
+      seedRows(client.db, store, cwd, () => id, 1);
+      client.sqlite.prepare('DELETE FROM session_names WHERE session_id = ?').run(id);
+      const memory: SessionPickerMemory = {};
+      const { flow } = r.channel;
+      const result = runSessionPicker({ ...r.picker, store, flow, memory });
+      await until(r, loaded);
+      r.show();
+      r.advance(APPROVAL_LOCKOUT_MS + 1);
+      r.key({ ...ENTER, eventType: 'press' });
+      expect(await result).toBe(id);
+      const row = memory.current?.row;
+      const session = store.loadSession(id);
+      if (!session || !row) throw new Error('Missing predecessor');
+      expect(row.nameRevision).toBe(0);
+      expect(sameSelectedChat(memory, session, client.db)).toBe(true);
+      nameFixture(client.db, id, cwd, 'Changed');
+      expect(sameSelectedChat(memory, session, client.db)).toBe(false);
+      const actions = savedChatActions({
+        ...r.picker,
+        flow,
+        opened: { db: client.db, store, close: () => {} },
+        homeDir: '/home/test',
+      });
+      expect(await actions('rename', row, new AbortController().signal)).toEqual({
+        notice: 'Name changed elsewhere. Choose the chat again.',
+      });
+    } finally {
+      r.channel.ui.dispose();
+      client.sqlite.close();
+    }
+  });
 
   it.each(['resize', 'paste', 'edit', 'stale', 'busy', 'busy-change', 'keep'] as const)(
     'reviews a visible name and rechecks ownership on %s',

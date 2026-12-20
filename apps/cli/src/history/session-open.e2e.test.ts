@@ -82,6 +82,46 @@ describe('openSessionStore (2.M)', () => {
     }
   });
 
+  it.each([
+    [
+      'working directory',
+      "working_dir = '/elsewhere', context_json = json_set(context_json, '$.workingDir', '/elsewhere')",
+    ],
+    ['scope', "context_json = json_set(context_json, '$.fsScopeTier', 'sandboxed')"],
+    ['chat origin', "context_json = json_set(context_json, '$.builtInChat', json('true'))"],
+    ['agent', "agent_slug = 'other'"],
+    ['status', "status = 'ended'"],
+  ] as const)('rejects a changed %s on writer adoption', (_, assignment) => {
+    const opened = openSessionStore(home);
+    const id = 'sess-authority';
+    try {
+      opened.store.createSession({
+        ...makeSession(id),
+        context: { workingDir: '/workspace', fsScopeTier: 'project' },
+      });
+      const observed = opened.store.loadFull(id);
+      if (!observed) throw new Error('missing fixture');
+      const writer = sessionWriterFor(opened, id, {
+        spend: { cumulativeCostMicrocents: 0, conservativeCostMicrocents: 0 },
+        nextSequence: 0,
+        observed,
+      });
+      opened.db.$client
+        .prepare('UPDATE agent_sessions SET ' + assignment + ' WHERE id = ?')
+        .run(id);
+      const release = writer.claimSessionWriter?.();
+      try {
+        expect(() => writer.verifyAdoption?.()).toThrow(
+          'The conversation changed while it was opening',
+        );
+      } finally {
+        release?.();
+      }
+    } finally {
+      opened.close();
+    }
+  });
+
   it('refuses changed evidence under the writer claim even when spend and sequence are unchanged', () => {
     const opened = openSessionStore(home);
     const id = 'sess-adoption';
