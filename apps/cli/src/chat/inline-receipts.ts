@@ -132,9 +132,7 @@ export function inlineFailure(failed: RunFailedEvent, rows: readonly Row[]): str
     case 'route_admission_limit':
       return label + ' failed. Review the price and token limits for this exact provider route.';
     case 'route_request_limit':
-      return (
-        label + ' exceeds the approved route input limit. Shorten the prompt or lower max_tokens.'
-      );
+      return label + ' exceeds the approved route limit. Shorten the prompt or lower max_tokens.';
     case 'route_usage_limit':
       return 'internal: The provider reported token usage above the approved route limits.';
   }

@@ -671,7 +671,7 @@ it.each([
         if (cap === undefined) {
           expect(result.status).toBe('failed');
           if (result.status === 'failed' && narrowed === 'framing')
-            expect(result.reason).toContain('approved route input limit');
+            expect(result.reason).toContain('approved route limit');
           expect(resolve).not.toHaveBeenCalled();
           expect(connect).not.toHaveBeenCalled();
           return;

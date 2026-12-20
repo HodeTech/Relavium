@@ -152,3 +152,37 @@ ${ids.map((id) => '    - { from: ' + id + ', to: out }').join('\n')}`);
     expect(JSON.stringify(rows) + inlineFailure(failed, rows)).not.toContain('private');
   });
 });
+
+it.each([
+  [0, 'the primary model'],
+  [1, 'fallback 1'],
+] as const)('points to rejected deployment %i', (deploymentIndex, target) => {
+  const envelope = { runId: 'fixture', timestamp: '2026-12-18T00:00:00.000Z' };
+  const error = { code: 'provider_auth', message: 'private', retryable: false };
+  const receipts = new InlineReceipts();
+  receipts.observe(
+    RunEventSchema.parse({
+      ...envelope,
+      sequenceNumber: 1,
+      type: 'node:failed',
+      nodeId: 'a',
+      error,
+      evidence: {
+        stage: 'admission',
+        send: 'not-invoked',
+        deploymentIndex,
+      },
+    }),
+  );
+  const failed = RunEventSchema.parse({
+    ...envelope,
+    sequenceNumber: 2,
+    type: 'run:failed',
+    error: { ...error, nodeId: 'a' },
+    partialOutputs: {},
+  });
+  if (failed.type !== 'run:failed') throw new Error('expected failure');
+  expect(
+    inlineFailure(failed, receipts.finish(spec, 'run-failure', failed.error.nodeId)),
+  ).toContain('saved deployment for ' + target);
+});

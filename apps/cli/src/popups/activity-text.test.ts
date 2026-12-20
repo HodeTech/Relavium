@@ -390,3 +390,27 @@ it('distinguishes cancellation, missing evidence and a known output limit withou
     expect(text).toContain(phrase);
   expect(text).not.toContain('retryable');
 });
+
+it.each([
+  [0, 'primary model connection'],
+  [1, 'connection for fallback 1'],
+] as const)('identifies refused deployment %i', (deploymentIndex, target) => {
+  const lines = inlineWorkflowReportLines({
+    id: 'run',
+    workflowId: 'review',
+    status: 'failed',
+    startedAt: 1,
+    elapsedMs: 10,
+    costMicrocents: 0,
+    tokens: { input: 0, output: 0 },
+    summary: [
+      {
+        nodeId: 'a',
+        status: 'failed',
+        failure: 'initiating',
+        evidence: { stage: 'admission', send: 'not-invoked', deploymentIndex },
+      },
+    ],
+  });
+  expect(lines.join(' ').replace(/\s+/gu, ' ')).toContain(target);
+});
