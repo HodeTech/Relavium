@@ -843,7 +843,7 @@ export const mutations = [
   control(
     'export-command-review-notice',
     'apps/cli/src/commands/chat-export.ts',
-    '    deps.io.writeErr(SESSION_EXPORT_REVIEW_NOTICE);\n',
+    '    deps.io.writeErr(deps.global.json ? SESSION_EXPORT_REVIEW_NOTICE : PLAIN_SESSION_EXPORT_NOTICE);\n',
     '',
     ['apps/cli/src/commands/chat-export.test.ts'],
     20,
@@ -860,7 +860,7 @@ export const mutations = [
   control(
     'export-live-review-notice',
     'apps/cli/src/commands/chat.ts',
-    '        emitOutput(SESSION_EXPORT_REVIEW_NOTICE.trimEnd());\n',
+    '        emitOutput(review.trimEnd());\n',
     '',
     ['apps/cli/src/commands/chat.test.ts'],
     229,
@@ -880,8 +880,8 @@ export const mutations = [
   control(
     'export-live-interactive-notice-routing',
     'apps/cli/src/commands/chat.ts',
-    '        emitOutput(SESSION_EXPORT_REVIEW_NOTICE.trimEnd());\n',
-    '        deps.io.writeErr(SESSION_EXPORT_REVIEW_NOTICE);\n',
+    '        emitOutput(review.trimEnd());\n',
+    '        deps.io.writeErr(review);\n',
     ['apps/cli/src/commands/chat.test.ts'],
     229,
     "renders the live export 'success' through the interactive transcript",
