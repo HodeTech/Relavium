@@ -7420,3 +7420,77 @@ all eight remaining workspace checks, including the offline budget replay.
 only the `ci-work` timeout changed. The scheduling and source smoke
 checks failed on the old value and passed with the correction. All
 1,234 acceptance-tool tests passed. A fresh hosted run is still required.
+
+### Second PR review and regression checks
+
+The [two follow-up reports](pr-110-follow-up.md) reviewed the published
+`09241d059` on 2026-12-20. Keep its [CI failure and SonarCloud result](pr-110-follow-up.md#published-checks)
+separate from local changes beginning at `2466ace45`. The description
+of PR #110 was corrected against that same published SHA. No branch
+update, remote rerun or release accompanied the correction.
+
+**First round.** Independent engine and terminal reviewers and a
+separate security review inspected the cumulative correction. Tests
+confirmed uncancelled one-shot replies could hit a post-cancellation
+limit, model exclusions could attach to the wrong role and a timed-out
+Doctor check could leave stale Home state. The review also caught a
+split paste marker, uncertain delegation cleanup, a second fatal event
+during recording closure and combined MCP sync and cleanup warnings.
+Each fix has a regression test. Broader checks caught the setup wait,
+the retained Home writer transition, the emphasis and glyph rules,
+duplicate dispatch in a test double and a changed catalog validator.
+Restoring the reviewed portable schema left all publisher pins intact.
+
+**Second round.** New reviewers covered the combined product changes
+through `007d27717`, including a separate security sitting. Planning
+and verification tools were reviewed independently through `0d0af755d`.
+The prior writer's end time advances in production. A moving clock
+reproduced a failed model change, and the replacement now verifies
+the timestamp the prior writer actually committed. A normal resume
+still rejects a changed time. Additional cases cover coordinated
+English and Turkish exclusions and an invalid Web result count. A
+proven local refusal remains local after SQLite replay. Ambiguous old
+errors retain their restrictions. A separate count check guards the
+48-case parser control.
+
+**Local verification.** macOS arm64, Node 22.23.1 and pnpm 9.12.3.
+These results describe runs at different stages of the correction.
+They are not additive.
+
+- The full CLI run (`pnpm --dir apps/cli exec vitest run --minWorkers=1 --maxWorkers=10`)
+  passed 38,084 tests with 85 skipped. The earlier run overlapped
+  regression development and failed on nine files. The repeat passed
+  all nine. The final focused pass on the code through `17d2f079e`
+  covered the changed Home, writer, Web, adaptive, provider, input and
+  Doctor suites. All 819 tests in 16 files passed.
+- The six package suites passed 14,220 tests with 13 skipped. An earlier
+  `pnpm coverage:enforced` run passed 14,219 tests with 13 skipped and
+  measured 94.18% line and 91.49% branch coverage, before the additional
+  Web count test.
+- `pnpm turbo run build` and `pnpm turbo run lint typecheck format:check`
+  passed. Tool lint and types, database sync, test isolation, engine
+  and SDK fences, catalog contract and CLI module closure passed.
+  CLI, bootstrap, media, overflow and budget replay smoke checks
+  passed. See the [manual verification](manuals.md#unit-11-results)
+  for the bilingual sources and generated site.
+- `pnpm test:acceptance-tools` initially detected the stale custom fetch
+  anchor. After updating the control, all 1,240 tests passed.
+  `pnpm test:reviewer-eval` passed 21 cases. In an isolated local
+  checkout of `0d0af755d`, `pnpm check:secrets-mutations --mechanism`
+  with each named control passed. The dormant wire, public provider
+  projection and parser controls respectively passed 18, 29 and 48
+  tests before and after restoration and detected six, four and six
+  failures when the corresponding behaviour was removed. Selected runs
+  do not certify the entire mutation workload.
+- The host adapter passed 86 tests with five ignored using
+  `cargo test --release --offline --locked --lib` under
+  `apps/cli/native/fs-metadata`. In a clean local copy of `17d2f079e`,
+  `pnpm smoke:cli-package` stopped at `INCOMPLETE`. Only the Apple
+  silicon development asset was present. The [assembly check](../../../../tools/native-fs/README.md)
+  requires eight targets bound to one run and source commit. The
+  earlier hosted assets cannot qualify this revision.
+
+The [qualification and rollback record](results.md#qualification-and-rollback)
+remains authoritative. This review supplies no hosted result for the
+local commits, cross-platform asset set, live provider billing approval,
+physical terminal or participant evidence. It does not certify a release.

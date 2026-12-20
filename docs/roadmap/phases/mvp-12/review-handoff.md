@@ -5,8 +5,11 @@
 The [original local checks](implementation-log.md#integrated-local-checks-on-7b851a611)
 cover `7b851a611`. The first PR head was `a367c3070`. Read the
 [PR corrections](pr-110-corrections.md) and compare the current commit
-with both checkpoints. Later changes include code, tests, CI, user
-guidance and independent Managed planning.
+with both checkpoints. For the two reports on `09241d059`, use the
+[follow-up dispositions](pr-110-follow-up.md) and the
+[second review checks](implementation-log.md#second-pr-review-and-regression-checks).
+Later changes include code, tests, CI, user guidance and independent
+Managed planning.
 
 ## Copy into a new review
 

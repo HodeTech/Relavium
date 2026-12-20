@@ -115,7 +115,7 @@ the selected details. Across 138 pinned setup records, 37 lacked
 a context value. Eight had a separately checked reference for the
 official Anthropic connection. Leave the other 29 unconfirmed.
 The reference conveys no permission or execution capacity. Compare
-the [catalog record](../../../decisions/0255-keep-compact-chat-views-separate-from-execution.md)
+the [compact chat view decision](../../../decisions/0255-keep-compact-chat-views-separate-from-execution.md)
 and the tests in the implementation log.
 
 The full-screen transcript collapses long restoration notes and
@@ -385,13 +385,15 @@ weight. The cases above support only the stated conclusions.
   and W8 passed. The workspace job reached its 55-minute limit during
   formatting after the tests passed. The required aggregate failed.
   See the [deadline correction and local checks](implementation-log.md#workspace-deadline-after-the-full-test-suite).
-  SonarCloud cleared the TypeScript findings and still flagged
-  the unconditional SQL update. The [backfill correction](implementation-log.md#activity-backfill-and-sonarcloud)
-  needs its own analysis. A passing run on the revision to merge remains
-  necessary.
+  On that revision SonarCloud cleared the TypeScript findings and
+  flagged the unconditional SQL update. After the [pre-release backfill correction](implementation-log.md#activity-backfill-and-sonarcloud)
+  at `0fb9aac46`, SonarCloud passed on `09241d059`. The
+  [published checks](pr-110-follow-up.md#published-checks) on that head
+  still failed in the Home Auto test and the required aggregate.
+  Local regression tests do not establish a green merge revision.
 
 - **Terminal and usability.** The development inventory covers
-  98 Home states, 60 hosted chat states, 59 standalone chat states
+  98 Home states, 62 hosted chat states, 61 standalone chat states
   and one live RunApp. It includes automatic first-run setup. The
   [registry test](../../../../apps/cli/src/commands/repl-registry.test.ts)
   checks declared module paths for 20, 23 and 22 placements.

@@ -91,6 +91,21 @@ Runs and Delegation distinguish the three recovery lists and the limit
 on Activity. The index below links the corresponding pages in both
 languages and on the site.
 
+**Follow-up on 2026-12-20.** Reviewed the development manuals after
+the PR corrections. The Turkish costs page clarifies which provider
+account owns a charge. The changes through `fc64f3fc9` update Sessions,
+Permissions, MCP and Diagnose mode in both editions. They cover long
+suggestion text, abbreviated command withdrawal, incomplete discovery,
+repair while Off and reconnection of previous folders. The topic
+directory below links both sources and the generated pages.
+
+The local review used Python 3.13 for both generator commands above.
+The regenerated HTML matched the sources (295,145 bytes). The workspace
+build and Chromium smoke in Brave passed, including 18 templates, the
+English and Turkish diagnostic journeys, search, language switching,
+fallback, mobile navigation and the English guide without JavaScript.
+The installed-candidate and participant checks remain separate.
+
 | Unit | Result on development |
 |---|---|
 | 0 and 11 | Installation, source and troubleshooting distinguish the development commands, native limitations and published release. |

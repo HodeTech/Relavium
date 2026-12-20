@@ -54,7 +54,9 @@ limits the update to missing project keys. The [0064 tests](../../../../packages
 check the write count, visible and soft-deleted owners, physical deletion
 and atomic rollback. The [0065 upgrade test](../../../../packages/db/src/migration-0065-upgrade.test.ts)
 covers older writers and the new guards. No finding was suppressed or
-waived. A new analysis of the corrected revision must confirm the gate.
+waived. On `09241d059` the gate passed with zero bugs and zero
+vulnerabilities. See the [published checks and subsequent findings](pr-110-follow-up.md#published-checks)
+for the remaining workspace failure and the next review.
 
 ## Engine and delegated work
 
