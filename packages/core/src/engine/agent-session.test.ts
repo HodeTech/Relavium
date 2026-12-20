@@ -2437,6 +2437,52 @@ describe('AgentSession — authored memory request projection (ADR-0095)', () =>
 });
 
 describe('AgentSession — context compaction + trim (ADR-0062)', () => {
+  it.each(['manual', 'auto-threshold', 'pre-send'] as const)(
+    'keeps %s summary requests outside the adaptive planner budget',
+    async (reason) => {
+      let reservations = 0;
+      let ready = 0;
+      let captured = 0;
+      const { session, events } = compactHarness(
+        [textTurn('a1'), textTurn('a2'), textTurn('summary'), textTurn('a3')],
+        { contextLimit: 10_000 },
+        {
+          afterTurnCompaction: reason === 'auto-threshold',
+          adaptiveWorkflow: () => {
+            captured++;
+            return {
+              previewOnly: false,
+              run: () => Promise.reject(new Error('Unexpected project operation')),
+              attempts: {
+                current: () => true,
+                ready: () => {
+                  ready++;
+                  return Promise.resolve();
+                },
+                reserve: () => {
+                  reservations++;
+                  return true;
+                },
+              },
+            };
+          },
+        },
+        AgentSchema.parse({ ...AGENT, max_tokens: 64 }),
+      );
+      session.start();
+      await session.sendMessage('q'.repeat(17_000));
+      await session.sendMessage('r'.repeat(17_000));
+      const before = captured;
+      if (reason === 'manual') {
+        await session.compact();
+        expect(captured).toBe(before);
+      } else if (reason === 'pre-send') await session.sendMessage('continue');
+      expect(events).toContainEqual(expect.objectContaining({ type: 'session:compacted', reason }));
+      expect(reservations).toBe(reason === 'pre-send' ? 3 : 2);
+      expect(ready).toBe(reservations);
+    },
+  );
+
   it('compact() folds earlier turns into a summary and keeps the last exchange', async () => {
     // Large window ⇒ auto-compaction never fires; we drive compact() manually. 3 turns then a summary.
     const {

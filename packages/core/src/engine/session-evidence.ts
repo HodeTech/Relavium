@@ -9,7 +9,7 @@ import {
 } from '@relavium/shared';
 
 import { markUntrusted, type Untrusted } from '../tools/untrusted.js';
-import { AgentTurnError } from './agent-turn.js';
+import { AgentTurnError, EVIDENCE_UNAVAILABLE } from './agent-turn.js';
 
 type Scope = SessionEvidenceScope;
 type Purpose = 'turn' | 'summary';
@@ -57,11 +57,7 @@ export interface LiveEvidence {
 const gap = '[Earlier evidence withheld. Do not assume its contents.]';
 
 function refuse(): never {
-  throw new AgentTurnError(
-    'validation',
-    'Evidence unavailable for this recipient. Review the selected model and permissions.',
-    false,
-  );
+  throw new AgentTurnError('validation', EVIDENCE_UNAVAILABLE, false);
 }
 
 function combine(previous: Scope | undefined, next: Scope, host: LiveEvidence): Scope {

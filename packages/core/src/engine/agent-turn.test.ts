@@ -288,6 +288,67 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
     };
   }
 
+  it.each(['http_request', 'web_search', 'attached_tool', 'echo'])(
+    'returns local batch guidance for %s without dispatch or disclosure',
+    async (name) => {
+      const provider = recordingProvider('anthropic', [
+        [
+          { type: 'tool_call_start', id: 'a', name },
+          { type: 'tool_call_delta', id: 'a', argsJsonDelta: '{"query":"private"}' },
+          { type: 'tool_call_end', id: 'a' },
+          STOP('tool_use'),
+        ],
+        [STOP()],
+      ]);
+      const guidance = 'Use one local model inquiry for the active project.';
+      let dispatched = false;
+      const base = baseParams(provider);
+      await runAgentTurn({
+        ...base,
+        limits: { ...base.limits, recoverToolFailures: true },
+        networkRecipientsCurrent: () => true,
+        networkTool: (id) => id === 'attached_tool',
+        dispatchContext: { ...base.dispatchContext, checkToolBatch: () => guidance },
+        registry: stubRegistry(() => {
+          dispatched = true;
+          throw new Error('Unexpected dispatch');
+        }),
+      });
+      expect(dispatched).toBe(false);
+      const retry = JSON.stringify(provider.calls[1]?.messages);
+      expect(retry).toContain(guidance);
+      expect(retry).not.toContain('private');
+    },
+  );
+
+  it.each(['write_file', 'edit_file'])(
+    'records a local batch write refusal for %s',
+    async (name) => {
+      const provider = recordingProvider('anthropic', [
+        [
+          { type: 'tool_call_start', id: 'a', name },
+          { type: 'tool_call_end', id: 'a' },
+          STOP('tool_use'),
+        ],
+      ]);
+      const base = baseParams(provider);
+      const outcome = await captureAgentTurnOutcome({
+        ...base,
+        limits: { ...base.limits, recoverToolFailures: true, maxToolCorrections: 0 },
+        sessionToolCallId: () => 'session-tool:42:0',
+        dispatchContext: {
+          ...base.dispatchContext,
+          grantedToolIds: new Set([name]),
+          checkToolBatch: () => 'Explain without using tools.',
+        },
+      });
+      expect(outcome).toMatchObject({
+        kind: 'failed',
+        toolStop: { limit: 'corrections_disabled', refusal: 'mode' },
+      });
+    },
+  );
+
   it.each([
     [new ToolCancelledError('web_search'), 'cancelled', 'Network request cancelled.'],
     [
@@ -5330,6 +5391,34 @@ describe('runAgentTurn — a stopped command returns to the model (ADR-0174 §3.
     expect(result.text).toBe('done');
     expect(toolResultTexts(requests[1])).toHaveLength(1);
   });
+});
+
+it('preserves local source refusal at the dispatch hold without exposing provider diagnostics', async () => {
+  const observed: string[] = [];
+  let checks = 0;
+  const params = baseParams(scriptedProvider('anthropic', []), {
+    adaptiveAttempt: {
+      ready: () => Promise.resolve(),
+      reserve: () => true,
+      current: () => true,
+      needsRecheck: () => checks === 1,
+    },
+    evidence: {
+      protected: true,
+      check: () => true,
+      verifySources: () => Promise.resolve(++checks === 1),
+      invoked: () => observed.push('sent'),
+    },
+    onTurnFailure: (fact) => {
+      observed.push(fact.kind);
+    },
+  });
+  await expect(runAgentTurn(params)).rejects.toMatchObject({
+    code: 'validation',
+    message: 'Project inputs changed. Review the report again in Activity.',
+  });
+  expect(checks).toBe(2);
+  expect(observed).toEqual([]);
 });
 
 it.each(['planner', 'reviewer', 'attachment'])(

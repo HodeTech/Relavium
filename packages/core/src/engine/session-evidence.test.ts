@@ -13,6 +13,7 @@ import { AgentSession, type SessionDeps } from './agent-session.js';
 import { DEFAULT_AGENT_TURN_LIMITS } from './agent-turn.js';
 import { createAbortController } from './execution-host.js';
 import { noRequestContext } from './request-context.js';
+import type { TurnFailureObservation } from './turn-failure.js';
 
 const scope: SessionEvidenceScope = {
   audience: 'a'.repeat(32),
@@ -21,6 +22,8 @@ const scope: SessionEvidenceScope = {
   export: 'omit',
 };
 const strict: SessionEvidenceScope = { ...scope, export: 'refuse' };
+const recipientError =
+  'Evidence unavailable for this recipient. Review the selected model and permissions.';
 function source(attachment = false): SessionEvidenceInput {
   const frames = [
     {
@@ -80,6 +83,9 @@ function fixture(scripts: StreamChunk[][], memory?: Memory, fallback = false, bo
   });
   const recipient: (id: LlmProvider['id'], lifetime: object) => boolean = () => true;
   const state = {
+    bound: bound ? true : undefined,
+    verify: (): Promise<boolean> | undefined => undefined,
+    failures: new Array<TurnFailureObservation>(),
     turn: true,
     summary: true,
     missing: 0,
@@ -123,8 +129,12 @@ function fixture(scripts: StreamChunk[][], memory?: Memory, fallback = false, bo
   });
   let key = 0;
   const deps: SessionDeps = {
+    onTurnFailure: (fact) => {
+      state.failures.push(fact);
+    },
     liveEvidence: {
-      boundRequest: () => (bound ? true : undefined),
+      boundRequest: () => state.bound,
+      verifySources: () => state.verify(),
       summaryEffort: () => 'off',
       select: (value) => {
         state.active = value;
@@ -264,6 +274,9 @@ describe('live session evidence (ADR-0245)', () => {
       };
       await h.session.sendMessage('initial live-id', undefined, source());
       expect(h.requests).toHaveLength(1);
+      expect(h.terminals.at(-1)?.event).toContain('"code":"validation"');
+      expect(h.terminals.at(-1)?.event).toContain(recipientError);
+      expect(h.state.failures).toEqual([]);
       expect(h.session.lastRequestComposition()).toBe(before);
       h.state[hook] = () => {};
       h.state.turn = true;
@@ -271,6 +284,48 @@ describe('live session evidence (ADR-0245)', () => {
       expect(h.wire(-1)).not.toMatch(/report|live-id/u);
     },
   );
+
+  it('refuses a bound worker whose destination changed before the first send', async () => {
+    const h = fixture([], undefined, true, true);
+    h.state.bound = false;
+    await h.session.sendMessage('hello');
+    expect(h.requests).toHaveLength(0);
+    expect(h.admissions).toHaveLength(0);
+    expect(h.terminals[0]?.event).toContain(recipientError);
+    expect(h.state.failures).toEqual([]);
+  });
+
+  it('retains the local verification refusal after admission without blaming the provider', async () => {
+    const h = fixture([]);
+    h.state.verify = () => Promise.resolve(false);
+    await h.session.sendMessage('initial live-id', undefined, source());
+    expect(h.requests).toHaveLength(0);
+    expect(h.terminals[0]?.event).toContain('"code":"validation"');
+    expect(h.terminals[0]?.event).toContain(
+      'Project inputs changed. Review the report again in Activity.',
+    );
+    expect(h.state.failures).toEqual([]);
+  });
+
+  it('masks a provider error that imitates a local refusal', async () => {
+    const h = fixture([
+      [
+        {
+          type: 'error',
+          error: makeLlmError({
+            provider: 'anthropic',
+            kind: 'bad_request',
+            code: 'credential_admission_refused',
+            message: 'private diagnostic',
+          }),
+        },
+      ],
+    ]);
+    await h.session.sendMessage('initial live-id', undefined, source());
+    expect(h.requests).toHaveLength(1);
+    expect(h.terminals[0]?.event).not.toMatch(/private diagnostic|Evidence unavailable/u);
+    expect(h.state.failures).toContainEqual(expect.objectContaining({ kind: 'provider' }));
+  });
 
   it('stops an aborted request after admission and before provider invocation', async () => {
     const h = fixture([]);

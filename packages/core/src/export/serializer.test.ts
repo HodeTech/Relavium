@@ -118,6 +118,18 @@ describe('session origin in a portable scaffold', () => {
 
   it('refuses missing provenance and binding restrictions without echoing the evidence', () => {
     for (const rows of [
+      [
+        msg(0, 'user', [
+          {
+            type: 'session_evidence',
+            version: 1,
+            purpose: 'automatic',
+            frames: [{ ...frame, revision: 0 }],
+          },
+        ]),
+        reply,
+      ],
+      [msg(0, 'user', [{ type: 'session_instruction', version: 1, instruction: 'Unfinished' }])],
       [msg(0, 'user', [{ type: 'text', text: lookalike }]), reply],
       [user, msg(1, 'assistant', [{ type: 'text', text: answer.body }])],
       [user, msg(1, 'assistant', [{ ...answer, scope: { ...frame.scope, export: 'refuse' } }])],

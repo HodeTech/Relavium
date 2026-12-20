@@ -136,6 +136,7 @@ import { LedgerDurabilityError, type TurnMoneyPort } from './money-durability.js
 import type { AuthoredSystemPrompt } from './authored-system-prompt.js';
 import type { NodeStreamEvent } from './node-executor.js';
 import {
+  boundedExplanation,
   denialResultText,
   REPEATED_DENIAL_TEXT,
   SEARCH_LIMIT_TEXT,
@@ -581,6 +582,23 @@ function commandStoppedText(err: ToolCommandStoppedError): string {
         ? '[host: the command ran inside OS confinement and its outcome could not be verified]'
         : '[host: the command could not be started]';
   return err.output === '' ? note : `${err.output}\n${note}`;
+}
+
+/** Shared with the session projection. Never forward a host or provider
+ * exception's own text when authorization fails during an attempt. */
+export const EVIDENCE_UNAVAILABLE =
+  'Evidence unavailable for this recipient. Review the selected model and permissions.';
+const WORKFLOW_UNAVAILABLE = 'Workflow permissions or attempt limits changed. Review Activity.';
+
+/** Only a host veto before dispatch can take this path. A mode denial from
+ * the registry must still pass every network review check. */
+class BatchRefusal extends ToolDeniedByUserError {
+  constructor(tool: string, guidance: string) {
+    super(tool, 'user_rejected', 'Tool batch refused before dispatch.', {
+      denialClass: 'mode',
+      explanation: guidance,
+    });
+  }
 }
 
 /** The fixed model-facing text for a refusal that returns to the model (ADR-0117 §2–§3). */
@@ -1130,6 +1148,13 @@ function throwMappedChainError(
   model: string,
   request: LlmRequest,
 ): never {
+  // Credential admission and the dispatch hold deliberately erase thrown
+  // diagnostics. Only a local, unsent attempt can restore a fixed refusal.
+  // A failed refresh must not replace a provider's actual 401.
+  if (usage.localRefusal && !usage.modelRequestInvoked && error.kind !== 'cancelled') {
+    throwIfAborted(params.signal);
+    throw usage.localRefusal;
+  }
   // Preserve host/money identities without letting hostile prototype or diagnostic access replace them.
   // Shared commitment/realised barriers retain the failing writer's node, rather than this observer's node.
   const cause = error.cause;
@@ -1730,7 +1755,7 @@ function toolFailureMessage(
             err.fields[0] === 'maxResults'
           ? 'Invalid result count. No search was sent. Omit maxResults.'
           : undefined;
-    const paused = err instanceof ToolChoicePausedError;
+    const paused = err instanceof ToolChoicePausedError || err instanceof BatchRefusal;
     if (feedback && !currentRecipients(params)) {
       throwIfAborted(params.signal);
       throw handoffError(completedNetworkRequest);
@@ -1756,6 +1781,7 @@ function toolFailureMessage(
         false,
       );
     const text =
+      (err instanceof BatchRefusal ? boundedExplanation(err.explanation) : undefined) ??
       feedback ??
       (isPrivateContextTool(toolId)
         ? isNotesTool(toolId)
@@ -2022,10 +2048,16 @@ async function dispatchToolCalls(
     // is cut is on the node's trace; the events below come later (and a fatal failure emits no result at all).
     announceToolStart(params, call);
     try {
-      if (batchRefusal !== undefined)
-        throw new ToolDeniedByUserError(call.name, 'user_rejected', batchRefusal, {
-          denialClass: 'mode',
-        });
+      if (batchRefusal !== undefined) {
+        if (
+          (call.name === 'write_file' || call.name === 'edit_file') &&
+          params.dispatchContext.grantedToolIds.has(call.name) &&
+          params.registry.has(call.name) &&
+          !call.providerExecuted
+        )
+          refusal = 'mode';
+        throw new BatchRefusal(call.name, batchRefusal);
+      }
       const repeatKey = invocationKey(call);
       if (repeatKey !== undefined && denied.has(repeatKey)) {
         if (denied.get(repeatKey)) {
@@ -2875,6 +2907,7 @@ interface TurnUsageAccumulator {
   /** Turn-local display fact. Contains no call IDs or network content. */
   completedNetworkRequest?: true;
   withheldNetwork?: AgentTurnError;
+  localRefusal?: AgentTurnError;
   modelRequestInvoked?: boolean;
   /** Exact failed official provider attempt, independent of earlier engagement in this turn. */
   overflowAttempt?: {
@@ -3028,7 +3061,7 @@ async function driveAgentTurn(
     }
     // A native adapter may decline a binding after request admission.
     // Only this attempt's dispatch evidence can establish possible delivery.
-    if (!lateReceipt && params.networkRecipientsCurrent)
+    if (!lateReceipt)
       usage.modelRequestInvoked =
         record.providerInvoked === true || record.deliveryUncertain === true;
     if (!lateReceipt && record.deliveryUncertain === true) usage.deliveryUncertain = true;
@@ -3064,14 +3097,15 @@ async function driveAgentTurn(
         (record.preAttemptInfo?.scopedSpend?.providerManaged === true &&
           status === 402 &&
           record.error?.code === 'quota_exhausted'));
-    observeAttempt?.(coverageRound, record, officialRefusal);
+    if (!usage.localRefusal || record.providerInvoked || record.deliveryUncertain)
+      observeAttempt?.(coverageRound, record, officialRefusal);
     const disposition: UsageDisposition | undefined = !record.providerInvoked
       ? {
           kind: 'not_invoked',
           reason:
             record.error?.kind === 'cancelled'
               ? 'cancelled'
-              : usage.withheldNetwork !== undefined
+              : usage.withheldNetwork !== undefined || usage.localRefusal !== undefined
                 ? 'admission_refused'
                 : 'credentials',
         }
@@ -3311,21 +3345,28 @@ async function driveAgentTurn(
   const catalogDraft = params.singleResponse === true ? undefined : params.singleResponse;
   const interaction = new ModelInteraction();
   let entries = params.planEntries;
+  const refuseAdmission = (message: string): never => {
+    throwIfAborted(params.signal);
+    usage.localRefusal = new AgentTurnError('validation', message, false);
+    throw usage.localRefusal;
+  };
   const checkRecipient = (request?: LlmRequest) => {
-    const restricted = params.evidence?.check(request) === true;
+    let restricted: boolean;
+    try {
+      restricted = params.evidence?.check(request) === true;
+    } catch (error) {
+      if (error instanceof AgentTurnError && error.code === 'validation')
+        refuseAdmission(EVIDENCE_UNAVAILABLE);
+      throw error;
+    }
     throwIfAborted(params.signal);
     if (restricted && entries.length !== 1)
-      throw new AgentTurnError('validation', 'Evidence requires its original recipient.', false);
+      refuseAdmission('Evidence requires its original recipient.');
   };
   const verifySources = async (verification: Promise<boolean>) => {
     const fresh = await verification;
     throwIfAborted(params.signal);
-    if (!fresh)
-      throw new AgentTurnError(
-        'validation',
-        'Project inputs changed. Review the report again in Activity.',
-        false,
-      );
+    if (!fresh) refuseAdmission('Project inputs changed. Review the report again in Activity.');
     checkRecipient();
   };
   const attemptGuard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
@@ -3372,7 +3413,7 @@ async function driveAgentTurn(
       : {
           admitRequest: (request: LlmRequest) => {
             const guard = params.adaptiveAttempt ?? params.dispatchContext.adaptive?.attempts;
-            if (guard && !guard.current()) return false;
+            if (guard && !guard.current()) refuseAdmission(WORKFLOW_UNAVAILABLE);
             if (catalogDraft !== undefined) {
               try {
                 catalogDraft.assertCurrent();
@@ -3478,6 +3519,7 @@ async function driveAgentTurn(
       : {
           preAttempt: async (info: PreAttemptInfo, selected: LlmRequest) => {
             delete usage.preAttemptFailure;
+            delete usage.localRefusal;
             const currentRound = round;
             const slot: AdmissionSlot = {
               acquiring: true,
@@ -3510,11 +3552,7 @@ async function driveAgentTurn(
                   selected.reasoningEffort,
                 )
               )
-                throw new AgentTurnError(
-                  'validation',
-                  'Workflow permissions or attempt limits changed. Review Activity.',
-                  false,
-                );
+                refuseAdmission(WORKFLOW_UNAVAILABLE);
               if (params.evidence) checkRecipient();
               // The money join can suspend a budgetless turn too. Observe cancellation before returning from
               // that branch, so an aborted wait reaches neither credential resolution nor provider egress.

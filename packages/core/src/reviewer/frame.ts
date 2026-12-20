@@ -38,7 +38,8 @@ export function cutKeepingEnd(text: string, maxBytes: number): string {
   let start = text.length;
   while (start > 0) {
     const low = text.charCodeAt(start - 1);
-    const pair = low >= 0xdc00 && low <= 0xdfff && start >= 2;
+    const high = text.charCodeAt(start - 2);
+    const pair = low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff;
     const width = pair ? 2 : 1;
     const point = text.codePointAt(start - width) ?? 0;
     const size = point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4;

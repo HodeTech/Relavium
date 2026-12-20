@@ -2636,7 +2636,7 @@ export class AgentSession {
       ...(this.#deps.whenReady === undefined ? {} : { whenReady: this.#deps.whenReady }),
       signal,
       registry: this.#deps.registry,
-      dispatchContext: this.#buildDispatchContext(new Set(), undefined),
+      dispatchContext: this.#buildDispatchContext(new Set(), undefined, 'auxiliary'),
       // Compaction offers no tools, so it never asks a person anything: it keeps the bounds but not the checkpoint hook.
       limits: withoutCheckpoint(this.#limits),
       ...(this.#maxTokensEstimate === undefined

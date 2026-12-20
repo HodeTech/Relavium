@@ -119,6 +119,13 @@ describe('cutting a message', () => {
     expect(cutKeepingEnd('😀😀', 7)).toBe('😀');
     expect(cutKeepingEnd('a😀', 3)).toBe('');
   });
+  it('charges three bytes for an unpaired surrogate without absorbing its predecessor', () => {
+    const lone = '\uDE00';
+    expect(cutKeepingEnd('a' + lone, 2)).toBe('');
+    expect(cutKeepingEnd('a' + lone, 3)).toBe(lone);
+    expect(cutKeepingEnd('😀' + lone, 6)).toBe(lone);
+    expect(cutKeepingEnd(lone.repeat(100), 10)).toBe(lone.repeat(3));
+  });
   it('is bounded in bytes, not in characters', () => {
     const out = cutKeepingEnd('é'.repeat(5000), REVIEWER_BOUNDS.messageBytes);
     expect(new TextEncoder().encode(out).length).toBeLessThanOrEqual(REVIEWER_BOUNDS.messageBytes);
