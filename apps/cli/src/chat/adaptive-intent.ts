@@ -141,8 +141,11 @@ const duties = [
   ...Array.from({ length: 2 }, () => String.raw`(?:${nextDuty}(${dutyNoun})\b)?`),
 ].join('');
 const excludedModel = String.raw`(?:(?:the|an?)\s+)?(?!(?:${dutyNoun}|using|use|including|a|the|any|final|separate|an)\b)([\w.-]+)(?:\s+(?:model|agent|provider)\b)?`;
+// Keep a new instruction ("and use …") or a different role assignment
+// outside the list of excluded recipients.
+const nextRecipient = String.raw`\s+(?:and|or|nor)\s+(?!(?:ask|choose|require|select|assign|then|run|skip|avoid|do|never|not)\b)${excludedModel}(?![\w.-]|\s+(?:for|as|to)\b)`;
 const excludeDutyRecipient = new RegExp(
-  String.raw`\b(?:no|not|never|don['’]t|avoid|skip|without|omit|exclude)\s+(?:(?:use|using|include|including|choose|choosing|assign|assigning|require|requiring)\s+)?(?:(?:the|an?|any)\s+)?(${dutyNoun}|synthesi[sz]ing|reconciling|combining|merging)(?:\s+the\s+(?:results|findings|reports|evidence|project|repo))?\s+(?:with|using|by)\s+${excludedModel}`,
+  String.raw`\b(?:no|not|never|don['’]t|avoid|skip|without|omit|exclude)\s+(?:(?:use|using|include|including|choose|choosing|assign|assigning|require|requiring)\s+)?(?:(?:the|an?|any)\s+)?(${dutyNoun}|synthesi[sz]ing|reconciling|combining|merging)(?:\s+the\s+(?:results|findings|reports|evidence|project|repo))?\s+(?:with|using|by)\s+${excludedModel}((?:${nextRecipient})*)`,
   'giu',
 );
 const negativeCommand =
@@ -174,7 +177,7 @@ const nameStart = /(?<![\p{L}\p{M}\p{N}_.-])/u.source;
 const turkishName = /([\p{L}\p{M}\p{N}_.-]+)/u.source;
 const negativeEnding = /(?:y[ıi]n(?:[ıi]z)?|y[ae]l[ıi]m)?/u.source;
 const instrumental = /(?:['’]y?l[ae]|\s+(?:ile|ajanıyla|modeliyle|(?:ajanı|modeli)\s+ile))/u.source;
-const receiver = String.raw`${nameStart}${turkishName}${instrumental}\s+(?:projeyi\s+)?`;
+const receiver = String.raw`${nameStart}${turkishName}${instrumental}\s+(?:(?:projeyi|sonuçları|bulguları|raporları|kanıtları)\s+)?`;
 const receiverVerbs = /incele|keşfet|birleştir|uzlaştır|sentez yap|sentezle/u.source;
 const excludeTurkishReceiver = new RegExp(
   String.raw`${receiver}(${receiverVerbs})m[ae]${negativeEnding}${wordEnd}`,
@@ -219,14 +222,30 @@ function recipientConstraints(brief: string, role: Role) {
     if (!duty || applies(duty) || applies(second) || applies(third)) excluded.add(model);
     return ' ';
   };
-  const excludeNamed = (_: string, name: string, first?: string, second?: string, third?: string) =>
-    exclude(name, first, second, third);
+  const excludeNamed = (
+    phrase: string,
+    name: string,
+    first?: string,
+    second?: string,
+    third?: string,
+  ) => {
+    // "Use A to review the project" binds discovery. "A for reviews"
+    // binds the subsequent reviewers. Apply the same mapping on retraction.
+    const duty =
+      first?.toLowerCase() === 'review' && /\bto\s+review\b/iu.test(phrase) ? 'scout' : first;
+    return exclude(name, duty, second, third);
+  };
   const positive = brief
     .normalize('NFKC')
     .replaceAll('İ', 'i')
     // Consume the entire role-first phrase before a generic negative
     // command can mistake its duty for a model or leave a positive tail.
-    .replace(excludeDutyRecipient, (_: string, duty: string, name: string) => exclude(name, duty))
+    .replace(excludeDutyRecipient, (_: string, duty: string, name: string, rest: string) => {
+      for (const [, next] of rest.matchAll(new RegExp(nextRecipient, 'giu'))) {
+        if (next) exclude(next, duty);
+      }
+      return exclude(name, duty);
+    })
     .replace(excludeRecipient, excludeNamed)
     .replace(excludeFromRole, excludeNamed)
     .replace(

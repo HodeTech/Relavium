@@ -514,6 +514,10 @@ it.each([
   "Grok'u sentez için kullanma.",
   'Grok ile birleştirme.',
   'Grok ile sentezlemeyin.',
+  'Grok ile sonuçları sentezlemeyin.',
+  'Grok ajanıyla bulguları birleştirmeyin.',
+  'Grok’la raporları uzlaştırmayalım.',
+  'Grok modeliyle kanıtları sentezlemeyin.',
   'Grok ile birleştirmeyin.',
   'Grok ile uzlaştırmayın.',
   'Grok ajanıyla sentezlemeyin.',
@@ -601,4 +605,33 @@ it.each([
   expect(recipientAllowed(brief, 'synthesis', route)).toBe(false);
   expect(recipientAllowed(brief, 'scout', route)).toBe(true);
   expect(synthesisPreference(brief)).toBe('optional');
+});
+
+it('matches the same scout role in a request and its retraction', () => {
+  const brief = 'Use Grok to review the project. Do not use Grok to review the project.';
+  const route = { provider: 'xai', model: 'grok-4.7' };
+  expect(requestedRecipient(brief, 'scout')).toBeUndefined();
+  expect(recipientAllowed(brief, 'scout', route)).toBe(false);
+  expect(recipientAllowed(brief, 'review', route)).toBe(true);
+  expect(recipientAllowed(brief, 'scout', { provider: 'other', model: 'savant' })).toBe(true);
+});
+
+it.each(['No reviews by Savant or Grok.', 'Avoid reviews with Savant and the Grok model.'])(
+  'applies a review exclusion to both recipients · %s',
+  (brief) => {
+    for (const model of ['savant', 'grok-4.7']) {
+      const route = { provider: 'other', model };
+      expect(recipientAllowed(brief, 'review', route)).toBe(false);
+      expect(recipientAllowed(brief, 'scout', route)).toBe(true);
+    }
+    expect(recipientAllowed(brief, 'review', { provider: 'other', model: 'third' })).toBe(true);
+    expect(requestedRecipient(brief + ' Use Third for reviews.', 'review')).toBe('third');
+  },
+);
+
+it('keeps a positive assignment after a negative clause', () => {
+  expect(requestedRecipient('No reviews by Savant and use Grok for synthesis.', 'synthesis')).toBe(
+    'grok',
+  );
+  expect(requestedRecipient('Grok ile sonuçları sentezleyin.', 'synthesis')).toBe('grok');
 });
