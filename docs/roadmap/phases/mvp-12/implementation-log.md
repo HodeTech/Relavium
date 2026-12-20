@@ -7494,3 +7494,86 @@ The [qualification and rollback record](results.md#qualification-and-rollback)
 remains authoritative. This review supplies no hosted result for the
 local commits, cross-platform asset set, live provider billing approval,
 physical terminal or participant evidence. It does not certify a release.
+
+### Local follow-up to the six acceptance findings on 2026-12-20
+
+The starting point was `6697f305b`. Use the [history checks](../../../reference/shared-core/database-schema.md),
+[chat evidence](../../../reference/cli/chat-session.md#the-transcript-grid-mvp-11-unit-9-2026-11-27)
+and [local admission decision](../../../decisions/0257-bound-local-chat-requests-and-wait-for-route-capacity.md)
+for the contracts. All interaction used disposable profiles on Apple silicon
+with Node 22.23.1. The test database was a copy of the earlier UAT profile.
+
+- **History and Activity** (14, 15). All 19 affected chats and three
+  complete-usage controls became selectable. The 101 incomplete usage
+  records remained incomplete. Removing and restoring two chats changed
+  the count from 30 to 28 and back. Two worker summaries and one failed
+  inline workflow summary also returned. All four runs remained. SQLite
+  quick check passed with no foreign key errors.
+- **Local requests** (12, 13). After denying a write, repeating the prompt
+  at 32,768 tokens produced a new approval, as at 131,072. A separate
+  explicit approval wrote 43 bytes. Undo removed the file and both new
+  directories. Two denials on the final build left the target absent.
+  A 12,288-token profile refused an oversized request locally. Only the
+  subsequent short message reached the controlled server.
+- **Worker load**. The baseline lost two of nine workers in the simultaneous
+  local fixture. One intermediate run still lost one. Final simultaneous,
+  rapid grouped and spaced trials at 32,768 each retained nine of nine.
+  The physical limit remained eight. These trials do not attribute every
+  earlier failure to the same cause.
+- **Notes and Settings** (01). For 200 notes across two scopes, 50 cold
+  reads per trial with a warm OS cache gave p95 values of 13.365, 14.404,
+  12.559 and 12.301 ms in isolation. An earlier post-change trial reached
+  15.495 ms. The 15 ms target is unchanged. At 80 by 24 the history search
+  selected Chat history first and the database search still found setup.
+- **Tool evidence** (04, 06, 08, 12). A local Qwen 3.6 35B retry found the
+  50 TL boundary error and the unsupported speed claim. Two workers finished,
+  though the model mischaracterized one result. A real write asked for
+  permission and was declined. An initial dynamic plan encountered a protocol
+  refusal. Fresh sessions encountered unsupported effort choices. The final
+  chat displayed one denied call and Details showed a failed workflow.
+  The controlled preview started no work and the reviewed run retained
+  four of four results. A prose plan alone does not meet scenario 08.
+
+Two independent review rounds each covered history, provider handling and
+the terminal experience. The first led to indexed seeks, session and model
+coverage checks, a bounded default output allowance and corrections to
+tool evidence and fallback advice. The second found that reported usage
+could exceed the combined window and denials could go missing from the
+summary. Regression tests reproduced both failures. If an optional effort
+filter returns no matches, the model can search visible choices again
+without the filter. The search grants no permissions.
+
+The integrated workspace run before those review corrections passed all
+28 tasks with 52,342 tests passed and 98 skipped. Earlier attempts had
+timing-sensitive failures under load. For the corrections through
+`17e7106ed`, 22 build, type, lint and format tasks passed. The full DB
+suite passed 1,607 tests, the profiled Chat suite passed 138 and the
+19-file CLI selection passed 566 with one opt-in timing test skipped.
+These counts overlap the workspace run. Bundle closure, test isolation,
+CLI smoke, budget replay and 21 reviewer evaluations passed.
+
+With other local checks running, one compiled diagnostic comparison returned
+a different MCP consent result during a CLI rebuild. A second comparison
+with unchanged JavaScript missed an incident for an MCP detach. The isolated
+`pnpm smoke:cli-bootstrap` run passed all 177 controls and its diagnostic
+comparisons on the same 247 JavaScript files. The separate diagnostic
+comparison then passed again in isolation. The cause of the transient
+failures is unconfirmed. The checks kept their existing timeouts,
+permission rules and assertions.
+
+The [permanent usage inventory](../../../../tools/usage-coverage-controls/README.md)
+caught the two added transcript tests. The only changed cohort file was
+`session-view-model.test.ts`. Collection rose from 652 to 654 cases, with
+the native child requirement unchanged at 71. All 1,240 acceptance-tool
+tests passed after updating the count. Tool types and lint passed. This
+collection check does not certify a new full mutation run.
+
+Updated chat, sessions, delegation and troubleshooting in both
+[English](../../../usermanuals/en/README.md) and [Turkish](../../../usermanuals/tr/README.md).
+The Python 3.13 generator and its check passed. Reviewed the eight additions
+in [generated Docs](../../../../site/docs/index.html). The core dependency
+build and Chrome website smoke passed, including topic search, language
+switching, keyboard and mobile navigation and the English guide without
+scripts. These were local checks. The
+[qualification checks](results.md#qualification-and-rollback) and real
+participant acceptance remain open.

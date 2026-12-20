@@ -26,6 +26,8 @@ Switch Off or use **Reset title permission**. In another CLI use **Stop earlier 
 
 From Home choose `/settings maintenance` → **Chat history**. Filter with `/`. Press Enter on one row or Space to select across pages (`n` older, `b` newer). Use `a` for selection actions. With an empty filter you can review the whole folder. Use smaller groups above 2,048 eligible chats or 20,000 inspected. Open chats, retained drafts and unsettled charges can prevent removal.
 
+If a local connection has a verified zero charge, missing token counts alone need not block removal. The usage report can still show incomplete counts after you restore the chat.
+
 Read through the last page, press Enter and use Ctrl+Y for **Move to Deleted chats**, Ctrl+N to keep them or Esc to go back. They stay on disk but disappear from ordinary lists, Resume and export. Choose **Open Deleted chats**, select the ones you want and review **Restore chats** the same way. Verify the count and reopen Resume. Runs and [project archives](../reference/privacy.md) stay separate.
 
 If you see **In use**, finish the work, save your draft and leave the chat. Close other Relavium instances using the same database. Press `r` to refresh, then `a` to review your selection. Press `d` on the receipt to see deleted chats. If the receipt warns that history could not refresh, check both lists before repeating the action.

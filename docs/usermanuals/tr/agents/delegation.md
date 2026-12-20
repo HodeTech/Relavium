@@ -22,6 +22,8 @@ Alt ajanlar izin verilen dosyaları ve Git’i inceleyebilir, yerel arama yapabi
 
 Geçici ajan normalde ana bağlantıyı kullanır. Kayıtlı ajanın kendi modeli olabilir. Sohbet boştayken Activity’de **Model permissions** veya `/settings delegation` açın. Kullanım amacınıza uygun **Review models** satırını seçin. Hesabı, görevi ve yetenekleri kontrol edin. `/` tuşuna basın, arama metnini yazın ve aramayı bitirmek için Enter’a basın. Boşluk ile seçim yapın ve Tab ile kapsamı belirleyin. **Names and capabilities only** kimlikleri, sınırları ve fiyatları paylaşabilir. Yeni görev izni vermez. Sunulduğunda `e` ile akıl yürütme düzeyini seçin. Enter’a basıp yön tuşlarıyla tüm sayfaları okuyun. Ctrl+Y izin verir, Ctrl+N iptal eder. Önceki izinleri ayrıca inceleyin. İzni geri çekmek işi durdurabilir veya sonucu alıkoyabilir. Gönderilen verileri veya oluşan ücretleri geri alamaz.
 
+**Requested effort unavailable** uyarısını görürseniz uyumlu bir model seçin. Belirli bir akıl yürütme düzeyi gerekmiyorsa ajandan bu filtreyi kaldırıp tekrar aramasını isteyin. Arama, verdiğiniz izinleri değiştirmez.
+
 ## Aynı ajanla devam edin veya bağımsız görüş alın
 
 Aynı sohbet boştayken doğrudan görevlendirdiğiniz ve işi biten ajanı açın. **Continue with this agent** önceki bağlamı kullanabilir. **Start independently** yeni görevi önceki değerlendirmeyi görmeyen bir ajana verir. **New agent with handoff** inceleyeceğiniz alıntıyı da aktarır. Alıcıyı kontrol edip **Prepare draft** seçin. Talimatınızı ekleyip kendiniz gönderin. **Forget context** devam olanağını sonlandırır. Geçmiş ve ücretler korunur.
