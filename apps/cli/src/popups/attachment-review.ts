@@ -34,18 +34,29 @@ export function attachmentOffer(
   if (!operator?.attachment || !completedDirectWorker(row)) return;
   const review = operator.attachment.preview(row.id, row.revision, intent);
   if ('reason' in review) return { reason: flowLine(displayText(review.reason)) };
-  if (
-    !Object.isFrozen(review) ||
-    review.intent !== intent ||
-    review.id !== row.id ||
-    review.revision !== row.revision ||
-    !review.excerpt.trim() ||
-    review.excerpt !== attachmentDisplay(review.excerpt) ||
-    !review.destination.trim() ||
-    !review.delivery.trim()
-  )
+  if (!exactAttachment(review, { id: row.id, revision: row.revision, intent }))
     return { reason: 'An exact review is unavailable.' };
   return { review, name: row.name };
+}
+
+export function exactAttachment(
+  review: WorkerAttachmentPreview,
+  source: Pick<WorkerAttachmentPreview, 'id' | 'revision' | 'workflow'> & {
+    readonly intent?: WorkerAttachmentPreview['intent'];
+  },
+): boolean {
+  return (
+    Object.isFrozen(review) &&
+    review.intent === source.intent &&
+    review.workflow === source.workflow &&
+    (source.workflow === undefined || review.workerDestination === undefined) &&
+    review.id === source.id &&
+    review.revision === source.revision &&
+    !!review.excerpt.trim() &&
+    review.excerpt === attachmentDisplay(review.excerpt) &&
+    !!review.destination.trim() &&
+    !!review.delivery.trim()
+  );
 }
 
 function field(label: string, value: string): string[] {

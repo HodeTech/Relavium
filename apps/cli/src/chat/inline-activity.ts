@@ -157,8 +157,8 @@ const MAX_RUNS = 8;
 
 /**
  * The inline workflows of one chat, as `/activity` reads them. A run is registered after its YAML passed the
- * generated policy (so a refused definition leaves no row) and unregisters nothing: a finished run stays for the
- * operator in the newest {@link MAX_RUNS} or while its separately bounded project record survives.
+ * generated policy. Engine admission bounds live runs. Retain up to {@link MAX_RUNS} recent records,
+ * plus any live overflow and separately bounded project records.
  */
 export function createInlineWorkflowActivity(input: {
   readonly now: () => number;
@@ -206,8 +206,19 @@ export function createInlineWorkflowActivity(input: {
       ...(run.reason === undefined ? {} : { reason: run.reason }),
     };
   };
+  // Admission has already happened when Activity receives a start.
+  // Keep the operator's stop handle until each active run settles.
+  const trimSettled = () => {
+    if (runs.length <= MAX_RUNS) return;
+    const index = runs.findIndex((run) => run.status !== 'running');
+    if (index < 0) return;
+    const [prior] = runs.splice(index, 1);
+    if (prior && projects?.hasRecord(prior.id)) prune().set(prior.id, prior);
+    omitted++;
+  };
   const settled = (run: RunRecord): void => {
     const snapshotRun = snapshot(run);
+    trimSettled();
     for (const listener of listeners) {
       try {
         listener(snapshotRun);
@@ -233,14 +244,6 @@ export function createInlineWorkflowActivity(input: {
     omitted: () => omitted - prune().size,
     liveCount: () => runs.length + prune().size,
     start: (started) => {
-      if (runs.length >= MAX_RUNS) {
-        // Drop the oldest settled run before a live one; a running row is what the operator may still need to stop.
-        const settledIndex = runs.findIndex((run) => run.status !== 'running');
-        const [prior] = runs.splice(Math.max(0, settledIndex), 1);
-        if (prior && prior.status !== 'running' && projects?.hasRecord(prior.id))
-          prune().set(prior.id, prior);
-        omitted++;
-      }
       runs.push({
         id: started.id,
         workflowId: started.workflowId,
@@ -252,6 +255,7 @@ export function createInlineWorkflowActivity(input: {
         ...(started.definition === undefined ? {} : { definition: started.definition }),
         stop: started.stop,
       });
+      trimSettled();
       changed();
     },
     project: (id, project, terminal) => {
@@ -262,10 +266,10 @@ export function createInlineWorkflowActivity(input: {
       run.costMicrocents = usage.reduce((total, attempt) => total + (attempt.cost ?? 0), 0);
       run.costComplete =
         usage.length > 0 &&
-        usage.every((attempt) => attempt.cost !== undefined && attempt.costComplete !== false);
+        usage.every((attempt) => attempt.cost !== undefined && attempt.costComplete === true);
       run.usageComplete =
         usage.length > 0 &&
-        usage.every((attempt) => attempt.tokens !== undefined && attempt.usageComplete !== false);
+        usage.every((attempt) => attempt.tokens !== undefined && attempt.usageComplete === true);
       run.tokens = usage.reduce(
         (total, attempt) => ({
           input: total.input + (attempt.tokens?.input ?? 0),

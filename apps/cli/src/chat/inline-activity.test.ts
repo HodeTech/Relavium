@@ -76,13 +76,15 @@ describe('the inline workflow activity store', () => {
 
   it('marks a stopped or failed run and keeps only the newest eight', () => {
     const store = createInlineWorkflowActivity({ now: () => 1 });
-    for (let index = 0; index < 9; index += 1)
+    for (let index = 0; index < 9; index += 1) {
       store.start({
         id: `run-${String(index)}`,
         workflowId: 'w',
         startedAt: 1,
         stop: () => undefined,
       });
+      if (index === 0) store.finish('run-0', { status: 'failed', reason: 'Done' });
+    }
     expect(store.list()).toHaveLength(8);
     expect(store.list()[0]?.id).toBe('run-1');
     // The explicit marker is what makes a cancellation; a failure whose untrusted message merely contains a
@@ -96,6 +98,28 @@ describe('the inline workflow activity store', () => {
       cancelled: true,
     });
     expect(store.detail('run-9')?.status).toBe('cancelled');
+  });
+
+  it('keeps every active stop handle and trims excess records only on settlement', () => {
+    const store = createInlineWorkflowActivity({ now: () => 10 });
+    const observed = vi.fn();
+    store.observe(observed);
+    const stops = Array.from({ length: 10 }, () => vi.fn());
+    for (const [index, stop] of stops.entries())
+      store.start({ id: String(index), workflowId: 'w', startedAt: index, stop });
+    expect(store.list()).toHaveLength(10);
+    expect(store.omitted?.()).toBe(0);
+    for (const [index, stop] of stops.entries()) {
+      expect(store.stop(String(index))).toBe(true);
+      expect(stop).toHaveBeenCalledOnce();
+    }
+    for (const id of ['8', '5']) store.finish(id, { status: 'failed', reason: 'Closed' });
+    expect(store.list().map((run) => run.id)).toEqual(['0', '1', '2', '3', '4', '6', '7', '9']);
+    expect(store.omitted?.()).toBe(2);
+    expect(observed).toHaveBeenCalledTimes(2);
+    for (const run of store.list()) store.finish(run.id, { status: 'failed', reason: 'Closed' });
+    expect(store.list()).toHaveLength(8);
+    expect(observed).toHaveBeenCalledTimes(10);
   });
 });
 

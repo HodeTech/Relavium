@@ -12,6 +12,7 @@ import { POPUP_TEXT_COLUMNS } from './popup-text.js';
 import { highlightedRow, popupLegend } from './popup-reducer.js';
 import { reportRig, settleWork, type ReportRig } from './report.test-support.js';
 import { assignmentLines } from './worker-inspector.js';
+import { ActivityTree } from './activity-tree.js';
 
 function worker(id: string, depth = 1, effort: 'off' | null = 'off') {
   return {
@@ -79,6 +80,23 @@ function arrange() {
 }
 
 describe('Activity worker inspection', () => {
+  it('keeps duplicate-name labels with their worker across order changes and suffix collisions', () => {
+    const first = 'alpha-123456';
+    const second = 'beta-123456';
+    const labels = (ids: string[]) => {
+      const { projection, owner, port } = arrange();
+      for (const [startedAt, id] of ids.entries())
+        projection.register({ ...worker(id), startedAt }, undefined, owner);
+      const tree = new ActivityTree(port);
+      return new Map(tree.rows().map((row) => [row.id, row.label]));
+    };
+    const original = labels([first, second]);
+    expect(new Set(original.values()).size).toBe(2);
+    expect(labels([second, first])).toEqual(original);
+    expect(labels(['other', second, first]).get('delegate:' + first)).toBe(
+      original.get('delegate:' + first),
+    );
+  });
   it.each([
     ['gemini-2.5-pro', 'Reasoning required · Minimum 128 tokens'],
     ['unknown-variant', 'Reasoning unknown'],

@@ -799,6 +799,65 @@ it('interrupts root ownership even during an unanswered planning call', async ()
   }
   expect(abort).toHaveBeenCalledOnce();
 });
+it('shows amounts without explicit coverage as unverified in live and settled Activity', async () => {
+  const { createInlineWorkflowActivity } = await import('./inline-activity.js');
+  const { createDelegationsActivityPort } = await import('../home/hosted-activity.js');
+  const { reportRig, settleWork } = await import('../popups/report.test-support.js');
+  const store = createInlineWorkflowActivity({ now: Date.now });
+  const { project } = setup();
+  const activity = createDelegationsActivityPort(
+    {
+      list: () => [],
+      result: () => ({ status: 'refused', reason: 'Unavailable' }),
+      stop: () => false,
+    },
+    store,
+  );
+  try {
+    await project.run(start, undefined);
+    const view = project.view;
+    const projection = vi.spyOn(project, 'view', 'get').mockReturnValue({
+      ...view,
+      usage: [
+        {
+          id: 'scout',
+          attempt: 1,
+          effort: 'unknown',
+          recipient: 'parent',
+          requests: 1,
+          cost: 47,
+          tokens: { input: 1, output: 1 },
+        },
+      ],
+    });
+    try {
+      store.start({
+        id: 'p',
+        workflowId: 'Project review',
+        startedAt: Date.now(),
+        stop: () => project.stop(),
+      });
+      for (const terminal of [false, true]) {
+        store.project?.('p', project, terminal);
+        expect(store.detail('p')).toMatchObject({ costComplete: false, usageComplete: false });
+        const rig = reportRig({ turn: !terminal });
+        rig.open({ activity }, { kind: 'activity' });
+        rig.show();
+        await settleWork();
+        rig.clock.advance(2200);
+        rig.press('', { return: true });
+        rig.show();
+        await settleWork();
+        expect(rig.words().replace(/\s+/gu, ' ')).toContain('total unverified');
+        for (let i = 0; i < 3; i++) rig.press('', { escape: true });
+      }
+    } finally {
+      projection.mockRestore();
+    }
+  } finally {
+    await project.close();
+  }
+});
 it('requires the complete guidance review on the live activity surface', async () => {
   const { reportLinesFit } = await import('../popups/frame-model.js');
   const { createInlineWorkflowActivity } = await import('./inline-activity.js');

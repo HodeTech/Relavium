@@ -1,5 +1,5 @@
 import { activityReference } from '../chat/session-title.js';
-import { attachmentReview } from './attachment-review.js';
+import { attachmentReview, exactAttachment } from './attachment-review.js';
 import type { WorkerAttachmentPreview } from '../delegation/worker-activity.js';
 import { workerPermissions } from './worker-permissions.js';
 import { ActivityTree, refreshControl } from './activity-tree.js';
@@ -153,7 +153,7 @@ function projectLines(project: import('../chat/adaptive-project.js').AdaptivePro
                 ? 'cost unknown'
                 : formatWorkerCost({
                     costMicrocents: attempt.cost,
-                    costComplete: attempt.costComplete !== false,
+                    costComplete: attempt.costComplete === true,
                   }).full),
           ),
       ];
@@ -211,7 +211,16 @@ function openInline(
   }
   const later = () => (historical ? undefined : port.inline?.actions?.(run.id));
   const attachment = port.delegations?.operator?.attachment;
-  let preview: WorkerAttachmentPreview | undefined;
+  let preview: { review: WorkerAttachmentPreview; attempt: number } | undefined;
+  const currentResult = (review: WorkerAttachmentPreview, attempt: number) =>
+    port.delegations?.operator?.attachment === attachment &&
+    later()?.results.some(
+      (item) =>
+        item.id === review.id &&
+        item.revision === review.revision &&
+        item.job === review.workflow &&
+        item.attempt === attempt,
+    );
   let opening = false;
   const actions = (group: ReturnType<typeof later>) => {
     if (!group) return [];
@@ -465,7 +474,11 @@ function openInline(
           child.close('Review this result in an idle chat.');
           return;
         }
-        const added = attachment.attach(preview);
+        if (!currentResult(preview.review, preview.attempt)) {
+          child.close('Result changed. Reopen Activity.');
+          return;
+        }
+        const added = attachment.attach(preview.review);
         preview = undefined;
         child.close(
           added.ok
@@ -593,12 +606,19 @@ function openInline(
                 child.notify(flowLine(reviewed.reason));
                 return;
               }
-              const content = attachmentReview(report.job, reviewed);
+              const content =
+                exactAttachment(reviewed, {
+                  id: report.id,
+                  revision: report.revision,
+                  workflow: report.job,
+                }) &&
+                currentResult(reviewed, report.attempt) &&
+                attachmentReview(report.job, reviewed);
               if (!content) {
                 child.notify('An exact review is unavailable.');
                 return;
               }
-              preview = reviewed;
+              preview = { review: reviewed, attempt: report.attempt };
               child.setContent(resultStep, content, [], 'confirm');
               child.goToStep(resultStep);
             },

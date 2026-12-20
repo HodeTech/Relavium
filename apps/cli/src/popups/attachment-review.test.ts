@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { attachmentDisplay } from '../delegation/attachment-display.js';
+import { WorkerProjection } from '../delegation/worker-activity.js';
+import { createDelegationsActivityPort } from '../home/hosted-activity.js';
+import { createInlineWorkflowActivity } from '../chat/inline-activity.js';
 import { attachmentFixture } from './attachment.test-support.js';
 import { displayWidth } from '../render/tui/viewport.js';
-import { attachmentOffer } from './attachment-review.js';
+import { attachmentOffer, exactAttachment } from './attachment-review.js';
 import { highlightedRow, currentStep } from './popup-reducer.js';
 import { POPUP_TEXT_COLUMNS } from './popup-text.js';
 import { reportRig, settleWork, type ReportRig } from './report.test-support.js';
@@ -189,6 +192,7 @@ describe('Use result in next message', () => {
     for (const bad of [
       { ...review },
       Object.freeze({ ...review, id: 'other' }),
+      Object.freeze({ ...review, workflow: 'other' }),
       Object.freeze({ ...review, revision: 4 }),
       Object.freeze({ ...review, excerpt: 'Ctrl+Y' }),
       Object.freeze({ ...review, excerpt: '\x1b[32m' }),
@@ -197,4 +201,90 @@ describe('Use result in next message', () => {
       expect(attachmentOffer(operator, live)?.reason).toBeTruthy();
     }
   });
+});
+
+describe('Use a workflow result in the next message', () => {
+  it('requires the exact workflow source and an inert frozen excerpt', () => {
+    const { review } = attachmentFixture();
+    const source = { id: review.id, revision: review.revision, workflow: 'scout' };
+    const offered = { ...review, workflow: source.workflow };
+    for (const bad of [
+      review,
+      offered,
+      Object.freeze({ ...offered, id: 'other' }),
+      Object.freeze({ ...offered, revision: 4 }),
+      Object.freeze({ ...offered, workflow: 'different' }),
+      Object.freeze({ ...offered, intent: 'continue' as const }),
+      Object.freeze({ ...offered, workerDestination: 'another agent' }),
+      Object.freeze({ ...offered, excerpt: 'Ctrl+Y' }),
+      Object.freeze({ ...offered, destination: ' ' }),
+      Object.freeze({ ...offered, delivery: '' }),
+    ])
+      expect(exactAttachment(bad, source)).toBe(false);
+    expect(exactAttachment(Object.freeze(offered), source)).toBe(true);
+  });
+
+  it.each(['exact', 'wrong job', 'changed attempt'])(
+    'rechecks the selected assignment before displaying and attaching · %s',
+    async (scenario) => {
+      const { preview, attach, review, stop } = attachmentFixture();
+      const report = { id: review.id, revision: review.revision, job: 'scout', attempt: 1 };
+      const offered = Object.freeze({
+        ...review,
+        workflow: scenario === 'wrong job' ? 'another' : report.job,
+      });
+      const attachment = { attach, preview, workflow: () => Promise.resolve(offered) };
+      const operator = { ...new WorkerProjection().operator, attachment };
+      const inline = createInlineWorkflowActivity({ now: () => 2 });
+      inline.start({ id: 'project', workflowId: 'review', startedAt: 1, stop });
+      inline.finish('project', { status: 'failed', reason: 'Partial coverage' });
+      const activity = createDelegationsActivityPort(
+        { operator, list: () => [], result: operator.result, stop },
+        {
+          ...inline,
+          actions: () => ({
+            results: [{ ...report }],
+            brief: '',
+            reviewers: [],
+            fixed: false,
+            select: () => false,
+          }),
+        },
+      );
+      const r = reportRig();
+      const paint = async () => {
+        r.show();
+        await settleWork();
+        r.clock.advance(2500);
+      };
+      r.open({ activity }, { kind: 'activity' });
+      await paint();
+      r.press('', enter);
+      await paint();
+      r.press('', { escape: true });
+      await paint();
+      r.press('', down);
+      await paint();
+      r.press('', enter);
+      await paint();
+      if (scenario === 'wrong job') {
+        expect(r.step()).toBe(0);
+        expect(r.words()).not.toContain(review.excerpt);
+        expect(attach).not.toHaveBeenCalled();
+        return;
+      }
+      expect(r.step()).toBe(2);
+      expect(r.words()).toContain(review.excerpt);
+      for (let i = 0; i < 5; i++) {
+        r.press('', { pageDown: true });
+        r.show();
+      }
+      r.press('', enter);
+      await paint();
+      if (scenario === 'changed attempt') report.attempt++;
+      r.press('y', { ctrl: true });
+      if (scenario === 'exact') expect(attach).toHaveBeenCalledExactlyOnceWith(offered);
+      else expect(attach).not.toHaveBeenCalled();
+    },
+  );
 });

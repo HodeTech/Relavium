@@ -1,4 +1,5 @@
 import { byCodeUnit, type DelegationSnapshot } from '@relavium/shared';
+import { activityReference } from '../chat/session-title.js';
 import {
   ACTIVITY_PAGE_SIZE,
   type ActivityWorker,
@@ -255,16 +256,12 @@ export class ActivityTree {
     const op = this.#operator;
     const names = new Set<string>();
     const duplicates = new Set<string>();
-    const suffixes = new Map<string, number>();
-    const suffix = (worker: ActivityWorker) => Array.from(flowLine(worker.id)).slice(-6).join('');
     for (const worker of this.#visible) {
       const name = clipLine(flowLine(worker.name), 16);
-      const id = suffix(worker);
-      suffixes.set(id, (suffixes.get(id) ?? 0) + 1);
       if (names.has(name)) duplicates.add(name);
       names.add(name);
     }
-    return this.#visible.map((worker, index) => {
+    return this.#visible.map((worker) => {
       const branch = worker.descendants.current > 0;
       const open = this.#expanded.has(worker.id);
       const state = workerStatus(worker);
@@ -273,9 +270,7 @@ export class ActivityTree {
       const label = [
         branch ? (open ? '-' : '+') : '',
         'L' + String(worker.depth),
-        duplicates.has(name)
-          ? '#' + (suffixes.get(suffix(worker)) === 1 ? suffix(worker) : String(index + 1))
-          : '',
+        duplicates.has(name) ? '#' + activityReference('worker', worker.id) : '',
         name,
       ]
         .filter(Boolean)
