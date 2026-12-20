@@ -11,6 +11,8 @@ Decide what to keep. Export captures the conversation as a starting point. Autho
 
 The scaffold includes conversation text and structural tool history. Before sharing, remove private content, replace one-time values with inputs, check agent references and verify each prompt stands on its own. An exported conversation may depend on context a new run will lack. Test with a different sample.
 
+Chat approvals stay with the chat. Before running an export, check the provider and model for each agent in the YAML. For an imported provider, run `relavium provider explain <provider>` with its ID. If the connection is still a draft or inactive, choose an active model approved for workflows and review its access separately.
+
 The first saved task or an earlier approved export fixes the workflow identity, even if the approved write fails. Renaming the chat does not rename that file. If the original name is unsafe to reveal or the target conflicts, use the separate output path below for a private review.
 
 ## Draft from a description

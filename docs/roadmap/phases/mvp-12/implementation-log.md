@@ -7577,3 +7577,152 @@ switching, keyboard and mobile navigation and the English guide without
 scripts. These were local checks. The
 [qualification checks](results.md#qualification-and-rollback) and real
 participant acceptance remain open.
+
+### Extended acceptance corrections on 2026-12-20
+
+The local acceptance pass on `56556348d` identified eleven issues. Two
+independent review rounds covered project reviews, spend, terminal behavior
+and Notes. A separate security review checked the approval and accounting
+boundaries. The changes keep the existing approval policy, reservation
+rules, storage schema and machine output. The budget fixture now checks
+that the first message was persisted before a much larger queued request
+reaches the spending limit. Only its test cap changed. The checks below
+used an isolated operator home and a temporary project on macOS arm64.
+
+#### Dynamic reviews and source accuracy (B01, B05)
+
+The opening example follows the granted reads and the requested final role.
+The planner receives guidance on budgeting for serial reads, separate
+reports and synthesis.
+Only a route with declared parallel support and a compatible control gets a
+batching suggestion for multiple inputs. The scout must stay within its
+assignment. A failed report can lead to a separately reviewed repair.
+Declining a repair in the regression test left just one dispatch.
+
+The local model was `qwen3.6:35b`. The comparison used the same
+DEMO-421 files that exposed the original issues.
+
+- The Turkish Plan request produced a preview. The Turkish Ask request
+  reached scope and revision review, ran once and produced five usable
+  results with no gaps in 2 min 54 s. Four intermediate calls were denied
+  before recovery. The result distinguished a strict threshold from an
+  inclusive one.
+- The English request with “Ask for approval before starting” initially
+  produced a preview. After the second review correction the same request
+  reached a two-page approval. Cancelling left the project untouched.
+  Quoted, translated, negative and preview examples retain their checks.
+- Two independent reviewers returned their reports in the local run
+  (2 min 48 s). The final answer located the strict comparison on line 2
+  of the source, the different thresholds on line 3 of the acceptance and
+  release notes, and the unsupported speed claim on line 4 against the
+  absence of measurement on line 5 of the acceptance criteria.
+- A controlled local endpoint returned an unoffered tool, non-object
+  arguments and a conflicting finish reason in separate runs. Each produced
+  a distinct fixed diagnostic and recovery guidance, with one request, no
+  tool execution and no echo of the supplied names or argument values.
+
+These are observed runs. A different response still omitted a parent
+directory and misstated a boundary in its recap. Reviewers now receive
+explicit evidence instructions. Delivery alone cannot establish accuracy.
+
+#### Approval, export and recovery (B02, B03, B11)
+
+The compact confirmation leaves room for the full destination, overwrite
+state, content warning and separate provider requirement. The guard still
+requires a complete review. At 80 × 24, the compiled CLI passed all twelve
+combinations of the two screen modes, new and existing destinations, and
+Ctrl+N, Esc and Ctrl+Y. Each decline left the file state unchanged. Each
+approval produced one workflow file. Reopening dismissed the old refusal.
+Mounted tests shrank each inline host to 80 × 17 and restored it for slug
+lengths 30, 64 and 128, with no scrollback clear. In the compiled inline chat, shrinking to
+80 × 17 closed the review without answering it.
+
+Plain output explains how to check an imported provider. A separate
+`chat export` check preserved one `session:exported` JSON event. A chat
+grant never authorizes the workflow connection. Running that exported
+workflow on the chat-only route remains unsupported.
+
+In Ask, a controlled seven-byte write was declined. Its exact replay
+produced no second approval. A ten-byte revision and a parent directory
+request each explained that the earlier refusal still stood. After the
+repeated-error stop, independent work and the original target were both
+reviewable in new turns. No rejected file or directory appeared. In both
+hosts, the reminder survived 18 intervening reads and expired with the
+turn. The rejection message directs the model to stop the declined action.
+
+#### Accounting and one-shot diagnostics (B04, B10)
+
+A controlled 120-second timeout on a reviewed no-charge route went from
+zero reserved at dispatch to zero reserved and realized at settlement.
+HTTP 413 left zero reserved and an unconfirmed outcome. After resume,
+`/cost` distinguished those outcomes, missing token counts and the absence
+of open USD receipts. The read checks one stored price basis and conveys
+only the outcome of an individual no-charge attempt. It cannot turn missing
+receipts into a free session. Mixed, paid and unpriced cases have separate
+checks. Uncertain delivery still prevents automatic retry and fallback.
+An oversized one-shot request explained how to shorten the input or check
+`/models` on human stderr. Quiet and JSON output kept their contracts.
+
+#### Terminal, Notes and verification fixtures (B06–B09)
+
+A pseudo-terminal run reproduced a stale wrapped line even after the
+first height correction. The alternate buffer now homes the cursor for
+the width change and the replacement frame. It preserves shell history.
+The draft and focus survived 80 × 24, 80 × 19, 27 × 23, 80 × 24 and
+120 × 36. A second pass included consecutive height reductions and 13 × 18.
+During a 14-second controlled reply, three attempts at `/activity`
+produced one visible hint that cleared at turn end.
+The Down hint is conditional on Activity being available.
+
+- **B07.** Projection stops measuring full text on first overflow and
+  memoizes only the redacted lines it needs. A read resolves its project
+  once. All 567 comparison cases agreed on the projected text.
+  Three alternating pairs on the same Mac used the unchanged
+  opt-in Notes test. The cold p95 values in milliseconds were 16.219,
+  13.289 and 13.093 before, then 11.470, 10.985 and 11.512 for the
+  corresponding corrected runs. The repository rerun measured 2.469
+  warm, 11.539 cold and 61.506 for first publication. A separate timing
+  probe over 25 first publications found median wall time 57.078 ms,
+  process CPU 10.587 ms and 48.110 ms in 14 sync calls. Disk load can
+  still affect the tail. Durability and thresholds are unchanged.
+- **B08.** Three POSIX test setups now apply and verify their fixture
+  modes explicitly. Two swap cases need a readable file. The other two
+  checks must exercise refusal of a permissive directory. Four runs
+  crossed umasks 022 and 077 with the system temporary directory and
+  `/tmp`. Each passed 134 cases with three skipped, including the
+  separate admission and first-render checks. Production
+  permission checks did not change.
+
+#### Verification and remaining limits
+
+The plain export hint initially failed the command-language guard.
+Keeping the wording in a shell-only module preserved the guard and
+the full-screen actions. Both human and JSON paths have regression tests.
+
+The final workspace test command passed 14 of 14 tasks, including 12
+cache hits. Its seven package summaries totalled 52,389 passing and 98
+skipped tests. The CLI reran with six workers and passed 38,155 tests.
+An earlier run overlapped edits and combined different module versions.
+The subsequent full run caught the command-language failure described
+above. All 435 tests in the affected six files then passed before the
+final workspace run. The counts overlap.
+
+Build passed 7 of 7 tasks. Lint and type checking passed 20 of 20.
+Tool lint and type checking, schema synchronization, bundle closure, test
+isolation, compiled CLI smoke and offline budget replay passed. The usage
+inventory now has 655 permanent cases and 71 native children. All 1,240
+acceptance-tool tests passed with two workers after the default parallel
+run exited 137. This inventory check does not certify a full mutation run.
+
+The [English](../../../usermanuals/en/README.md) and
+[Turkish](../../../usermanuals/tr/README.md) guides now cover export
+prerequisites, changed file proposals, interrupted reviews and no-charge
+routes. The generated site passed its consistency check and the browser
+smoke test including manual search and mobile navigation.
+
+The isolated compiled bootstrap run passed 177 controls on 247 JavaScript
+outputs with Node 22.23.1. No paid external account was used. The resize
+runs used tmux and the built CLI. In the final two terminal traces neither
+Home nor the inline export path emitted a scrollback clear. The physical
+Terminal window could not be inspected through Computer Use. This run
+does not qualify physical assistive technology, Linux or Windows.

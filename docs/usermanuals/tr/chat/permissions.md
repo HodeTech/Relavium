@@ -20,6 +20,8 @@ Mesajlar arasında `/mode` veya Shift+Tab kullanın. Başlangıç modunu kaydetm
 3. Araç sonucunu `/details` ile inceleyin. `ask_user` bilgi isteyen bir sorudur. Yanıtınız araca yetki vermez.
 4. `/permissions` içinde **Commands and tools** seçin, izni açıp tüm sayfaları okuyun. Uzun komutlarda geri çekme ekranı komutun başını, sonunu ve gösterilmeyen karakter sayısını belirtir. Yalnızca seçtiğiniz izin geri çekilir. Geri çekmek için `d` veya Delete tuşuna basın, bekleyin ve Enter ile onaylayın. Son kararlar için `r` kullanın. Eski `relavium permissions` kayıtları yeni onay sağlamaz.
 
+Hedef yanlışsa Ctrl+N ile reddedin. Aynı çağrı o turda engellenir. Farklı bir yol, değişen içerik veya ayrı bir klasör isteği yeni bir kart açabilir. Önceki ret geçerlidir. Hedefi düzeltmek için yeni bir mesajda proje köküne göre tam yolu ters tırnak içinde yazın ve sonraki kartta kontrol edin. Yanıtı durdurmak ve kuyruğu bekletmek için mesaj alanında Ctrl+C tuşlarına basın.
+
 ## Bir değişikliği geri alın
 
 Boştaki sohbette `/undo` açın. Dosya değişiklikleri kaydedilen turlar arasından geri almaya başlamak istediğiniz turu seçip Enter’a basın. Sonraki değişiklikler dahil tüm yolları görmek için planın her sayfasını okuyun. Tekrar Enter’a basıp onayı inceleyin. Geri almak için Ctrl+Y, dosyaları olduğu gibi bırakmak için Ctrl+N kullanın. Özellikle anlık görüntüden sonra değiştiği için korunan dosyaları diskte kontrol edin.

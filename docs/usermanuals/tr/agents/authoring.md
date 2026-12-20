@@ -11,6 +11,8 @@
 
 Taslak konuşma metnini ve araç geçmişine ilişkin yapısal bilgileri içerir. Paylaşmadan önce özel içeriği kaldırın, tek seferlik değerleri girdiye dönüştürün, ajan başvurularını ve her istemin tek başına anlaşılabildiğini kontrol edin. Konuşmada bulunan bazı bilgiler yeni çalıştırmada bulunmayabilir. Farklı bir örnekle deneyin.
 
+Sohbet onayları sohbette kalır. Dışa aktardığınız dosyayı çalıştırmadan önce YAML içinde her ajanın sağlayıcısını ve modelini kontrol edin. İçe aktardığınız bir sağlayıcıyı kontrol etmek için gerçek sağlayıcı kimliğiyle `relavium provider explain <provider>` komutunu çalıştırın. Bağlantı taslaksa veya etkin değilse iş akışları için onaylı ve etkin bir model seçin. Erişim izinlerini ayrıca inceleyin.
+
 İlk kayıtlı görev veya daha önce onayladığınız dışa aktarım iş akışının kimliğini belirler. Onaylanan yazma başarısız olsa da kimlik korunur. Sohbet adını değiştirmek dosyanın adını değiştirmez. İlk adı göstermek sakıncalıysa veya hedef çakışıyorsa aşağıdaki ayrı çıktı yoluyla özel bir kopyayı inceleyin.
 
 ## Açıklamadan taslak oluşturun

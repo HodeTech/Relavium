@@ -20,6 +20,8 @@ Between turns choose `/mode` or Shift+Tab. Use `s` when offered to save a starti
 3. Review the tool result in `/details`. A question from `ask_user` requests information. Its answer cannot authorize a tool.
 4. In `/permissions` select **Commands and tools**, open the approval and read every page. For a long command the withdrawal view shows the beginning, end and number of omitted characters. Withdrawing still targets that exact approval. Press `d` or Delete, wait and press Enter to withdraw it. Use `r` for recent decisions. Legacy `relavium permissions` entries do not grant new approvals.
 
+If the path is wrong, press Ctrl+N. The same call stays blocked for this turn. A different path, new content or a separate folder request can open another card. The first refusal still stands. To correct a destination, give the full project-relative path in backticks in a new message and check it on the next card. To stop a reply and pause the queue, press Ctrl+C in the composer.
+
 ## Recover a change
 
 At an idle prompt open `/undo`. Select the first turn whose recorded file changes you want to undo and press Enter. Read every page of the plan, including later changes. Press Enter again, check the confirmation and press Ctrl+Y to revert or Ctrl+N to keep the files. Inspect each result on disk, especially files kept because they changed after the snapshot.
