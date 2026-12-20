@@ -61,6 +61,7 @@ let factories: number;
 let builds: number;
 let prices: Map<string, ModelPricing>;
 let toolMode: boolean;
+let holdReply: Promise<void> | undefined;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'relavium-budget-command-'));
   client = createClient(':memory:');
@@ -105,6 +106,7 @@ const provider: LlmProvider = {
   stream: async function* () {
     await Promise.resolve();
     calls++;
+    if (holdReply) await holdReply;
     if (toolMode && calls === 1) {
       yield { type: 'tool_call_start', id: 'mcp-read-1', name: 'mcp_fs_read' };
       yield { type: 'tool_call_delta', id: 'mcp-read-1', argsJsonDelta: '{}' };
@@ -745,13 +747,13 @@ it('secret stdin resumes the native budget and leaves a later ordinary gate pend
   );
 });
 
-async function seedHumanMcp(): Promise<{ runId: string; gateId: string }> {
+async function seedHumanMcp(withTools = true): Promise<{ runId: string; gateId: string }> {
   const workflow = parseWorkflow(`schema_version: '1.0'
 workflow:
   id: budget-command
   budget: {max_cost_microcents: 100000, on_exceed: pause_for_approval, strict_cost_cap: true}
   agents:
-    - {id: worker, model: ${MODEL}, provider: openai, system_prompt: go, tools: [mcp_fs_read], mcp_servers: [{id: fs, transport: stdio, command: node}]}
+    - {id: worker, model: ${MODEL}, provider: openai, system_prompt: go${withTools ? ', tools: [mcp_fs_read], mcp_servers: [{id: fs, transport: stdio, command: node}]' : ''}}
   nodes:
     - {id: before, type: human_gate, gate_type: approval}
     - {id: agent, type: agent, agent_ref: worker, prompt_template: hello, max_tokens: 64}
@@ -792,6 +794,58 @@ workflow:
   expect(keyReads).toBe(0);
   return { runId: handle.runId, gateId };
 }
+
+it.each(['human', 'budget'] as const)(
+  'answers a pinned %s retry while the original dispatch is pending',
+  async (kind) => {
+    const paused = kind === 'human' ? await seedHumanMcp(false) : await seed();
+    const { runId, gateId } = paused;
+    const answer = (gate: string, options: GateCommandDeps) =>
+      'amount' in paused
+        ? budgetCommand({ runId, gate, approveAmount: String(paused.amount) }, options)
+        : gateCommand({ runId, gate, approve: true }, options);
+    let release = () => {};
+    holdReply = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const owner = answer(gateId, deps(captureIo().io));
+    try {
+      await vi.waitFor(() => expect(calls).toBe(1));
+      const events = reader().loadRunEventLogForReplay(runId);
+      const before = { factories, builds, keyReads };
+      const second = captureIo();
+      const options = deps(second.io);
+      await expect(
+        answer(gateId, { ...options, global: { ...options.global, json: true } }),
+      ).resolves.toBe(0);
+      expect(second.out()).toBe('');
+      expect(second.err()).toContain('already resolved');
+      const unknown = answer('unknown', deps(captureIo().io));
+      await expect(unknown).rejects.toMatchObject({ code: 'invalid_invocation' });
+      await expect(unknown).rejects.toThrow(/no pending (?:budget )?gate/u);
+      // With no live owner the same receipt is ambiguous. Keep the spending guard.
+      const lease = await createRunLeasePort(reader()).read(runId);
+      if (!lease) throw new Error('Expected a live owner.');
+      const expiry = client.sqlite.prepare('UPDATE run_leases SET expires_at = ? WHERE run_id = ?');
+      expiry.run(0, runId);
+      try {
+        const ambiguous = answer(gateId, deps(captureIo().io));
+        await expect(ambiguous).rejects.toMatchObject({ code: 'invalid_invocation' });
+        await expect(ambiguous).rejects.toThrow(/charged/u);
+      } finally {
+        expiry.run(lease.expiresAt, runId);
+      }
+      expect({ factories, builds, keyReads }).toEqual(before);
+      expect(reader().loadRunEventLogForReplay(runId)).toEqual(events);
+    } finally {
+      release();
+      holdReply = undefined;
+      expect(await owner).toBe(0);
+    }
+    expect(await answer(gateId, deps(captureIo().io))).toBe(0);
+    expect(calls).toBe(1);
+  },
+);
 
 it('ordinary human resume reconnects frozen MCP with the original workspace and releases signal handlers', async () => {
   const paused = await seedHumanMcp();

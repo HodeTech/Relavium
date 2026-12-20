@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { seedRun } from '../test-support.js';
 import {
+  createGateAnnouncementKeys,
   isMediaOnlyPark,
   readProjectRunGates,
   readRunGates,
@@ -27,6 +28,35 @@ import {
   RUN_GATES_MAX_RUNS,
   type RunGatesReader,
 } from './run-gates.js';
+
+it('announces a change of prompt, decision, run or amount, and starts fresh in a new Home', () => {
+  const key = createGateAnnouncementKeys();
+  const human = {
+    runId: 'run',
+    gateId: 'gate',
+    nodeId: 'node',
+    gateType: 'approval',
+    message: 'Allow?',
+    accepts: ['approved', 'rejected'],
+  } as const;
+  const first = key(human);
+  expect(key({ ...human, accepts: ['rejected', 'approved'] })).toBe(first);
+  expect(key({ ...human, runId: 'other' })).not.toBe(first);
+  expect(createGateAnnouncementKeys()(human)).not.toBe(first);
+  const changed = key({ ...human, message: 'Confirm?' });
+  expect(changed).not.toBe(first);
+  expect(key({ ...human, message: 'Confirm?', accepts: ['rejected'] })).not.toBe(changed);
+  const budget = {
+    runId: 'run',
+    gateId: 'budget',
+    nodeId: 'node',
+    allowance: { kind: 'amount', microcents: 10 },
+    accepts: ['approved', 'rejected'],
+  } as const;
+  const original = key(budget);
+  expect(key({ ...budget })).toBe(original);
+  expect(key({ ...budget, allowance: { kind: 'amount', microcents: 20 } })).not.toBe(original);
+});
 
 const HERE = '/work/here';
 const THERE = '/work/there';

@@ -497,7 +497,7 @@ export function assertSlugAvailable(opts: {
       'other-kind',
       kind,
       slug,
-      `'${slug}' already exists as a ${otherKind} in this project — an id must be unique across agents and workflows; rename one.`,
+      `'${slug}' already exists as ${otherKind === 'agent' ? 'an agent' : 'a workflow'} in this project — an id must be unique across agents and workflows; rename one.`,
     );
   }
   if (!force && slugExists({ projectConfigDir, cwd, kind, slug, homeDir })) {

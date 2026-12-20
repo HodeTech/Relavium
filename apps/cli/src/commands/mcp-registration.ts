@@ -25,7 +25,7 @@ import {
   readMcpRegistrationInventory,
   readMcpRegistrations,
 } from '../mcp/registrations.js';
-import { McpBearerEndpointError } from '../mcp/endpoint.js';
+import { McpBearerEndpointError, RemoteMcpWebSocketError } from '../mcp/endpoint.js';
 import {
   describeMcpRegistrationImpact,
   exactMcpRegistrationReview,
@@ -480,6 +480,13 @@ export function mcpRegistrationCommand(
       }
       if (error instanceof McpBearerEndpointError)
         return refuse('invalid_bearer_destination', error.message);
+      if (error instanceof RemoteMcpWebSocketError) {
+        classified('validation_failed', error);
+        return refuse(
+          'invalid_registration',
+          'WebSocket is local only. For a remote server use Streamable HTTP over HTTPS with --transport http.',
+        );
+      }
       if (error instanceof McpRegistrationCredentialFieldsError) {
         classified('validation_failed', error);
         return refuse('invalid_registration', error.message);

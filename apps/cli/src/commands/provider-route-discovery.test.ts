@@ -33,6 +33,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { loadResolvedConfig } from '../config/load.js';
 import { globalConfigDir } from '../config/paths.js';
 import { projectModelKey, readProjectModelDefault } from '../config/project-model-default.js';
+import * as metadata from '../engine/tool-host/fs-native-metadata.js';
 import { createProviderResolver } from '../engine/providers.js';
 import { createModelCatalogPort } from '../engine/model-catalog-port.js';
 import { readReviewedModelChoices } from '../engine/reviewed-model-catalog-view.js';
@@ -583,12 +584,41 @@ allow_operations = ["bind", "discover"]
         code: 0,
         result: { status: 'ok', source: 'operator', unit: 'USD', revision: 1 },
       });
-      expect(
-        await enter('models.default', {
-          positionals: [qualified],
-          options: { route: 'default', scope: 'project' },
-        }),
-      ).toMatchObject({ code: 0 });
+      // A fresh process cannot depend on pricing, binding or discovery having loaded
+      // the macOS adapter. The synchronous permission read must follow preparation.
+      const unavailable = vi
+        .spyOn(metadata, 'checkedPermissionStateSync')
+        .mockImplementation(() => {
+          throw new Error('Unavailable native metadata');
+        });
+      try {
+        for (const scope of ['user', 'project']) {
+          expect(
+            await enter('models.default', {
+              positionals: [qualified],
+              options: { route: 'default', scope },
+            }),
+          ).toMatchObject({ code: 2 });
+        }
+        expect(unavailable).toHaveBeenCalled();
+      } finally {
+        unavailable.mockRestore();
+      }
+      const preparation = vi.spyOn(metadata, 'preparePermissionState');
+      try {
+        for (const scope of ['user', 'project']) {
+          preparation.mockClear();
+          expect(
+            await enter('models.default', {
+              positionals: [qualified],
+              options: { route: 'default', scope },
+            }),
+          ).toMatchObject({ code: 0 });
+          expect(preparation).toHaveBeenCalled();
+        }
+      } finally {
+        preparation.mockRestore();
+      }
       const preferencesReader = openReadOnlyClient(join(directory, 'history.db'));
       try {
         const saved = createModelPickerPreferenceStore(preferencesReader.db);

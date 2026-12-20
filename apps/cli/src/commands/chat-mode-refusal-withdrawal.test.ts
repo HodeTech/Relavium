@@ -174,6 +174,6 @@ describe('the refusal of a mode change while a turn runs is withdrawn when that 
       store
         .getSnapshot()
         .state.transcript.flatMap((entry) => (entry.role === 'notice' ? [entry.text] : [])),
-    ).toEqual([MODE_CHANGE_RUNNING_NOTICE]);
+    ).toEqual([MODE_CHANGE_RUNNING_NOTICE, 'The model finished without reply text.']);
   });
 });

@@ -121,7 +121,12 @@ import type {
   RunHost,
   RunHostSnapshot,
 } from '../../home/run-host.js';
-import { cardGatesOf, isMediaOnlyPark, type RunGates } from '../../home/run-gates.js';
+import {
+  cardGatesOf,
+  createGateAnnouncementKeys,
+  isMediaOnlyPark,
+  type RunGates,
+} from '../../home/run-gates.js';
 import { MEDIA_ACCOUNT_REVIEW } from '../../run-core/media-status.js';
 import type { RunNotices } from '../../home/run-notices.js';
 import { ConfigError } from '../../config/errors.js';
@@ -2354,6 +2359,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     | undefined;
   /** The one chord history of every card this controller opens and of the exit guard (see {@link HomeControllerDeps.chordHistory}). */
   const chordHistory = deps.chordHistory ?? createChordHistory();
+  const announcementKey = createGateAnnouncementKeys();
   const discard = createDiscardReview({
     history: chordHistory,
     now: deps.now,
@@ -2526,6 +2532,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return false;
     }
     const card: RunCard = createRunCard({
+      announcementKey,
       runId: run.runId,
       // The title names the workflow by the slug the Home's row showed (the gate read knows only its record's id), scrubbed as that row draws it.
       workflow: workflowOfRow(state.parkedRuns, run.runId),

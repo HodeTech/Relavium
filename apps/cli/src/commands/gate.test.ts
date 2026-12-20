@@ -1711,6 +1711,13 @@ describe('selectGate', () => {
   });
 
   it('excludes a budget gate — that is the `relavium budget resume` surface, not a human gate', () => {
+    expect(
+      selectGate(
+        checkpoint({ resolvedGateIds: ['b1'], resolvedBudgetGateIds: ['b1'] }),
+        'running',
+        'b1',
+      ).kind,
+    ).toBe('invalid');
     // A pending budget gate alone reads as "no human gate", not as something `relavium gate` resolves.
     expect(
       selectGate(checkpoint({ pendingGates: [gate('b1', true)] }), 'paused', undefined),

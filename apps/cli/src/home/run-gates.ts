@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { decisionsForGateType } from '@relavium/core';
 import type { RunHistoryReader } from '@relavium/db';
 import type { GateDecision, HumanGatePausedEvent, RunEvent } from '@relavium/shared';
@@ -72,6 +73,34 @@ export interface RunBudgetGate {
 
 /** Any gate the Home's card can hold: a human gate or a budget gate. */
 export type RunCardGate = RunGate | RunBudgetGate;
+
+/** One Home remembers only digests of recently focused gates, never prompts,
+ * input, approvals or frame identity. A changed decision gets a fresh key. */
+export function createGateAnnouncementKeys(): (gate: RunCardGate) => object {
+  const recent = new Map<string, { digest: string; key: object }>();
+  return (gate) => {
+    const id = JSON.stringify([gate.runId, gate.gateId]);
+    const digest = createHash('sha256')
+      .update(
+        JSON.stringify([
+          gate.nodeId,
+          gate.expiresAt,
+          [...gate.accepts].sort(),
+          isBudgetGate(gate) ? gate.allowance : [gate.gateType, gate.message, gate.timeoutAction],
+        ]),
+      )
+      .digest('hex');
+    const previous = recent.get(id);
+    const key = previous?.digest === digest ? previous.key : {};
+    recent.delete(id);
+    recent.set(id, { digest, key });
+    if (recent.size > RUN_GATES_MAX_RUNS) {
+      const oldest = recent.keys().next();
+      if (!oldest.done) recent.delete(oldest.value);
+    }
+    return key;
+  };
+}
 
 export function isBudgetGate(gate: RunCardGate): gate is RunBudgetGate {
   return 'allowance' in gate;

@@ -72,6 +72,45 @@ describe.skipIf(process.platform === 'win32')(
           },
         });
         const name = ['local-tools'];
+        const remote = {
+          transport: 'websocket',
+          url: 'wss://docs.example/private-path',
+          dryRun: true,
+        };
+        const shell = captureIo({});
+        expect(
+          await executeLazyCommand(
+            'mcp.add',
+            { positionals: name, options: remote },
+            {
+              io: shell.io,
+              global: {
+                cwd,
+                json: false,
+                color: false,
+                configPath: undefined,
+                verbosity: 'normal',
+              },
+            },
+          ),
+        ).toBe(2);
+        expect(shell.err()).toMatch(/WebSocket.*local.*Streamable HTTP/u);
+        expect(shell.err()).not.toContain('docs.example');
+        expect(await run('add', name, remote)).toMatchObject({
+          code: 2,
+          result: { reason: 'invalid_registration' },
+          err: '',
+        });
+        for (const candidate of [
+          { ...remote, url: 'ws://127.0.0.1:15743/mcp', allowLocalEndpoint: true },
+          { ...remote, transport: 'http', url: 'https://docs.example/mcp' },
+          { ...remote, transport: 'sse', url: 'https://docs.example/sse' },
+        ])
+          expect(await run('add', name, candidate)).toMatchObject({
+            code: 0,
+            result: { outcome: 'draft' },
+          });
+        expect(existsSync(target)).toBe(false);
         const declaration = {
           transport: 'stdio',
           command: '/bin/echo',

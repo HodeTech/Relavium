@@ -10,6 +10,15 @@ import {
 
 import { CliError } from '../process/cli-error.js';
 
+export class RemoteMcpWebSocketError extends CliError {
+  constructor() {
+    super(
+      'invalid_invocation',
+      "A remote 'websocket' MCP server is not supported. WebSocket is local only. Use Streamable HTTP over HTTPS (transport: 'http').",
+    );
+  }
+}
+
 type NetworkTransport = 'http' | 'sse' | 'websocket';
 
 /**
@@ -72,14 +81,7 @@ export function assertSafeNetworkEndpoint(
         `Set 'allow_local_endpoint: true' on the server to permit a local MCP endpoint.`,
     );
   }
-  if (transport === 'websocket' && !isLocalHost) {
-    throw new CliError(
-      'invalid_invocation',
-      `MCP server '${serverId}': a remote 'websocket' MCP server is not supported — its transport cannot be ` +
-        `pinned to a validated address or byte-bounded, so it is refused rather than connected unsafely. ` +
-        `Use transport: 'http' (Streamable HTTP), which carries the same server safely.`,
-    );
-  }
+  if (transport === 'websocket' && !isLocalHost) throw new RemoteMcpWebSocketError();
   if (!isLocalHost && parsed.scheme !== 'https' && parsed.scheme !== 'wss') {
     throw new CliError(
       'invalid_invocation',

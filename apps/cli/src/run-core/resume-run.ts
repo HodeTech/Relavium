@@ -545,48 +545,54 @@ async function loadParkedRun(ctx: ResumeContext, reviewed?: ReviewedGate): Promi
   });
   const rawCheckpointer = createHistoryCheckpointer(store, reviewed);
   let admissionSequence: number | undefined;
+  const loadVerified = async (id: string) => {
+    const current = await rawCheckpointer.load(id);
+    if (current === undefined) return undefined;
+    const row = loadRunSnapshot(opened.db, id);
+    if (
+      row === undefined ||
+      row.workflowDefinitionSnapshot !== snapshot.workflowDefinitionSnapshot ||
+      row.inputJson !== snapshot.inputJson ||
+      row.projectRoot !== snapshot.projectRoot ||
+      row.catalogAdmissionVersion !== snapshot.catalogAdmissionVersion ||
+      row.privateAuthorityBindingJson !== snapshot.privateAuthorityBindingJson ||
+      row.triggerMetadata !== snapshot.triggerMetadata
+    )
+      throw new CliError(
+        'invalid_invocation',
+        'The frozen run record changed. Open the run again.',
+      );
+    // Even an unknown-version budget rejection must prove row/event agreement.
+    verifyResumeCatalogContract(row, current, true);
+    // The first read selects the leg; the engine subsequently loads under its
+    // lease. A changed checkpoint can change a budget rejection into ordinary
+    // continuation. A marked leg cannot switch to fresh dispatch.
+    if (row.catalogAdmissionVersion !== null) {
+      if (admissionSequence !== undefined && admissionSequence !== current.lastSequenceNumber)
+        throw new CliError('invalid_invocation', 'The run advanced. Open it again.');
+      admissionSequence = current.lastSequenceNumber;
+    }
+    const scopedExposure = restoreRunRouteExposure(opened.db, id, current.lastSequenceNumber);
+    return scopedExposure === 0
+      ? current
+      : {
+          ...current,
+          conservativeCostMicrocents: addRecoveredExposure(
+            current.conservativeCostMicrocents,
+            scopedExposure,
+          ),
+        };
+  };
+  // A second read under the engine lease is always for execution. It must
+  // independently refuse an uncertain send, whatever the earlier read saw.
   const checkpointer: Checkpointer = {
     load: async (id) => {
-      const current = await rawCheckpointer.load(id);
-      if (current === undefined) return undefined;
-      const row = loadRunSnapshot(opened.db, id);
-      if (
-        row === undefined ||
-        row.workflowDefinitionSnapshot !== snapshot.workflowDefinitionSnapshot ||
-        row.inputJson !== snapshot.inputJson ||
-        row.projectRoot !== snapshot.projectRoot ||
-        row.catalogAdmissionVersion !== snapshot.catalogAdmissionVersion ||
-        row.privateAuthorityBindingJson !== snapshot.privateAuthorityBindingJson ||
-        row.triggerMetadata !== snapshot.triggerMetadata
-      )
-        throw new CliError(
-          'invalid_invocation',
-          'The frozen run record changed. Open the run again.',
-        );
-      // Even an unknown-version budget rejection must prove row/event agreement.
-      verifyResumeCatalogContract(row, current, true);
-      // The first read selects the leg; the engine subsequently loads under its
-      // lease. A changed checkpoint can change a budget rejection into ordinary
-      // continuation. A marked leg cannot switch to fresh dispatch.
-      if (row.catalogAdmissionVersion !== null) {
-        if (admissionSequence !== undefined && admissionSequence !== current.lastSequenceNumber)
-          throw new CliError('invalid_invocation', 'The run advanced. Open it again.');
-        admissionSequence = current.lastSequenceNumber;
-      }
-      assertNoRunRouteRedispatch(opened.db, id, current);
-      const scopedExposure = restoreRunRouteExposure(opened.db, id, current.lastSequenceNumber);
-      return scopedExposure === 0
-        ? current
-        : {
-            ...current,
-            conservativeCostMicrocents: addRecoveredExposure(
-              current.conservativeCostMicrocents,
-              scopedExposure,
-            ),
-          };
+      const current = await loadVerified(id);
+      if (current) assertNoRunRouteRedispatch(opened.db, id, current);
+      return current;
     },
   };
-  const checkpoint = await checkpointer.load(runId);
+  const checkpoint = await loadVerified(runId);
   lifetime.checkpoint();
   if (checkpoint === undefined) {
     // A run row with a snapshot but no reconstructable checkpoint (no run:started in the log) — corrupt/partial.
@@ -628,6 +634,16 @@ function decideResume(
   // racing process could have advanced between the snapshot read and now (and which the engine would then
   // surface as a closed-handle resume → a misleading exit 1).
   const selection = selectForRequest(parked.checkpoint, request);
+  // A pinned, durably resolved decision is a read while the owner is still
+  // working. Its pending provider receipt is not evidence that the run stopped.
+  // Never exempt a pending decision, an unowned send or an engine reload.
+  const readOnlyDuringDispatch =
+    request.kind !== 'media' &&
+    request.gate !== undefined &&
+    (selection.kind === 'idempotent' || selection.kind === 'invalid') &&
+    hasLiveLease(parked.db, request.runId, Date.now());
+  if (!readOnlyDuringDispatch)
+    assertNoRunRouteRedispatch(parked.db, request.runId, parked.checkpoint);
   if (selection.kind === 'invalid') {
     throw new CliError('invalid_invocation', selection.message);
   }
@@ -916,6 +932,7 @@ export function selectGate(
   }
   const pending = checkpoint.pendingGates.filter((gate) => !gate.isBudgetGate);
   const resolved = new Set(checkpoint.resolvedGateIds);
+  for (const budget of checkpoint.resolvedBudgetGateIds ?? []) resolved.delete(budget);
 
   if (requested !== undefined) {
     if (pending.some((gate) => gate.gateId === requested)) {
@@ -977,9 +994,13 @@ export function selectMediaPark(checkpoint: CheckpointState): MediaSelection {
  * stalled runs (`loadRunLeases`) and writes nothing; it is an early, cheap refusal and not a guarantee, because the lease can be taken
  * between this read and the engine's acquire, which stays the authority and refuses the same way (`run_owned_elsewhere`).
  */
-function assertNoLiveLease(db: Db, runId: string, nowMs: number): void {
+function hasLiveLease(db: Db, runId: string, nowMs: number): boolean {
   const lease = createRunHistoryReader(db).loadRunLeases([runId]).get(runId);
-  if (lease !== undefined && lease.expiresAt > nowMs)
+  return lease !== undefined && lease.expiresAt > nowMs;
+}
+
+function assertNoLiveLease(db: Db, runId: string, nowMs: number): void {
+  if (hasLiveLease(db, runId, nowMs))
     throw new CliError('run_owned_elsewhere', MEDIA_RESUME_REFUSALS.liveLease);
 }
 

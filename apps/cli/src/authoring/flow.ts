@@ -34,11 +34,12 @@ import {
   type SavedDraft,
 } from './draft.js';
 import { CliError, isCliError, toUserFacing } from '../process/errors.js';
-import { resolveProjectConfigDir } from './authoring.js';
+import { resolveProjectConfigDir, SlugClashError } from './authoring.js';
 import { redactSourceExcerpt } from '../render/sanitize.js';
 import { ProjectInitError } from './project-init.js';
 import {
   generatePrivateDraft,
+  pastedDraftIssue,
   preparePrivateDraft,
   type PrivateDraftOptions,
 } from './private-drafts.js';
@@ -395,16 +396,28 @@ async function validatePasted(
     ],
   });
   if ((kind !== 'workflow' && kind !== 'agent') || signal.aborted) return undefined;
+  let draft: ArtifactDraft | undefined;
+  let failure: { cause: unknown } | undefined;
   const content = await flow.at(1).text({
     message:
-      'Single-line flow YAML or JSON (4,096 chars). No provider call; model routes require installed verified metadata.',
-    validate: (value) =>
-      value.trim().length === 0 || value.length > MAX_AUTHORING_REQUEST_CHARS
-        ? 'Enter a definition in 1–4,096 characters.'
-        : undefined,
+      'Single-line flow YAML or JSON (4,096 chars). No provider call. Model routes require verified metadata.',
+    validate: (value) => {
+      if (value.trim().length === 0 || value.length > MAX_AUTHORING_REQUEST_CHARS)
+        return 'Enter a definition in 1–4,096 characters.';
+      try {
+        draft = preparePrivateDraft(kind, value, privateOptions(port)).draft;
+      } catch (cause) {
+        const issue = pastedDraftIssue(kind, cause);
+        if (issue !== undefined) return issue;
+        // The field catches validator exceptions. Hand unexpected faults to the flow instead.
+        failure = { cause };
+      }
+      return undefined;
+    },
   });
   if (typeof content !== 'string' || signal.aborted) return undefined;
-  return preparePrivateDraft(kind, content, privateOptions(port)).draft;
+  if (failure) throw failure.cause;
+  return draft;
 }
 
 async function confirmsReplacement(
@@ -1044,6 +1057,12 @@ function reviewState(draft: ArtifactDraft): ReviewState {
 function pageCount(rows: readonly string[]): number {
   return Math.max(1, Math.ceil(rows.length / REVIEW_PAGE_SIZE));
 }
+function draftSaveAdvice(cause: unknown): string {
+  return cause instanceof SlugClashError
+    ? 'ID in use. Choose Rename draft or keep the draft.'
+    : toUserFacing(cause).message;
+}
+
 function reviewDestination(draft: ArtifactDraft, port: AuthoringPort): ReviewDestination {
   if (draft.reviewOnly === true)
     return {
@@ -1053,7 +1072,7 @@ function reviewDestination(draft: ArtifactDraft, port: AuthoringPort): ReviewDes
   try {
     return { ok: true, value: draftDestination(draft, port.options) };
   } catch (cause) {
-    return { ok: false, reason: toUserFacing(cause).message };
+    return { ok: false, reason: draftSaveAdvice(cause) };
   }
 }
 function destinationNeedsDetails(destination: ReviewDestination): boolean {
@@ -1265,7 +1284,7 @@ async function reportSaveFailure(
     });
   } else if (!signal.aborted) {
     if (isCliError(cause) && cause.code === 'invalid_invocation') {
-      flow.note(flowText(toUserFacing(cause).message));
+      flow.note(flowText(draftSaveAdvice(cause)));
       return true;
     }
     await flow.fail(2, 'Cannot save or prepare the draft.', flowText(toUserFacing(cause).message));

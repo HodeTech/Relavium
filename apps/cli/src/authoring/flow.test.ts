@@ -1,3 +1,4 @@
+import { DbOpenError } from '@relavium/db';
 import { randomUUID } from 'node:crypto';
 import { workflowSourceDigest } from '../run-core/source-digest.js';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
@@ -70,6 +71,75 @@ describe('authoring native review', () => {
     expect(actual.join(' ')).not.toContain(fixture);
   });
 
+  it.each([
+    ['workflow', '{', 'syntax'],
+    [
+      'workflow',
+      '{"schema_version":"1.0","workflow":{"id":"check","nodes":[{"id":"i","type":"input"},{"id":"o","type":"output","save_to":"private-marker"}],"edges":[{"from":"i","to":"o"}]}}',
+      'save_to',
+    ],
+    ['workflow', 'metadata-unavailable', 'catalog access'],
+    ['workflow', '{"schema_version":"1.0","workflow":{"id":"private-marker"}}', 'nodes'],
+    ['workflow', '{"schema_version":"2.0","workflow":{}}', '1.0'],
+    ['workflow', '{"id":"private-marker","system_prompt":"sample"}', 'workflow'],
+    [
+      'agent',
+      '{"id":"private-marker","provider":"openai","model":"gpt-5.4-mini"}',
+      'system_prompt',
+    ],
+    [
+      'agent',
+      '{"id":"private-marker","provider":"openai","model":"gpt-5.4-mini","system_prompt":"test","tools":["read_file"]}',
+      'tools',
+    ],
+  ] as const)(
+    'preserves invalid pasted %s for local correction (%#)',
+    async (kind, source, hint) => {
+      let now = 0;
+      const channel = createNativePromptChannel({ now: () => now });
+      channel.ui.bindVisibility((snapshot) => snapshot === channel.ui.getSnapshot());
+      const generate = vi.fn<NonNullable<draftModule.DraftHostOptions['generate']>>();
+      const port = createAuthoringPort({ cwd, home, generate }, channel.flow);
+      const press = (key: Key) => {
+        now += 1000;
+        channel.ui.shown(channel.ui.getSnapshot());
+        now += 1500;
+        channel.ui.input('', key);
+      };
+      const metadata =
+        source === 'metadata-unavailable'
+          ? vi.spyOn(preflight, 'withAuthoringFacts').mockImplementation(() => {
+              throw new DbOpenError('open_failed', 'private-marker', '/private-marker');
+            })
+          : undefined;
+      const operation = runAuthoringFlow(port, 'home', true, 'validate-yaml');
+      try {
+        await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('select'));
+        if (kind === 'agent') press(down);
+        press(enter);
+        await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('text'));
+        channel.ui.shown(channel.ui.getSnapshot());
+        now += 2000;
+        channel.ui.paste(source);
+        press(enter);
+        await vi.waitFor(() => {
+          const snapshot = channel.ui.getSnapshot();
+          expect(snapshot.kind).toBe('text');
+          expect(snapshot.error).toContain(hint);
+          expect(snapshot.error).not.toMatch(/private-marker|unexpected CLI|paid operations/u);
+        });
+        press({ ...none, escape: true });
+        expect(await operation).toEqual({ kind: 'closed' });
+        expect(port.current()).toBeUndefined();
+        expect(generate).not.toHaveBeenCalled();
+        expect(existsSync(join(cwd, '.relavium'))).toBe(false);
+      } finally {
+        metadata?.mockRestore();
+        channel.ui.dispose();
+      }
+    },
+  );
+
   it('opens a local YAML validation review with no save or launch, and preserves it on replacement denial', async () => {
     let now = 0;
     const channel = createNativePromptChannel({ now: () => now });
@@ -105,7 +175,11 @@ describe('authoring native review', () => {
         },
       });
       acknowledge();
-      channel.ui.paste(yaml);
+      channel.ui.paste(yaml.slice(0, 1));
+      enterAtVisible();
+      await vi.waitFor(() => expect(channel.ui.getSnapshot().error).toContain('syntax'));
+      acknowledge();
+      channel.ui.paste(yaml.slice(1).padEnd(4095));
       enterAtVisible();
       await vi.waitFor(() => {
         const snapshot = channel.ui.getSnapshot();
@@ -618,45 +692,57 @@ workflow:
     }
   });
 
-  it('returns to review with the draft intact when the chosen name becomes unavailable', async () => {
-    let now = 0;
-    const channel = createNativePromptChannel({ now: () => now });
-    channel.ui.bindVisibility((snapshot) => snapshot === channel.ui.getSnapshot());
-    const port = createAuthoringPort({ cwd, home }, channel.flow);
-    const acknowledge = () => {
-      now += 1000;
-      channel.ui.shown(channel.ui.getSnapshot());
-      now += 1500;
-    };
-    const operation = runAuthoringFlow(port, 'home', false, 'starter');
-    try {
-      await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('select'));
-      acknowledge();
-      channel.ui.input('', down);
-      acknowledge();
-      channel.ui.input('', enter);
-      await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('chord'));
-      const content = port.current()?.content;
-      const catalog = join(cwd, '.relavium', 'workflows');
-      mkdirSync(catalog, { recursive: true });
-      const target = join(catalog, 'first-workflow.relavium.yaml');
-      writeFileSync(target, content ?? '');
-      acknowledge();
-      channel.ui.input('y', ctrl);
-      await vi.waitFor(() => {
-        const current = channel.ui.getSnapshot();
-        expect(current.kind).toBe('select');
-        expect(current.options.map((option) => option.label)).toContain('Rename draft');
-        expect(current.options.map((option) => option.label)).not.toContain('Save to project');
-      });
-      expect(port.current()?.content).toBe(content);
-      expect(readFileSync(target, 'utf8')).toBe(content);
-      channel.ui.input('', { ...none, escape: true });
-      expect(await operation).toEqual({ kind: 'closed' });
-    } finally {
-      channel.ui.dispose();
-    }
-  });
+  it.each([
+    ['starter', 'workflows', 'first-workflow.relavium.yaml'],
+    ['agent-starter', 'agents', 'text-reviewer.agent.yaml'],
+  ] as const)(
+    'returns to review with the %s draft intact when the name becomes unavailable',
+    async (choice, directory, filename) => {
+      let now = 0;
+      const channel = createNativePromptChannel({ now: () => now });
+      channel.ui.bindVisibility((snapshot) => snapshot === channel.ui.getSnapshot());
+      const port = createAuthoringPort(
+        { cwd, home, route: () => ({ provider: 'openai', model: 'gpt-5.4-mini' }) },
+        channel.flow,
+      );
+      const acknowledge = () => {
+        now += 1000;
+        channel.ui.shown(channel.ui.getSnapshot());
+        now += 1500;
+      };
+      const operation = runAuthoringFlow(port, 'home', false, choice);
+      try {
+        await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('select'));
+        acknowledge();
+        channel.ui.input('', down);
+        acknowledge();
+        channel.ui.input('', enter);
+        await vi.waitFor(() => expect(channel.ui.getSnapshot().kind).toBe('chord'));
+        const content = port.current()?.content;
+        const catalog = join(cwd, '.relavium', directory);
+        mkdirSync(catalog, { recursive: true });
+        const target = join(catalog, filename);
+        const other = '# written by a second process\n' + (content ?? '');
+        writeFileSync(target, other);
+        acknowledge();
+        channel.ui.input('y', ctrl);
+        await vi.waitFor(() => {
+          const current = channel.ui.getSnapshot();
+          expect(current.kind).toBe('select');
+          expect(current.options.map((option) => option.label)).toContain('Rename draft');
+          expect(current.details.join(' ')).toContain('Rename draft');
+          expect(JSON.stringify(current)).not.toContain('--force');
+          expect(current.options.map((option) => option.label)).not.toContain('Save to project');
+        });
+        expect(port.current()?.content).toBe(content);
+        expect(readFileSync(target, 'utf8')).toBe(other);
+        channel.ui.input('', { ...none, escape: true });
+        expect(await operation).toEqual({ kind: 'closed' });
+      } finally {
+        channel.ui.dispose();
+      }
+    },
+  );
 
   it('keeps the draft on denial; a later visible save writes once and run stays separate', async () => {
     let now = 0;

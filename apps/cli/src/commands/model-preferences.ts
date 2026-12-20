@@ -16,6 +16,7 @@ import { loadResolvedConfig } from '../config/load.js';
 import { projectModelKey } from '../config/project-model-default.js';
 import { prepareGlobalPreferences } from '../config/write.js';
 import { openLocalDb } from '../db/open.js';
+import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
 import { nativeToolRestriction, MODEL_WITHOUT_TOOLS } from '../engine/native-tool-availability.js';
 import { createProviderResolver, reviewedModelSatisfiesChatCap } from '../engine/providers.js';
 import { CliError } from '../process/errors.js';
@@ -114,7 +115,13 @@ async function changePreference(
   if (requestedScope !== undefined && requestedScope !== 'user' && requestedScope !== 'project')
     throw new CliError('invalid_invocation', 'Use --scope user or --scope project.');
   const scope = requestedScope ?? 'user';
-  return withCommandLifetime(ctx, (owned) => {
+  return withCommandLifetime(ctx, async (owned) => {
+    // Reviewed route resolution synchronously checks the operator approval registry.
+    // On macOS the native metadata reader must be ready even on a cold command.
+    if (action === 'default' && !isBuiltInLlmProviderId(pair.provider)) {
+      await preparePermissionState();
+      owned.commandLifetime?.work.assertAdmitting();
+    }
     const config = loadResolvedConfig({
       cwd: owned.global.cwd,
       configPath: owned.global.configPath,
@@ -278,7 +285,7 @@ async function changePreference(
                   : 'Model alias saved.\n',
         );
       }
-      return Promise.resolve(EXIT_CODES.success);
+      return EXIT_CODES.success;
     } finally {
       if (owned.commandLifetime === undefined) close();
     }

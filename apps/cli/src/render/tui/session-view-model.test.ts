@@ -675,10 +675,33 @@ describe('session-view-model', () => {
     expect(next.gapDetected).toBe(true); // OR-folded: a later clean event never reverts it
   });
 
-  it('does not append a transcript entry for an empty-text successful turn, but still counts it', () => {
+  it.each(['', '   \n'])(
+    'explains a successful blank reply %j without manufacturing an assistant message',
+    (reply) => {
+      const e = events();
+      const state = reduceAll([
+        e.started(),
+        e.turnStarted(),
+        ...(reply ? [e.token(reply)] : []),
+        e.turnCompleted(),
+      ]);
+      expect(state.transcript).toEqual([
+        { role: 'notice', text: 'The model finished without reply text.' },
+      ]);
+      expect(state.turnCount).toBe(1);
+      expect(state.status).toBe('idle');
+    },
+  );
+
+  it('keeps tool-only completion distinct from a blank text reply', () => {
     const e = events();
-    const state = reduceAll([e.started(), e.turnStarted(), e.turnCompleted()]);
-    expect(state.transcript).toHaveLength(0); // nothing streamed ⇒ no assistant entry (mirrors the engine)
+    const state = reduceAll([
+      e.started(),
+      e.turnStarted(),
+      e.toolCall('read_file'),
+      e.turnCompleted(),
+    ]);
+    expect(state.transcript).toHaveLength(0);
     expect(state.turnCount).toBe(1);
   });
 

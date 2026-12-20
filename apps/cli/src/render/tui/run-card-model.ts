@@ -143,6 +143,7 @@ export type RunCardKeyOutcome =
 type RereadReason = 'paused' | 'refused' | 'settled' | 'uncertain';
 
 export interface RunCardDeps {
+  readonly announcementKey?: (gate: RunCardGate) => object;
   /** Deadline comparison only. The quiet interval and lockout use the monotonic clock. */
   readonly wallClock?: () => number;
   /** Refresh after the host releases its lease. Undefined means unreadable. */
@@ -346,10 +347,12 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     notice: undefined,
     refused: false,
   });
-  let gateKeys = deps.gates.map(() => ({}));
+  let gateKeys: (object | undefined)[] = [];
   const rememberGate = () => {
-    const key = gateKeys[snapshot.cursor];
-    if (key) announcementKeys.set(snapshot, key);
+    const gate = focused();
+    if (!gate || snapshot.phase !== 'open') return;
+    const key = (gateKeys[snapshot.cursor] ??= deps.announcementKey?.(gate) ?? {});
+    announcementKeys.set(snapshot, key);
   };
   rememberGate();
   guard.begin();
@@ -362,7 +365,7 @@ export function createRunCard(deps: RunCardDeps): RunCard {
       );
       gateKeys = next.gates.map((gate) => {
         const match = prior.get(gate.gateId);
-        return match && sameGate(match.gate, gate) ? (match.key ?? {}) : {};
+        return match && sameGate(match.gate, gate) ? match.key : undefined;
       });
     }
     snapshot = Object.freeze({ ...next, ...identity });

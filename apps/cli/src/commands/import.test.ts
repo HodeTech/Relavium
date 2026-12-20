@@ -269,6 +269,20 @@ describe('importCommand (2.J)', () => {
       }
     }
     expect(existsSync(join(cwd, '.relavium', 'agents'))).toBe(false); // nothing written
+    mkdirSync(join(cwd, '.relavium', 'agents'));
+    const agent = join(cwd, '.relavium', 'agents', 'code-review.agent.yaml');
+    const original = AGENT.replace('id: reviewer', 'id: code-review');
+    writeFileSync(agent, original);
+    seed('incoming.relavium.yaml', WORKFLOW);
+    for (const force of [false, true]) {
+      expect(() => importCommand({ path: 'incoming.relavium.yaml', force }, d)).toThrow(
+        "'code-review' already exists as an agent",
+      );
+      expect(readFileSync(agent, 'utf8')).toBe(original);
+      expect(existsSync(join(cwd, '.relavium', 'workflows', 'code-review.relavium.yaml'))).toBe(
+        false,
+      );
+    }
   });
 
   it('rejects a missing source path with exit 2', () => {

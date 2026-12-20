@@ -25,6 +25,7 @@ import {
   settle,
   snapshotOf,
 } from './home-controller.test-support.js';
+import { runCardAnnouncement } from './run-card-model.js';
 import { HOSTED_RUN_POLL_MS } from './tui-constants.js';
 
 const gateOf = (runId: string): RunGates => ({
@@ -91,6 +92,27 @@ function rig(ids: readonly string[], snapshot: HomeSnapshot) {
 }
 
 describe('a screen opened from a row gives the focus back to that row, or the nearest, when it closes', () => {
+  it('keeps one inline announcement through Esc and reopening but starts a new decision frame', () => {
+    const r = rig(['p1', 'p2'], snapshotOf({ totals: { attention: 2, sessions: 0, runs: 0 } }));
+    const open = () => {
+      r.press(ENTER);
+      const screen = r.controller.getSnapshot().screen;
+      if (screen?.kind !== 'gate-card') throw new Error('expected a gate');
+      const frame = screen.card.getSnapshot();
+      const key = runCardAnnouncement(frame);
+      expect(key).toBeDefined();
+      r.press(ESC);
+      return { key, frame };
+    };
+    r.press(DOWN);
+    const first = open();
+    const again = open();
+    expect(again.frame).not.toBe(first.frame);
+    expect(again.key).toBe(first.key);
+    r.press(DOWN);
+    expect(open().key).not.toBe(first.key);
+  });
+
   it('the list got shorter than the row’s place: the focus is the last row that is left', async () => {
     const r = rig(
       ['p1', 'p2', 'p3'],

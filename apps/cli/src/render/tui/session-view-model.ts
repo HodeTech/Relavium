@@ -964,13 +964,6 @@ function markResolved(
 
 type TurnCompletedEvent = Extract<SessionStreamHandleEvent, { type: 'session:turn_completed' }>;
 
-/**
- * Reduce `session:turn_completed`: count the turn, drop the in-flight buffers, and append the completed
- * assistant entry with its summary. An **error** turn ALWAYS appends an entry (even with no streamed text)
- * so the failure is visible in the transcript; a **successful** turn appends only when it produced text (an
- * empty-text success is a silent no-op, mirroring the engine/persister). `base` already carries the
- * seq-tracking patch from {@link reduceSessionEvent}.
- */
 /** An approval card opened: start the wait clock (idempotent while one is already open). */
 export function approvalOpened(state: SessionViewState, nowMs: number): SessionViewState {
   return state.approvalSinceMs === undefined ? { ...state, approvalSinceMs: nowMs } : state;
@@ -1091,14 +1084,22 @@ function reduceTurnCompleted(
   // silently lose its head the instant the turn completes. The durable session record (via the persister, from the
   // raw events) always keeps the FULL text; the marker says "this echo was shortened; see the record".
   const text = base.turnTextTruncated ? `…${rawText}` : rawText;
-  // Append an entry for a turn that produced text, that ERRORED, OR that was ABORTED (EA7) — so an Esc during
-  // an approval prompt (before any assistant text streamed) still leaves a visible trace ("aborted · …" via the
-  // summary), confirming the abort took effect rather than silently clearing the live region. Guard on the RAW
-  // text (not the `…`-prefixed display text) so the marker can never fabricate a spurious empty-turn entry.
-  const show = rawText.length > 0 || event.error !== undefined || event.stopReason === 'aborted';
-  const transcript = show
-    ? appendTranscript(base.transcript, { role: 'assistant', text, summary })
-    : base.transcript;
+  // This is a live host notice only. An empty completion is neither an assistant
+  // message to restore nor a reason to resend. Tool-only turns have their own rows.
+  const blankReply =
+    !event.error &&
+    event.stopReason === 'stop' &&
+    !summary.toolsRan &&
+    !base.turnTextTruncated &&
+    rawText.trim().length === 0;
+  const transcript = blankReply
+    ? appendTranscript(base.transcript, {
+        role: 'notice',
+        text: 'The model finished without reply text.',
+      })
+    : rawText.length > 0 || event.error !== undefined || event.stopReason === 'aborted'
+      ? appendTranscript(base.transcript, { role: 'assistant', text, summary })
+      : base.transcript;
   return {
     ...base,
     status: 'idle',
