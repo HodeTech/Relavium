@@ -489,15 +489,21 @@ async function keylessCompletion(
     if (!reader) throw new Error('missing response');
     const decoder = new TextDecoder('utf-8', { fatal: true });
     let text = '';
-    let bytes = 0;
-    for (let i = 0; !expired && i < 256; i++) {
+    // The transport owns ordinary response limits. Only reads continuing
+    // after withdrawal spend the smaller late-receipt allowance.
+    let lateBytes = 0;
+    let lateReads = 0;
+    while (!expired && lateReads < 256) {
       const chunk = await reader.read();
       if (expired) break;
       if (chunk.done) return JSON.parse(text + decoder.decode());
       const value: unknown = chunk.value;
       if (!(value instanceof Uint8Array)) break;
-      bytes += value.byteLength;
-      if (bytes > 65536) break;
+      if (work.signal.aborted) {
+        lateReads++;
+        lateBytes += value.byteLength;
+        if (lateBytes > 65536) break;
+      }
       text += decoder.decode(value, { stream: true });
     }
     throw new Error('incomplete response');

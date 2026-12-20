@@ -1812,6 +1812,56 @@ describe('ADR-0244 title route isolation', () => {
     expect(open).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
+  it.each(['fragmented', 'large', 'late-last-read'])(
+    'preserves normal one-shot receipt capacity until cancellation (%s)',
+    async (mode) => {
+      const controller = new AbortController();
+      const body = new TextEncoder().encode(
+        JSON.stringify({
+          ...structuredReply,
+          usage: {
+            prompt_tokens: 16,
+            prompt_tokens_details: { cached_tokens: 0 },
+            completion_tokens: 4,
+            total_tokens: 20,
+          },
+        }).padEnd(mode === 'fragmented' ? 300 : 65537, ' '),
+      );
+      let at = 0;
+      const provider = adapter(
+        () =>
+          Promise.resolve(
+            new Response(
+              new ReadableStream<Uint8Array>(
+                {
+                  pull(stream) {
+                    if (at === body.byteLength) {
+                      if (mode === 'late-last-read') controller.abort();
+                      stream.close();
+                      return;
+                    }
+                    const end = mode === 'fragmented' ? at + 1 : body.byteLength;
+                    stream.enqueue(body.subarray(at, end));
+                    at = end;
+                  },
+                },
+                { highWaterMark: 0 },
+              ),
+            ),
+          ),
+        false,
+        false,
+        false,
+        {},
+        local,
+      );
+      await expect(
+        provider.generate({ ...request, exactOneShot: true, signal: controller.signal }, ''),
+      ).resolves.toMatchObject({
+        usage: { kind: 'complete', usage: { inputTokens: 16, outputTokens: 4 } },
+      });
+    },
+  );
   it('reads bounded usage from a completed late response', async () => {
     const controller = new AbortController();
     const provider = adapter(
@@ -1841,7 +1891,7 @@ describe('ADR-0244 title route isolation', () => {
       usage: { kind: 'complete', usage: { inputTokens: 16, outputTokens: 4 } },
     });
   });
-  it.each(['stalled', 'stuck-cancel', 'oversize', 'malformed'] as const)(
+  it.each(['stalled', 'stuck-cancel', 'oversize', 'fragmented', 'malformed'] as const)(
     'bounds a %s body arriving after cancellation',
     async (mode) => {
       const controller = new AbortController();
@@ -1856,6 +1906,9 @@ describe('ADR-0244 title route isolation', () => {
             new ReadableStream<Uint8Array>({
               start(stream) {
                 if (mode === 'oversize') stream.enqueue(new Uint8Array(65537));
+                if (mode === 'fragmented') {
+                  for (let i = 0; i < 300; i++) stream.enqueue(Uint8Array.of(32));
+                }
                 if (mode === 'malformed') {
                   stream.enqueue(new TextEncoder().encode('{'));
                   stream.close();
