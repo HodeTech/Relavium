@@ -4,6 +4,7 @@ import type { CliIo } from './io.js';
 /** Owned resource labels only: native failures may contain paths, credentials or hostile text. */
 type ResourceLabel =
   | 'chat host'
+  | 'delegation'
   | 'session store'
   | 'history database'
   | 'effect journal'
@@ -35,5 +36,19 @@ export function closeQuietly(
     close();
   } catch {
     warnTeardown(io, label);
+  }
+}
+
+/** Both chat hosts must still emit their terminal and release stores if a child close fails. */
+export async function closeDelegationsQuietly(
+  io: Pick<CliIo, 'writeErr'>,
+  retire: readonly (() => void)[],
+  join: () => Promise<void> | undefined,
+): Promise<void> {
+  for (const release of retire) closeQuietly(io, 'delegation', release);
+  try {
+    await join();
+  } catch {
+    warnTeardown(io, 'delegation');
   }
 }

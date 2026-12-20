@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { closeQuietly, warnTeardown } from './close-quietly.js';
+import { closeDelegationsQuietly, closeQuietly, warnTeardown } from './close-quietly.js';
 
 describe('owned synchronous teardown (#22)', () => {
   it('closes once without a diagnostic when cleanup succeeds', () => {
@@ -81,4 +81,24 @@ describe('owned synchronous teardown (#22)', () => {
       ),
     ).not.toThrow();
   });
+});
+
+it.each(['throw', 'reject'])('still joins the worker tree on close failure (%s)', async (mode) => {
+  const writeErr = vi.fn();
+  const release = vi.fn();
+  const failure = new Error('private');
+  const join = vi.fn(() => (mode === 'reject' ? Promise.reject(failure) : Promise.resolve()));
+  await closeDelegationsQuietly(
+    { writeErr },
+    [
+      () => {
+        if (mode === 'throw') throw failure;
+      },
+      release,
+    ],
+    join,
+  );
+  expect(release).toHaveBeenCalledOnce();
+  expect(join).toHaveBeenCalledOnce();
+  expect(writeErr).toHaveBeenCalledExactlyOnceWith('warning: delegation teardown failed\n');
 });

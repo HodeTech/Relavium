@@ -340,7 +340,7 @@ import {
 } from '../history/session-open.js';
 import { CliError, toUserFacing } from '../process/errors.js';
 import { acknowledgeWrite, type CliIo } from '../process/io.js';
-import { closeQuietly, warnTeardown } from '../process/close-quietly.js';
+import { closeDelegationsQuietly, closeQuietly, warnTeardown } from '../process/close-quietly.js';
 import type { GlobalOptions } from '../process/options.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
 import { showPlainChatHint } from '../process/terminal-display.js';
@@ -5536,17 +5536,21 @@ export function createChatLineHandler(
     activityHistory,
     releaseActivityHistory,
     delegationHost,
-    closeDelegations: () => {
-      activeProject?.stop('interrupted');
-      projects?.close();
-      workflowSharing?.close();
-      built.workflows?.queue.clear();
-      stopModeWatch?.();
-      stopReportWatch?.();
-      reports?.close();
-      workerChoices?.close();
-      return delegationHost?.close() ?? Promise.resolve();
-    },
+    closeDelegations: () =>
+      closeDelegationsQuietly(
+        deps.io,
+        [
+          () => activeProject?.stop('interrupted'),
+          () => projects?.close(),
+          () => workflowSharing?.close(),
+          () => built.workflows?.queue.clear(),
+          () => stopModeWatch?.(),
+          () => stopReportWatch?.(),
+          () => reports?.close(),
+          () => workerChoices?.close(),
+        ],
+        () => delegationHost?.close(),
+      ),
     cancelOnce,
     shouldStop: () => stop,
     // Priority: a reseat is a swap-to-new-model, a clear is a swap-to-fresh, else the REPL ends. A `/models` reseat
