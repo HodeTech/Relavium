@@ -122,6 +122,25 @@ it('keeps a declined review closed in this turn while still allowing inheritance
     model: 'parent',
   });
 });
+it('explains empty effort-filtered searches without sharing extra models or changing permissions', async () => {
+  const { choices, review } = inventory('discover');
+  const turn = {};
+  const response = await choices.browse(
+    { ...query, purpose: 'workflow', effort: 'max', review: true },
+    1,
+    turn,
+  );
+  expect(review.mock.calls[0]?.[0].options[0]?.reason).toContain('without the effort filter');
+  if (!('models' in response)) throw new Error('Missing model search result');
+  expect(response.models).toEqual([]);
+  expect(response.review).toContain('omit inquiry.effort');
+  expect(JSON.stringify(response)).not.toMatch(/parent|PRIVATE_LABEL|HIDDEN|m-01/u);
+  expect(await choices.browse({ ...query, purpose: 'workflow' }, 1, turn)).toMatchObject({
+    models: [{ choice: 'inherit' }],
+  });
+  expect(review).toHaveBeenCalledOnce();
+  expect(choices.active).toBe(false);
+});
 it('refuses a rotated connection even before issuing the first choice', async () => {
   const { choices } = inventory('rotate');
   expect(await choices.browse({ ...query, review: true }, 1, {})).toMatchObject({

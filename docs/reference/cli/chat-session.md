@@ -466,7 +466,9 @@ A successful live turn with no recorded tool calls shows **No tool calls**
 in the reply summary. Use `/details` to inspect observed calls and
 `/activity` for delegated results. A model's description alone cannot
 confirm a file change or a worker launch. A restored reply without live
-turn evidence carries no such indicator.
+turn evidence carries no such indicator. If the terminal record contains
+denials missing from the live list, the summary shows the total number of
+denied calls for that turn. This count comes from tool results.
 
 When the local route rejects an oversized request before dispatch, the
 chat explains how to shorten it or review the limits. This applies to
@@ -1659,6 +1661,11 @@ front. This surface does not create another executor or private workflow launch;
 standalone chat has no independent Home run owner.
 
 ## Model-authored workflows in chat
+
+When a workflow asks for an unsupported effort, the model review marks
+that choice unavailable. An empty result with an effort filter suggests
+searching the visible choices again without the filter if effort is
+optional. Searching does not grant permission to send work.
 
 [ADR-0204](../../decisions/0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md)
 governs authoring and execution in an interactive chat with delegation. These tools are

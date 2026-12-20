@@ -397,6 +397,9 @@ export function formatTurnSummary(summary: TurnSummary, plain = false): string {
   }
   const parts = [
     writeNotice(summary, dash),
+    summary.deniedCalls
+      ? `${summary.deniedCalls} tool call${summary.deniedCalls === 1 ? '' : 's'} denied`
+      : undefined,
     head,
     summary.recovery ? 'History in /details' : undefined,
     // The producing model (2.5.H) — present ONLY on a within-turn failover (the view-model omits it when it equals

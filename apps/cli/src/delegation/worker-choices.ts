@@ -291,7 +291,7 @@ function reason(
   )
     return 'Tools unavailable. Choose a tool-free task or another model.';
   if (query.effort && !efforts(entry).includes(query.effort))
-    return 'Requested effort unavailable.';
+    return 'Requested effort unavailable. Choose another model or ask to search without the effort filter.';
   if (
     capped &&
     !(
@@ -785,7 +785,10 @@ export class WorkerChoices {
         page,
         models: choices.slice(offset, offset + pageSize),
         ...(offset + pageSize < choices.length ? { nextPage: page + 1 } : {}),
-        review: 'Request review to share more choices. Discovery alone does not permit a send.',
+        review:
+          query.effort && !choices.length
+            ? 'No visible matches. If effort is optional, omit inquiry.effort and search again with inquiry.review set to false. Discovery alone does not permit a send.'
+            : 'Request review to share more choices. Discovery alone does not permit a send.',
       };
     } catch {
       return refuse('Model choices unavailable. Check Models.');

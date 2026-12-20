@@ -156,6 +156,8 @@ export interface TurnSummary {
   readonly memoryPolicy?: Readonly<Memory>;
   /** Observed tool-call events; absent legacy summaries use a cautious remedy. */
   readonly toolsRan?: boolean;
+  /** Total denied calls when live rows do not account for every denial. */
+  readonly deniedCalls?: number;
   // The SESSION stop-reason superset — the five LLM `StopReason`s plus `'aborted'` (the EA7 mid-turn abort,
   // ADR-0057); a `session:turn_completed` can carry `'aborted'`, so this mirrors the event field exactly.
   readonly stopReason: SessionStopReason;
@@ -1019,6 +1021,15 @@ function reduceTurnCompleted(
       ? base.activeTurnModel
       : undefined;
   const failedTools = failedToolCounts(base.liveToolCalls);
+  // A mandate may deny a batch before any live dispatch. Keep only counts.
+  const denied =
+    event.toolHistory?.reduce(
+      (count, pair) => count + Number(pair.result.outcome === 'denied'),
+      0,
+    ) ?? 0;
+  const visibleDenied = denied
+    ? base.liveToolCalls.reduce((count, call) => count + Number(call.outcome === 'denied'), 0)
+    : 0;
   const lastCall = base.liveToolCalls.at(-1);
   const exhaustedWeb =
     event.error?.code === 'tool_failed' &&
@@ -1035,7 +1046,7 @@ function reduceTurnCompleted(
       : {}),
     ...(event.incomplete ? { incomplete: event.incomplete } : {}),
     ...(base.memoryPolicy === undefined ? {} : { memoryPolicy: base.memoryPolicy }),
-    // A mandate may deny calls before the live observer sees them.
+    ...(denied > visibleDenied ? { deniedCalls: denied } : {}),
     toolsRan: base.liveToolCalls.length > 0 || (event.toolHistory?.length ?? 0) > 0,
     ...(failedTools.length === 0 ? {} : { failedTools }),
     ...(exhaustedWeb ? { exhaustedWeb } : {}),

@@ -4,7 +4,7 @@ import { contextWindowForModel } from '@relavium/llm';
 import type { ErrorCode, SessionStopReason } from '@relavium/shared';
 import { describe, expect, it } from 'vitest';
 
-import { entryLines, toolCallText } from './chat-projection.js';
+import { entryLines, formatTurnSummary, toolCallText } from './chat-projection.js';
 import {
   appendUserMessage,
   approvalClosed,
@@ -374,7 +374,7 @@ describe('session-view-model', () => {
         e.turnStarted(),
         e.toolCall('delegation_control'),
         e.toolResult('delegation_control', false),
-        e.token('Denied'),
+        e.token('I completed the request.'),
         e.turnCompleted({
           toolHistory: [
             {
@@ -394,10 +394,10 @@ describe('session-view-model', () => {
           ],
         }),
       ].reduce(reduceSessionEvent, prior);
-      expect(state.transcript.at(-1)).toMatchObject({
-        role: 'assistant',
-        summary: { toolsRan: true },
-      });
+      const last = state.transcript.at(-1);
+      if (last?.role !== 'assistant' || !last.summary) throw new Error('Missing turn summary');
+      expect(last.summary.toolsRan).toBe(true);
+      expect(formatTurnSummary(last.summary)).toContain('1 tool call denied');
     },
   );
   it('points to a smaller batch after an initiating workflow call limit', () => {
