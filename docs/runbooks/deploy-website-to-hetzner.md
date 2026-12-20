@@ -5,6 +5,87 @@ on the Helsinki Hetzner server that hosts Catalog. The website has its own servi
 listener and release directory. See the [workflow](../../.github/workflows/website-hetzner.yml)
 and [host configuration](../../infra/hetzner/).
 
+## Shared host and isolated tests
+
+**Verified 2026-12-20.** The website and Catalog share `catalog-prod-01` in Helsinki, a
+Hetzner CX33 running Ubuntu 24.04 LTS (4 shared vCPUs, 8 GB RAM, 80 GB local disk).
+The in-place upgrade kept `2.29.222.99`. Website production still follows
+`/srv/relavium-website/current`. The release check on loopback port 7080 is temporary.
+
+| Test surface | How to reach it | Operator boundary |
+| --- | --- | --- |
+| Website | [test-www.relavium.ai](https://test-www.relavium.ai/) | Frozen website copy with its own release pointer. |
+| Catalog browser | [test-catalog.relavium.ai/catalog/](https://test-catalog.relavium.ai/catalog/) | Frozen Catalog browser copy without feed publication. |
+| Relavium Portal and Admin | [test-portal.relavium.ai](https://test-portal.relavium.ai/) and [test-admin.relavium.ai](https://test-admin.relavium.ai/) | Offline examples behind `portal-test.caddy`. SSH fallback via `sh infra/hetzner/portal.command` in the Portal repository, ports 18788 and 18789. |
+| Relavium API and gateway | `test-api.relavium.ai` and `test-gateway.relavium.ai` | Reserved. Caddy returns 503 after authentication. |
+| StatusTide reader | [test-status.statustide.relavium.ai](https://test-status.statustide.relavium.ai/) and [test-status.relavium.ai](https://test-status.relavium.ai/) | Same synthetic Relavium example on port 18787 behind `statustide-test.caddy`. The old `statustide.relavium.ai` redirects to the first address. Keep `status.relavium.ai` for independent production status. |
+| StatusTide management | `test-management.statustide.relavium.ai` and `test-admin.statustide.relavium.ai` | Reserved for customer operators and HodeTech staff respectively. Both return 503 after authentication. |
+
+All ten test hosts have individual Hostinger A records pointing to `2.29.222.99` (TTL 300 seconds).
+Use HTTPS, username `preview` and a separate password per host. Expect 401 before sign-in.
+System Caddy loads `/etc/caddy/relavium-sites/*.caddy`. Keep test passwords, hashes and
+artifacts outside public releases. Save the previous snippet outside the import directory,
+run `caddy validate --config /etc/caddy/Caddyfile` before `systemctl reload caddy` and
+restore the saved snippet on failure. If credentials are unavailable on a replacement host,
+withhold the affected test snippet until its access controls can be restored.
+
+Only the Portal and StatusTide processes share `previews.slice` (two CPUs and 3 GiB).
+System Caddy serves the website and Catalog test copies directly. Each repository owns
+its own rollback. The test copies are frozen and can contain links to live websites.
+
+### Website test copy
+
+[website-test.caddy](../../infra/hetzner/website-test.caddy) serves
+`/opt/relavium-previews/website/current`. Release `20261220-01` contains 37 website files from production release
+`88c0fef9c6471dbb3095f0f992a15a420408d50696b44c0719144943b6258cf7`.
+The temporary loopback check on 7080 remains part of production deployment.
+Production deployments leave the test `current` pointer unchanged.
+
+Test publication now uses the [manual Helsinki workflow](#publish-to-helsinki-test).
+Keep the frozen root-owned baseline available for recovery.
+
+Use the operator's `~/.config/relavium-test/www.netrc` (0600). Store only the username and
+bcrypt hash in `/etc/caddy/private/www-test.users` (root:caddy, 0640). Never put credentials
+in URLs or diagnostic output. On the operator workstation check for 401 then 200.
+
+```sh
+url=https://test-www.relavium.ai/
+curl -q -sS -o /dev/null -w '%{http_code}\n' "$url"
+curl -q -sS --netrc-file "$HOME/.config/relavium-test/www.netrc" -o /dev/null -w '%{http_code}\n' "$url"
+```
+
+Also check the test manual at `/docs/`, stylesheet and installer response. After shared
+changes check both live sites, the www redirect and Catalog provider directory.
+
+## Publish to Helsinki test
+
+**Manual only.** [Helsinki test · Relavium website](../../.github/workflows/helsinki-test.yml) deploys only a maintainer dispatch from the current `development` HEAD. A push never publishes a test release.
+
+**First activation.** Include the reviewed workflow on `development` when authorized. [GitHub dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) also requires the workflow file on the default branch, `main`. Land the workflow there through normal review. Keep the deployment selection on `development`. The GitHub environment and receiver were prepared on 2026-12-20. The initial setup made no push or remote workflow run.
+
+1. Confirm the desired revision on GitHub. As `cemililik`, open [Actions](https://github.com/HodeTech/Relavium/actions/workflows/helsinki-test.yml), select **Helsinki test · Relavium website**, click **Run workflow**, choose **development** and confirm. The same identity is required for reruns.
+2. Follow validation, packaging and the `helsinki-test` deployment in that run. For the CLI equivalent, run the following once instead of using the button.
+
+```sh
+gh workflow run helsinki-test.yml --repo HodeTech/Relavium --ref development
+gh run list --repo HodeTech/Relavium --workflow helsinki-test.yml --event workflow_dispatch --limit 3
+```
+
+The job checks the manual, JavaScript, installer, packaging, receiver and browser behavior. It packages the tracked website using the existing allowlist. Only [test-www.relavium.ai](https://test-www.relavium.ai/) changes. Production publication still uses the separate website workflow on `main` and its temporary check on port 7080.
+
+The deployment job downloads the checked archive, verifies SHA-256, rejects stale commits and uses `test-website` on TCP 2224. Only the GitHub environment holds `TEST_DEPLOY_KEY`. Its variables are `TEST_DEPLOY_HOST` and `TEST_KNOWN_HOSTS`. Never use operator keys or browser passwords in Actions. The archive expires after seven days. The runner verifies the expected anonymous HTTPS 401. Verify the authenticated page and assets using the local checks above.
+
+**Recovery.** The receiver restores the previous pointer on a failed activation check. A runner network failure after activation can leave the new release active. Inspect `ci/active` and `ci/previous` before deciding. The following commands are for the operator on the VM. Run the last line only to reverse a completed publication with a known previous release.
+
+```sh
+cd /opt/relavium-previews/website
+readlink ci/active
+readlink ci/previous
+sudo -u test-website /usr/bin/python3 -I /usr/local/libexec/test-deploy/receive.py rollback
+```
+
+Recheck the test URL and both live sites. Keep `current -> ci/active` and the root-owned `baseline` link intact. Before the first successful test publication, `ci/previous` is absent. Each rollback swaps the active and previous releases.
+
 ## Check the archive locally
 
 From the repository root, run the following in Bash or Zsh. This lists the validated files

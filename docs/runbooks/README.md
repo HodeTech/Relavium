@@ -14,6 +14,7 @@ specs and links to them rather than restating them (see
 | Runbook | Task |
 |---------|------|
 | [local-dev-setup.md](local-dev-setup.md) | Set up the Turborepo monorepo locally: pnpm, the Tauri/Rust toolchain, and the engine-first build order. |
+| [deploy-website-to-hetzner.md](deploy-website-to-hetzner.md#shared-host-and-isolated-tests) | Operate the website and its test copy. See [manual test publication](deploy-website-to-hetzner.md#publish-to-helsinki-test) for deployment and reversal. |
 | [add-a-provider.md](add-a-provider.md) | End-to-end CLI provider lifecycle: register (incl. a custom OpenAI-compatible endpoint), store + verify a key, discover models, and price an unknown model. |
 | [operate-the-model-catalog.md](operate-the-model-catalog.md) | Proposed MVP-9 publisher custody, staged promotion, incident recovery, offline import and operating trial. |
 | [add-a-provider-key.md](add-a-provider-key.md) | Add or rotate an LLM provider API key into the OS keychain from the desktop app. |
