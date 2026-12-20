@@ -251,12 +251,67 @@ it('flushes partial delimiters without losing the paste boundary across delayed 
     expect(reader.push(start.slice(0, split))).toBe('');
     expect(reader.flushDelay()).toBe(split === 1 ? 20 : 200);
     expect(reader.flush()).toBe(start.slice(0, split));
-    if (split === 5) expect(reader.push('~' + REPORT)).toBe('~' + REPORT);
-    else expect(reader.push(start + REPORT)).toBe(start + REPORT);
+    expect(reader.push(start.slice(split) + REPORT)).toBe(start.slice(split) + REPORT);
     expect(reader.push(end.slice(0, split))).toBe('');
     expect(reader.flushDelay()).toBe(split === 1 ? 20 : 200);
     expect(reader.flush()).toBe(end.slice(0, split));
     expect(reader.push(end.slice(split) + REPORT + 'x')).toBe(end.slice(split) + 'x');
+  }
+});
+
+it('preserves pasted X10 bytes only while Ink still holds the start marker', async () => {
+  const keys: string[] = [];
+  const pastes: string[] = [];
+  function Read() {
+    useInput((text) => {
+      keys.push(text);
+    });
+    usePaste((text) => {
+      pastes.push(text);
+    });
+    return null;
+  }
+  const m = mountInk(<Read />, {
+    size: { cols: 80, rows: 24 },
+    color: false,
+    renderer: 'alt',
+  });
+  const send = async (chunk: string) => {
+    m.key(chunk);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  const start = '\x1b[200~';
+  const tail = 'a' + REPORT + 'b\x1b[201~' + REPORT + 'x';
+  try {
+    await m.settle();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    for (const split of [1, 2, 3, 4, 5]) {
+      await send(start.slice(0, split));
+      await vi.advanceTimersByTimeAsync((split === 1 ? 20 : 200) + (split === 5 ? 100 : 10));
+      await send(start.slice(split) + tail);
+      expect(pastes.splice(0), 'split ' + String(split)).toEqual(['a' + REPORT + 'b']);
+      expect(keys.splice(0)).toEqual(['x']);
+    }
+    // Each partial continuation restarts Ink's timer until the fifth byte.
+    await send('\x1b[2');
+    await vi.advanceTimersByTimeAsync(210);
+    await send('0');
+    await vi.advanceTimersByTimeAsync(15);
+    await send('0');
+    await vi.advanceTimersByTimeAsync(100);
+    await send('~' + tail);
+    expect(pastes.splice(0)).toEqual(['a' + REPORT + 'b']);
+    expect(keys.splice(0)).toEqual(['x']);
+    // Once Ink has already emitted the escape, the suffix is ordinary text.
+    await send('\x1b[20');
+    await vi.advanceTimersByTimeAsync(221);
+    expect(keys.splice(0)).toHaveLength(1);
+    await send('0~' + REPORT + 'x');
+    expect(keys).toEqual(['0~x']);
+    expect(pastes).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    m.unmount();
   }
 });
 

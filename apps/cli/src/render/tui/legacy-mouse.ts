@@ -11,14 +11,15 @@ const ESC = '\x1b';
 const LEGACY = ESC + '[M';
 const PASTE = ESC + '[200~';
 const END = ESC + '[201~';
+const INK_ESCAPE_FLUSH_MS = 20;
 
 export function legacyMouseFilter() {
   let partial = '';
   let pasting = false;
   let forwarded = '';
+  let expiry: ReturnType<typeof setTimeout> | undefined;
 
   function push(chunk: string, previouslyDecoded = false): string {
-    // Ink keeps a pending paste and the five-byte start prefix across reads.
     // Remember a flushed prefix only for matching, never return it twice.
     if (forwarded) {
       const suffix = (pasting ? END : PASTE).slice(forwarded.length);
@@ -77,11 +78,22 @@ export function legacyMouseFilter() {
     flushDelay: () => (!partial ? undefined : partial === ESC ? 20 : 200),
     flush: () => {
       const key = partial;
-      if (pasting || key === PASTE.slice(0, -1)) forwarded = key;
+      if (pasting || PASTE.startsWith(key)) forwarded = key;
       partial = '';
       return key;
     },
+    // Mirror Ink's handleReadable: each read restarts its escape timer.
+    // It retains a five-byte start and an open paste without a deadline.
+    endRead: () => {
+      clearTimeout(expiry);
+      if (forwarded && !pasting && forwarded.length < PASTE.length - 1) {
+        expiry = setTimeout(() => {
+          forwarded = '';
+        }, INK_ESCAPE_FLUSH_MS);
+      }
+    },
     reset: () => {
+      clearTimeout(expiry);
       partial = '';
       forwarded = '';
       pasting = false;
@@ -155,12 +167,16 @@ export function withoutLegacyMouse(input: NodeJS.ReadStream): NodeJS.ReadStream 
       ) {
         return (...args: unknown[]) => {
           const listener = args[1];
-          if (resume && args[0] === 'readable' && typeof listener === 'function') {
+          if (args[0] === 'readable' && typeof listener === 'function') {
             if (property === 'addListener') {
-              const invoke = () =>
-                resume(() => {
-                  Reflect.apply(listener, input, []);
-                });
+              const readInk = () => {
+                Reflect.apply(listener, input, []);
+              };
+              const invoke = () => {
+                if (resume) resume(readInk);
+                else readInk();
+                filter.endRead();
+              };
               readers.set(listener, invoke);
               args[1] = invoke;
             } else if (property === 'removeListener') {
