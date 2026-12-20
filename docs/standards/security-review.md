@@ -1252,7 +1252,10 @@ test concurrent readers, conflicting writers and a resume during
 publication. Verify identity and revision before guard writes in the same
 immediate transaction. Require a fresh review of the same members after
 contention and fresh consent. Check that no user input holds the history
-writer and that a refresh failure cannot invite replay. Review the
+writer and that a refresh failure cannot invite replay. Test a competing
+older session claimant and a title worker after the final probe. Check
+retained drafts, delayed hosted cleanup, Activity adoption and both Home
+exit paths with a second connection. Review the
 disclosure and confirmation at the terminal floor.
 Restoring history cannot grant access, deliver a report or start work.
 

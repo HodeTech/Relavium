@@ -65,3 +65,19 @@ Return selective publication to the archive lock and require a new review.
 Keep all removal records and use the existing recovery lists.
 
 > Accepted under delegated MVP-12 authority on 2026-12-21.
+
+> Amended 2026-12-21 after the mixed-version review. An older client
+> takes its existing session claim without crossing a new database
+> boundary. The publisher therefore holds the selected owners' existing
+> session and title slots until commit or rollback. This replaces the
+> extra admission transaction on the incoming host. Acquire only at
+> confirmation, release on every outcome and fail the entire selection
+> if the host cannot reserve every owner. Load earlier Activity after
+> taking the session claim.
+>
+> Hosted workflow cleanup can outlive the engine lease. Use a separate
+> shared, content-free per-run file claim until acknowledged retirement
+> or process exit. Allow overlapping handoffs without changing engine
+> lease or dispatch authority. An older Home cannot signal its final
+> cleanup this way. Finish older hosted work before changing its history.
+> See the [storage rules](../reference/shared-core/database-schema.md#run-and-activity-removals).

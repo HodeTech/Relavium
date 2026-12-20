@@ -653,6 +653,17 @@ implements [ADR-0256](../../decisions/0256-recover-individual-workflow-and-agent
 [Settings](../cli/settings.md#runs-and-activity) uses the chat review
 and publication protocol for two independent sets of members.
 
+The CLI holds a shared SQLite read on a private, content-free file in
+`run-holders/` named by the run ID digest. A hosted start takes it before
+persisting the first event. Resume takes it before engine commitment.
+The claim survives engine lease release until the host acknowledges
+retirement. A retained owner keeps the claim until process exit.
+Probe existing files for sole access during eligibility checks. A held
+or unverifiable file keeps that run visible. The claim allows overlapping
+hosts during handoff and grants no execution authority. Other live lease,
+outbox, terminal and accounting checks continue to apply. Refresh a retired
+result's visibility on Activity open and before inspection.
+
 - `run_removals` stores a primary `run_id` referencing `runs(id)` with
   cascade, `project_root`, `operation_id` and positive `removed_at`.
   Index by project, newest removal first, then descending run ID.
@@ -2320,19 +2331,22 @@ replacing the existing session guards. Legacy `provider_scope_recorded`
 and `catalog_managed` flags are validated on read.
 
 The CLI holds a native SQLite writer claim for each open persisted conversation.
-The operator's private `session-writers/` directory contains one content-free
-lock file named by the session ID digest. A second host cannot begin a turn in
+The operator's private `session-writers/` directory contains content-free
+session and title lock files named by the session ID digest. A second host cannot begin a turn in
 that conversation while the owning host can still send or record provider
 work. Resume checks the stored agent, deployment bindings, money and transcript
 sequence again under the claim. Session contexts store reviewed fallback route
 identities and destination digests for reconfigurable built-in fallbacks. A
 resumed chat requires a matching destination before using those fallbacks. A Home model switch retains the same claim through the handoff. The old
 writer drains before the replacement verifies and adopts the saved snapshot.
-A host opening an existing chat crosses the history writer boundary
-with a short empty
-immediate transaction after acquiring the per-session claim and before
-adoption. Either a selective publisher sees the claim or adoption sees
-the committed visibility change. Home retains its claim while retiring
+Selective publication reserves the title slot and then the primary slot
+for each distinct chat owner. Keep both until commit or rollback, even
+when an earlier client can attempt adoption. A missing claim file may
+be created at confirmation. Never allocate it during listing or review.
+A claim failure rolls back the whole selection. An uncertain release
+after commit qualifies the receipt. Load saved Activity after acquisition
+so a concurrent move cannot seed a new view from an earlier snapshot.
+Home retains its claim while retiring
 a chat or holding unsent work from a failed handoff. Only that Home can
 adopt the retained work. The OS releases the claim on close or exit.
 

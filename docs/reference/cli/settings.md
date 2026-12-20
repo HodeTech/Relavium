@@ -400,6 +400,10 @@ is available for a fresh review. Nothing has moved. See
 Other Home windows can stay open during moves and restores in **Chat
 history**, **Workflow runs** and **Agent & inline runs**. A window that
 was already displaying an entry can show it until the next refresh.
+If an older CLI is finishing a workflow, let that run finish closing
+before changing its history. Older hosts cannot signal the cleanup step.
+If the system cannot open enough files for a large selection, try smaller
+groups.
 
 - **In use** applies to that entry. Finish or release the work, then
   press `r` to refresh. You can still select other eligible entries.
