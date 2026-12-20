@@ -1,4 +1,14 @@
-import { apply, live, controlPath, fresh, participate, prepare, state, stop } from './authority.js';
+import {
+  apply,
+  live,
+  controlPath,
+  fresh,
+  participate,
+  prepare,
+  repair,
+  state,
+  stop,
+} from './authority.js';
 import { batchStamp, digest, locked, nonce, type Transaction } from './disk.js';
 import { Library, release, type WriterClaim } from './library.js';
 import type { DiagnosticNative } from './native.js';
@@ -17,6 +27,7 @@ function binding(grant: Grant): Binding {
 type Target = Extract<Request, { place: number }>;
 interface PendingReview {
   ticket: string;
+  recovery: boolean;
   apply: (tx: Transaction) => Answer;
 }
 
@@ -50,13 +61,16 @@ export class DiagnosticService {
       active: current.grant ? binding(current.grant) : null,
       revision: current.revision,
       places: current.places.map((p) => p.path),
+      ...(current.damage ? { degraded: true as const } : {}),
+      ...(current.damage && !current.grant ? { repair: current.damage } : {}),
     };
   }
-  #review(tx: Transaction, apply: (tx: Transaction) => Answer) {
+  #review(tx: Transaction, apply: (tx: Transaction) => Answer, recovery = false) {
     const ticket = nonce();
     const now = tx.clock();
     this.#pending = {
       ticket,
+      recovery,
       apply: (next) => {
         fresh(next, now);
         return apply(next);
@@ -133,6 +147,19 @@ export class DiagnosticService {
             },
           };
         }
+      }
+      case 'repair': {
+        const current = this.#state(tx);
+        check(current.repair && current.revision === input.revision, 'changed');
+        const ticket = this.#review(
+          tx,
+          (next) => {
+            repair(next, this.home, input.revision);
+            return { kind: 'view', state: this.#state(next) };
+          },
+          true,
+        );
+        return { kind: 'repair', ticket };
       }
       case 'prepare': {
         const proposal = prepare(tx, this.home, input.change, input.revision, input.settings);
@@ -261,19 +288,31 @@ export class DiagnosticService {
   run(input: Request): Answer {
     let verified = false;
     try {
-      return locked(this.native, controlPath(this.home), input.kind === 'state', (tx) => {
-        verified = true;
-        // Read-only polling in Settings can keep the child alive. A
-        // withdrawn generation must relinquish its file claim now.
-        const consent = tx.consent?.data;
-        if (this.#claim && (!consent?.active || consent.generation !== this.#generation))
-          this.#release();
-        try {
-          return this.#work(tx, input);
-        } finally {
-          if (this.#claim && !tx.consent?.data.active) this.#release();
-        }
-      });
+      const recovery =
+        input.kind === 'state' ||
+        input.kind === 'repair' ||
+        (input.kind === 'confirm' &&
+          this.#pending?.ticket === input.ticket &&
+          this.#pending.recovery);
+      return locked(
+        this.native,
+        controlPath(this.home),
+        input.kind === 'state',
+        (tx) => {
+          verified = true;
+          // Read-only polling in Settings can keep the child alive. A
+          // withdrawn generation must relinquish its file claim now.
+          const consent = tx.consent?.data;
+          if (this.#claim && (!consent?.active || consent.generation !== this.#generation))
+            this.#release();
+          try {
+            return this.#work(tx, input);
+          } finally {
+            if (this.#claim && !tx.consent?.data.active) this.#release();
+          }
+        },
+        recovery,
+      );
     } catch (error) {
       const reason = failure(error);
       if (!verified && reason !== 'busy') this.#release();

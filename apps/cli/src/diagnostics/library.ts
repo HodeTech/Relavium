@@ -118,9 +118,9 @@ export class Library {
   get revision() {
     return this.#id;
   }
-  #save() {
+  #save(grant?: Grant) {
     validate(this.data);
-    this.#id = this.tx.control(index, this.#id, this.data, inventory);
+    this.#id = this.tx.control(index, this.#id, this.data, inventory, grant);
   }
   recording(id: string) {
     const record = this.data.recordings.find((r) => r.id === id);
@@ -386,7 +386,7 @@ export class Library {
   noteLateFatal(record: Recording, previous: number, count: number, grant: Grant) {
     check(record.closed && record.lost.fatal === previous && count > previous, 'uncertain');
     record.lost.fatal = count;
-    this.#id = this.tx.control(index, this.#id, this.data, inventory, grant);
+    this.#save(grant);
   }
   #registerPayload(build: (stage: string, identity: string) => NonNullable<Inventory['pending']>) {
     const before = this.#id;

@@ -35,8 +35,14 @@ export function live(tx: Transaction) {
   return null;
 }
 export function state(tx: Transaction, home: string) {
-  const stored = tx.document(false, SETTINGS, preferences);
-  check(!stored || stored.data.owner === tx.owner);
+  const { stored, damaged } = tx.readControl(SETTINGS, preferences);
+  const damage = tx.damagedConsent
+    ? damaged
+      ? 'both'
+      : 'consent'
+    : damaged
+      ? 'settings'
+      : undefined;
   const grant = live(tx);
   const settings = grant?.settings ?? stored?.data.settings ?? defaults(home);
   const places = stored?.data.places ?? [];
@@ -44,13 +50,47 @@ export function state(tx: Transaction, home: string) {
     JSON.stringify([
       tx.owner,
       stored?.id ?? '',
-      stored?.data ?? null,
+      stored?.data ?? damaged ?? null,
       tx.consent?.id ?? '',
-      tx.consent?.data ?? null,
+      tx.consent?.data ?? tx.damagedConsent ?? null,
       grant?.generation ?? '',
     ]),
   );
-  return { revision, grant, settings, places, settingsId: stored?.id ?? '' };
+  return {
+    revision,
+    grant,
+    settings,
+    places,
+    damage,
+    settingsId: stored?.id ?? damaged?.id ?? '',
+  } as const;
+}
+
+export function repair(tx: Transaction, home: string, revision: string) {
+  const current = state(tx, home);
+  check(current.damage && !current.grant && current.revision === revision, 'changed');
+  // A partial recovery can only leave recording disabled. Never derive
+  // consent or a destination from damaged bytes.
+  if (tx.damagedConsent)
+    tx.control(
+      CONSENT,
+      tx.damagedConsent.id,
+      { version: 1, owner: tx.owner, active: false, revision: nonce() },
+      consent,
+    );
+  if (current.damage !== 'consent')
+    tx.control(
+      SETTINGS,
+      current.settingsId,
+      {
+        version: 1,
+        owner: tx.owner,
+        revision: nonce(),
+        settings: defaults(home),
+        places: [],
+      },
+      preferences,
+    );
 }
 
 export type Change = 'start' | 'change' | 'preferences';
@@ -194,6 +234,10 @@ export function apply(tx: Transaction, home: string, proposal: Proposal) {
     return null;
   }
   if (change === 'preferences') {
+    // Reconnect a previously managed folder while Off. Both review and
+    // confirmation validated the same owner, destination and inventory.
+    if (checkedNames && !selected.places.some((p) => p.path === tx.target.path))
+      selected.places = [tx.target, ...selected.places];
     tx.control(SETTINGS, current.settingsId, selected, preferences);
     return null;
   }

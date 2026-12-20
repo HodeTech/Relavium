@@ -99,6 +99,7 @@ type Review = {
   settings?: Options;
   previous?: string;
   removing?: 'report' | 'log';
+  repair?: Snapshot['repair'];
 };
 type Log = Reply<'collection'>['logs'][number];
 
@@ -352,6 +353,41 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       );
     });
   }
+  function repair() {
+    const link = access,
+      original = state,
+      damaged = state?.repair;
+    if (!link || !original || !damaged) return;
+    work(async (current) => {
+      const reply = await link.controller.request({ kind: 'repair', revision: original.revision });
+      if (!current()) return;
+      if (reply.kind !== 'repair') {
+        problem(reply.kind === 'failed' ? reply.reason : 'unavailable');
+        return;
+      }
+      review(
+        {
+          step: APPROVE,
+          ticket: reply.ticket,
+          repair: damaged,
+          prompt: 'Reset the damaged files and keep recording off?',
+        },
+        [
+          'Repair local diagnostic settings for this operator home',
+          ...(damaged === 'settings'
+            ? []
+            : ['Replace unreadable consent with Off. A new recording requires separate approval.']),
+          ...(damaged === 'consent'
+            ? ['Preferences and remembered folders stay unchanged.']
+            : [
+                'Replace unreadable preferences with defaults and clear remembered folder links.',
+                'Use Log folder to reconnect each previous location after the reset.',
+              ]),
+          'Saved logs and support copies stay in place. Nothing is sent.',
+        ],
+      );
+    });
+  }
   function confirm() {
     const item = pending,
       link = access;
@@ -375,6 +411,15 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
           state = reply.state;
           stale = false;
           main();
+          if (item.repair) {
+            receipt(
+              'Diagnostic settings repaired. Recording is off.',
+              item.repair === 'consent'
+                ? 'Open Review logs to inspect saved files.'
+                : 'Open Log folder and select Use default folder or Choose local parent for each previous location. Confirm the path, then open Review logs.',
+            );
+            return;
+          }
           const previous = link.controller.previousHealth();
           if (was && was.generation !== state.active?.generation && incomplete(previous))
             receipt(
@@ -577,7 +622,7 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       show(
         LIBRARY,
         page([
-          'No recordings or reports yet.',
+          'No linked log folders. To reconnect saved files, choose the previous location in Log folder.',
           'Start Diagnose mode before reproducing a problem. Check for existing effects before repeating any work.',
         ]),
         'back',
@@ -815,6 +860,9 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
   }
   function activate(id: string) {
     switch (id) {
+      case 'repair':
+        repair();
+        return;
       case 'mode':
         if (state?.active) save(true);
         else if (state) prepare(state.settings, true);

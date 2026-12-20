@@ -77,7 +77,7 @@ export class DiagnosticController {
   #listeners = new Set<() => void>();
   #changed = false;
   #operator: Binding | null = null;
-  #copyOrRemoval: string | undefined;
+  #managementTicket: string | undefined;
   #disconnect: Promise<void> | undefined;
   constructor(readonly connect: Transport) {}
   subscribe(change: () => void) {
@@ -474,7 +474,7 @@ export class DiagnosticController {
     this.#link = undefined;
     clearTimeout(this.#idle);
     this.#pending = undefined;
-    this.#copyOrRemoval = undefined;
+    this.#managementTicket = undefined;
     this.#disconnect = link.close().catch(() => undefined);
     await this.#disconnect;
   }
@@ -595,7 +595,7 @@ export class DiagnosticController {
     if (this.#ending) return fail('closed');
     if (input.kind !== 'confirm') {
       this.#pending = undefined;
-      this.#copyOrRemoval = undefined;
+      this.#managementTicket = undefined;
     }
     if (input.kind === 'stop') {
       const current = this.#session;
@@ -666,8 +666,8 @@ export class DiagnosticController {
       return answer;
     }
     if (input.kind === 'confirm') {
-      if (input.ticket !== this.#copyOrRemoval) return fail('changed');
-      this.#copyOrRemoval = undefined;
+      if (input.ticket !== this.#managementTicket) return fail('changed');
+      this.#managementTicket = undefined;
     }
     const result = await this.#send(
       input.kind === 'confirm' ? { kind: 'confirm', ticket: input.ticket } : input,
@@ -691,8 +691,8 @@ export class DiagnosticController {
       this.#pending = { review: result, previous: this.#operator };
       this.#idleClose();
     }
-    if (result.kind === 'preview' || result.kind === 'removal') {
-      this.#copyOrRemoval = result.ticket;
+    if (result.kind === 'preview' || result.kind === 'removal' || result.kind === 'repair') {
+      this.#managementTicket = result.ticket;
       this.#pending = undefined;
       clearTimeout(this.#idle);
       if (!this.#session) {

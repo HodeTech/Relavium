@@ -86,10 +86,10 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       service.close();
       rmSync(home, { recursive: true, force: true });
     });
-    function session() {
+    function session(settings = defaults(home)) {
       const initial = send({ kind: 'state' }, 'view').state;
       const proposal = send(
-        { kind: 'prepare', change: 'start', settings: defaults(home), revision: initial.revision },
+        { kind: 'prepare', change: 'start', settings, revision: initial.revision },
         'review',
       );
       const confirmed = send({ kind: 'confirm', ticket: proposal.ticket }, 'view').state;
@@ -666,6 +666,104 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         expect(send({ kind: 'confirm', ticket: proposal.ticket }, 'failed').reason).toBe('changed');
       },
     );
+    it.each(['settings', 'consent', 'both'] as const)(
+      'repairs %s only after review and permits support operations while Off',
+      (damaged) => {
+        const settings = defaults(home);
+        if (damaged === 'both') {
+          const parent = join(home, 'custom');
+          mkdirSync(parent, { mode: 0o700 });
+          settings.folder = join(parent, '.relavium-diagnostics');
+        }
+        const { active, save, pick } = session(settings);
+        send({ kind: 'stop', generation: active.generation, revision: active.revision }, 'stopped');
+        const dir = join(home, '.relavium', 'diagnose-control');
+        if (damaged !== 'consent') writeFileSync(join(dir, 'settings.json'), 'bad');
+        if (damaged !== 'settings') writeFileSync(join(dir, 'consent.json'), 'bad');
+        const before = send({ kind: 'state' }, 'view').state;
+        expect(before).toMatchObject({ active: null, degraded: true, repair: damaged });
+        send(
+          { kind: 'prepare', change: 'start', settings: defaults(home), revision: before.revision },
+          'failed',
+        );
+        const repair = send({ kind: 'repair', revision: before.revision }, 'repair');
+        let after = send({ kind: 'confirm', ticket: repair.ticket }, 'view').state;
+        expect(after.active).toBeNull();
+        expect(after.degraded).toBeUndefined();
+        expect(send({ kind: 'confirm', ticket: repair.ticket }, 'failed').reason).toBe('changed');
+        expect(send({ kind: 'poll', generation: active.generation }, 'failed').reason).toBe(
+          'withdrawn',
+        );
+        if (damaged !== 'consent') {
+          expect(after.places).toEqual([]);
+          const reconnect = send(
+            {
+              kind: 'prepare',
+              change: 'preferences',
+              settings,
+              revision: after.revision,
+            },
+            'review',
+          );
+          after = send({ kind: 'confirm', ticket: reconnect.ticket }, 'view').state;
+          expect(after.active).toBeNull();
+        }
+        expect(after.places).toEqual([settings.folder]);
+        const scope = { place: 0, revision: after.revision };
+        expect(send({ kind: 'collection', ...scope }, 'collection').logs).toHaveLength(1);
+        const { stamp } = send(
+          { kind: 'incidents', ...scope, recording: save.recording, offset: 0 },
+          'incidents',
+        );
+        send({ ...pick, ...scope, stamp }, 'preview');
+        const removal = send(
+          { kind: 'remove', ...scope, selected: { kind: 'log', item: save.recording } },
+          'removal',
+        );
+        send({ kind: 'confirm', ticket: removal.ticket }, 'removed');
+        expect(send({ kind: 'collection', ...scope }, 'collection').logs).toEqual([]);
+      },
+    );
+    it('fences previously active writers and refuses changed bytes or foreign control files during repair', () => {
+      const { active } = session();
+      const path = join(home, '.relavium', 'diagnose-control', 'consent.json');
+      writeFileSync(path, 'bad');
+      const view = send({ kind: 'state' }, 'view').state;
+      expect(view).toMatchObject({ active: null, repair: 'consent' });
+      expect(send({ kind: 'poll', generation: active.generation }, 'failed').reason).toBe(
+        'authority',
+      );
+      const repair = send({ kind: 'repair', revision: view.revision }, 'repair');
+      writeFileSync(path, 'new');
+      expect(send({ kind: 'confirm', ticket: repair.ticket }, 'failed').reason).toBe('changed');
+      expect(readFileSync(path, 'utf8')).toBe('new');
+      for (const body of ['{"version":2}', '{"owner":"other"}']) {
+        writeFileSync(path, body);
+        send({ kind: 'state' }, 'failed');
+        send({ kind: 'repair', revision: view.revision }, 'failed');
+        expect(readFileSync(path, 'utf8')).toBe(body);
+      }
+    });
+    it('rejects an old repair ticket after a peer repairs and starts a fresh generation', () => {
+      session();
+      writeFileSync(join(home, '.relavium', 'diagnose-control', 'consent.json'), 'broken');
+      const { revision } = send({ kind: 'state' }, 'view').state;
+      const old = send({ kind: 'repair', revision }, 'repair');
+      const first = service;
+      service = new DiagnosticService(first.native, home);
+      try {
+        const peer = send({ kind: 'repair', revision }, 'repair');
+        send({ kind: 'confirm', ticket: peer.ticket }, 'view');
+        const { active } = session();
+        expect(first.run({ kind: 'confirm', ticket: old.ticket })).toEqual({
+          kind: 'failed',
+          reason: 'changed',
+        });
+        expect(send({ kind: 'state' }, 'view').state.active).toEqual(active);
+      } finally {
+        first.close();
+      }
+    });
     it('keeps withdrawal available to another CLI when preferences are damaged', () => {
       const { active } = session();
       replaceWriter();
@@ -673,6 +771,8 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
       const { state } = send({ kind: 'state' }, 'view');
       expect(state.degraded).toBe(true);
       expect(state.active).toEqual(active);
+      expect(state.repair).toBeUndefined();
+      expect(send({ kind: 'repair', revision: state.revision }, 'failed').reason).toBe('changed');
       send({ kind: 'stop', generation: active.generation, revision: active.revision }, 'stopped');
       expect(send({ kind: 'poll', generation: active.generation }, 'failed').reason).toBe(
         'withdrawn',

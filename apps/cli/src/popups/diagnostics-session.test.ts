@@ -6,6 +6,7 @@ import {
   readdirSync,
   mkdirSync,
   renameSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -189,6 +190,40 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         expect(t.load).not.toHaveBeenCalled();
       },
     );
+    it('reviews a local reset, allows cancellation and reconnects saved logs while Off', async () => {
+      const t = open();
+      await t.settle();
+      t.select('mode');
+      await t.consent();
+      controller.observe({ site: 'tool_failed' });
+      t.select('mode');
+      await t.settle();
+      const settings = join(home, '.relavium', 'diagnose-control', 'settings.json');
+      writeFileSync(settings, 'damaged');
+      t.esc();
+      await t.settle();
+      expect(t.rows().all).toHaveLength(1);
+      t.select('repair');
+      await t.settle();
+      t.esc();
+      await t.settle();
+      expect(readFileSync(settings, 'utf8')).toBe('damaged');
+      t.select('repair');
+      await t.consent();
+      expect(controller.health().active).toBe(false);
+      t.esc();
+      await t.settle();
+      t.select('folder');
+      t.select('reset');
+      await t.consent();
+      t.select('logs');
+      await t.settle();
+      t.select('l0');
+      await t.settle();
+      expect(t.rows().all.some((row) => row.includes('#1'))).toBe(true);
+      expect(controller.health().active).toBe(false);
+      t.host.dispose();
+    });
     it('refreshes a revision learned during Save before accepting Stop', async () => {
       const t = open();
       await t.settle();

@@ -76,13 +76,35 @@ export interface Document<T> {
   data: T;
   id: string;
 }
+interface ControlRead<T> {
+  stored?: Document<T>;
+  damaged?: { id: string; hash: string };
+}
 const AUTHORITY = 'consent.json';
+
+function checkControlOrigin(body: Buffer, owner: string) {
+  let header: unknown;
+  try {
+    header = JSON.parse(body.toString('utf8'));
+  } catch {
+    // Truncated JSON has no usable fields. The native file checks still apply.
+    return;
+  }
+  if (header && typeof header === 'object') {
+    check(!('owner' in header) || header.owner === owner, 'withdrawn');
+    check(!('version' in header) || header.version === 1, 'unsupported');
+  }
+}
 
 /** One synchronous critical section in the isolated writer. The kernel
  * claim survives a parent timeout. No transaction can cross a JS await. */
 export class Transaction {
   readonly owner: string;
   #consent: Document<Consent> | undefined;
+  #damagedConsent: ControlRead<Consent>['damaged'];
+  get damagedConsent() {
+    return this.#damagedConsent;
+  }
   get consent() {
     return this.#consent;
   }
@@ -92,11 +114,33 @@ export class Transaction {
   constructor(
     readonly native: DiagnosticNative,
     readonly lock: Guard,
+    private readonly reviewDamage = false,
   ) {
     this.owner = native.diagnoseInspect(lock, false).id;
-    this.#consent = this.document(false, AUTHORITY, consent);
-    check(!this.consent || this.consent.data.owner === this.owner, 'withdrawn');
-    this.#grant = this.consent?.id ?? '';
+    const result = this.readControl(AUTHORITY, consent);
+    this.#consent = result.stored;
+    this.#damagedConsent = result.damaged;
+    this.#grant = result.stored?.id ?? result.damaged?.id ?? '';
+  }
+  readControl<T extends { owner: string }>(
+    name: 'settings.json' | 'consent.json',
+    shape: z.ZodType<T>,
+  ): ControlRead<T> {
+    const file = this.read(false, name);
+    if (!file) return {};
+    // Only malformed bytes of a bounded, verified file can be reviewed.
+    // Missing metadata, native read failures and foreign owners stay fatal.
+    check(file.bytes <= 512 * 1024 && file.bytes === file.body.length);
+    let data: T;
+    try {
+      data = decoded(file, shape);
+    } catch (error) {
+      if (!this.reviewDamage || failure(error) !== 'corrupt') throw error;
+      checkControlOrigin(file.body, this.owner);
+      return { damaged: { id: file.id, hash: digest(file.body) } };
+    }
+    check(data.owner === this.owner, 'withdrawn');
+    return { stored: { id: file.id, data } };
   }
   grant(generation: string): Grant {
     const current = this.consent?.data;
@@ -184,6 +228,7 @@ export class Transaction {
     }
     if (!target && name === AUTHORITY) {
       this.#grant = item.identity;
+      this.#damagedConsent = undefined;
       this.#consent = {
         id: item.identity,
         data: decoded({ id: item.identity, body, bytes: body.length }, consent),
@@ -198,6 +243,7 @@ export class Transaction {
     shape: z.ZodType<T>,
     grant?: Grant,
   ) {
+    check(!this.#damagedConsent || (name === AUTHORITY && !grant), 'withdrawn');
     const target = name === 'inventory.json';
     const body = encoded(shape.parse(value));
     if (name === AUTHORITY && grant === undefined) check(!consent.parse(value).active);
@@ -243,10 +289,11 @@ export function locked<T>(
   path: string,
   create: boolean,
   action: (tx: Transaction) => T,
+  reviewDamage = false,
 ): T {
   const token = native.diagnoseBegin(path, create);
   try {
-    return action(new Transaction(native, token));
+    return action(new Transaction(native, token, reviewDamage));
   } finally {
     native.diagnoseEnd(token);
   }

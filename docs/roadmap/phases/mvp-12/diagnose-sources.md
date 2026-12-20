@@ -121,7 +121,7 @@ does not certify an external service or a packaged platform.
 | `engine/catalog-refresh.ts`, `engine/model-refresh.ts`, `providers/route-discovery.ts`, `secrets/os-keychain.ts` | `catalog_stale` (W), `discovery_failed`, `credential_failed`, `storage_failed` and `persistence_failed`. A failed shared refresh counts once at the owner. A missing key and normal cancellation are controls. | File, `engine/catalog-refresh.test.ts`, `engine/model-refresh.test.ts` and `secrets/keychain-diagnostics.test.ts`. Hosts keep raw credential and transport data. |
 | `delegation/host.ts`, `delegation/report-history.ts`, `chat/reviewer-port.ts` | `worker_failed`, `child_report_failed`, `child_report_unknown` and `reviewer_failed`. A confirmed send retains that status for `child_report_clipped` (W), `child_response_interrupted` (W) and `child_frame_missing` (W). A successful parent does not erase a failed worker. A promised prior report expiring before delivery is a dropped return. Re-reading status or repeating the same delivery does not create another failure. | File, `delegation/host.test.ts` and `chat/reviewer-port.test.ts`. `delegation/session.test.ts` checks two incomplete receipts on the root stream without duplicates on forwarded child streams. Keep child outcome, parent delivery and cleanup distinct. |
 | `chat/persister.ts`, `db/open.ts`, `history/open.ts`, `history/per-run-read.ts`, `engine/media-gc.ts`, `engine/effect-retention.ts` and `process/close-quietly.ts` | `cleanup_failed` (W), `storage_failed`, `persistence_failed`, `checkpoint_deferred` (W), `history_partial` (W), `media_cleanup_failed` (W). Failed sweep once, skipped sweep zero. Notice failure cannot erase the deferred checkpoint. | File, `chat/persister.test.ts`, `db/open.test.ts`, `history/per-run-read.test.ts` and `engine/media-gc.test.ts`. DB retains the original durability result and the CLI observes it outside the store. |
-| `chat/session-ink-mount.ts`, `render/tui/ink-renderer.ts`, `process/native-invocation.ts`, `process/invocation-registry.ts` and `run-core/run-resources.ts` | `renderer_failed`, `output_failed`, `background_failed`, `runtime_warning` (W), `cleanup_failed` (W), `process_fatal` (F). Separate loss of output from failure to draw. A stream error followed by its close counts once. Fatal is reserved for the process termination hook. | File, `chat/session-ink-mount.test.ts` and `process/native-invocation.test.ts`. Controller and queue tests cover warning pressure and immediate fatal flush. Runtime owns restoration, output and exit precedence. No recursive writer warning. |
+| `chat/session-ink-mount.ts`, `render/tui/ink-renderer.ts`, `process/native-invocation.ts`, `process/invocation-registry.ts` and `run-core/run-resources.ts` | `renderer_failed`, `output_failed`, `background_failed`, `runtime_warning` (W), `cleanup_failed` (W), `process_fatal` (F). Separate loss of output from failure to draw. A stream error followed by its close counts once. Repeated health samples count each owner failure code once per registration. Fatal is reserved for the process termination hook. | File, `chat/session-ink-mount.test.ts` and `process/native-invocation.test.ts`. Controller and queue tests cover warning pressure and immediate fatal flush. Runtime owns restoration, output and exit precedence. No recursive writer warning. |
 
 `engine/effect-retention.test.ts` exercises run and one-shot cleanup,
 a failed resumed disclosure with a failed notice sink, an inactive
@@ -312,7 +312,10 @@ a stale review, a redraw or an empty list.
   per failed operation even if the host shows only the first notice.
   Do not count old failures again on resume. The active context and
   pin owners also use `persistence_failed` for a failed change.
-  A failed skill withdrawal leaves the previous choice in effect.
+  [Skill persistence](../../../../apps/cli/src/skills/session.test.ts)
+  counts failed idle commits at the store boundary, even when the
+  instruction loader handles the failure. A failed skill withdrawal
+  leaves the previous choice in effect.
 - [History maintenance](../../../../apps/cli/src/popups/chat-history-session.test.ts)
   and [project archives](../../../../apps/cli/src/popups/operator-settings-session.test.ts)
   use `storage_failed` for a lock or storage error. Use one
@@ -327,7 +330,9 @@ a stale review, a redraw or an empty list.
   can fail in local storage. The owner preserves the original exception.
   A refused admission, revision conflict and a successful retry stay
   quiet. [Notes](../../../../apps/cli/src/popups/notes-session.test.ts)
-  keep explicit operator actions separate from model requests. A failed
+  and [model proposals](../../../../apps/cli/src/notes/notes.test.ts)
+  record a failed or uncertain save at the storage boundary. The
+  tool outcome remains a separate observation. A failed
   save, unavailable read, partial read and uncertain write have
   distinct outcomes. Include the initial project binding, either
   unavailable scope and reads at export preparation and confirmation.

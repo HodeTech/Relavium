@@ -101,6 +101,28 @@ export function resultSummary(h: Health) {
   return notes.join(' · ');
 }
 export function overview(state: Snapshot, h: Health): PopupContent {
+  if (state.repair)
+    return {
+      kind: 'list',
+      lead: 'Recording disabled · Local diagnostic files need attention.',
+      safetyNotice: warning,
+      rows: [
+        {
+          id: 'repair',
+          label: 'Repair diagnostic settings',
+          detail:
+            state.repair === 'both'
+              ? 'Preferences and consent unreadable'
+              : state.repair === 'settings'
+                ? 'Preferences unreadable'
+                : 'Consent unreadable',
+          effect:
+            'Review a local reset. Recording stays off. Saved logs and reports stay in place.',
+          deliberateEnter: true,
+          enterVerb: 'review reset',
+        },
+      ],
+    };
   const { settings, active } = state;
   const status = !active
     ? 'Off'
@@ -167,7 +189,7 @@ export function overview(state: Snapshot, h: Health): PopupContent {
       {
         id: 'logs',
         label: 'Review logs',
-        detail: state.places.length ? 'Logs and reports' : 'No logs saved',
+        detail: state.places.length ? 'Logs and reports' : 'No linked folders',
         effect: 'Inspect an incident, prepare a private support copy or remove a saved file.',
         enterVerb: 'review',
       },
@@ -218,6 +240,11 @@ export function reviewLines(review: Reply<'review'>, state: Snapshot, previous?:
         : until <= Date.now()
           ? 'This shorter limit ends recording now.'
           : 'Stop at ' + when(until) + '.',
+    ...(change === 'preferences' &&
+    review.affected !== undefined &&
+    !state.places.includes(settings.folder)
+      ? ['Reconnect this folder for Review logs. Saved files stay in place.']
+      : []),
     ...(review.affected !== undefined || settings.days < old.days
       ? ['Closed recordings eligible for age cleanup now · ' + String(review.affected ?? 0) + '.']
       : []),

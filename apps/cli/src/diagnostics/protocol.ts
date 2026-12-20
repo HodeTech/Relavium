@@ -24,6 +24,7 @@ const remove = z.object({ kind: z.enum(['log', 'report']), item: id }).strict();
 export const request = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('join'), candidate: identity }).strict(),
   z.object({ kind: z.literal('state') }).strict(),
+  z.object({ kind: z.literal('repair'), revision: hash }).strict(),
   z.object({ kind: z.literal('prepare'), revision: hash, change, settings: options }).strict(),
   z.object({ kind: z.literal('confirm'), ticket: id }).strict(),
   z.object({ kind: z.literal('poll'), generation: id }).strict(),
@@ -65,6 +66,7 @@ const snapshot = z
     settings: options,
     active: binding.nullable(),
     degraded: z.literal(true).optional(),
+    repair: z.enum(['settings', 'consent', 'both']).optional(),
     revision: hash,
     places: z.array(location).max(48),
   })
@@ -92,6 +94,7 @@ export const answer = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('failed'), reason: issue }).strict(),
   z.object({ kind: z.literal('view'), state: snapshot }).strict(),
   z.object({ kind: z.literal('review'), ...review }).strict(),
+  z.object({ kind: z.literal('repair'), ticket: id }).strict(),
   z.object({ kind: z.literal('active'), active: binding }).strict(),
   z
     .object({ kind: z.literal('saved'), active: binding, count: count.min(1).max(MAX_EVENTS) })

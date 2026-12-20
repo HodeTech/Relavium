@@ -100,7 +100,10 @@ interruption.
 A failed write to
 a verified destination can leave events pending for Retry write. Follow
 the state in Diagnostics. An open overview can show changes made by
-another command without enrolling this CLI. On a narrow Home the
+another command without enrolling this CLI. A busy or timed out
+background refresh keeps the current selection and retries on the next
+tick. The writer still checks the reviewed state before a change.
+On a narrow Home the
 indicator may read `Diag partial` or `Diag incomplete`.
 
 Private control state, inventory, claims and staging files belong to the
@@ -111,9 +114,26 @@ recognized closed recordings qualify for log cleanup. Keep the original
 location available to reconcile uncertain outcomes. Retrieval and
 removal remain possible while recording is Off.
 
+If **Repair diagnostic settings** appears, review the listed damage
+before confirming. With valid active consent and damaged preferences,
+use **Stop and save** first. Unreadable consent authorizes no recording.
+The reset replaces damaged consent with Off and damaged preferences with
+defaults. It keeps intact files, logs and support copies. If a control
+file changes during review, refresh and review again. The CLI refuses
+unverified ownership, unsafe storage and unsupported file versions.
+
+Resetting preferences clears the remembered folder list. To reconnect
+while Off, open **Log folder** and select **Use default folder** or
+**Choose local parent** for a previous custom location. Check the full
+path and the reconnection notice, then confirm. Open **Review logs**.
+Repeat for each location. Only a verified inventory belonging to this
+operator home can be linked. Reconnecting never starts recording.
+
 Normal shutdown attempts a bounded final save. A fatal failure can
 request an immediate save within the remaining termination budget.
-No new deadline is granted. Expiry discards unpublished events. A
+If it arrives while the log is closing, the writer tries once to mark
+a gap on that recording. No new deadline is granted.
+Expiry discards unpublished events. A
 native abort, hard kill, power loss, clock uncertainty, storage failure
 or resource exhaustion can leave gaps or no trace. File absence does
 not establish that an operation failed before delivery.
@@ -145,7 +165,9 @@ belongs in a report.
 
 ## Support copies
 
-Choose one incident. An optional view can include linked events for
+Choose one incident. On the first page, **Last error** marks the
+matching entry or provides a shortcut when it is on another page.
+An optional view can include linked events for
 the same operation or nearby events within 30 seconds on either side,
 up to 12 events from that recording. Check the count, omissions,
 uncertainty and gaps. Environment information is optional and starts
