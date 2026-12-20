@@ -1,7 +1,7 @@
 # ADR-0203: A delegated worker can ask and delegate within the same boundary
 
-- **Status:** Accepted
-- **Date:** 2026-12-06
+- **Status**: Accepted
+- **Date**: 2026-12-06
 - **Deciders:** maintainer, implementation review
 - **Amends:** [ADR-0200](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md) §"no questions, no recursion"
 - **Related:** [ADR-0132](0132-the-model-can-ask-the-user-a-structured-question.md), [ADR-0202](0202-delegation-limits-and-budgets-are-operator-controls.md)
@@ -61,3 +61,5 @@ A question or result already read through `delegation_status` is not delivered t
 > counts **worker levels below the root**: default 3 means root → w1 → w2 → w3, and `1` means direct workers only
 > (a worker cannot delegate). A host at depth `maxDepth` receives no child delegation tools. This is a clarification
 > of the same ceiling, not a change to it.
+
+> Amended 2026-12-20: aligned the status and date labels with the ADR template. The record date and decision are unchanged.

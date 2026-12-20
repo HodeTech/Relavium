@@ -1,7 +1,7 @@
 # ADR-0205: Relavium ships a product-owned built-in skill library
 
-- **Status:** Accepted; amends [ADR-0152](0152-skills-are-a-catalog-the-model-and-the-user-can-open.md)
-- **Date:** 2026-12-06
+- **Status**: Accepted; amends [ADR-0152](0152-skills-are-a-catalog-the-model-and-the-user-can-open.md)
+- **Date**: 2026-12-06
 - **Deciders:** maintainer, implementation review
 - **Related:** [ADR-0149](0149-the-model-request-has-a-labelled-context-region.md), [ADR-0151](0151-repository-instruction-files-are-consented-by-content-and-labelled-as-data.md), [ADR-0204](0204-a-model-authors-a-workflow-but-the-person-confirms-its-run.md)
 
@@ -54,3 +54,5 @@ Seeding files into `~/.agents/skills` would satisfy availability only when the h
 ### Security
 
 The built-in source is package integrity, not a file the model can reach. It never enters the filesystem scan, the consent ledger, the budget parts or the jail. Its text is still sanitised and clipped like any skill body; it cannot grant a tool, run a script, include a file or widen a mode. A helper is returned only by `read_skill_file` from the embedded map, after the same path-shape check as a file-backed helper.
+
+> Amended 2026-12-20: aligned the status and date labels with the ADR template. The record date and decision are unchanged.

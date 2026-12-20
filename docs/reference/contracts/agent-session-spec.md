@@ -1125,7 +1125,7 @@ of every later request.
 Two events join the `session:*` namespace. Both are **lenient** session events (unknown fields are stripped, a consumer with a default arm
 ignores an unknown type), both are produced by the **host that owns the work** through the session event sink (the engine emits neither;
 `proposed — OD-SES7`), and neither is ever a durable row. The shapes and rows are owned by
-[sse-event-schema.md](sse-event-schema.md#proposed-context-loaded-undo-and-cache-accounting-events--mvp-5).
+[sse-event-schema.md](sse-event-schema.md#context-loaded-undo-and-cache-accounting-events--mvp-5).
 
 | Event | Emitted | Never |
 |---|---|---|
@@ -1135,7 +1135,7 @@ ignores an unknown type), both are produced by the **host that owns the work** t
 Consumers: the persister lists both in its no-op arms (an exhaustive switch must name them); the CLI view model may show a status segment or a
 transcript notice; `relavium chat --json` emits both like every session event, and `relavium agent run --json` emits **neither** (its build is
 `'none'`, so `session:context_loaded` is not produced, and it has no `/undo`). Both names join `SESSION_EVENT_TYPES`. The
-[event schema](sse-event-schema.md#proposed-context-loaded-undo-and-cache-accounting-events--mvp-5) owns emission
+[event schema](sse-event-schema.md#context-loaded-undo-and-cache-accounting-events--mvp-5) owns emission
 order. The surface-level resume test exercises subscriber attachment through `--json`.
 
 ### The default chat agent

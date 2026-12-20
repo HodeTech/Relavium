@@ -1,7 +1,7 @@
 # Glossary
 
 > Status: draft — to be expanded as reference specs are finalized.
-> Last updated: 2026-12-17
+> Last updated: 2026-12-20
 
 Domain terms used across the Relavium documentation. One canonical definition
 each; concrete specs live in their [reference/](reference/README.md) file, which

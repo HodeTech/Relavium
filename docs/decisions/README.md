@@ -171,7 +171,7 @@ to reflect ADR-0220 of 2026-12-14.
 | 0129 | [The approval card is docked, bounded and says only what matters](0129-the-approval-card-is-docked-bounded-and-says-only-what-matters.md) | Accepted, amended by 0221 | 2026-11-16 |
 | 0130 | [Chat modes say what they do — `ask` asks, `plan` reads, `accept-edits` accepts](0130-chat-modes-ask-prompts-plan-reads-accept-edits-accepts.md) | Accepted, amended by 0132, 0138, 0151, 0154, 0155, 0174, 0222 and 0224 | 2026-11-16 |
 | 0131 | [A round that made progress resets the correction budget, and a line range past the end of a file is clipped](0131-a-round-that-made-progress-resets-the-correction-budget.md) | Accepted | 2026-11-16 |
-| 0132 | [The model can ask the user a structured question mid-turn, and an answer is never consent](0132-the-model-can-ask-the-user-a-structured-question.md) | Accepted; §3 superseded in part by [0115](0115-one-interrupt-keymap-for-the-interactive-cli.md) (2026-11-19), amended by [0253](0253-admit-bounded-conjuncts-in-structured-questions.md) | 2026-11-16 |
+| 0132 | [The model can ask the user a structured question mid-turn, and an answer is never consent](0132-the-model-can-ask-the-user-a-structured-question.md) | Accepted; §3 superseded in part by [0115](0115-one-interrupt-keymap-for-the-interactive-cli.md) (2026-11-19), §6 superseded in part by [0133](0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md), amended by [0253](0253-admit-bounded-conjuncts-in-structured-questions.md) | 2026-11-16 |
 | 0133 | [An `ask_user` question and its answer are kept with the session](0133-an-ask-user-question-and-its-answer-are-kept-with-the-session.md) | Accepted | 2026-11-16 |
 | 0134 | [The full view and the tool details are one readable inspection screen](0134-the-full-view-and-the-tool-details-are-one-readable-inspection-screen.md) | Accepted | 2026-11-17 |
 | 0135 | [Concurrent processes on one operator home wait for the allocation claim](0135-concurrent-processes-on-one-operator-home-wait-for-the-allocation-claim.md) | Accepted | 2026-11-18 |
@@ -194,9 +194,9 @@ to reflect ADR-0220 of 2026-12-14.
 | 0152 | [Skills are a catalog the model and the user can open](0152-skills-are-a-catalog-the-model-and-the-user-can-open.md) | Accepted | 2026-11-29 |
 | 0153 | [Relavium keeps project notes and global notes, as files the operator owns, with the model's text tied to a quote of the user's own words](0153-relavium-keeps-project-and-global-notes.md) | Accepted | 2026-11-29 |
 | 0154 | [The policy of asking in `auto` — command classes, a session grant for a kind, typed git inspection and a decision record](0154-the-policy-of-asking-in-auto-classes-families-and-a-decision-record.md) | Accepted, amended by 0155, 0160, 0174 and 0222 | 2026-11-29 |
-| 0155 | [File changes made by the agent's file tools are snapshotted and can be undone](0155-file-changes-are-snapshotted-and-can-be-undone.md) | Accepted | 2026-12-01 |
-| 0156 | [Commands run confined by the operating system where it can, and the product says when it cannot](0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Accepted for implementation, amended by 0163 | 2026-12-01 |
-| 0157 | [Input typed ahead is queued, and it never answers a card](0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) | Accepted | 2026-12-02 |
+| 0155 | [File changes made by the agent's file tools are snapshotted and can be undone](0155-file-changes-are-snapshotted-and-can-be-undone.md) | Accepted | 2026-11-29 |
+| 0156 | [Commands run confined by the operating system where it can, and the product says when it cannot](0156-commands-run-confined-by-the-operating-system-where-it-can.md) | Accepted for implementation, amended by 0163 | 2026-11-29 |
+| 0157 | [Input typed ahead is queued, and it never answers a card](0157-input-typed-ahead-is-queued-and-never-answers-a-card.md) | Accepted | 2026-11-29 |
 | 0158 | [A second model may approve what `auto` would ask, and can never refuse or grant](0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md) | Accepted, amended by 0230 | 2026-11-29 |
 | 0159 | [Notes export publishes a private file through a pinned directory](0159-notes-export-publishes-a-private-file-through-a-pinned-directory.md) | Accepted | 2026-11-30 |
 | 0160 | [Pending native file publication makes remembered commands ask](0160-native-file-publication-suspends-remembered-commands.md) | Accepted | 2026-12-01 |
@@ -259,7 +259,7 @@ to reflect ADR-0220 of 2026-12-14.
 | 0217 | [Bind chat network access to the reviewed request](0217-bind-chat-network-access-to-the-reviewed-request.md) | Accepted, amended by 0224 | 2026-12-13 |
 | 0218 | [Isolate search credentials and journal account tests](0218-isolate-search-credentials-and-journal-account-tests.md) | Accepted, amended by 0224 | 2026-12-13 |
 | 0219 | [Read static pages as bounded live evidence](0219-read-static-pages-as-bounded-live-evidence.md) | Accepted, amended by 0224 | 2026-12-13 |
-| 0220 | [Use shared terminal roles and a readable content grid](0220-use-shared-terminal-roles-and-a-readable-content-grid.md) | Accepted | 2026-12-14 |
+| 0220 | [Use shared terminal roles and a readable content grid](0220-use-shared-terminal-roles-and-a-readable-content-grid.md) | Accepted, amends [0144](0144-fenced-code-is-highlighted-by-an-in-house-lexical-scanner.md) | 2026-12-14 |
 | 0221 | [Protect unsent work and keep decisions in context](0221-protect-unsent-work-and-keep-decisions-in-context.md) | Accepted | 2026-12-14 |
 | 0222 | [Inspect delegated work and recover without replay](0222-inspect-delegated-work-and-recover-without-replay.md) | Accepted | 2026-12-14 |
 | 0223 | [Separate configuration from effective access in the CLI](0223-separate-configuration-from-effective-access-in-the-cli.md) | Accepted | 2026-12-14 |
@@ -291,7 +291,7 @@ to reflect ADR-0220 of 2026-12-14.
 | 0249 | [Use one CLI child per title attempt for accounting](0249-use-one-cli-child-per-title-attempt-for-accounting.md) | Accepted | 2026-12-18 |
 | 0250 | [Coordinate private diagnostic files in the CLI adapter](0250-coordinate-private-diagnostic-files-in-the-cli-adapter.md) | Accepted | 2026-12-19 |
 | 0251 | [Align Managed clients and account ownership](0251-align-managed-clients-and-account-ownership.md) | Proposed | 2026-12-19 |
-| 0252 | [Allow isolated Managed development during Product Phase 1](0252-allow-isolated-managed-development.md) | Accepted | 2026-12-19 |
+| 0252 | [Allow isolated Managed development during Product Phase 1](0252-allow-isolated-managed-development.md) | Accepted, amended 2026-12-20 | 2026-12-19 |
 | 0253 | [Admit bounded conjuncts in structured questions](0253-admit-bounded-conjuncts-in-structured-questions.md) | Accepted | 2026-12-19 |
 | 0254 | [Keep twelve inspection rows at 80×24](0254-keep-twelve-inspection-rows-at-the-terminal-floor.md) | Accepted | 2026-12-19 |
 | 0255 | [Keep compact chat views separate from execution](0255-keep-compact-chat-views-separate-from-execution.md) | Accepted | 2026-12-19 |

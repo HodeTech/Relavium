@@ -6,9 +6,9 @@ This register connects a reported observation to a work item and an observable o
 
 **Planning dispositions.** The following rows are assigned to the responsible areas in the [unit table](../mvp-12.md#delivery-order). The first named unit leads shared rows. The implementation evidence must record individual ownership and the final disposition.
 
-| Source group | Current disposition | Lead |
+| Source group | Planning disposition | Lead |
 |---|---|---|
-| U01 and U11, S01 and S11 | Baseline and verification pending | CLI verification, units 0 and 11 |
+| U01 and U11, S01 and S11 | See [development outcomes and qualification limits](results.md) | CLI verification, units 0 and 11 |
 | U02–10 and S02–10, S12 | Assigned by cluster and priority below. Reproduce each premise before changing behaviour. | Responsible area of each linked unit |
 | F | Assigned for measured typography and layout tests | CLI renderer and chat, units 1–2 |
 | E and W | Assigned for reproduction, grant checks and delivery evidence | CLI delegation and session host, units 3–4 |
@@ -115,7 +115,7 @@ model binding, node questions, result reuse and fixture isolation.
 [3H](worker-choice.md#bind-a-choice-to-a-plan-entry),
 [3I](dynamic-workflows.md#keep-planning-inside-the-authorized-run),
 [4D](recovery.md#workflow-handoff) and [Q20–25](verification.md#repeatable-integration-journeys)
-address these in the plan. Runtime evidence remains open.
+address these in the plan. See the [runtime evidence](results.md).
 
 A fresh cumulative review through `c42f55e0e` found two further gaps.
 [Q21 and Q25](verification.md#repeatable-integration-journeys) now
@@ -132,7 +132,7 @@ return](worker-choice.md#return-a-settled-result) from later disclosure,
 tracks [automatic messages](recovery.md#preserve-the-origin-of-automatic-worker-messages)
 through history and export, and tests decoded report lines separately
 from encoded bytes. [Q26–29](verification.md#repeatable-integration-journeys)
-remain open for implementation and verification.
+were assigned during planning. See the [implementation record](implementation-log.md) and [results](results.md).
 
 ## Readiness review · 2026-12-16
 
@@ -142,7 +142,7 @@ First check the premise against the producer, then trace the full interaction
 and its failure paths, then check dependencies and acceptance across units.
 [Planning evidence](verification.md#planning-checks-on-2026-12-16) covers
 existing behavior only. Severity here describes the risk of proceeding
-without the indicated change. Each row is assigned, with implementation open.
+without the indicated change. The assignments reflect the review date. The [results](results.md) track subsequent work.
 
 | Priority and observation | Required action and exit case |
 |---|---|

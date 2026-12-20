@@ -1,7 +1,7 @@
 # ADR-0202: Delegation limits and budgets are operator controls
 
-- **Status:** Accepted, amended for worker costs by [ADR-0214](0214-delegated-attempts-use-the-root-chat-ledger.md)
-- **Date:** 2026-12-06
+- **Status**: Accepted, amended for worker costs by [ADR-0214](0214-delegated-attempts-use-the-root-chat-ledger.md)
+- **Date**: 2026-12-06
 - **Deciders:** maintainer, implementation review
 - **Amends:** [ADR-0200](0200-chat-delegation-runs-on-independent-read-only-child-sessions.md) §limits
 - **Related:** [ADR-0028](0028-workflow-resource-governance.md), [ADR-0171](0171-agent-turn-limits-are-opt-in.md)
@@ -66,3 +66,5 @@ for the root host; it is a launch refusal, not a total-spend guarantee.
 > delegation; 3 is the contract maximum" is read as: `1` = direct workers only (a worker cannot delegate), `2` = a
 > worker may start its own worker, and `3` = one more level (root → w1 → w2 → w3). This is the implemented contract
 > and the wording in [delegation-io.md](../reference/contracts/delegation-io.md); the ceiling itself is unchanged.
+
+> Amended 2026-12-20: aligned the status and date labels with the ADR template. The record date and decision are unchanged.

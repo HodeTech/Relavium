@@ -1,6 +1,6 @@
 # Documentation Style
 
-> Last updated: 2026-11-24
+> Last updated: 2026-12-20
 
 This is the binding style guide for everything under `docs/`. It is the Relavium
 equivalent of a CONTRIBUTING guide for documentation. Every file in the tree —

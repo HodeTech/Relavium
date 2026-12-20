@@ -1342,7 +1342,7 @@ existing admitted callers.
 These built-ins dispatch through separate interactive session delegates. The agent must grant each tool.
 `memory: none` and `[notes].index_tokens = 0` withhold both. `[notes].capture = "off"` withholds proposal
 only. Workflow nodes, delegated children, one-shot calls and non-interactive sessions have no Notes
-delegates. See [Notes](../cli/notes.md#6-the-two-tools) for the request shapes, fixed results, capture
+delegates. See [Notes](../cli/notes.md#6-the-two-model-tools) for the request shapes, fixed results, capture
 policy, and retention rules. Tool events carry closed summaries and empty inputs. Saved session tool
 structure carries only the names and outcomes. The session exporter omits the tools.
 
@@ -1438,7 +1438,7 @@ UTF-8 bytes, checked before policy-target construction, confirmation, effect pre
 ### Availability in the default chat grant
 
 The built-in chat definition grants eleven tools, including the typed Git inspector and both Notes
-tools. At runtime the host admits each Notes delegate according to the [Notes reference](../cli/notes.md#6-the-two-tools).
+tools. At runtime the host admits each Notes delegate according to the [Notes reference](../cli/notes.md#6-the-two-model-tools).
 Resumed definitions are recognised by the exact frozen prompt and grant, and receive the current
 built-in tool additions without rewriting their saved configuration. Authored definitions retain
 their declared grants. The remaining additions are gated by their owning MVP-5 units.

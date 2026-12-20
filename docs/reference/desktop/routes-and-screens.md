@@ -1,6 +1,6 @@
 # Desktop Routes & Screens
 
-> Last updated: 2026-06-03
+> Last updated: 2026-12-20
 
 - **Status**: Reference
 - **Surface**: Desktop (Tauri v2 + Vite + React 19 + TanStack Router)

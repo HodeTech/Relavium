@@ -1,6 +1,6 @@
 # Desktop Tauri v2 Plugins
 
-> Last updated: 2026-06-03
+> Last updated: 2026-12-20
 
 - **Status**: Reference
 - **Surface**: Desktop (Tauri v2)
