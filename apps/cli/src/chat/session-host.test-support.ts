@@ -17,8 +17,15 @@ import {
 } from './test-support.js';
 import { createInMemoryEffectJournal } from '@relavium/core';
 
+type RecordedEvents = { recordedEvents: ReturnType<typeof collectSubscribedSessionEvents> };
+type FreshFixture = Awaited<ReturnType<typeof buildFreshSession>> &
+  RecordedEvents & { receipts: unknown[] };
+type RestoredFixture = Awaited<ReturnType<typeof buildRestoredSession>> & RecordedEvents;
+
 // Unit hosts use an explicit reference allocator. Persistence integration tests use the real SQLite port.
-export async function buildChatSession(opts: Parameters<typeof buildFreshSession>[0]) {
+export async function buildChatSession(
+  opts: Parameters<typeof buildFreshSession>[0],
+): Promise<FreshFixture> {
   const built = await buildFreshSession(opts);
   const receipts: unknown[] = [];
   let key = 0;
@@ -55,7 +62,9 @@ export async function buildChatSession(opts: Parameters<typeof buildFreshSession
     recordedEvents: collectSubscribedSessionEvents(built.handle),
   };
 }
-export async function buildResumedChatSession(opts: Parameters<typeof buildRestoredSession>[0]) {
+export async function buildResumedChatSession(
+  opts: Parameters<typeof buildRestoredSession>[0],
+): Promise<RestoredFixture> {
   const built = await buildRestoredSession(opts);
   built.attachEffectJournal((correlation) => createInMemoryEffectJournal(correlation));
   let key = 0;
@@ -157,7 +166,9 @@ export function deterministicIds() {
   return { now: () => tick++, uuid: () => 'sess-test-1' };
 }
 
-export async function build(overrides: Partial<Parameters<typeof buildChatSession>[0]> = {}) {
+export async function build(
+  overrides: Partial<Parameters<typeof buildChatSession>[0]> = {},
+): Promise<FreshFixture> {
   const { now, uuid } = deterministicIds();
   const built = await buildChatSession({
     requestContext: 'none',
