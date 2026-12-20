@@ -26,14 +26,14 @@ workflow:
   id: hello-pipeline
   name: Hello pipeline
   inputs:
-    - { name: who, type: string }
-    - { name: times, type: number }
+    - { name: who, type: string, required: true }
+    - { name: times, type: number, required: true }
   nodes:
     - { id: start, type: input }
     - {
         id: greet,
         type: transform,
-        transform: "({ greeting: 'Hello, ' + inputs.who + '!', count: inputs.times * 2 })",
+        transform: "({ greeting: 'Hello, ' + (inputs.who.trim() || 'world') + '!', count: inputs.times * 2 })",
       }
     - { id: out, type: output }
   edges:
@@ -56,6 +56,8 @@ In `/workflows` press `h` for history. Select the run and inspect `start`, `gree
 ## From the shell
 
 You can run the file directly without importing it. Look for `outputs.out` in `run:completed`. Replace `RUN_ID` with the full `runId` from that line.
+
+Supply both inputs. An explicit blank name (`who=`) on the command line gives `Hello, world!`. A value of `times=0` gives a count of `0`.
 
 ```bash
 relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json

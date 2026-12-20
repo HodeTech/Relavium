@@ -26,14 +26,14 @@ workflow:
   id: hello-pipeline
   name: Hello pipeline
   inputs:
-    - { name: who, type: string }
-    - { name: times, type: number }
+    - { name: who, type: string, required: true }
+    - { name: times, type: number, required: true }
   nodes:
     - { id: start, type: input }
     - {
         id: greet,
         type: transform,
-        transform: "({ greeting: 'Hello, ' + inputs.who + '!', count: inputs.times * 2 })",
+        transform: "({ greeting: 'Hello, ' + (inputs.who.trim() || 'world') + '!', count: inputs.times * 2 })",
       }
     - { id: out, type: output }
   edges:
@@ -56,6 +56,8 @@ Geçmişte `hello-pipeline` çalıştırmasını ve ardından `out` düğümün�
 ## Kabuk komutlarıyla
 
 Dosyayı içe aktarmadan da çalıştırabilirsiniz. `run:completed` satırında `outputs.out` değerine bakın. `RUN_ID` yerine aynı satırdaki tam `runId` değerini yazın.
+
+Her iki girdiyi de belirtin. Komut satırında boş bir ad (`who=`) için `Hello, world!` yazılır. `times=0` geçerlidir ve sonuç `0` olur.
 
 ```bash
 relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json

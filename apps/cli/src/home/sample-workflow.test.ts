@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { parseWorkflow } from '@relavium/core';
 import { describe, expect, it } from 'vitest';
 import { HELLO_WORKFLOW_YAML, runSample } from './sample-workflow.js';
 
@@ -8,7 +9,14 @@ describe('the built-in greeting', () => {
       readFileSync(new URL('../../../../site/hello.relavium.yaml', import.meta.url), 'utf8'),
     );
   });
+  it('requires both values when downloaded and run outside the Home form', () => {
+    expect(parseWorkflow(HELLO_WORKFLOW_YAML).workflow.inputs).toMatchObject([
+      { name: 'who', required: true },
+      { name: 'times', required: true },
+    ]);
+  });
   it.each([
+    ['Ada', 0, 0],
     ['Ada', 3, 6],
     ['İpek', 3, 6],
     ['Ada', -0.25, -0.5],
