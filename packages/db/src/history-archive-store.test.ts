@@ -29,6 +29,7 @@ import {
   mediaObjects,
   mediaReferences,
   runEffects,
+  routeUnpricedGrants,
   runEvents,
   runLeases,
   routeSpendAttempts,
@@ -683,6 +684,55 @@ it('validates the same authoritative project as the direct session reader', asyn
     otherProject,
   );
   await expect(chats().prepare('move', 'all')).rejects.toThrow(HistoryArchiveError);
+});
+
+it('excludes only the owner of unreadable terminal evidence', async () => {
+  run('healthy');
+  run('broken');
+  client.db.update(runEvents).set({ payloadJson: '{' }).where(eq(runEvents.runId, 'broken')).run();
+  const review = await maintenance().prepare();
+  expect(review).toMatchObject({ runCount: 1, excluded: 1 });
+  const { archive } = review.publish();
+  expect(
+    client.db
+      .select()
+      .from(runs)
+      .where(eq(runs.historyArchiveId, archive.id))
+      .all()
+      .map((row) => row.id),
+  ).toEqual(['healthy']);
+});
+
+it('clears all previous attribution when a standalone invocation reclaims a released grant', () => {
+  const grants = createRouteUnpricedStore(client.db);
+  const base = {
+    grantSha256: 'a'.repeat(64),
+    routeKey: 'b'.repeat(64),
+    provider: 'test',
+    route: 'test',
+    model: 'test',
+    maxInputTokens: 1,
+    maxOutputTokens: 1,
+    expiresAt: now + 1,
+    claimedAt: now,
+  };
+  expect(
+    grants.claim({
+      ...base,
+      invocationId: 'first',
+      ownerScopeSha256: 'c'.repeat(64),
+      parentSessionScopeSha256: 'd'.repeat(64),
+      runNodeId: 'node',
+    }),
+  ).toBe(true);
+  expect(grants.close(base.grantSha256, 'first', 'released')).toBe(true);
+  expect(grants.claim({ ...base, invocationId: 'next' })).toBe(true);
+  expect(client.db.select().from(routeUnpricedGrants).get()).toMatchObject({
+    invocationId: 'next',
+    ownerScopeSha256: null,
+    parentSessionScopeSha256: null,
+    runNodeId: null,
+  });
 });
 
 it('keeps an unpriced charge with its owner throughout claim and settlement', async () => {

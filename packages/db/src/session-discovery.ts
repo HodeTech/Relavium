@@ -170,14 +170,22 @@ export function listSessionPage(db: Db, options: SessionPageOptions = {}): Sessi
       ...(row.title === null ? {} : { title: row.title }),
       updatedAt: epochMsToIso(row.updatedAt),
     });
-    if (!parsed.success || typeof row.workingDir !== 'string' || row.workingDir.length === 0)
+    // Predecessor sessions have no name record until their first rename.
+    const nameRevision = row.revision ?? 0;
+    if (
+      !parsed.success ||
+      typeof row.workingDir !== 'string' ||
+      row.workingDir.length === 0 ||
+      !Number.isSafeInteger(nameRevision) ||
+      nameRevision < 0
+    )
       throw new SessionDiscoveryBoundaryError();
     return {
       id: parsed.data.id,
       agentSlug: parsed.data.agentSlug,
       updatedAt: parsed.data.updatedAt,
       ...(parsed.data.title === undefined ? {} : { title: parsed.data.title }),
-      ...(row.revision === null ? {} : { nameRevision: row.revision }),
+      nameRevision,
       ...(row.nameClipped && row.title !== null ? { clipped: true } : {}),
       workingDir: row.workingDir,
     };

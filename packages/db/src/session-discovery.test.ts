@@ -44,6 +44,20 @@ function seed(
 }
 
 describe('bounded indexed session discovery', () => {
+  it('uses revision zero for a predecessor chat and refuses an unsafe stored revision', () => {
+    seed('old');
+    seed('bad', '/other');
+    client.sqlite.exec("DELETE FROM session_names WHERE session_id = 'old'");
+    expect(store.listSessionPage({ workingDir: '/workspace' }).sessions[0]).toMatchObject({
+      id: 'old',
+      nameRevision: 0,
+    });
+    // Simulate a damaged pre-0065 database without the shape trigger.
+    client.sqlite.exec('DROP TRIGGER session_names_shape_update');
+    client.sqlite.exec("UPDATE session_names SET revision = 1.5 WHERE session_id = 'bad'");
+    expect(() => store.listSessionPage()).toThrow(SessionDiscoveryBoundaryError);
+  });
+
   it('scopes in SQL, pages ties without duplicates and excludes tombstones', () => {
     for (const id of ['a', 'b', 'c', 'é', '中']) seed(id);
     seed('other', '/workspace-child');
