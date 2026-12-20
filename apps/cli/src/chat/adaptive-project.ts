@@ -29,7 +29,12 @@ import { withAuthoringFacts } from '../authoring/preflight.js';
 import type { WorkerRoute } from '../delegation/worker-choices.js';
 import { containsCredentialText } from '../providers/definition-text-safety.js';
 import { AdaptiveEvidence, feasibleRead, type ListedKind } from './adaptive-evidence.js';
-import { assessAssignment, assignmentPacket, type AcceptedReport } from './adaptive-report.js';
+import {
+  assessAssignment,
+  assignmentPacket,
+  projectStops,
+  type AcceptedReport,
+} from './adaptive-report.js';
 import { synthesisPreference } from './adaptive-intent.js';
 import { AdaptiveRoutes, documentFor, type ChoiceHost } from './adaptive-routes.js';
 import type { RunAssignment } from './session-host.js';
@@ -286,6 +291,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   #wake: (() => void) | undefined;
   #busy = false;
   #closed = false;
+  #globalStop?: keyof typeof projectStops;
   #paused = false;
   #operatorHold = false;
   #invocations = 0;
@@ -613,7 +619,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   }
   stop(reason: 'cancelled' | 'interrupted' | 'failed' = 'cancelled') {
     if (this.#abort.signal.aborted) return;
-    this.#state.stop(reason);
+    this.#state.stop(reason, this.#globalStop && projectStops[this.#globalStop]);
     this.#abort.abort();
     this.#resumeWaiting();
     this.#publish();
@@ -641,6 +647,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
     try {
       if (
         this.#started &&
+        !this.#globalStop &&
         this.options.retain &&
         this.#routes.current() &&
         ['complete', 'partial', 'failed'].includes(this.view.observation.status)
@@ -852,6 +859,7 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
   }
 
   async run(op: AdaptiveOperation, signal: AbortSignalLike | undefined): Promise<AdaptiveReply> {
+    if (this.#globalStop) return refused(projectStops[this.#globalStop]);
     if (
       this.#busy ||
       signal?.aborted ||
@@ -1506,6 +1514,13 @@ export class AdaptiveProject implements AdaptiveWorkflowHost {
         }
       }
       const accepted = this.#state.settle(job, outcome.result, this.#clock());
+      if (outcome.globalStop) {
+        // Fence new admissions and signal every live sibling before
+        // releasing this slot. Existing receipts still drain on close.
+        this.#globalStop ??= outcome.globalStop;
+        this.stop('failed');
+        return;
+      }
       if (accepted && outcome.report) this.#receipts.set(a.id, outcome.report);
       if (
         outcome.question &&

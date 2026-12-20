@@ -47,7 +47,17 @@ export interface ReportOutcome {
   readonly result: AdaptiveSettlement;
   readonly report?: AcceptedReport;
   readonly question?: string;
+  readonly globalStop?: keyof typeof projectStops;
 }
+
+// Only fixed host explanations cross into Activity and the planner.
+export const projectStops = {
+  budget: 'Conversation budget reached. Review /cost before starting new work.',
+  accounting:
+    'Conversation accounting could not be verified. Check /cost before starting new work.',
+  policy:
+    'Workflow policy does not allow this pause. Review the workflow before starting new work.',
+} as const;
 
 export function assignmentPacket(
   task: AdaptiveAttempt,
@@ -116,14 +126,27 @@ export function assessAssignment(
       ? undefined
       : result.summary?.find((row) => row.nodeId === 'inspect');
   const proof = node?.evidence;
-  if (proof?.send === 'unknown' || proof?.send === 'invoked' || (!proof && entered))
+  const uncertain = proof?.send === 'unknown' || proof?.send === 'invoked' || (!proof && entered);
+  const failureClass =
+    result.status === 'failed' || result.status === 'refused' ? result.failureClass : undefined;
+  if (failureClass === 'budget' || failureClass === 'accounting' || failureClass === 'policy')
+    return {
+      globalStop: failureClass,
+      result: {
+        state: uncertain ? 'unknown' : 'failed',
+        reason:
+          projectStops[failureClass] +
+          (uncertain ? ' Delivery uncertain. Verify provider usage.' : ''),
+      },
+    };
+  if (uncertain)
     return {
       result: {
         state: 'unknown',
         reason: 'Delivery uncertain. Verify provider usage before any new work.',
       },
     };
-  if (result.status === 'failed' && result.cancelled)
+  if ((result.status === 'failed' && result.cancelled) || failureClass === 'cancelled')
     return { result: { state: 'cancelled', reason: 'Cancelled.' } };
   if (proof?.delivery === 'empty-collection')
     return failure('Empty report. Check the required fields before repair.');

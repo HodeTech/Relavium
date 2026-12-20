@@ -112,6 +112,44 @@ function setup(
 }
 describe('activity and recipient ownership', () => {
   it.each([
+    { role: 'review', brief: 'No review with two.' },
+    { role: 'review', brief: 'Avoid reviews with two.' },
+    { role: 'review', brief: 'Do not use reviews by two.' },
+    { role: 'scout', brief: 'two ile projeyi incelemeyin.' },
+    { role: 'scout', brief: 'two modeli olmasın.' },
+    { role: 'synthesis', brief: 'two ajanıyla sentezlemeyin.' },
+    { role: 'synthesis', brief: 'two ile sentez yapmayın.' },
+  ])('checks negative role constraints before admission · $brief', async ({ brief, role }) => {
+    const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
+    const { project, key, execute } = setup({ brief, intent: 'review', review });
+    try {
+      for (const model of ['two', 'one']) {
+        const choice = await key(role === 'synthesis' ? 'synthesis' : 'workflow', model);
+        const assignment =
+          role === 'scout'
+            ? { scout: { ...plan.scout, choice } }
+            : role === 'review'
+              ? { reviewers: [choice] }
+              : { synthesis: choice };
+        const result = await project.run(
+          { ...start, operation: model, plan: { ...plan, ...assignment } },
+          undefined,
+        );
+        if (model === 'two') {
+          expect(result.status).toBe('refused');
+          expect(review).not.toHaveBeenCalled();
+          expect(execute).not.toHaveBeenCalled();
+        } else {
+          expect(result.status, result.reason).toBe('ok');
+          expect(review).toHaveBeenCalledOnce();
+          await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+        }
+      }
+    } finally {
+      await project.close();
+    }
+  });
+  it.each([
     'Do not use two for synthesis.',
     'Sentez için two kullanma.',
     'Do not synthesize with two.',
@@ -911,12 +949,12 @@ it('keeps a pinned report through idle pressure and expires its unpinned row', a
   expect(retention.usage.held).toBe(0);
 });
 
-function scheduling(large?: 'question' | 'report' | 'kind' | 'linked') {
+function scheduling(large?: 'question' | 'report' | 'kind' | 'linked', concurrency = 2) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'adaptive-scheduling-')));
   const workspaceDir = join(home, 'project');
   mkdirSync(join(workspaceDir, 'docs'), { recursive: true });
   writeFileSync(join(workspaceDir, 'docs', 'file'), 'note');
-  const tree = new DelegationTree(2);
+  const tree = new DelegationTree(concurrency);
   const retain = vi.fn<NonNullable<ProjectOptions['retain']>>();
   const review = vi.fn<ProjectOptions['review']>(() => Promise.resolve(true));
   const { project, choices } = setup({
@@ -1032,6 +1070,96 @@ function scheduling(large?: 'question' | 'report' | 'kind' | 'linked') {
     },
   };
 }
+
+it.each([
+  { status: 'refused', failureClass: 'budget' },
+  { status: 'failed', failureClass: 'budget' },
+  { status: 'failed', failureClass: 'accounting' },
+  { status: 'failed', failureClass: 'policy' },
+] as const)('blocks queued work and repairs after a $status $failureClass stop', async (stop) => {
+  const { project, execute, tree, begin, task, revise, send, close } = scheduling(undefined, 1);
+  try {
+    await begin();
+    execute.mockResolvedValueOnce({ ...stop, reason: 'Untrusted private cause' });
+    await revise('jobs', [task('first'), task('queued')]);
+    await vi.waitFor(() => expect(project.view.observation.status).toBe('failed'));
+    const reason = project.view.observation.jobs[1]?.reason;
+    expect(reason).toContain(stop.failureClass);
+    expect(project.open()).toBe(false);
+    expect(project.view.observation.jobs).toMatchObject([
+      { id: 'scout', state: 'usable' },
+      { id: 'first', state: 'failed', reason },
+      { id: 'queued', state: 'cancelled', reason, attempt: 0 },
+    ]);
+    expect(project.view.usage.at(-1)).toMatchObject({ id: 'first', requests: 0, reason });
+    expect(JSON.stringify(project.view)).not.toContain('Untrusted private cause');
+    const repair = await send({
+      action: 'repair',
+      operation: 'repair',
+      id: 'first',
+      attempt: 1,
+      reason: 'Try again',
+      instruction: 'Read the folder again',
+    });
+    expect(repair).toMatchObject({ status: 'refused', reason });
+    expect(await revise('more', [task('next')])).toMatchObject({ status: 'refused', reason });
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(tree.active).toBe(0);
+  } finally {
+    await close();
+  }
+});
+
+it('drains running siblings without treating an uncertain delivery as cancelled', async () => {
+  const { project, execute, begin, tree, task, revise, close } = scheduling();
+  try {
+    await begin();
+    let stopFirst: (() => void) | undefined;
+    const siblingStarted = new Promise<void>((resolve) => {
+      stopFirst = resolve;
+    });
+    execute.mockImplementation(async (job, signal) => {
+      if (String(job.inputs['packet']).includes('"jobId":"first"')) {
+        await siblingStarted;
+        return { status: 'failed', failureClass: 'accounting', reason: 'Ledger failure' };
+      }
+      job.adaptive.attempts.invoked?.();
+      stopFirst?.();
+      await new Promise<void>((resolve) =>
+        signal.addEventListener('abort', () => resolve(), { once: true }),
+      );
+      return { status: 'failed', cancelled: true, reason: 'Stopped' };
+    });
+    await revise('jobs', [task('first'), task('running'), task('queued')]);
+    await vi.waitFor(() => expect(project.view.observation.status).toBe('failed'));
+    expect(project.view.observation.jobs.slice(1)).toMatchObject([
+      { state: 'failed' },
+      { state: 'unknown' },
+      { state: 'cancelled', attempt: 0 },
+    ]);
+    expect(project.view.observation.jobs[1]?.reason).toContain('accounting');
+    expect(project.view.observation.jobs[2]?.reason).toContain('uncertain');
+    expect(execute).toHaveBeenCalledTimes(3);
+    expect(tree.active).toBe(0);
+  } finally {
+    await close();
+  }
+});
+
+it('keeps private failure text from acquiring budget authority', async () => {
+  const { project, execute, begin, task, revise, settled, close } = scheduling(undefined, 1);
+  try {
+    await begin();
+    execute.mockResolvedValueOnce({ status: 'failed', reason: 'budget_exceeded' });
+    await revise('jobs', [task('first'), task('next')]);
+    await settled('next');
+    expect(project.view.observation.status).toBe('active');
+    expect(project.view.observation.jobs[1]?.state).toBe('failed');
+  } finally {
+    await close();
+  }
+});
+
 it('continues the same reviewer after a file change without refreshing the earlier report', async () => {
   const source = scheduling('kind');
   try {

@@ -123,7 +123,7 @@ function reasonOf(cause: unknown): string {
 }
 
 function refused(reason: string): RunWorkflowResult {
-  return { status: 'refused', reason };
+  return { status: 'refused', failureClass: 'local', reason };
 }
 
 function budgetFor(
@@ -206,6 +206,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     return {
       status: 'failed',
       reason: 'The turn was stopped; the workflow did not start.',
+      failureClass: 'cancelled',
       cancelled: true,
     };
   let parsed: ReturnType<typeof detectAndParse>;
@@ -230,15 +231,29 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     );
   const timeoutMs = Math.min(spec.timeout_ms ?? DEFAULT_INLINE_TIMEOUT_MS, MAX_INLINE_TIMEOUT_MS);
   const maxParallel = Math.min(spec.max_parallel ?? MAX_INLINE_PARALLEL, MAX_INLINE_PARALLEL);
-  const parentSpent = input.parentSpentMicrocents();
+  let parentSpent: number;
+  try {
+    parentSpent = input.parentSpentMicrocents();
+  } catch {
+    parentSpent = Number.NaN;
+  }
+  if (!Number.isSafeInteger(parentSpent) || parentSpent < 0)
+    return {
+      status: 'refused',
+      failureClass: 'accounting',
+      reason:
+        'The conversation usage ledger could not be read. Review /cost before running a workflow.',
+    };
   if (
     input.parentCapMicrocents !== undefined &&
     input.parentCapMicrocents > 0 &&
     parentSpent >= input.parentCapMicrocents
   )
-    return refused(
-      'The conversation has reached its budget. Review /cost before running a workflow.',
-    );
+    return {
+      status: 'refused',
+      failureClass: 'budget',
+      reason: 'The conversation has reached its budget. Review /cost before running a workflow.',
+    };
   const budget = budgetFor(
     spec.budget,
     input.parentCapMicrocents,
@@ -275,12 +290,13 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       },
     });
   } catch (cause) {
-    return { status: 'failed', reason: reasonOf(cause) };
+    return { status: 'failed', failureClass: 'local', reason: reasonOf(cause) };
   }
   if (isAborted())
     return {
       status: 'failed',
       reason: 'The turn was stopped; the workflow did not start.',
+      failureClass: 'cancelled',
       cancelled: true,
     };
   const receipts = new InlineReceipts();
@@ -406,12 +422,15 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   // The model, Activity and listener notices are public sinks. A storage
   // exception may contain database details or absolute paths.
   if (failure) costFailure = 'The conversation usage ledger could not be updated.';
+  if (departureFault && input.adaptive)
+    costFailure ??= 'The engine could not verify the final cost record.';
   const cause = failed?.error.nodeId;
+  const budgetStopped = budgetPaused || failed?.error.code === 'budget_exceeded';
   const summary = receipts.finish(
     workflow,
     timedOut
       ? 'timeout'
-      : budgetPaused || failed?.error.code === 'budget_exceeded'
+      : budgetStopped
         ? 'budget'
         : cause
           ? 'run-failure'
@@ -440,6 +459,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   if (costFailure !== undefined)
     return {
       status: 'failed',
+      failureClass: 'accounting',
       reason:
         (failureNote && cause ? failureNote + ' ' : '') +
         `The inline workflow ${
@@ -463,18 +483,20 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
       durationMs: completed.durationMs,
       note: `Inline workflow ${workflow.workflow.id} completed. Its output nodes are in this result; the run used read-only project tools and is inspectable in /activity → Workflows.${costNote}${usageNote}${cleanupNote}`,
     };
-  if ((aborted || isAborted()) && !failed && !paused && !timedOut)
+  if ((aborted || isAborted()) && !failed && !paused && !budgetStopped && !timedOut)
     return {
       status: 'failed',
       reason: `The turn was stopped; the inline workflow was cancelled.${cleanupNote}`,
+      failureClass: 'cancelled',
       cancelled: true,
       summary,
       ...accounting,
     };
-  if (paused)
+  if (paused || budgetPaused)
     return {
       status: 'failed',
-      reason: budgetPaused
+      failureClass: budgetStopped ? 'budget' : 'policy',
+      reason: budgetStopped
         ? 'The inline workflow would exceed the conversation budget. Review /cost before retrying.'
         : 'The inline workflow paused on a gate or media job, which an inline run cannot answer.',
       summary,
@@ -483,6 +505,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   if (timedOut)
     return {
       status: 'failed',
+      failureClass: budgetStopped ? 'budget' : 'local',
       reason: `The inline workflow exceeded its ${String(timeoutMs)} ms time limit.${cleanupNote}`,
       ...(failed ? { partialOutputs: failed.partialOutputs } : {}),
       summary,
@@ -491,6 +514,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
   if (failed !== undefined)
     return {
       status: 'failed',
+      failureClass: budgetStopped ? 'budget' : 'local',
       reason: inlineFailure(failed, summary) + cleanupNote,
       partialOutputs: failed.partialOutputs,
       summary,
@@ -498,6 +522,7 @@ export async function runInlineWorkflow(input: InlineWorkflowInput): Promise<Run
     };
   return {
     status: 'failed',
+    failureClass: 'local',
     reason: 'The inline workflow ended without a terminal event.',
     summary,
     ...accounting,

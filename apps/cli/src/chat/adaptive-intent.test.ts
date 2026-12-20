@@ -484,7 +484,11 @@ it.each([
   'Nihai ajan olmasın.',
   'Son ajanı kullanma.',
   'Sentez yapma.',
+  'Sentez yapmayın.',
+  'Son modeli kullanmayın.',
+  'Son ajanı seçmeyelim.',
   'Sonuçları birleştirme.',
+  'Sonuçları birleştirmeyin.',
 ])('lets a negated step win over a synthesis request · %s', (clause) => {
   const brief = 'Review and combine the results. ' + clause;
   expect(synthesisPreference(brief)).toBe('excluded');
@@ -509,6 +513,14 @@ it.each([
   'Sentez için Grok kullanma.',
   "Grok'u sentez için kullanma.",
   'Grok ile birleştirme.',
+  'Grok ile sentezlemeyin.',
+  'Grok ile birleştirmeyin.',
+  'Grok ile uzlaştırmayın.',
+  'Grok ajanıyla sentezlemeyin.',
+  'Grok ajanı ile sentezlemeyelim.',
+  'Grok ile sentez yapmayın.',
+  'No synthesis by Grok.',
+  'Avoid synthesizing the results with Grok.',
 ])('allows other synthesis recipients but never the excluded one · %s', (brief) => {
   const grok = { provider: 'xai', model: 'grok-4.7' };
   const other = { provider: 'other', model: 'savant' };
@@ -527,15 +539,58 @@ it.each([
     ),
   ).toBe('savant');
 });
-it.each(['Do not use Grok for reviews.', 'İncelemeler için Grok kullanma.'])(
-  'keeps a negative reviewer constraint on its role · %s',
+it.each([
+  'Do not use Grok for reviews.',
+  'İncelemeler için Grok kullanma.',
+  'No review with Grok.',
+  'Avoid reviews with Grok.',
+  'Do not use reviews with Grok.',
+  'Avoid reviews by the Grok model.',
+  'No reviewers using Grok.',
+])('keeps a negative reviewer constraint on its role · %s', (brief) => {
+  const grok = { provider: 'xai', model: 'grok-4.7' };
+  expect(requestedRecipient(brief, 'review')).toBeUndefined();
+  expect(recipientAllowed(brief, 'review', grok)).toBe(false);
+  expect(recipientAllowed(brief, 'review', { provider: 'other', model: 'savant' })).toBe(true);
+  expect(synthesisPreference(brief)).toBe('optional');
+  expect(recipientAllowed(brief, 'scout', grok)).toBe(true);
+});
+it.each([
+  'Grok kullanmayın.',
+  "Grok'u seçmeyin.",
+  'Grok atamayın.',
+  'Grok kullanmayalım.',
+  'Grok seçmeyelim.',
+  'Grok atamayalım.',
+  'Grok modeli olmasın.',
+  'Grok ajanı olmasın.',
+  'Grok modeli kullanma.',
+])('applies an unqualified Turkish exclusion to every role · %s', (brief) => {
+  expect(synthesisPreference(brief)).toBe('optional');
+  for (const role of ['scout', 'review', 'synthesis'] as const) {
+    expect(requestedRecipient(brief, role)).toBeUndefined();
+    expect(recipientAllowed(brief, role, { provider: 'xai', model: 'grok-4.7' })).toBe(false);
+    expect(recipientAllowed(brief, role, { provider: 'other', model: 'savant' })).toBe(true);
+  }
+});
+it.each(['Grok ile incelemeyin.', 'Grok ile keşfetmeyin.', 'Grok’la projeyi incelemeyelim.'])(
+  'keeps the Turkish scout exclusion local to discovery · %s',
   (brief) => {
-    const grok = { provider: 'xai', model: 'grok-4.7' };
-    expect(requestedRecipient(brief, 'review')).toBeUndefined();
-    expect(recipientAllowed(brief, 'review', grok)).toBe(false);
-    expect(recipientAllowed(brief, 'scout', grok)).toBe(true);
+    const route = { provider: 'xai', model: 'grok-4.7' };
+    expect(requestedRecipient(brief, 'scout')).toBeUndefined();
+    expect(recipientAllowed(brief, 'scout', route)).toBe(false);
+    expect(recipientAllowed(brief, 'scout', { provider: 'other', model: 'savant' })).toBe(true);
+    expect(recipientAllowed(brief, 'review', route)).toBe(true);
+    expect(synthesisPreference(brief)).toBe('optional');
   },
 );
+it('distinguishes a Turkish imperative from a longer word', () => {
+  expect(requestedRecipient('Grok ile inceleyin.', 'scout')).toBe('grok');
+  expect(requestedRecipient('Grok ile incelemeler.', 'scout')).toBeUndefined();
+  expect(requestedRecipient('Grok ile sentezleyelim.', 'synthesis')).toBe('grok');
+  expect(requestedRecipient('Grok ile sentezleme sırasında.', 'synthesis')).toBeUndefined();
+  expect(synthesisPreference('Sentez yapmalısın.')).toBe('required');
+});
 it.each([
   'Do not use Grok for reviews or synthesis.',
   'Do not use Grok for reviews or final synthesis.',

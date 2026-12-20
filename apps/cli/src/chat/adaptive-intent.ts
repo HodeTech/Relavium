@@ -140,9 +140,11 @@ const duties = [
   String.raw`\s+(?:for|as|to)\s+(?:(?:the|all|a)\s+)?(${dutyNoun})\b`,
   ...Array.from({ length: 2 }, () => String.raw`(?:${nextDuty}(${dutyNoun})\b)?`),
 ].join('');
-const excludedModel =
-  /(?:(?:the|an?)\s+)?(?!(?:using|use|including|a|the|any|final|synthesis|synthesi[sz]e|reconcile|combine|merge|separate|an)\b)([\w.-]+)(?:\s+(?:model|agent|provider)\b)?/u
-    .source;
+const excludedModel = String.raw`(?:(?:the|an?)\s+)?(?!(?:${dutyNoun}|using|use|including|a|the|any|final|separate|an)\b)([\w.-]+)(?:\s+(?:model|agent|provider)\b)?`;
+const excludeDutyRecipient = new RegExp(
+  String.raw`\b(?:no|not|never|don['’]t|avoid|skip|without|omit|exclude)\s+(?:(?:use|using|include|including|choose|choosing|assign|assigning|require|requiring)\s+)?(?:(?:the|an?|any)\s+)?(${dutyNoun}|synthesi[sz]ing|reconciling|combining|merging)(?:\s+the\s+(?:results|findings|reports|evidence|project|repo))?\s+(?:with|using|by)\s+${excludedModel}`,
+  'giu',
+);
 const negativeCommand =
   /\b(?:(?:not|never|don['’]t|avoid|skip|without)\s+(?:use|using|include|including|choose|choosing|assign|assigning|require|requiring|ask|asking)|exclude|omit|avoid|skip)\s+/u
     .source;
@@ -164,6 +166,40 @@ const excludeRecipient = new RegExp(
   'giu',
 );
 const excludeFromRole = new RegExp(String.raw`\bno\s+${excludedModel}${duties}`, 'giu');
+
+// Share Turkish case markers and verb boundaries across both passes.
+// A formal negative such as "sentezlemeyin" must never match "sentezle".
+const wordEnd = /(?![\p{L}\p{M}\p{N}_])/u.source;
+const nameStart = /(?<![\p{L}\p{M}\p{N}_.-])/u.source;
+const turkishName = /([\p{L}\p{M}\p{N}_.-]+)/u.source;
+const negativeEnding = /(?:y[ıi]n(?:[ıi]z)?|y[ae]l[ıi]m)?/u.source;
+const instrumental = /(?:['’]y?l[ae]|\s+(?:ile|ajanıyla|modeliyle|(?:ajanı|modeli)\s+ile))/u.source;
+const receiver = String.raw`${nameStart}${turkishName}${instrumental}\s+(?:projeyi\s+)?`;
+const receiverVerbs = /incele|keşfet|birleştir|uzlaştır|sentez yap|sentezle/u.source;
+const excludeTurkishReceiver = new RegExp(
+  String.raw`${receiver}(${receiverVerbs})m[ae]${negativeEnding}${wordEnd}`,
+  'giu',
+);
+const requestedTurkishReceiver = new RegExp(
+  String.raw`${receiver}(${receiverVerbs}|sentez(?!\s+yap))(?:y?[ıiuü]n(?:[ıiuü]z)?|y?[ae]l[ıi]m)?${wordEnd}`,
+  'giu',
+);
+const turkishDuty = /sentezde|incelemelerde|keşifte/u.source;
+const turkishRole =
+  /sentez|birleştirme|inceleme\p{L}*|keşif|(?:son|nihai|final) (?:model|ajan|yanıt)/u.source;
+const excludeTurkishModel = new RegExp(
+  nameStart +
+    String.raw`(?:(${turkishDuty}|(?:${turkishRole})\s+için)\s+)?` +
+    String.raw`${turkishName}(?:['’]y?[ıiuü]|\s+(?:modeli|ajanı)(?:n[ıi])?)?` +
+    String.raw`(?:\s+(${turkishDuty}|(?:${turkishRole})\s+(?:için|olarak)))?` +
+    String.raw`\s+(?:(?:kullanma|seçme|atama)${negativeEnding}|olmasın|istemi(?:yorum|yoruz))${wordEnd}`,
+  'giu',
+);
+const excludeTurkishSynthesis = new RegExp(
+  String.raw`(?:(?:(?:son|nihai|final) (?:modeli?|ajanı?)|sentez|birleştirme) (?:olmasın|istemiyorum|yok|(?:yapma|kullanma|ekleme|seçme)${negativeEnding})|` +
+    String.raw`(?:sonuçları|bulguları) (?:birleştirme|uzlaştırma)${negativeEnding})${wordEnd}`,
+  'u',
+);
 
 /** Remove only explicit negative directives, preserving the rest of the
  * sentence for positive assignment. Excluding a recipient does not
@@ -188,26 +224,24 @@ function recipientConstraints(brief: string, role: Role) {
   const positive = brief
     .normalize('NFKC')
     .replaceAll('İ', 'i')
+    // Consume the entire role-first phrase before a generic negative
+    // command can mistake its duty for a model or leave a positive tail.
+    .replace(excludeDutyRecipient, (_: string, duty: string, name: string) => exclude(name, duty))
     .replace(excludeRecipient, excludeNamed)
     .replace(excludeFromRole, excludeNamed)
-    .replace(
-      /\b(?:not|never|don['’]t|avoid|skip|without)\s+(synthesi[sz](?:e|ing)|reconcil(?:e|ing)|combin(?:e|ing)|merg(?:e|ing)|reviews?|scout|inspect)(?:\s+the\s+(?:results|findings|reports|evidence))?\s+(?:with|using|by)\s+(?:(?:the|an?)\s+)?([\w.-]+)(?:\s+(?:model|agent))?/giu,
-      (_: string, duty: string, name: string) => exclude(name, duty),
-    )
     .replace(
       /(?<![\p{L}\p{M}\p{N}_.-])((?:son|nihai|final) (?:model|ajan|yanıt)|sentez(?:de| için)|incelemelerde|keşifte)\s+([\p{L}\p{M}\p{N}_.-]+)(?: modeli)?\s+olmasın(?!\p{L})/giu,
       (_: string, duty: string, name: string) => exclude(name, duty),
     )
     .replace(
-      /(?<![\p{L}\p{M}\p{N}_.-])(?:(sentezde|incelemelerde|keşifte|(?:sentez|birleştirme|inceleme\p{L}*|keşif|son (?:model|ajan|yanıt))\s+için)\s+)?([\p{L}\p{M}\p{N}_.-]+)(?:['’][ıiuü]|['’]y[ıiuü]| modelini)?(?:\s+(sentezde|incelemelerde|keşifte|(?:sentez|birleştirme|inceleme\p{L}*|keşif|(?:son|nihai|final) (?:model|ajan|yanıt))\s+(?:için|olarak)))?\s+(?:kullanma|seçme|atama|olmasın|istemi(?:yorum|yoruz))(?!\p{L})/giu,
+      excludeTurkishModel,
       (phrase: string, prefix: string | undefined, name: string, suffix?: string) =>
-        /^(?:model|modeli|ajan|ajanı|sentez|birleştirme)$/iu.test(name)
+        /^(?:son|nihai|final|model|modeli|ajan|ajanı|sentez|birleştirme)$/iu.test(name)
           ? phrase
           : exclude(name, prefix ?? suffix),
     )
-    .replace(
-      /(?<![\p{L}\p{M}\p{N}_.-])([\p{L}\p{M}\p{N}_.-]+)(?:['’]y?l[ae]|\s+(?:ile|ajanıyla|modeliyle))\s+(?:projeyi\s+)?(incele|keşfet|birleştir|uzlaştır|sentez yap|sentezle)m[ae](?!\p{L})/giu,
-      (_: string, name: string, duty: string) => exclude(name, duty),
+    .replace(excludeTurkishReceiver, (_: string, name: string, duty: string) =>
+      exclude(name, duty),
     );
   const requested = positiveRecipient(positive, role, excluded);
   return { positive, excluded, requested };
@@ -224,13 +258,7 @@ function synthesisRule({ positive, requested }: ReturnType<typeof recipientConst
     .toLowerCase()
     .replaceAll('i\u0307', 'i')
     .replace(/\s+/gu, ' ');
-  if (
-    excludeSynthesis.test(text) ||
-    /(?:(?:son|nihai|final) (?:modeli?|ajanı?)|sentez|birleştirme) (?:olmasın|istemiyorum|yapma|yok|kullanma|ekleme|seçme)|(?:sonuçları|bulguları) (?:birleştirme|uzlaştırma)(?!\p{L})/u.test(
-      text,
-    )
-  )
-    return 'excluded';
+  if (excludeSynthesis.test(text) || excludeTurkishSynthesis.test(text)) return 'excluded';
   // Align the opening schema with the same named-role check used at admission.
   if (requested) return 'required';
   return /(?:reconcile|synthesi[sz]|synthesis|final model|combine the|merge the|birleştir|sentez|uzlaştır)/u.test(
@@ -320,9 +348,7 @@ function positiveRecipient(normalized: string, role: Role, excluded: ReadonlySet
   // before the verb alone is usually the object. In particular, ASCII
   // word boundaries can split the ending of 'ajanıyla' into a name.
   if (role !== 'review') {
-    const receiver =
-      /(?<![\p{L}\p{M}\p{N}_.-])([\p{L}\p{M}\p{N}_.-]+)(?:['’]y?l[ae]|\s+(?:ile|ajanıyla|modeliyle|(?:ajanı|modeli)\s+ile))\s+(?:projeyi\s+)?(incele|keşfet|birleştir|uzlaştır|sentez)/giu;
-    for (const [, name, verb] of text.matchAll(receiver)) {
+    for (const [, name, verb] of text.matchAll(requestedTurkishReceiver)) {
       if (
         !name ||
         !verb ||

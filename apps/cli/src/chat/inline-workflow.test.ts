@@ -264,7 +264,7 @@ describe('an inline generated workflow', () => {
       parentSpentMicrocents: () => 0,
       signal: controller.signal,
     });
-    expect(result).toMatchObject({ status: 'failed', cancelled: true });
+    expect(result).toMatchObject({ status: 'failed', failureClass: 'cancelled', cancelled: true });
   });
 
   it('returns the cost already paid before a timeout, not zero', async () => {
@@ -396,7 +396,11 @@ workflow:
         homeDir: home,
         parentSpentMicrocents: () => 0,
       });
-      expect(result).toMatchObject({ status: 'failed', costComplete: false });
+      expect(result).toMatchObject({
+        status: 'failed',
+        failureClass: 'accounting',
+        costComplete: false,
+      });
       if (result.status !== 'failed') throw new Error('Missing cost error');
       expect(result.reason).toContain('could not verify the final cost record');
       expect(result.partialOutputs).toBeDefined();
@@ -456,6 +460,7 @@ workflow:
     expect(result.status).toBe('failed');
     if (result.status !== 'failed') return;
     expect(result.cancelled).toBeUndefined();
+    expect(result.failureClass).toBe('accounting');
     expect(result.reason).toContain('cost could not be recorded');
     expect(JSON.stringify(result)).not.toContain('private /path');
   });
@@ -486,6 +491,7 @@ workflow:
     expect(result.status, result.status === 'refused' ? result.reason : '').toBe('failed');
     if (result.status !== 'failed') return;
     expect(result.cancelled).toBeUndefined();
+    expect(result.failureClass).toBe('accounting');
     expect(result.reason).toContain('cost could not be recorded');
     expect(JSON.stringify(result)).not.toContain('private /path');
   });
@@ -590,9 +596,72 @@ workflow:
       parentCapMicrocents: 100,
       parentSpentMicrocents: () => 100,
     });
-    expect(result.status).toBe('refused');
+    expect(result).toMatchObject({ status: 'refused', failureClass: 'budget' });
     if (result.status === 'refused') expect(result.reason).toContain('budget');
     expect(build).not.toHaveBeenCalled();
+  });
+
+  it('classifies an admitted workflow stopped by the remaining budget', async () => {
+    const { cwd, home } = root();
+    const result = await runInlineWorkflow({
+      yaml: WORKFLOW,
+      providers: scriptedResolver([textTurn('not sent')]),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentCapMicrocents: 100,
+      parentSpentMicrocents: () => 99,
+    });
+    expect(result).toMatchObject({ status: 'failed', failureClass: 'budget' });
+    if (result.status === 'failed')
+      expect(result.summary).toContainEqual(expect.objectContaining({ code: 'budget_exceeded' }));
+  });
+
+  it('keeps an unreadable parent ledger private and refuses before building', async () => {
+    const { cwd, home } = root();
+    const build = vi.spyOn(engineBuilder, 'buildEngine');
+    const result = await runInlineWorkflow({
+      yaml: WORKFLOW,
+      providers: scriptedResolver([]),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentSpentMicrocents: () => {
+        throw new Error('private /path/to/history.db');
+      },
+    });
+    expect(result).toMatchObject({ status: 'refused', failureClass: 'accounting' });
+    expect(JSON.stringify(result)).not.toContain('private /path');
+    expect(build).not.toHaveBeenCalled();
+  });
+
+  it('keeps a budget pause distinct from an ordinary workflow pause', async () => {
+    const { cwd, home } = root();
+    // The inline policy normally forces fail. Exercise a host returning a budget gate.
+    const spy = vi.spyOn(WorkflowEngine.prototype, 'start');
+    spy.mockImplementationOnce(function (this: WorkflowEngine, input) {
+      spy.mockRestore();
+      return this.start({
+        ...input,
+        workflow: {
+          ...input.workflow,
+          workflow: {
+            ...input.workflow.workflow,
+            budget: { max_cost_microcents: 1, on_exceed: 'pause_for_approval' },
+          },
+        },
+      });
+    });
+    const result = await runInlineWorkflow({
+      yaml: WORKFLOW,
+      providers: scriptedResolver([]),
+      workspaceDir: cwd,
+      fsScopeTier: 'sandboxed',
+      homeDir: home,
+      parentSpentMicrocents: () => 0,
+    });
+    expect(result).toMatchObject({ status: 'failed', failureClass: 'budget' });
+    if (result.status === 'failed') expect(result.reason).toContain('would exceed');
   });
 
   it('does not infer a read grant from an absent parent offer', async () => {
