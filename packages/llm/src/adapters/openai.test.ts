@@ -92,6 +92,37 @@ const okResponse = (): Response =>
     headers: { 'content-type': 'application/json' },
   });
 
+it.each([200, 400])(
+  'joins an exact one-shot SDK request on HTTP %i before host teardown',
+  async (status) => {
+    const fetch = vi.fn(() =>
+      Promise.resolve(
+        status === 200
+          ? okResponse()
+          : Response.json({ error: { message: 'invalid' } }, { status }),
+      ),
+    );
+    const adapter = createOpenAiAdapter({ fetch });
+    const retained: Promise<unknown>[] = [];
+    const result = adapter.generate(
+      { model: 'gpt-5.5', messages: [], exactOneShot: true },
+      'fixture',
+      {
+        retainWork(factory) {
+          const work = factory();
+          retained.push(work);
+          return work;
+        },
+      },
+    );
+    if (status === 200) await expect(result).resolves.toMatchObject({ stopReason: 'stop' });
+    else await expect(result).rejects.toBeInstanceOf(LlmProviderError);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(retained).toHaveLength(1);
+    await Promise.all(retained);
+  },
+);
+
 describe('per-model request-capability gating (ADR-0071 amendment)', () => {
   afterEach(clearCatalogRefresh);
   const messages = [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }];

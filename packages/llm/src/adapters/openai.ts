@@ -1702,9 +1702,11 @@ export function createOpenAiAdapter(deps: OpenAiAdapterDeps = {}): LlmProvider {
           options?.nativeInvocationStarted?.();
           return client.chat.completions.create(body, requestOptions);
         };
+        // The SDK's APIPromise parses through its own then(). The lifetime owner observes
+        // native promises, so adopt that result here just as the async retry path does.
         const invoke = () =>
           req.exactOneShot === true
-            ? create()
+            ? Promise.resolve(create())
             : createWithParamFallback(
                 create,
                 providerId,
