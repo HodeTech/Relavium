@@ -272,20 +272,25 @@ function buildRouteAdapter(
     ...(reportedInputLimit === undefined ? {} : { reportedInputLimit }),
     ...(accountOutputLimit === undefined ? {} : { accountOutputLimit }),
     async fetch(...args) {
+      const limit = (message: string) =>
+        new LlmProviderError(
+          makeLlmError({
+            provider: route.provider,
+            kind: 'bad_request',
+            code: 'route_request_limit',
+            message,
+          }),
+        );
+      if (sharedWindow && !fitsSharedWindow(sharedWindow, args[1]?.body))
+        throw limit(
+          'The prompt and output allowance share one context window. Shorten the prompt or lower max_tokens.',
+        );
       try {
-        if (sharedWindow && !fitsSharedWindow(sharedWindow, args[1]?.body))
-          throw new ProviderRequestLimitError();
         return await transport(...args);
       } catch (error) {
         if (error instanceof ProviderRequestLimitError)
-          throw new LlmProviderError(
-            makeLlmError({
-              provider: route.provider,
-              kind: 'bad_request',
-              code: 'route_request_limit',
-              message:
-                'This request exceeds the approved route input limit. Shorten the prompt or choose a model with a larger reviewed limit.',
-            }),
+          throw limit(
+            'This request exceeds the approved route input limit. Shorten the prompt or choose a model with a larger reviewed limit.',
           );
         if (
           error instanceof ProviderRouteAdmissionError ||
