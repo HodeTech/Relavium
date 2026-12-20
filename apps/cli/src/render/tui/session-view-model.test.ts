@@ -1,3 +1,4 @@
+import { TurnUsage } from './turn-usage.js';
 import { QUEUE_NOTICE } from './type-ahead-queue.js';
 import { groupToolCalls, NO_EXPANDED_GROUPS } from './tool-fold.js';
 import type { SessionStreamHandleEvent } from '@relavium/core';
@@ -43,6 +44,7 @@ function events() {
   const NODE = 'relavium-chat';
   const MODEL = 'claude-sonnet-4-6';
   return {
+    stamp,
     started: (): SessionStreamHandleEvent => ({
       type: 'session:started',
       ...stamp(),
@@ -699,21 +701,54 @@ describe('session-view-model', () => {
   );
 
   it('preserves confirmed zero, incomplete usage and failover in the blank reply and its copy', () => {
-    const e = events();
-    const before = reduceAll([e.started(), e.turnStarted(), e.cost(0, 'backup'), e.token('  ')]);
-    const event = e.turnCompleted();
-    if (event.type !== 'session:turn_completed') throw new Error('Expected a completed turn.');
-    const zero = { ...event, tokensUsed: { input: 0, output: 0 } };
-    const project = (incomplete?: { inputTokens?: number }) =>
-      transcriptDocument(
-        reduceSessionEvent(before, { ...zero, ...(incomplete ? { incomplete } : {}) }).transcript,
+    const project = (kind: 'zero' | 'missing' | 'partial') => {
+      const e = events();
+      const usage = new TurnUsage();
+      const call = {
+        nodeId: 'relavium-chat',
+        model: 'backup',
+        invocation: {
+          producerId: 'owner',
+          ordinal: 1,
+          dispatchId: 'dispatch',
+          round: 0,
+          chainAttempt: 1,
+        },
+      };
+      let state = reduceAll([e.started(), e.turnStarted(), e.token('  ')]);
+      if (kind !== 'zero') {
+        usage.project({ type: 'cost:usage_pending', ...e.stamp(), ...call }, true);
+        usage.project(
+          {
+            type: 'cost:usage_disposition',
+            ...e.stamp(),
+            ...call,
+            disposition: {
+              kind: 'incomplete',
+              evidence:
+                kind === 'missing'
+                  ? { kind: 'missing', reason: 'not_reported' }
+                  : { kind: 'partial', known: { inputTokens: 3 }, reason: 'interrupted' },
+            },
+          },
+          true,
+        );
+      }
+      const event = e.turnCompleted();
+      if (event.type !== 'session:turn_completed') throw new Error('Expected a completed turn.');
+      state = reduceSessionEvent(
+        state,
+        usage.project({ ...event, tokensUsed: { input: 0, output: 0, model: 'backup' } }, true),
       );
-    expect(project()).toContain('↑0 ↓0');
-    expect(project()).not.toContain('unconfirmed');
-    expect(project({})).toContain('token usage unconfirmed');
-    expect(project({})).toContain('via backup');
-    expect(project({ inputTokens: 3 })).toContain('partial 3');
-    expect(project({ inputTokens: 3 })).toContain('usage incomplete');
+      return transcriptDocument(state.transcript);
+    };
+    expect(project('zero')).toContain('↑0 ↓0');
+    expect(project('zero')).not.toContain('unconfirmed');
+    expect(project('missing')).toContain('token usage unconfirmed');
+    expect(project('missing')).toContain('via backup');
+    expect(project('partial')).toContain('via backup');
+    expect(project('partial')).toContain('partial 3');
+    expect(project('partial')).toContain('usage incomplete');
   });
 
   it('explains an empty length or content-filter stop without offering a retry', () => {

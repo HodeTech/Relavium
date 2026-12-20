@@ -24,6 +24,7 @@ import type { LlmProvider, ModelPricing } from '@relavium/llm';
 import { buildServerToolDefs, type McpClient } from '@relavium/mcp';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { buildEngine } from '../engine/build-engine.js';
+import * as checkpoints from '../engine/checkpointer.js';
 import { createCliHost } from '../engine/host.js';
 import { captureIo, CHAT_TEXT_CAPABILITY_FLAGS } from '../test-support.js';
 import { budgetCommand, gateCommand, type GateCommandDeps } from './gate.js';
@@ -834,9 +835,28 @@ it.each(['human', 'budget'] as const)(
         await expect(gateCommand({ runId, approve: true }, deps(unpinned.io))).resolves.toBe(0);
         expect(unpinned.out()).toContain('already resolved');
       }
-      // With no live owner the same receipt is ambiguous. Keep the spending guard.
       const lease = await createRunLeasePort(reader()).read(runId);
       if (!lease) throw new Error('Expected a live owner.');
+      // The snapshot cannot see a renewal during a long fold. Compare its
+      // lease with the time of that read, even if the caller was suspended.
+      const read = checkpoints.readHistoryCheckpoint;
+      const clock = vi.spyOn(Date, 'now');
+      const replay = vi
+        .spyOn(checkpoints, 'readHistoryCheckpoint')
+        .mockImplementationOnce((...args) => {
+          expect(client.sqlite.inTransaction).toBe(true);
+          const state = read(...args);
+          clock.mockReturnValue(lease.expiresAt + 1);
+          return state;
+        });
+      try {
+        await expect(answer(gateId, deps(captureIo().io))).resolves.toBe(0);
+        expect(replay).toHaveBeenCalledOnce();
+      } finally {
+        replay.mockRestore();
+        clock.mockRestore();
+      }
+      // With no live owner the same receipt is ambiguous. Keep the spending guard.
       const expiry = client.sqlite.prepare('UPDATE run_leases SET expires_at = ? WHERE run_id = ?');
       expiry.run(0, runId);
       try {
@@ -1121,6 +1141,32 @@ ${secret ? '  inputs: [{name: api_key, type: secret}]\n' : ''}  budget: {max_cos
     .toBeUndefined();
   return { runId: handle.runId, budgetGates, humanGateId };
 }
+
+it('refuses a sibling before asking for a secret even before the owner sends', async () => {
+  const { runId, humanGateId, budgetGates } = await seedMultipleGates(true);
+  const first = budgetGates[0];
+  if (!first) throw new Error('Missing budget gate.');
+  const leases = createRunLeasePort(reader());
+  const owner = await leases.acquire(runId, 'preparing', 60000);
+  if (!owner) throw new Error('Missing owner.');
+  const events = reader().loadRunEventLogForReplay(runId);
+  try {
+    const options = deps(captureIo().io);
+    await expect(
+      gateCommand({ runId, gate: humanGateId, approve: true }, options),
+    ).rejects.toMatchObject({ code: 'run_owned_elsewhere' });
+    await expect(
+      budgetCommand(
+        { runId, gate: first.gateId, approveAmount: String(first.amount) },
+        deps(captureIo().io),
+      ),
+    ).rejects.toMatchObject({ code: 'run_owned_elsewhere' });
+    expect([calls, keyReads, builds, factories]).toEqual([0, 0, 0, 0]);
+    expect(reader().loadRunEventLogForReplay(runId)).toEqual(events);
+  } finally {
+    await leases.release(runId, owner);
+  }
+});
 
 it('multiple native budget gates require an explicit selection and preserve an ordinary sibling across resumes', async () => {
   const paused = await seedMultipleGates();

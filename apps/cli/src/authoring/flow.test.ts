@@ -71,8 +71,42 @@ describe('authoring native review', () => {
     expect(actual.join(' ')).not.toContain(fixture);
   });
 
+  const graph = {
+    id: 'workflow',
+    nodes: [
+      { id: 'i', type: 'input' },
+      { id: 'o', type: 'output' },
+    ],
+    edges: [{ from: 'i', to: 'o' }],
+  };
+  const workflowSource = (fields: Record<string, unknown>) =>
+    JSON.stringify({ schema_version: '1.0', workflow: { ...graph, ...fields } });
   it.each([
     ['workflow', '{', 'syntax'],
+    ['workflow', workflowSource({ inputs: [{ name: 'private-marker', type: 'bad' }] }), 'input'],
+    ['workflow', workflowSource({ description: 12 }), 'description'],
+    ['workflow', workflowSource({ 'private-marker': true }), 'unsupported'],
+    [
+      'workflow',
+      workflowSource({
+        inputs: [{ name: 'password', type: 'secret' }],
+        nodes: [
+          graph.nodes[0],
+          {
+            id: 'review',
+            type: 'human_gate',
+            gate_type: 'approval',
+            message_template: '{{inputs.password}}',
+          },
+          graph.nodes[1],
+        ],
+        edges: [
+          { from: 'i', to: 'review' },
+          { from: 'review', to: 'o' },
+        ],
+      }),
+      'secret',
+    ],
     [
       'workflow',
       '{"schema_version":"1.0","workflow":{"id":"check","nodes":[{"id":"i","type":"input"},{"id":"o","type":"output","save_to":"private-marker"}],"edges":[{"from":"i","to":"o"}]}}',

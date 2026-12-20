@@ -9,7 +9,7 @@ import {
   type AuthoredKind,
 } from '@relavium/authoring';
 import { byCodeUnit, isBuiltInLlmProviderId } from '@relavium/shared';
-import { AgentParseError, WorkflowParseError } from '@relavium/core';
+import { AgentParseError, WorkflowParseError, WorkflowValidationError } from '@relavium/core';
 import { isDeepStrictEqual } from 'node:util';
 
 import { CliError } from '../process/errors.js';
@@ -137,6 +137,28 @@ function agentCandidateGuidance(cause: AgentParseError): string {
     : `The agent definition failed validation for: ${fields.join(', ')}. Use the example mapping and correct these fields.`;
 }
 
+// Workflow fields may embed user-defined IDs. Select only fixed messages.
+function workflowPasteIssue(cause: WorkflowParseError): string {
+  if (cause.code === 'invalid_yaml') return 'Check YAML syntax. Enter one workflow document.';
+  if (cause.code === 'secret_interpolation') return 'Remove secret references from templates.';
+  if (cause.code === 'invalid_graph')
+    return 'Check workflow nodes, references and edge directions.';
+  if (cause instanceof WorkflowValidationError) {
+    const field = cause.issues[0]?.field ?? '';
+    if (field === 'schema_version') return 'Use schema_version "1.0" and a workflow mapping.';
+    if (field === 'description') return 'Use text for the workflow description.';
+    if (field === 'inputs' || field.startsWith('input ') || field.startsWith('inputs['))
+      return 'Check each input name, type and validation rules.';
+    if (field === 'agents' || field.startsWith('agent ') || field.startsWith('agents['))
+      return 'Check inline agent definitions and model names.';
+    if (field === 'nodes' || field.startsWith('node ') || field.startsWith('nodes['))
+      return 'Check workflow nodes, their types and required fields.';
+    if (field === 'edges' || field.startsWith('edge ') || field.startsWith('edges['))
+      return 'Check workflow edges and their source and target IDs.';
+  }
+  return 'Check the workflow ID and field types. Remove unsupported keys.';
+}
+
 // Only known, local input errors belong in the editable field. Never render parser
 // messages, user-defined field paths, or generation/retry advice for a paste.
 export function pastedDraftIssue(kind: AuthoredKind, error: unknown): string | undefined {
@@ -169,8 +191,7 @@ export function pastedDraftIssue(kind: AuthoredKind, error: unknown): string | u
     const fields = knownAgentFields(cause);
     if (fields.length) return `Check agent fields ${fields.join(', ')}.`;
   }
-  if (cause instanceof WorkflowParseError && cause.code === 'invalid_yaml')
-    return 'Check YAML syntax. Enter one workflow document.';
+  if (kind === 'workflow' && cause instanceof WorkflowParseError) return workflowPasteIssue(cause);
   return kind === 'agent'
     ? 'Check the agent ID, provider, model, system_prompt and tools.'
     : 'Check schema_version "1.0" and the workflow ID, nodes and edges.';

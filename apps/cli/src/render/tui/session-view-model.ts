@@ -169,7 +169,7 @@ export interface TurnSummary {
   /** Milliseconds of {@link durationMs} the turn spent waiting for the person (an open approval card). The footer
    *  shows the active time and this wait separately, so a turn that waited on a card is not read as a slow one. */
   readonly waitedMs?: number;
-  /** The model that produced the turn's tokens (from the accurate per-attempt `cost:updated.model`, EA2). Set
+  /** The model that produced the turn's tokens (completion or per-attempt cost event). Set
    *  ONLY when it differs from the session's bound `model` — i.e. a within-turn failover attributed the output to
    *  a fallback model — so a plain turn's summary is unchanged (the footer already shows the bound model). */
   readonly model?: string;
@@ -1021,13 +1021,13 @@ function reduceTurnCompleted(
       ? Number.NaN
       : Date.parse(event.timestamp) - base.turnStartedAtMs;
   const durationMs = Number.isFinite(rawDuration) && rawDuration >= 0 ? rawDuration : undefined;
-  // Attribute the turn to the committed per-attempt model ONLY when it differs from the bound model — a within-turn
-  // failover (the footer already shows the bound model, so an unchanged model would be noise). `undefined` model /
-  // a zero-egress turn (no cost:updated) shows nothing.
-  const attributedModel =
-    base.activeTurnModel !== undefined && base.activeTurnModel !== base.model
-      ? base.activeTurnModel
-      : undefined;
+  // A completed turn identifies its producer even if incomplete usage
+  // suppressed cost:updated. Older events fall back to the latest recorded call.
+  const producer =
+    event.error === undefined && event.stopReason !== 'aborted'
+      ? (event.tokensUsed.model ?? base.activeTurnModel)
+      : base.activeTurnModel;
+  const attributedModel = producer !== base.model ? producer : undefined;
   const failedTools = failedToolCounts(base.liveToolCalls);
   // A mandate may deny a batch before any live dispatch. Keep only counts.
   const denied =
