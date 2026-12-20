@@ -796,7 +796,7 @@ workflow:
 }
 
 it.each(['human', 'budget'] as const)(
-  'answers a pinned %s retry while the original dispatch is pending',
+  'classifies %s retries while the original dispatch is pending',
   async (kind) => {
     const paused = kind === 'human' ? await seedHumanMcp(false) : await seed();
     const { runId, gateId } = paused;
@@ -823,6 +823,17 @@ it.each(['human', 'budget'] as const)(
       const unknown = answer('unknown', deps(captureIo().io));
       await expect(unknown).rejects.toMatchObject({ code: 'invalid_invocation' });
       await expect(unknown).rejects.toThrow(/no pending (?:budget )?gate/u);
+      // With no ID the human selector recognizes a resolved gate, while
+      // the budget selector still requires a pending allowance.
+      const unpinned = captureIo();
+      if ('amount' in paused) {
+        await expect(
+          budgetCommand({ runId, approveAmount: String(paused.amount) }, deps(unpinned.io)),
+        ).rejects.toThrow(/not paused at a budget gate/u);
+      } else {
+        await expect(gateCommand({ runId, approve: true }, deps(unpinned.io))).resolves.toBe(0);
+        expect(unpinned.out()).toContain('already resolved');
+      }
       // With no live owner the same receipt is ambiguous. Keep the spending guard.
       const lease = await createRunLeasePort(reader()).read(runId);
       if (!lease) throw new Error('Expected a live owner.');
@@ -1125,16 +1136,34 @@ it('multiple native budget gates require an explicit selection and preserve an o
   expect(keyReads).toBe(0);
   expect(calls).toBe(0);
   expect(reader().loadRunEventLogForReplay(paused.runId)).toEqual(before);
-  expect(
-    await budgetCommand(
-      {
-        runId: paused.runId,
-        gate: first.gateId,
-        approveAmount: String(first.amount),
-      },
-      deps(io),
-    ),
-  ).toBe(3);
+  let release = () => {};
+  holdReply = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const owner = budgetCommand(
+    { runId: paused.runId, gate: first.gateId, approveAmount: String(first.amount) },
+    deps(io),
+  );
+  try {
+    await vi.waitFor(() => expect(calls).toBe(1));
+    const events = reader().loadRunEventLogForReplay(paused.runId);
+    const work = { keyReads, builds, factories };
+    await expect(
+      gateCommand({ runId: paused.runId, gate: paused.humanGateId, approve: true }, deps(io)),
+    ).rejects.toMatchObject({ code: 'run_owned_elsewhere' });
+    await expect(
+      budgetCommand(
+        { runId: paused.runId, gate: second.gateId, approveAmount: String(second.amount) },
+        deps(io),
+      ),
+    ).rejects.toMatchObject({ code: 'run_owned_elsewhere' });
+    expect(reader().loadRunEventLogForReplay(paused.runId)).toEqual(events);
+    expect({ keyReads, builds, factories }).toEqual(work);
+  } finally {
+    release();
+    holdReply = undefined;
+    expect(await owner).toBe(3);
+  }
   const checkpoint = reconstructCheckpointState(reader().loadRunEventLogForReplay(paused.runId));
   expect(checkpoint?.pendingGates.map((gate) => gate.gateId).sort()).toEqual(
     [second.gateId, paused.humanGateId].sort(),

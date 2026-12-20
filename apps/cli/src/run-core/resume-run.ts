@@ -39,6 +39,7 @@ import { onceEffortNotice, unpricedModelNote } from '../chat/effort-notice.js';
 import {
   addRecoveredExposure,
   assertNoRunRouteRedispatch,
+  runRouteRedispatchRefusal,
   restoreRunRouteExposure,
 } from '../providers/route-spend-replay.js';
 import {
@@ -54,7 +55,7 @@ import {
   buildEngine as defaultBuildEngine,
   type BuildEngineOptions,
 } from '../engine/build-engine.js';
-import { createHistoryCheckpointer, type ReviewedGate } from '../engine/checkpointer.js';
+import { readHistoryCheckpoint, type ReviewedGate } from '../engine/checkpointer.js';
 import { createCliHost } from '../engine/host.js';
 import {
   connectWorkflowMcp,
@@ -326,6 +327,7 @@ interface ParkedRun {
   readonly store: RunHistoryStore;
   readonly checkpointer: Checkpointer;
   readonly checkpoint: CheckpointState;
+  readonly liveDispatch: boolean;
 }
 
 /** The one gate a request decides, with the request that carries its decision. A media continue decides none. */
@@ -381,7 +383,7 @@ export async function resumeRun(
       reviewed.gateId !== request.gate)
   )
     throw new CliError('invalid_invocation', 'The gate changed. Review it again.');
-  const parked = await loadParkedRun(ctx, reviewed);
+  const parked = loadParkedRun(ctx, reviewed);
   const { db, workflow, snapshot } = parked;
   const disposition = decideResume(parked, request, ctx);
   if (disposition.kind === 'settled') return disposition;
@@ -511,7 +513,7 @@ export async function resumeRun(
  * Open the history database and rebuild the run from it: the frozen snapshot, the workflow it holds, and the checkpoint folded fresh from the
  * persisted event log. Every refusal here (no such run, no resumable state) leaves the run exactly as it was.
  */
-async function loadParkedRun(ctx: ResumeContext, reviewed?: ReviewedGate): Promise<ParkedRun> {
+function loadParkedRun(ctx: ResumeContext, reviewed?: ReviewedGate): ParkedRun {
   const { runId, ports, lifetime, resources } = ctx;
   lifetime.checkpoint();
   const opened = acquireNativeResource((captureClose) => ports.openDb(captureClose), {
@@ -543,10 +545,9 @@ async function loadParkedRun(ctx: ResumeContext, reviewed?: ReviewedGate): Promi
       definitionJson: snapshot.workflowDefinitionSnapshot,
     },
   });
-  const rawCheckpointer = createHistoryCheckpointer(store, reviewed);
   let admissionSequence: number | undefined;
-  const loadVerified = async (id: string) => {
-    const current = await rawCheckpointer.load(id);
+  const loadVerified = (id: string) => {
+    const current = readHistoryCheckpoint(store, id, reviewed);
     if (current === undefined) return undefined;
     const row = loadRunSnapshot(opened.db, id);
     if (
@@ -587,18 +588,32 @@ async function loadParkedRun(ctx: ResumeContext, reviewed?: ReviewedGate): Promi
   // independently refuse an uncertain send, whatever the earlier read saw.
   const checkpointer: Checkpointer = {
     load: async (id) => {
-      const current = await loadVerified(id);
+      const current = loadVerified(id);
       if (current) assertNoRunRouteRedispatch(opened.db, id, current);
-      return current;
+      return await Promise.resolve(current);
     },
   };
-  const checkpoint = await loadVerified(runId);
+  // A completed owner can publish the terminal events and release its lease
+  // between two reads. Never pair an in-flight checkpoint with that later
+  // lease state. Keep this a synchronous read transaction, before any prompt.
+  const parked = opened.db.transaction(() => {
+    const checkpoint = loadVerified(runId);
+    if (checkpoint === undefined)
+      throw new CliError('invalid_invocation', `run ${runId} has no resumable state`);
+    const refusal = runRouteRedispatchRefusal(opened.db, runId, checkpoint);
+    if (refusal && !hasLiveLease(opened.db, runId, Date.now())) throw refusal;
+    return {
+      db: opened.db,
+      snapshot,
+      workflow,
+      store,
+      checkpointer,
+      checkpoint,
+      liveDispatch: refusal !== undefined,
+    };
+  });
   lifetime.checkpoint();
-  if (checkpoint === undefined) {
-    // A run row with a snapshot but no reconstructable checkpoint (no run:started in the log) — corrupt/partial.
-    throw new CliError('invalid_invocation', `run ${runId} has no resumable state`);
-  }
-  return { db: opened.db, snapshot, workflow, store, checkpointer, checkpoint };
+  return parked;
 }
 
 /** The selection a request makes over the checkpoint: the media park, the one budget gate, or the one human gate. */
@@ -634,16 +649,6 @@ function decideResume(
   // racing process could have advanced between the snapshot read and now (and which the engine would then
   // surface as a closed-handle resume → a misleading exit 1).
   const selection = selectForRequest(parked.checkpoint, request);
-  // A pinned, durably resolved decision is a read while the owner is still
-  // working. Its pending provider receipt is not evidence that the run stopped.
-  // Never exempt a pending decision, an unowned send or an engine reload.
-  const readOnlyDuringDispatch =
-    request.kind !== 'media' &&
-    request.gate !== undefined &&
-    (selection.kind === 'idempotent' || selection.kind === 'invalid') &&
-    hasLiveLease(parked.db, request.runId, Date.now());
-  if (!readOnlyDuringDispatch)
-    assertNoRunRouteRedispatch(parked.db, request.runId, parked.checkpoint);
   if (selection.kind === 'invalid') {
     throw new CliError('invalid_invocation', selection.message);
   }
@@ -652,11 +657,13 @@ function decideResume(
     return { kind: 'settled', message: selection.message };
   }
 
-  // A run another process is working NOW (its lease is live) is refused here, before a secret is asked for or a local server is started:
-  // `runs.status` stays `paused` while a media leg polls, so every other Home's strip and Active tab offer a continue for it, and only the
-  // engine's acquire (the authority, below) would refuse it, after the person typed the secrets and approved a server. An EXPIRED lease is
-  // not a refusal: the owner is gone, and the engine takes it over.
-  if (request.kind === 'media') assertNoLiveLease(parked.db, request.runId, Date.now());
+  // The live owner handles dispatch. A pending sibling must wait, including
+  // when runs.status still reads paused. Never take secrets or start a server.
+  if (
+    parked.liveDispatch ||
+    (request.kind === 'media' && hasLiveLease(parked.db, request.runId, Date.now()))
+  )
+    throw new CliError('run_owned_elsewhere', MEDIA_RESUME_REFUSALS.liveLease);
 
   const answer = answerFor(request, selection);
   if (answer !== undefined) assertAnswerAdmissible(parked, answer, ctx);
@@ -997,11 +1004,6 @@ export function selectMediaPark(checkpoint: CheckpointState): MediaSelection {
 function hasLiveLease(db: Db, runId: string, nowMs: number): boolean {
   const lease = createRunHistoryReader(db).loadRunLeases([runId]).get(runId);
   return lease !== undefined && lease.expiresAt > nowMs;
-}
-
-function assertNoLiveLease(db: Db, runId: string, nowMs: number): void {
-  if (hasLiveLease(db, runId, nowMs))
-    throw new CliError('run_owned_elsewhere', MEDIA_RESUME_REFUSALS.liveLease);
 }
 
 function pendingList(pending: readonly { readonly gateId: string }[]): string {

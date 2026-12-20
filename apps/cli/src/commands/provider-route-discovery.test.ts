@@ -604,20 +604,37 @@ allow_operations = ["bind", "discover"]
       } finally {
         unavailable.mockRestore();
       }
+      const prepare = metadata.preparePermissionState;
       const preparation = vi.spyOn(metadata, 'preparePermissionState');
+      const permissionRead = vi.spyOn(metadata, 'checkedPermissionStateSync');
       try {
         for (const scope of ['user', 'project']) {
+          permissionRead.mockClear();
           preparation.mockClear();
-          expect(
-            await enter('models.default', {
-              positionals: [qualified],
-              options: { route: 'default', scope },
-            }),
-          ).toMatchObject({ code: 0 });
-          expect(preparation).toHaveBeenCalled();
+          let release = () => {};
+          const ready = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          preparation.mockImplementationOnce(async () => {
+            await ready;
+            await prepare();
+          });
+          const save = enter('models.default', {
+            positionals: [qualified],
+            options: { route: 'default', scope },
+          });
+          try {
+            await vi.waitFor(() => expect(preparation).toHaveBeenCalled());
+            expect(permissionRead).not.toHaveBeenCalled();
+          } finally {
+            release();
+          }
+          expect(await save).toMatchObject({ code: 0 });
+          expect(permissionRead).toHaveBeenCalled();
         }
       } finally {
         preparation.mockRestore();
+        permissionRead.mockRestore();
       }
       const preferencesReader = openReadOnlyClient(join(directory, 'history.db'));
       try {

@@ -61,16 +61,29 @@ export function restoreRunRouteExposure(db: Db, runId: string, sequence: number)
   return sumExposure(rows, (digest) => reflected.has(digest));
 }
 
+type DispatchCheckpoint = Pick<
+  CheckpointState,
+  'nodeStates' | 'providerManagedDispatches' | 'unresolvedDispatches'
+> &
+  Partial<Pick<CheckpointState, 'pendingMediaJobs' | 'catalogAdmissionVersion'>>;
+
 /** A missing or paused checkpoint node does not prove its previous paid send completed. */
 export function assertNoRunRouteRedispatch(
   db: Db,
   runId: string,
-  checkpoint: Pick<
-    CheckpointState,
-    'nodeStates' | 'providerManagedDispatches' | 'unresolvedDispatches'
-  > &
-    Partial<Pick<CheckpointState, 'pendingMediaJobs' | 'catalogAdmissionVersion'>>,
+  checkpoint: DispatchCheckpoint,
 ): void {
+  const refusal = runRouteRedispatchRefusal(db, runId, checkpoint);
+  if (refusal) throw refusal;
+}
+
+/** The initial read can distinguish a live owner from an abandoned send.
+ * Database and data integrity errors always propagate normally. */
+export function runRouteRedispatchRefusal(
+  db: Db,
+  runId: string,
+  checkpoint: DispatchCheckpoint,
+): CliError | undefined {
   const store = createRouteSpendStore(db);
   const jobs = new Set(checkpoint.pendingMediaJobs?.map((job) => job.nodeId));
   const interrupted = new Set([
@@ -84,7 +97,7 @@ export function assertNoRunRouteRedispatch(
     jobs.size > 0 &&
     [...interrupted].some((id) => !jobs.has(id))
   ) {
-    throw new CliError(
+    return new CliError(
       'invalid_invocation',
       'This run remains parked. Its history cannot verify the original provider account. Check the job and any charges with that provider before starting a new run.',
     );
@@ -102,11 +115,12 @@ export function assertNoRunRouteRedispatch(
       return status === undefined || status === 'paused';
     })
   ) {
-    throw new CliError(
+    return new CliError(
       'invalid_invocation',
       'A provider request may already have been charged before this run stopped. Inspect the run and start a new run only after reconciling the charge.',
     );
   }
+  return undefined;
 }
 
 /** A receipt remains exposed until the exact realized charge commits to session history. */
