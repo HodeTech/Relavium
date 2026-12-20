@@ -17,13 +17,14 @@ import {
   temperatureSchema,
 } from './common.js';
 import {
+  isReservedProviderId,
   LLM_PROVIDERS,
+  PROVIDER_ID_PATTERN,
   MCP_CONNECT_TIMEOUT_CEILING_MS,
   REASONING_EFFORTS,
   RETRYABLE_ERROR_CODES,
 } from './constants.js';
 import { validateDeclaredEnv } from './declared-env.js';
-import { providerIdentitySchema } from './provider-identity.js';
 import { isExactUpstreamModelId, UPSTREAM_MODEL_ID_MESSAGE } from './provider-model-id.js';
 import { SessionContextLiteralsSchema } from './session-context-data.js';
 
@@ -43,8 +44,13 @@ import { SessionContextLiteralsSchema } from './session-context-data.js';
 export const MAX_MODEL_FALLBACKS = 64;
 export const BuiltInProviderSchema = z.enum(LLM_PROVIDERS);
 
-/** The authored and durable syntax for an ID. The host resolves connection eligibility. */
-export const ProviderSchema = providerIdentitySchema(z.string());
+/** Keep the Zod 3 adapter on the same pattern and reserved namespaces
+ * as ProviderIdentitySchema. Its Zod 4 form is shipped in the pinned
+ * catalog validator. provider-definition.test.ts exercises both. */
+export const ProviderSchema = z
+  .string()
+  .regex(PROVIDER_ID_PATTERN, 'Use 2–32 lowercase ASCII letters, digits or hyphens.')
+  .refine((id) => !isReservedProviderId(id), 'Choose an ID outside the reserved namespaces.');
 
 /** Backoff curve for `retry` and for engine-side retry config. */
 export const BackoffStrategySchema = z.enum(['linear', 'exponential']);
