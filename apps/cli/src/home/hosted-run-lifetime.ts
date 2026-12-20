@@ -229,10 +229,16 @@ export class HostedRunLifetime implements RunLifetime {
    * registered and the Home's finite-exit bound applies) and the caller is not left holding a promise that never
    * settles. A second call returns the first call's answer.
    */
-  finish(): Promise<HostedLegRetirement> {
+  finish(releaseHistory?: () => void): Promise<HostedLegRetirement> {
     this.#finishing ??= Promise.resolve().then((): HostedLegRetirement => {
       if (!this.#cleanupAcknowledged) this.#hostSafe = false;
       if (!this.#hostSafe) return 'retained';
+      try {
+        releaseHistory?.();
+      } catch (cause) {
+        this.cleanupFailed(cause);
+        return 'retained';
+      }
       this.#resolveRetired({ kind: 'settled' });
       return 'retired';
     });

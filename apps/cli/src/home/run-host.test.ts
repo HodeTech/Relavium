@@ -55,6 +55,8 @@ import { createRunViewFeed } from '../render/tui/run-view-feed.js';
 import { createNativeConsentPrompter } from './consent-card.js';
 import type { InvocationOwner } from '../process/invocation-registry.js';
 import type { RunLifetime } from '../run-core/run-lifetime.js';
+import { hostedRunHeld } from '../history/session-writer.js';
+import { createHostedActivityPort } from './hosted-activity.js';
 import { RunResources } from '../run-core/run-resources.js';
 import type { CliIo } from '../process/io.js';
 import { captureIo } from '../test-support.js';
@@ -373,6 +375,66 @@ function scriptedRig(script: Script, over: Partial<RunHostOptions> = {}) {
 }
 
 // ---------------------------------------------------------------------------------------------------
+
+it('keeps a terminal run visible through cleanup and refreshes Activity after peer removal', async () => {
+  client.sqlite.close();
+  const path = join(root, 'history.db');
+  client = createClient(path);
+  runMigrations(client.db);
+  const peer = createClient(path);
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let draining = false;
+  class PendingCleanup extends RunResources {
+    override async releaseMcp(): Promise<boolean> {
+      draining = true;
+      await gate;
+      return super.releaseMcp();
+    }
+  }
+  const r = rig({ createResources: (lifetime, io) => new PendingCleanup(lifetime, io) });
+  const channel = createNativePromptChannel();
+  try {
+    const launch = await r.host.start({
+      workflow: writeWorkflow('happy.relavium.yaml', HAPPY),
+      rawInputs: { n: '3' },
+    });
+    if (launch.kind !== 'started') throw new Error('Expected a run');
+    await vi.waitFor(() => expect(draining).toBe(true));
+    const history = createWorkflowHistoryStore(peer.db, realpathSync.native(root), {
+      now: Date.now,
+      uuid: randomUUID,
+      heldRuns: () => new Set(),
+      runHeld: (id) => hostedRunHeld(join(r.home, '.relavium'), id),
+    });
+    expect(history.list('move').rows[0]).toMatchObject({ id: launch.runId, blocked: 'inUse' });
+    await expect(history.prepare('move', 'all')).rejects.toThrow();
+    release();
+    expect((await launch.ended).retirement).toBe('retired');
+    const notice = vi.fn();
+    const port = createHostedActivityPort({
+      host: r.host,
+      db: client.db,
+      flow: channel.flow,
+      assertAdmitting: vi.fn(),
+      notice,
+    });
+    const before = port.snapshot();
+    expect(before.last?.runId).toBe(launch.runId);
+    expect((await history.prepare('move', 'all')).publish().count).toBe(1);
+    expect(port.snapshot().last).toBeUndefined();
+    if (before.generation === undefined) throw new Error('Missing hosted generation');
+    await port.watch({ leg: 'start', runId: launch.runId, generation: before.generation });
+    expect(notice).toHaveBeenCalledWith(expect.stringContaining('no longer available'));
+  } finally {
+    release();
+    await r.host.close();
+    channel.ui.dispose();
+    peer.sqlite.close();
+  }
+});
 
 describe('a double submit starts one run', () => {
   it('(a) two start() calls in one tick return one promise and build ONE engine', async () => {

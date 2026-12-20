@@ -6,7 +6,14 @@ import type { AgentSessionRecord, SessionMessage } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { globalConfigDir } from '../config/paths.js';
-import { sessionWriterHeld } from './session-writer.js';
+import { randomUUID } from 'node:crypto';
+import { createChatHistoryStore } from '@relavium/db';
+import {
+  claimSessionWriter,
+  claimTitleWriter,
+  reserveHistoryWriter,
+  sessionWriterHeld,
+} from './session-writer.js';
 import { openSessionStore, sessionWriterFor } from './session-open.js';
 
 /**
@@ -58,31 +65,38 @@ describe('openSessionStore (2.M)', () => {
     rmSync(home, { recursive: true, force: true });
   });
 
-  it('orders takeover after history publication and releases the session claim on contention', () => {
+  it('keeps even a legacy claimant out after final validation and releases claims on rollback', async () => {
     const host = openSessionStore(home);
     const peer = openSessionStore(home);
-    const id = 'takeover';
     const root = globalConfigDir(home);
+    const ids = ['a', 'b'];
+    let refuse = true;
     try {
-      host.db.$client.pragma('busy_timeout = 345');
-      peer.db.$client.exec('BEGIN IMMEDIATE');
-      expect(() => host.claimSessionWriter?.(id)).toThrow('History is busy');
-      expect(sessionWriterHeld(root, id)).toBe(false);
-      const fresh = sessionWriterFor(host, 'new').claimSessionWriter?.();
-      try {
-        expect(sessionWriterHeld(root, 'new')).toBe(true);
-      } finally {
-        fresh?.();
-      }
-      expect(host.db.$client.pragma('busy_timeout', { simple: true })).toBe(345);
-      peer.db.$client.exec('ROLLBACK');
-      const release = host.claimSessionWriter?.(id);
-      try {
-        expect(sessionWriterHeld(root, id)).toBe(true);
-        expect(host.db.$client.inTransaction).toBe(false);
-        expect(host.db.$client.pragma('busy_timeout', { simple: true })).toBe(345);
-      } finally {
-        release?.();
+      for (const id of ids) host.store.createSession({ ...makeSession(id), status: 'ended' });
+      const history = createChatHistoryStore(host.db, '/workspace', {
+        now: Date.now,
+        uuid() {
+          for (const id of ids) {
+            expect(peer.store.loadSession(id)).toBeDefined();
+            expect(() => claimSessionWriter(root, id)).toThrow('another Relavium host');
+            expect(() => claimTitleWriter(root, id)).toThrow('another Relavium host');
+          }
+          if (refuse) throw new Error('rollback');
+          return randomUUID();
+        },
+        heldSessions: () => new Set(),
+        writerHeld: (id) => sessionWriterHeld(root, id),
+        reserveWriter: (id) => reserveHistoryWriter(root, id),
+      });
+      const first = await history.prepare('move', 'all');
+      expect(() => first.publish()).toThrow('rollback');
+      for (const id of ids) expect(sessionWriterHeld(root, id)).toBe(false);
+      refuse = false;
+      const next = await history.prepare('move', 'all');
+      expect(next.publish()).toEqual({ count: 2, connectionVerified: true });
+      for (const id of ids) {
+        expect(sessionWriterHeld(root, id)).toBe(false);
+        expect(peer.store.loadSession(id)).toBeUndefined();
       }
     } finally {
       peer.close();

@@ -83,7 +83,7 @@ function sameLeg(state: RunHostSnapshot, selection: HostedActivitySelection): bo
 /** Operator-only view of the existing Home-owned run. Neither function can start a run. */
 export function createHostedActivityPort(input: {
   readonly host: Pick<RunHost, 'snapshot' | 'cancel' | 'notices'> &
-    Partial<Pick<RunHost, 'subscribe' | 'decision'>>;
+    Partial<Pick<RunHost, 'subscribe' | 'decision' | 'activitySnapshot'>>;
   readonly db: Db;
   readonly flow: NativePromptFlow & NativeChordPort;
   readonly assertAdmitting: () => void;
@@ -94,8 +94,9 @@ export function createHostedActivityPort(input: {
   readonly history?: HostedActivityHistory;
 }): HostedActivityPort {
   const { host, db, flow, assertAdmitting, notice, delegations, inline, history } = input;
+  const snapshot = () => host.activitySnapshot?.() ?? host.snapshot();
   return {
-    snapshot: () => host.snapshot(),
+    snapshot,
     ...(host.subscribe ? { subscribe: host.subscribe.bind(host) } : {}),
     ...(host.decision ? { decision: host.decision.bind(host) } : {}),
     ...(delegations === undefined ? {} : { delegations }),
@@ -103,7 +104,7 @@ export function createHostedActivityPort(input: {
     ...(history === undefined ? {} : { history }),
     watch: async (selection) => {
       assertAdmitting();
-      const state = host.snapshot();
+      const state = snapshot();
       if (!sameLeg(state, selection)) {
         notice('The selected workflow is no longer available. Reopen /activity.');
         return;

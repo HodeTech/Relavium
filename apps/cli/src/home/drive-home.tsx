@@ -198,7 +198,12 @@ import {
   type SessionWriterResume,
 } from '../history/session-open.js';
 import { activityHistoryLabel, consistentHistoryWorkers } from '../chat/session-activity.js';
-import { homeWriterClaims, sessionWriterHeld } from '../history/session-writer.js';
+import {
+  homeWriterClaims,
+  sessionWriterHeld,
+  hostedRunHeld,
+  reserveHistoryWriter,
+} from '../history/session-writer.js';
 import { CliError, toCliError } from '../process/errors.js';
 import { acknowledgeWrite, type CliIo } from '../process/io.js';
 import { EXIT_CODES, type ExitCode } from '../process/exit-codes.js';
@@ -631,15 +636,19 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   );
   let stopWatchingClaims: (() => void) | undefined;
   let dbClosed = false;
-  const closeDb = (): void => {
-    if (dbClosed) return;
-    dbClosed = true;
+  const finishHistory = (): void => {
     stopWatchingClaims?.();
+    stopWatchingClaims = undefined;
     writerClaims.close();
     lastSavedSessionId = visibleResumeTarget(
       lastSavedSessionId,
       (id) => opened.store.loadSession(id) !== undefined,
     );
+  };
+  const closeDb = (): void => {
+    if (dbClosed) return;
+    dbClosed = true;
+    finishHistory();
     closeQuietly(deps.io, 'session store', () => opened.close());
   };
   const controls =
@@ -865,6 +874,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       heldSessions: () =>
         new Set([...retiringChats.keys(), ...(controller?.heldChatIds?.() ?? [])]),
       writerHeld: (id: string) => sessionWriterHeld(globalConfigDir(homeDir), id),
+      reserveWriter: (id: string) => reserveHistoryWriter(globalConfigDir(homeDir), id),
+      runHeld: (id: string) => hostedRunHeld(globalConfigDir(homeDir), id),
       heldRuns: () => {
         const held = new Set(readHeldTerminalRunIds(terminalOutboxPath(homeDir)));
         const { active, last } = hostedRuns.snapshot();
@@ -1582,23 +1593,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         );
         // createChatLineHandler owns the mode control (ADR-0057/0116): it applies the resolved starting mode → the
         // fail-closed approval regime — BEFORE the session opens, so the full-capability host is never live without it.
-        const {
-          processLine,
-          cancelOnce,
-          shouldStop,
-          stopReason,
-          onAbort,
-          onModeChange,
-          onSetEffort,
-          reports,
-          settings,
-          setAnnouncer,
-          resumeAfterFailedClear,
-          delegationHost,
-          activityHistory: homeActivityHistory,
-          closeDelegations,
-          releaseActivityHistory,
-        } = createChatLineHandler(
+        const handler = createChatLineHandler(
           {
             built,
             opened,
@@ -1697,6 +1692,22 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             readStartupDefault: () => readStartupDefault(startingModes, built.context.workingDir),
           },
         );
+        const {
+          processLine,
+          cancelOnce,
+          shouldStop,
+          stopReason,
+          onAbort,
+          onModeChange,
+          onSetEffort,
+          reports,
+          settings,
+          setAnnouncer,
+          resumeAfterFailedClear,
+          delegationHost,
+          closeDelegations,
+          releaseActivityHistory,
+        } = handler;
         // The session's announcements (its typed settings, its mode control and its settings popups) are the Home's own notifications
         // (ADR-0148 §2, §6): raised with no popup as their source, so a setting's word outlives the popup that applied it, and never written
         // into the transcript or the Home's notice. Unbound when this chat is torn down.
@@ -1733,6 +1744,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           bindAnnouncer();
         };
         if (retainForReseat === undefined) startPersistence();
+        // For a reseat, the prior host still holds the same claim.
+        const homeActivityHistory = handler.activityHistory;
         // Open a FRESH session; a RESUMED session already landed at idle inside AgentSession.resume — start() would
         // throw and re-emitting session:started would double a terminal-less lifecycle event.
         if (opts.open) built.session.start();
@@ -3847,6 +3860,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       // A leg the host gave up on may still be writing to the shared connection, which the surface's database tail would close under it:
       // keep the handle open for the process's exit, which the leg's armed finite-exit bound brings (ADR-0139 §6), as the unowned path does.
       if (runHost?.abandoned === true) ownership.retainStore();
+      // The invocation owns the database tail. Release parked claims after
+      // the hosts drain, while we can still verify the final resume hint.
+      finishHistory();
       // Every cleanup has settled by now, so this only reports the first failure, once the retention above is decided.
       if (closed.some((result) => result.status === 'rejected')) await Promise.all(closing);
       if (ownership.surface.invocation.registry.budget.remainingMs() !== 0) {

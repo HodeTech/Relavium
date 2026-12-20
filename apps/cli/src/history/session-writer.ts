@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { createClient, type Db } from '@relavium/db';
+import { createClient, HistoryArchiveError } from '@relavium/db';
 
 import { CliError } from '../process/errors.js';
 
 class HeldWriter extends CliError {}
+class WriterCapacity extends CliError {}
 function heldSession(): CliError {
   return new HeldWriter(
     'invalid_invocation',
@@ -75,39 +76,43 @@ export function homeWriterClaims(
   };
 }
 
-// A host that takes its claim after maintenance's final probe must
-// observe the commit before adoption. Never wait on the opposite lock.
-function admitHistoryWriter(db: Db): void {
-  const client = db.$client;
-  const timeout: unknown = client.pragma('busy_timeout', { simple: true });
-  if (
-    client.inTransaction ||
-    typeof timeout !== 'number' ||
-    !Number.isSafeInteger(timeout) ||
-    timeout < 0
-  )
-    throw new CliError('invalid_invocation', 'Could not verify access to local history.');
+// Hold the same claim as older clients until the visibility transaction
+// ends. An empty probe alone would leave a final takeover window.
+export function reserveHistoryWriter(root: string, id: string): () => void {
   try {
-    client.pragma('busy_timeout = 0');
-    client.transaction(() => {}).immediate();
+    // Reserve the child slot first. Maintenance must never pass for a
+    // title worker's live parent, even during an interrupted handoff.
+    const child = takeWriter(root, id, true, 'title');
+    if (!child) throw heldSession();
+    try {
+      const primary = takeWriter(root, id, true);
+      if (!primary) throw heldSession();
+      return () => {
+        try {
+          primary();
+        } finally {
+          child();
+        }
+      };
+    } catch (cause) {
+      child();
+      throw cause;
+    }
   } catch (cause) {
-    if (cause instanceof Error && 'code' in cause && cause.code === 'SQLITE_BUSY')
-      throw new CliError('invalid_invocation', 'History is busy. Wait a moment and try again.');
-    throw new CliError('invalid_invocation', 'Could not verify access to local history.');
-  } finally {
-    client.pragma(`busy_timeout = ${String(timeout)}`);
+    if (cause instanceof WriterCapacity) throw new HistoryArchiveError('limit', { cause });
+    if (cause instanceof HeldWriter) throw new HistoryArchiveError('changed', { cause });
+    throw new HistoryArchiveError('storage', { cause });
   }
 }
 
 /** SQLite holds the operator's per-session writer lock until close or process exit. */
-export function claimSessionWriter(root: string, sessionId: string, history?: Db): () => void {
+export function claimSessionWriter(root: string, sessionId: string): () => void {
   const release = takeWriter(root, sessionId, true);
   if (!release) throw heldSession();
   try {
     // Takeover is safe only when an accounting child of a previous host
     // has also stopped writing. Keep the primary lock across this probe.
-    takeWriter(root, sessionId, false, true)?.();
-    if (history) admitHistoryWriter(history);
+    takeWriter(root, sessionId, false, 'title')?.();
     return release;
   } catch (error) {
     release();
@@ -121,7 +126,7 @@ export function claimSessionWriter(root: string, sessionId: string, history?: Db
 export function sessionWriterHeld(root: string, sessionId: string): boolean {
   try {
     takeWriter(root, sessionId, false)?.();
-    takeWriter(root, sessionId, false, true)?.();
+    takeWriter(root, sessionId, false, 'title')?.();
     return false;
   } catch {
     return true;
@@ -138,15 +143,37 @@ export function claimTitleWriter(root: string, sessionId: string) {
   } catch (error) {
     if (!(error instanceof HeldWriter)) throw error;
   }
-  const release = takeWriter(root, sessionId, true, true);
+  const release = takeWriter(root, sessionId, true, 'title');
   if (!release) throw heldSession();
   return release;
 }
 
-function takeWriter(root: string, sessionId: string, create: boolean, title = false) {
-  const directory = join(root, 'session-writers');
+// Hosted legs may overlap during an engine handoff. A shared read on
+// this per-run file excludes maintenance without extending the engine lease.
+export function holdHostedRun(root: string, id: string): () => void {
+  const release = takeWriter(root, id, true, 'run');
+  if (!release) throw new CliError('invalid_invocation', 'Could not protect workflow history.');
+  return release;
+}
+
+export function hostedRunHeld(root: string, id: string): boolean {
+  try {
+    takeWriter(root, id, false, 'run')?.();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function takeWriter(
+  root: string,
+  sessionId: string,
+  create: boolean,
+  kind: 'chat' | 'title' | 'run' = 'chat',
+) {
+  const directory = join(root, kind === 'run' ? 'run-holders' : 'session-writers');
   const name = createHash('sha256').update(sessionId, 'utf8').digest('hex');
-  const path = join(directory, name + (title ? '.titles.db' : '.db'));
+  const path = join(directory, name + (kind === 'title' ? '.titles.db' : '.db'));
   let close: (() => void) | undefined;
   try {
     if (create) mkdirSync(directory, { mode: 0o700, recursive: true });
@@ -193,10 +220,27 @@ function takeWriter(root: string, sessionId: string, create: boolean, title = fa
     // A second chat must get an immediate, actionable answer. It cannot wait
     // for the SQLite default timeout while the first user is at the composer.
     owner.sqlite.pragma('busy_timeout = 0');
-    owner.sqlite.exec('BEGIN IMMEDIATE');
+    if (kind === 'run' && create) {
+      owner.sqlite.exec('BEGIN');
+      owner.sqlite.prepare('SELECT count(*) FROM sqlite_schema').get();
+    } else {
+      if (kind === 'run') owner.sqlite.pragma('locking_mode = EXCLUSIVE');
+      owner.sqlite.exec('BEGIN IMMEDIATE');
+    }
     return close;
   } catch (cause) {
     close?.();
+    if (kind === 'run')
+      throw new CliError('invalid_invocation', 'Could not verify access to workflow history.');
+    if (
+      cause instanceof Error &&
+      'code' in cause &&
+      (cause.code === 'EMFILE' || cause.code === 'ENFILE')
+    )
+      throw new WriterCapacity(
+        'invalid_invocation',
+        'Too many local files are open. Try a smaller selection.',
+      );
     if (cause instanceof Error && 'code' in cause && cause.code === 'SQLITE_BUSY')
       throw heldSession();
     throw new CliError(

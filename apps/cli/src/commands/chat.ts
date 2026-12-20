@@ -3086,9 +3086,6 @@ export function createChatLineHandler(
   deps: ChatReplDeps,
 ): ChatLineHandler {
   const { built, opened, store, persister, doctorProbes } = wiring;
-  // The live hosts are process-local; the journal is what a resumed `/activity` can still name. A display
-  // record is best-effort: a failed write must not fail the chat or the worker/run that just settled.
-  const restoredActivity = loadSessionActivitySafe(opened.db, built.sessionId);
   const names = createChatNameStore(opened.db);
   const refreshName = () => {
     try {
@@ -4686,7 +4683,7 @@ export function createChatLineHandler(
           store.stageTurnDetails(
             receipt,
             deliveryGuard ? deliveryMode : store.getSnapshot().mode,
-            deps.surface === 'home-chat' || activityHistory !== undefined,
+            deps.surface === 'home-chat' || historyAfterAdoption() !== undefined,
           );
         const perspectives = textPerspectiveTurnOptions({
           interactive: interactive && kind === 'user' && !reportTurn,
@@ -5497,25 +5494,34 @@ export function createChatLineHandler(
         if (snapshot.resultChips?.phase === 'draft') reports.refresh();
       })
     : undefined;
-  const activityHistory = activityWithHistory(
-    delegationHost === undefined
-      ? undefined
-      : {
-          operator: reports
-            ? Object.freeze({
-                ...delegationHost.operator,
-                attachment: reports,
-                ...(workerChoices ? { choices: workerChoices.actions } : {}),
-              })
-            : delegationHost.operator,
-          list: () => delegationHost.list(),
-          result: (id: string) => delegationHost.result(id),
-          transcript: (id: string) => delegationHost.transcript(id),
-          stop: (id: string) => delegationHost.stop(id),
-        },
-    built.inlineWorkflows,
-    restoredActivity,
-  );
+  // Both hosts wire the handler before starting persistence. Capture the
+  // bounded journal only once the session claim protects it from peer moves.
+  let activityHistory: ReturnType<typeof activityWithHistory>;
+  let historyLoaded = false;
+  const historyAfterAdoption = () => {
+    if (historyLoaded) return activityHistory;
+    activityHistory = activityWithHistory(
+      delegationHost === undefined
+        ? undefined
+        : {
+            operator: reports
+              ? Object.freeze({
+                  ...delegationHost.operator,
+                  attachment: reports,
+                  ...(workerChoices ? { choices: workerChoices.actions } : {}),
+                })
+              : delegationHost.operator,
+            list: () => delegationHost.list(),
+            result: (id: string) => delegationHost.result(id),
+            transcript: (id: string) => delegationHost.transcript(id),
+            stop: (id: string) => delegationHost.stop(id),
+          },
+      built.inlineWorkflows,
+      loadSessionActivitySafe(opened.db, built.sessionId),
+    );
+    historyLoaded = true;
+    return activityHistory;
+  };
 
   // A tool browser refresh reads local risk acceptance once for the page.
   // Callers inspecting a single tool still obtain a fresh reading each time.
@@ -5542,7 +5548,9 @@ export function createChatLineHandler(
       workOwner === undefined
         ? sendPrintTurn(message)
         : workOwner.enter(() => sendPrintTurn(message)),
-    activityHistory,
+    get activityHistory() {
+      return historyAfterAdoption();
+    },
     releaseActivityHistory,
     delegationHost,
     closeDelegations: () =>
@@ -5619,15 +5627,13 @@ export function createChatLineHandler(
           agent: boundAgent,
           // A stand-alone chat has no hosted workflow run, so its `/activity` lists only the workers this chat
           // started plus the bounded history the session journal restored. The same popup serves both surfaces.
-          ...(activityHistory === undefined
-            ? {}
-            : {
-                activity: createDelegationsActivityPort(
-                  activityHistory.delegations,
-                  activityHistory.inline,
-                  activityHistory.history,
-                ),
-              }),
+          get activity() {
+            const adopted = historyAfterAdoption();
+            return (
+              adopted &&
+              createDelegationsActivityPort(adopted.delegations, adopted.inline, adopted.history)
+            );
+          },
           cost: {
             checkBudget: (intent) => {
               const budget = checkBudget(undefined, intent === 'submit');

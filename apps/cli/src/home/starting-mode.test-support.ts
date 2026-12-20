@@ -97,6 +97,7 @@ export async function fixture(
     readonly refuseFreshAttempt?: number;
     readonly claimWriter?: boolean;
     readonly fileHistory?: boolean;
+    readonly beforeClaim?: (id: string) => void;
     readonly buildResumed?: typeof buildResumedChatSession;
     readonly beforeFreshReturn?: (
       built: BuiltChatSession,
@@ -314,12 +315,10 @@ export async function fixture(
       close: () => undefined,
       ...(options.claimWriter
         ? {
-            claimSessionWriter: (sessionId: string, intent?: 'fresh' | 'existing') =>
-              claimSessionWriter(
-                join(home, '.relavium'),
-                sessionId,
-                intent === 'fresh' ? undefined : client.db,
-              ),
+            claimSessionWriter: (sessionId: string) => {
+              options.beforeClaim?.(sessionId);
+              return claimSessionWriter(join(home, '.relavium'), sessionId);
+            },
           }
         : {}),
     }),

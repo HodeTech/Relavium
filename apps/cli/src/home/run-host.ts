@@ -23,6 +23,8 @@ import { loadResolvedConfig } from '../config/load.js';
 import { createConsentGate, type ConsentPrompter } from '../engine/mcp-consent-gate.js';
 import type { StdioConsentGate } from '../engine/mcp-servers.js';
 import { sweepHostMediaBestEffort } from '../engine/media-gc.js';
+import { globalConfigDir } from '../config/paths.js';
+import { holdHostedRun } from '../history/session-writer.js';
 import { terminalOutboxPath, type OpenedHistory } from '../history/open.js';
 import { isProjectRootHere, projectRootOf, recordedProjectRoot } from '../history/project-root.js';
 import { CliError, isCliError, toUserFacing } from '../process/errors.js';
@@ -285,6 +287,7 @@ interface LegContext {
    * cancelling it takes the run view's two presses (ADR-0139 §5), never the one Esc on "Answering the gate…". Idempotent.
    */
   readonly commit: () => void;
+  readonly protectHistory: (id: string) => void;
 }
 
 interface ActiveLeg {
@@ -522,6 +525,9 @@ export class RunHost {
   #active: ActiveLeg | undefined;
   #generation = 0;
   readonly #listeners = new Set<() => void>();
+  // A terminal event and an expired lease do not prove the host drained.
+  // Retained owners keep the OS claim until process exit.
+  readonly #historyClaims = new Map<HostedRunLifetime, () => void>();
   #last: HostedLegEnd | undefined;
   /** The leg that ended with the most serious workflow safety fact so far (8, then 7, 5, 6): the Home's exit code carries it. */
   #safetyEnd: HostedLegEnd | undefined;
@@ -628,6 +634,17 @@ export class RunHost {
       return;
     this.#last = undefined;
     this.#changed();
+  }
+
+  /** A chat pauses Home polling. Recheck the last retired run when opening
+   * Activity or watching it, without altering independent exit safety facts. */
+  activitySnapshot(): RunHostSnapshot {
+    const state = this.snapshot();
+    const last = state.last;
+    if (last?.retirement !== 'retired') return state;
+    return createRunHistoryReader(this.#db).loadRunSummariesByIds([last.runId]).has(last.runId)
+      ? state
+      : { ...state, last: undefined };
   }
 
   snapshot(): RunHostSnapshot {
@@ -899,7 +916,16 @@ export class RunHost {
     const untie = this.#stopWhenAborted(signal, lifetime);
     let acquired: Acquisition;
     try {
-      acquired = await acquire({ lifetime, resources, io, commit: untie });
+      acquired = await acquire({
+        lifetime,
+        resources,
+        io,
+        commit: untie,
+        protectHistory: (id) => {
+          if (!this.#db.$client.memory && !this.#historyClaims.has(lifetime))
+            this.#historyClaims.set(lifetime, holdHostedRun(globalConfigDir(this.#homeDir), id));
+        },
+      });
     } catch (cause) {
       const stopped = lifetime.isStoppedFailure(cause);
       // The directory that moved during the preparation is the host's own refusal, never a fault of the leg (nothing failed).
@@ -947,6 +973,12 @@ export class RunHost {
     return sanitizeUntrustedInline(toUserFacing(pathFree).message);
   }
 
+  async #finishLifetime(lifetime: HostedRunLifetime): Promise<HostedLegRetirement> {
+    const retirement = await lifetime.finish(this.#historyClaims.get(lifetime));
+    if (retirement === 'retired') this.#historyClaims.delete(lifetime);
+    return retirement;
+  }
+
   /** The teardown tail of a leg that never ran: what it acquired is released and its owner retires. */
   async #release(leg: ActiveLeg, resources: RunResources): Promise<void> {
     // Each release on its own: one that throws (a host bug: the one-use guards) is a release nobody acknowledged (`retained`, L5), and
@@ -958,7 +990,7 @@ export class RunHost {
       await guarded(() => resources.releaseMcp(), unreleased);
       await guarded(() => resources.closeHistoryDb(), unreleased);
     } finally {
-      await leg.lifetime.finish();
+      await this.#finishLifetime(leg.lifetime);
       if (this.#active === leg) this.#active = undefined;
     }
   }
@@ -978,7 +1010,7 @@ export class RunHost {
     const { runId } = acquired;
     const result = await this.#runLeg(leg, acquired, io);
     const tailFault = await this.#cleanupTail(leg, resources);
-    const retirement = await lifetime.finish();
+    const retirement = await this.#finishLifetime(lifetime);
     const terminal = this.#terminalOf({ kind, runId, ...result });
     const end: HostedLegEnd = Object.freeze({
       leg: kind,
@@ -1152,18 +1184,26 @@ export class RunHost {
     workflow: WorkflowDefinition,
     homeDir: string,
     projectRoot: string,
+    protectHistory: (id: string) => void,
   ): OpenedHistory {
+    const store = createRunHistoryStore(this.#db, {
+      uuid: () => randomUUID(),
+      now: () => Date.now(),
+      projectRoot,
+      workflow: {
+        slug: workflow.workflow.id,
+        name: workflow.workflow.name ?? workflow.workflow.id,
+        definitionJson: JSON.stringify(workflow),
+      },
+    });
     return {
-      store: createRunHistoryStore(this.#db, {
-        uuid: () => randomUUID(),
-        now: () => Date.now(),
-        projectRoot,
-        workflow: {
-          slug: workflow.workflow.id,
-          name: workflow.workflow.name ?? workflow.workflow.id,
-          definitionJson: JSON.stringify(workflow),
+      store: {
+        ...store,
+        persistEvent: (event, context) => {
+          if (event.type === 'run:started') protectHistory(event.runId);
+          return store.persistEvent(event, context);
         },
-      }),
+      },
       db: this.#db,
       terminalOutboxPath: terminalOutboxPath(homeDir),
       close: () => undefined,
@@ -1230,7 +1270,7 @@ export class RunHost {
         ...this.#services,
         openRunStore: (workflow, homeDir, projectRoot) => {
           recordedRoot = projectRoot;
-          return this.#historyOverHome(workflow, homeDir, projectRoot);
+          return this.#historyOverHome(workflow, homeDir, projectRoot, context.protectHistory);
         },
       },
       {
@@ -1297,7 +1337,10 @@ export class RunHost {
         openDb: () => ({ db: this.#db, close: () => undefined }),
         secretInputs: ({ maskedSlots }) => refuseBlankSecrets(request.secrets, maskedSlots),
         consentGate: (homeDir) => this.#consentGate(context, homeDir),
-        commit: context.commit,
+        commit: () => {
+          context.protectHistory(request.runId);
+          context.commit();
+        },
       },
       lifetime,
       resources,
