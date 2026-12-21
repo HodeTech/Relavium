@@ -21,6 +21,8 @@ Etkileşimli sohbette baştaki `!` bir komut çalıştırma isteğidir. Örneği
 
 ## Yanıt hazırlanırken
 
+Tam ekranda yanıtın başını okumak için fare tekerleğiyle yukarı kaydırın veya Page Up tuşuna basın. Ajan yazmaya devam ederken okuduğunuz yer sabit kalır. Page Down ile ilerleyin. Yeniden otomatik takip için en alta kaydırın veya Ctrl+End tuşlarına basın. Ctrl+Home sizi sohbetin başına götürür. Satır içi görünümde önceki mesajlar için terminal geçmişini kullanın.
+
 Yeni satır için Shift+Enter veya Ctrl+J kullanın. Giriş alanı etkinse takip mesajlarını sıraya alabilirsiniz. Bekleyen mesajlar tek bir yeni turda birlikte gönderilebilir. Yazı alanında Esc ile geçerli turu durdursanız da bekleyen mesajlar iletilebilir. Çıkmadan önce sırayı kontrol edin.
 
 Yanıt sırasında Ctrl+C işlemi durdurur ve bekleyen mesajları askıya alır. İki saniye içinde iki kez basarsanız çıkış istersiniz. Sohbet boştayken gönderilmemiş içerik varsa silme ekranını okuyun. Yalnızca Ctrl+Y içeriği siler. Esc taslağı korur. Giriş boşken yukarı ok bekleyen en yeni mesajı geri alır. Ctrl+X ardından `q` ile kuyruğu açın. `d` ile kaldırmadan önce seçili mesajı okuyun. Sohbet boştayken boş girişte Enter bekleyen grubu gönderebilir. Taslaklar ve kuyruk geçicidir.

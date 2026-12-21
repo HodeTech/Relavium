@@ -14,6 +14,12 @@ Onaydan önce istek kartını okuyun. Hedef site sayfanın yolunu ve sorgusunu a
 
 Arama sorgunuzu tek bir Exa bağlantısına gönderir. Hata olursa bağlantı kendiliğinden değişmez. Varsayılan seçenek hesap gerektirmeyen Exa MCP’dir. Kendi hesabınız için **With my search key** → **Save key** seçin. Bilgileri okuyup Enter ve ardından Ctrl+Y ile onaylayın. Anahtarı maskeli alana girin. Test isteğe bağlıdır ve kredi tüketebilir. Etkinleştirmek için **Use in this project** seçip ayrıca onaylayın. **Without an account** kayıtlı anahtarı korur.
 
+## Ayarlarda “Permission store changed” görünüyorsa
+
+Relavium önceki izinlerinizi saklayan dosyayı doğrulayamadı. Arama sorgusu gönderilmedi. Bu proje için yeniden seçim yapmak üzere `/settings web` ekranını açın, `s` tuşuna basın ve **Without an account** seçeneğini açın. Açıklamanın tamamını okuyup Enter, ardından Ctrl+Y ile onaylayın. Yeni aramaları engellemek için **Turn off search** seçeneğini kullanın.
+
+Bu seçim yalnızca hesapsız aramayı açar. Dosya doğrulanamadığı sürece kayıtlı anahtarlar, bağlı MCP araçları ve sayfa okuma kullanılamaz. Sunuluyorsa **Refresh tools** ile araçları yenileyin veya yerleşik ajanla yeni bir sohbet açın. Önceki mesajınız tekrar gönderilmez. Arama isteğinizi yeniden yazın.
+
 ## İstekleri sınırlayın
 
 Ask, Plan ve Accept Edits uygun yerleşik araştırma isteklerini ayrı kartlarda gösterir. Sürüm 6 risk onayı verildiğinde Auto olağan istekleri sormadan yapabilir. İşaretlenen isteklerde yine onay istenebilir. Özel metinleri, erişim anahtarlarını ve iç ağ adreslerini kullanmayın.

@@ -14,6 +14,12 @@ Read the request card before approving. The destination receives the page path a
 
 Search sends your query to one Exa route. There is no automatic switch after failure. The default uses Exa MCP without an account. For your own account choose **With my search key** → **Save key**. Review, press Enter then Ctrl+Y and use the masked field. Testing is optional and can cost credits. To enable it choose **Use in this project** and confirm separately. Choosing **Without an account** keeps the saved key.
 
+## If Settings says “Permission store changed”
+
+Relavium could not verify the file holding your earlier permissions. No search was sent. To make a fresh choice in the current project, open `/settings web`, press `s` and select **Without an account**. Read the entire review, press Enter, then Ctrl+Y. Choose **Turn off search** to block new searches instead.
+
+This choice only restores account-free search. Saved keys, attached MCP tools and page reads remain unavailable while the file cannot be verified. Use **Refresh tools** if offered or open a new built-in chat, then ask again. Relavium does not resend your earlier message.
+
 ## Limit requests
 
 Ask, Plan and Accept Edits show individual request cards for eligible built-in research. With version 6 risk acceptance, Auto can make routine requests without a prompt. Flagged requests may still ask. Avoid private text, tokens and internal URLs.

@@ -21,6 +21,8 @@ A leading `!` in interactive chat requests a command. For example, `!git status`
 
 ## While a reply is running
 
+In full screen, use the mouse wheel or Page Up to read the beginning of a reply while the agent is still writing. New text keeps arriving without moving your view. Use Page Down to read on, or press Ctrl+End to follow the latest text again. Ctrl+Home jumps to the start of the conversation. In inline mode, use terminal scrollback for earlier messages.
+
 Use Shift+Enter or Ctrl+J for a line break. If the composer is available, you can queue follow-ups. Waiting messages can go together in a single new turn. Pressing Esc in the composer can stop the current turn and still let waiting messages go through. Check the queue before leaving.
 
 Ctrl+C during a reply stops it and pauses waiting messages. Press it twice within two seconds to request exit. At an idle prompt with unsent work, read the discard review. Only Ctrl+Y discards. Esc keeps the draft. With an empty composer, Up takes back the newest waiting message. Ctrl+X then `q` opens the queue. Read the selected message before using `d` to remove it. Enter on an empty idle prompt can send the paused group. Drafts and queues are temporary.
