@@ -10,7 +10,7 @@ import type { ProviderResolver } from '../engine/providers.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import { assembleToolEnv } from '../engine/tool-host/assemble.js';
 import {
-  confinementDetail,
+  confinementDoctorDetail,
   type ConfinementAvailability,
 } from '../engine/tool-host/confinement/state.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
@@ -180,7 +180,7 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
               deep && confinement.refresh !== undefined && state.kind === 'active'
                 ? ` · probe ${Math.round(performance.now() - started)} ms`
                 : '';
-            return check('confinement', 'Confinement', confinementDetail(state) + elapsed);
+            return check('confinement', 'Confinement', confinementDoctorDetail(state) + elapsed);
           },
         }),
     // The invocation's own operator home when it was handed one (a test, an embedding), never `os.homedir()` behind its back.

@@ -551,7 +551,7 @@ export function projectInstructionCard(
       : []),
     card.request.ledgerUnreadable
       ? 'Local approval history unavailable. You may be asked again.'
-      : 'Approving saves a fingerprint locally. Small edits may load silently.',
+      : 'Approving saves a fingerprint locally. Small edits may skip review.',
     `Withdraw later${separator}/context then [t]${separator}[r] revisits skipped files`,
   ];
   const available = card.request.available;

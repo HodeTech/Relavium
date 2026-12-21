@@ -23,11 +23,17 @@ function transcriptIndex({ transcript, viewBoundary }: ReturnType<TranscriptPort
   for (let i = transcript.length - 1; i >= 0 && rows.length < MAX_ENTRIES; i--) {
     const entry = transcript[i];
     if (!entry || entry.text.length > remaining) break;
-    const document = transcriptDocument([entry]);
+    // Mask the original before transcript formatting removes control boundaries.
+    const document = transcriptDocument([
+      entry.role === 'tools' ? entry : { ...entry, text: sanitizeUntrusted(entry.text) },
+    ]);
     if (document.length > remaining) break;
     const lines = sanitizeUntrusted(document).split('\n', remainingLines + 1);
     if (lines.length > remainingLines) break;
-    const text = lines.map((line) => (line ? popupText(scrubPopupText(line)) : '')).join('\n');
+    // The popup's Unicode fold can form a new sensitive token. Check the complete result again.
+    const text = sanitizeUntrusted(
+      lines.map((line) => (line ? popupText(scrubPopupText(line)) : '')).join('\n'),
+    );
     const cost = Math.max(document.length, text.length);
     if (cost > remaining) break;
     remaining -= cost;
@@ -53,7 +59,7 @@ function transcriptIndex({ transcript, viewBoundary }: ReturnType<TranscriptPort
           ? 'Latest entry too large for search.'
           : 'This view has no messages yet.',
         next: transcript.length
-          ? 'Use /scrollback to read the full view.'
+          ? ['Use /scrollback to read the current view.', viewBoundary].filter(Boolean).join(' ')
           : (viewBoundary ?? 'Send a message, then open /edit again.'),
       };
   return { entries, content };

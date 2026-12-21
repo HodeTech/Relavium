@@ -202,7 +202,10 @@ export interface LaunchCounts {
   readonly attention: number;
 }
 
-export type NoticeHeading = string | Readonly<{ summary: string; compact: string }>;
+export type NoticeHeading =
+  | string
+  | Readonly<{ summary: string; compact: string }>
+  | Readonly<{ informational: true }>;
 
 /** One rendered transcript entry — a user line, a completed assistant turn, or a command-output notice. */
 export type TranscriptEntry =
@@ -225,8 +228,8 @@ export type TranscriptEntry =
         readonly mouse?: boolean;
       };
       readonly retainedBoundary?: true;
-      /** A visible publication must keep the exact entry and all its rows for acknowledgement. */
-      readonly requireVisible?: true;
+      /** Opt in at the source. An unclassified receipt may carry a required warning or acknowledgement. */
+      readonly informational?: true;
       /**
        * Set only by a host that builds the notice's own sentence and knows which glyph of the speaker marker's set it leads its LOGICAL lines with: the
        * question record's `›` (the core refuses it in model text) and the model-switch notice's `⇄`. A row that begins a logical line of such a notice
@@ -656,9 +659,14 @@ export function appendNotice(
   state: SessionViewState,
   text: string,
   hostLead?: 'yourTurn' | 'modelSwitch',
-  heading?: NoticeHeading | false,
+  heading?: NoticeHeading,
 ): SessionViewState {
-  const label = typeof heading === 'string' ? { summary: heading } : heading || undefined;
+  const label =
+    typeof heading === 'string'
+      ? { summary: heading }
+      : heading && 'summary' in heading
+        ? heading
+        : undefined;
   // The full-screen transcript is append-only, including across model switches.
   // Inline scrollback cannot be expanded, so it always gets the original notice.
   const fold =
@@ -672,7 +680,9 @@ export function appendNotice(
       role: 'notice',
       text,
       ...(hostLead === undefined ? {} : { hostLead }),
-      ...(heading === false ? { requireVisible: true as const } : {}),
+      ...(typeof heading === 'object' && 'informational' in heading
+        ? { informational: true as const }
+        : {}),
       ...(fold ? { disclosure: { id: `live:note:${state.transcript.length}`, ...label } } : {}),
     }),
   };

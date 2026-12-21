@@ -817,6 +817,13 @@ export function callListView(input: {
       })),
     ) ?? [];
   const extra = note.slice(0, space - 1);
+  if (note.length > extra.length && extra.length) {
+    extra[extra.length - 1] = {
+      selected: false,
+      tone: 'dim',
+      text: escapedFit('    More in chat · Esc to return', width),
+    };
+  }
   const capacity = space - extra.length;
   const selected = Math.min(Math.max(0, input.selected), count - 1);
   const start = Math.max(0, Math.min(selected - Math.floor(capacity / 2), count - capacity));

@@ -26,7 +26,7 @@ import { instructionsOptionFor } from '../instructions/options.js';
 import type { ClipboardWriter } from '../render/clipboard.js';
 import { ChatSkills } from '../skills/session.js';
 import { createContextPort, skillWithdrawal } from './context-port.js';
-import { CONTEXT_STEP } from './context-popup.js';
+import { contextList, CONTEXT_STEP } from './context-popup.js';
 import { popupLegend } from './popup-reducer.js';
 import { popupBody, popupFrameLines } from './frame-model.js';
 import { popupGeometry } from './geometry.js';
@@ -280,13 +280,48 @@ describe('/context over the session’s real instruction and consent state', () 
     },
   );
 
+  it('keeps the changed-file status at the right edge ahead of the token estimate', async () => {
+    const app = start(reportRig(), () => Promise.resolve('approve'));
+    const reading = await app.port.read();
+    const source = reading.rows[0];
+    if (!source || source.entry.status !== 'loaded') throw new Error('Expected instruction source');
+    const entry = {
+      ...source.entry,
+      source: { ...source.entry.source, path: 'app/experiments/services/api/AGENTS.md' },
+    };
+    const content = contextList({
+      ...reading,
+      rows: [{ ...source, entry, changed: true, modelTokens: 1000 }],
+    });
+    const geometry = popupGeometry({
+      columns: 80,
+      rows: 24,
+      kind: 'standard',
+      placement: 'overlay',
+      rail: true,
+      bodyRows: 24,
+    });
+    if (!geometry.fits) throw new Error('Missing popup geometry');
+    const rendered = popupBody(content, { offset: 0, selected: 1 }, geometry);
+    expect(
+      rendered.lines.some(
+        (row) => row.text.includes('AGENTS.md') && row.text.endsWith('changed on disk'),
+      ),
+    ).toBe(true);
+  });
+
   it('shows held state and a numbered diff, and copies only report data', async () => {
     const rig = reportRig();
     const app = start(rig, () => Promise.resolve('approve'));
     await app.session.ready();
     writeFileSync(file, UPDATED);
     await app.open();
-    expect(rig.words()).toContain('approved · changed on disk');
+    const list = rig.content();
+    if (list.kind !== 'list') throw new Error('Expected instructions');
+    expect(list.rows.find((row) => row.id === '0')).toMatchObject({
+      detail: 'approved',
+      tag: 'changed on disk',
+    });
     rig.press('', { return: true });
     expect(rig.words()).toContain('Disk text since approval');
     expect(rig.words().split('Model-bound text')[1]).toContain('Read fixture version A.');
@@ -845,7 +880,9 @@ describe('/context over the session’s real instruction and consent state', () 
     app.actor.commitIdle(0);
     unlinkSync(manifest);
     await app.open();
-    expect(rig.words()).toContain('changed on disk');
+    const list = rig.content();
+    if (list.kind !== 'list') throw new Error('Expected skill');
+    expect(list.rows.find((row) => row.id === 'managed-0')?.tag).toBe('changed on disk');
     const managing = (await app.port.read()).managed;
     expect(managing).toMatchObject([{ status: 'active', changed: true, mayWithdraw: true }]);
     expect(managing?.[0]?.tokens).toBeGreaterThan(0);

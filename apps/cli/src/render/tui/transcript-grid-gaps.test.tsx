@@ -490,7 +490,7 @@ describe('the content of a row keeps the style of its kind', () => {
           errorCode: 'provider_auth',
         },
       },
-      { role: 'notice', text: 'notice' },
+      { role: 'notice', text: 'notice', informational: true },
     ];
     for (const color of [true, false]) {
       const grid = chatGrid(200);

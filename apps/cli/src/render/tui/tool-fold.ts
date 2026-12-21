@@ -56,7 +56,7 @@ function projectNote(
     entry.turn ||
     entry.launches ||
     entry.retainedBoundary ||
-    entry.requireVisible ||
+    (!entry.informational && !entry.disclosure) ||
     (mode !== 'narrowMouse' && shortNotes.has(entry))
   )
     return entry;

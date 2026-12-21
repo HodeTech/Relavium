@@ -58,6 +58,32 @@ it('searches beyond a preview and copies only the inspected safe entry', () => {
   expect(r.step()).toBe(0);
 });
 
+it.each(['prefix\u202e' + secret, secret.slice(0, 3) + '\u200b' + secret.slice(3)])(
+  'masks the original and the folded form before indexing, reading and copying',
+  (text) => {
+    const r = reportRig();
+    const transcript = [{ role: 'assistant' as const, text }];
+    const clipboard = vi.fn((value: string) => ({
+      kind: 'written' as const,
+      characters: value.length,
+    }));
+    r.open(
+      { edit: { external: false, read: () => ({ transcript }) }, clipboard },
+      { kind: 'edit' },
+    );
+    expect(JSON.stringify(r.content())).not.toContain(secret);
+    r.show();
+    r.clock.advance(800);
+    r.press('', { return: true });
+    expect(r.words()).not.toContain(secret);
+    r.show();
+    r.clock.advance(800);
+    r.press('c');
+    expect(clipboard).toHaveBeenCalledOnce();
+    expect(clipboard.mock.calls[0]?.[0]).not.toContain(secret);
+  },
+);
+
 it('discloses the bounded range and never shows only a fragment of an omitted entry', () => {
   const r = reportRig();
   const transcript = Array.from({ length: 501 }, (_, i) => ({
@@ -73,7 +99,16 @@ it('discloses the bounded range and never shows only a fragment of an omitted en
 it('points to scrollback for entries larger than the reader can hold', () => {
   const r = reportRig();
   const transcript = [{ role: 'assistant' as const, text: 'huge'.repeat(65537) }];
-  r.open({ edit: { external: false, read: () => ({ transcript }) } }, { kind: 'edit' });
+  r.open(
+    {
+      edit: {
+        external: false,
+        read: () => ({ transcript, viewBoundary: 'Earlier messages may be in scrollback.' }),
+      },
+    },
+    { kind: 'edit' },
+  );
+  expect(r.words()).toContain('Earlier messages');
   expect(r.words()).toContain('/scrollback');
   expect(r.controls()).toEqual([]);
 });

@@ -39,7 +39,7 @@ const WITHDRAW = { key: 't', verb: 'withdraw approval', short: 'withdraw' } as c
 const LEDGER_UNREADABLE = 'Saved approvals could not be checked.';
 const NUMBER = new Intl.NumberFormat('en-US');
 
-function managedStatus(item: ManagedContextRow): string {
+function managedStatus(item: ManagedContextRow, list = false): string {
   return [
     item.status === 'not approved' ? 'not approved in this chat' : item.status,
     ...(item.exactSaved ? ['exact approval saved'] : []),
@@ -53,7 +53,7 @@ function managedStatus(item: ManagedContextRow): string {
       : item.tokens === undefined
         ? []
         : [`~${formatTokensCompact(item.tokens)} tokens`]),
-    ...(item.changed ? ['changed on disk'] : []),
+    ...(item.changed && !list ? ['changed on disk'] : []),
   ].join(' · ');
 }
 
@@ -301,13 +301,22 @@ export function contextList(reading: ContextReading): PopupContent {
   for (const [index, row] of reading.rows.entries()) {
     const { source } = row.entry;
     const controls = [RELOAD, ...contextDetailControls(row)];
+    // The right edge survives clipping. A changed file or an uncertain withdrawal outranks the token estimate.
+    const attention = [
+      row.changed ? 'changed on disk' : '',
+      row.withdrawalPending ? 'withdrawal unverified' : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
     rows.push({
       id: String(index),
       label: instructionDisplayPath(source.path),
-      detail: statusSuffix(row),
-      ...(row.modelTokens === undefined
-        ? {}
-        : { tag: '~' + formatTokensCompact(row.modelTokens) + ' tokens' }),
+      detail: sourceStatus(row),
+      tag:
+        attention ||
+        (row.modelTokens === undefined
+          ? undefined
+          : '~' + formatTokensCompact(row.modelTokens) + ' tokens'),
       enterVerb: 'details',
       controls,
     });
@@ -324,7 +333,8 @@ export function contextList(reading: ContextReading): PopupContent {
     rows.push({
       id: 'managed-' + index,
       label: instructionDisplayPath(item.source.path),
-      detail: managedStatus(item),
+      detail: managedStatus(item, true),
+      ...(item.changed ? { tag: 'changed on disk' } : {}),
       enterVerb: 'details',
       controls: [RELOAD, ...managedContextControls(item)],
     });

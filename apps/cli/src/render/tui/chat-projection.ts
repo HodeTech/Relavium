@@ -1122,9 +1122,7 @@ function entryRows(
           cols,
           line.margin ?? (index === 0 && header.length === 0 ? 'notice' : undefined),
         ).map((row) =>
-          entry.hostLead || entry.turn || entry.launches || entry.requireVisible
-            ? row
-            : { ...row, muted: true as const },
+          !entry.informational && !entry.disclosure ? row : { ...row, muted: true as const },
         ),
       ),
     );

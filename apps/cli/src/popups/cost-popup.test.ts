@@ -273,7 +273,7 @@ describe('the spec', () => {
     // The report is not offered a control before its reading says something is held.
     expect(spec.steps[COST_STEP.cost]?.controls).toBeUndefined();
     // The copy outlasts the release and the scroll hint on a short legend row.
-    expect(spec.steps[COST_STEP.cost]?.legendKeep).toEqual(['c', 'r']);
+    expect(spec.steps[COST_STEP.cost]?.legendKeep).toEqual(['c', 'r', 'v']);
   });
 });
 

@@ -117,6 +117,21 @@ export function unavailableDetail(
   return UNAVAILABLE[state.reason];
 }
 
+/** Doctor can explain recovery. The mode chooser embeds the short state in its own sentence. */
+export function confinementDoctorDetail(state: ConfinementState): string {
+  if (state.kind !== 'unavailable' || state.reason !== 'current-project-grant-required')
+    return confinementDetail(state);
+  const command = qualifiedNodeTestCommand(state);
+  return (
+    'Project access is off. Auto needs permission to run eligible Node tests on a private copy of this project.' +
+    (state.currentProjectRequired
+      ? ' Eligible Auto commands stop until confinement is available.'
+      : '') +
+    ' Open /settings safeguards and choose Confinement. Review Current project confinement. If you enable Confinement for Node tests, start a new chat.' +
+    (command ? ' Supported command ' + command + '. Tests share one process.' : '')
+  );
+}
+
 export function confinementDetail(state: ConfinementState): string {
   const command = qualifiedNodeTestCommand(state);
   const restriction =
@@ -127,13 +142,6 @@ export function confinementDetail(state: ConfinementState): string {
     case 'off':
       return `off, turned off in your settings${restriction}`;
     case 'unavailable':
-      if (state.reason === 'current-project-grant-required')
-        return (
-          'Project access is off. Auto needs permission to run eligible Node tests on a private copy of this project' +
-          restriction +
-          '. Open /settings safeguards, choose Confinement, then Current project confinement.' +
-          (command ? ' Supported command ' + command + '. Tests share one process.' : '')
-        );
       return `unavailable, ${unavailableDetail(state)}${restriction}${command === undefined ? '' : `. Once enabled, Auto can confine ${command}. Tests share one process`}`;
     case 'active': {
       if (state.currentProject === true)

@@ -1888,7 +1888,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   db: opened.db,
                   sessionId: built.sessionId,
                   sanitize: sanitizeInline,
-                  deliverNotice: (text) => store.notice(text, undefined, false),
+                  deliverNotice: (text) => store.notice(text),
                   isActive: () => rendererActive && isActive(),
                   flushNotice: async (publish) => {
                     if (flushVisible === undefined) throw new Error('Home renderer is not ready.');
@@ -1901,7 +1901,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                   cwd: built.context.workingDir,
                   selection: built.startingMode,
                   currentMode: () => store.getSnapshot().mode,
-                  notice: (text) => store.notice(text, undefined, false),
+                  notice: (text) => store.notice(text),
                   flushNotice: flushVisible,
                   isActive: () => rendererActive && isActive(),
                   assertAdmitting: () => {
@@ -2173,7 +2173,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 const visibleStore = store;
                 if (!rendererActive || visibleStore === undefined)
                   throw new Error('Home renderer is not ready.');
-                visibleStore.notice(COMPACTION_UNKNOWN_WINDOW_NOTICE, undefined, false);
+                visibleStore.notice(COMPACTION_UNKNOWN_WINDOW_NOTICE);
               });
               if (!signal.aborted && !rendererActive)
                 throw new Error('Home renderer is not ready.');
@@ -2424,7 +2424,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
                 const visibleStore = storeRef.current;
                 if (!rendererActive || visibleStore === undefined)
                   throw new Error('Home renderer is not ready.');
-                visibleStore.notice(COMPACTION_UNKNOWN_WINDOW_NOTICE, undefined, false);
+                visibleStore.notice(COMPACTION_UNKNOWN_WINDOW_NOTICE);
               });
               if (!signal.aborted && !rendererActive)
                 throw new Error('Home renderer is not ready.');

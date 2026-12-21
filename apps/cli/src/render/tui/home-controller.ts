@@ -2871,7 +2871,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       activeTeardown = td;
       finishRetirement(old, td);
       cancelFired = false; // the fresh session starts with a clean cancel latch (parity with endChat)
-      fresh.store.notice(clearedNotice()); // point to saved conversations without assuming a completed turn
+      fresh.store.notice(clearedNotice(), undefined, { informational: true }); // point to saved conversations without assuming a completed turn
       if (discarded > 0) fresh.store.notice(discardedQueueNotice(discarded));
       set({
         session: fresh,

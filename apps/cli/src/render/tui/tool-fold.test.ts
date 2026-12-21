@@ -1,3 +1,8 @@
+import { createChatStore } from './chat-store.js';
+import { FULLSCREEN_TRANSCRIPT_BOUND } from './session-view-model.js';
+import { REVIEWER_NOTICES } from '../../chat/reviewer-port.js';
+import { ABORTED_EFFECT_ATTENTION_NOTICE } from '../../chat/terminal-state.js';
+import { notesPrivacy } from '../../notes/notices.js';
 import { callListView } from './tool-review-screen.js';
 import { wrapTranscript } from './chat-projection.js';
 import { expect, it } from 'vitest';
@@ -163,7 +168,7 @@ it('keeps short ordinary notes out of Details and preserves authored summaries',
   expect(wide.map((row) => row.text)).toEqual([text, text]);
   expect(wide.every((row) => row.action === undefined)).toBe(true);
   expect(wide[0]?.muted).toBe(true);
-  expect(wide[1]?.muted).toBe(true);
+  expect(wide[1]?.muted).toBeUndefined();
   const rows = wrapTranscript(closed, 32);
   expect(rows[0]?.text).not.toContain('Full safe history details');
   expect(rows[0]?.action).toEqual({ kind: 'tool-group', id: disclosure.id });
@@ -226,8 +231,8 @@ it('labels a skipped search in Details without changing the denial receipt', () 
 it('keeps measured notices intact and folds other notes even on narrow mouse surfaces', () => {
   const text = 'A short explanation that fits only on a wide terminal.';
   const entries: TranscriptEntry[] = [
+    { role: 'notice', text, informational: true },
     { role: 'notice', text },
-    { role: 'notice', text, requireVisible: true },
   ];
   const wide = fold(entries, new Set(), undefined, noteMode(true, 80, 24));
   expect(wide[0]).toBe(entries[0]);
@@ -238,8 +243,8 @@ it('keeps measured notices intact and folds other notes even on narrow mouse sur
 });
 it('gives ordinary notes the same tone and width-aware disclosure as summarized notes', () => {
   const entries: TranscriptEntry[] = [
-    { role: 'notice', text: 'reasoning panel: shown' },
-    { role: 'notice', text: 'First line\nMore details' },
+    { role: 'notice', text: 'reasoning panel: shown', informational: true },
+    { role: 'notice', text: 'First line\nMore details', informational: true },
   ];
   const rows = wrapTranscript(fold(entries, new Set(), undefined, 'mouse'), 68);
   expect(rows.map((line) => line.text)).toEqual([
@@ -253,4 +258,39 @@ it('gives ordinary notes the same tone and width-aware disclosure as summarized 
   const expanded = wrapTranscript(fold(entries, new Set([action.id]), undefined, 'mouse'), 68);
   expect(expanded.at(-1)?.text).toBe('More details');
   expect(expanded.every((line) => line.muted)).toBe(true);
+});
+
+it.each(['keyboard', 'mouse'] as const)(
+  'preserves mandatory decisions, recovery and privacy instructions with %s input',
+  (mode) => {
+    const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+    for (const text of [
+      REVIEWER_NOTICES.firstApproval,
+      ABORTED_EFFECT_ATTENTION_NOTICE,
+      notesPrivacy(true),
+      notesPrivacy(false),
+      '/edit: could not create a temporary file for the document. Read here with /edit --here.',
+    ])
+      store.notice(text);
+    store.notice('reasoning panel: shown', undefined, { informational: true });
+    const source = store.getSnapshot().state.transcript;
+    const rows = wrapTranscript(fold(source, new Set(), undefined, mode), 68);
+    expect(rows.at(-1)?.muted).toBe(true);
+    expect(rows.slice(0, -1).every((row) => !row.action && !row.muted)).toBe(true);
+    const text = rows.map((row) => row.text.trim()).join(' ');
+    expect(text).toContain('reviewer approved it');
+    expect(text).toContain('Check the target before repeating');
+    expect(text).toContain('and sent to the model');
+    expect(text).toContain('not sent to the model');
+    expect(text).toContain('/edit --here');
+  },
+);
+it('signals where the rest of a long note can be read from Details', () => {
+  const entries: TranscriptEntry[] = [
+    { role: 'notice', text: 'Summary\n' + 'Step\n'.repeat(30), informational: true },
+  ];
+  const calls = detailRows(entries, new Set(['note:0']), new Map());
+  const page = callListView({ calls, selected: 0, columns: 80, terminalRows: 24 });
+  expect(page.rows.at(-1)?.text).toContain('More in chat');
+  expect(page.height).toBeLessThanOrEqual(24);
 });

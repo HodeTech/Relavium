@@ -177,6 +177,34 @@ describe('the report (ADR-0148 §10)', () => {
       expect(release).not.toHaveBeenCalled();
     },
   );
+  it('keeps both receipt review and release discoverable on a long report', async () => {
+    const r = reportRig();
+    const read = () => ({
+      ...costReading(450),
+      presentation: {
+        receipts: [
+          {
+            localId: 'receipt-1',
+            provider: 'fixture',
+            route: 'default',
+            model: 'Lab/Model',
+            amount: 345,
+            at: 123000,
+            status: 'uncertain' as const,
+          },
+        ],
+      },
+    });
+    r.open({ cost: { read, release: vi.fn() } }, { kind: 'cost' });
+    r.show();
+    await settleWork();
+    const frame = r.host.getSnapshot().frame;
+    if (!frame) throw new Error('Missing cost frame');
+    const keys = popupLegend(frame, 5, 66).items.map((item) =>
+      'keys' in item ? item.keys : undefined,
+    );
+    expect(keys).toEqual(expect.arrayContaining(['v', 'r', 'c']));
+  });
   it('reads in the work the popup starts: nothing is read while it opens or is drawn, and the step says loading until the reading lands', async () => {
     const r = reportRig();
     const fake = fakeCost({ held: 450 });

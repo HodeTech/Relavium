@@ -104,9 +104,10 @@ export function releasable(reading: CostReading): boolean {
  */
 export function costControls(reading: CostReading): readonly PopupControl[] {
   const controls: PopupControl[] = [];
-  if ((reading.presentation?.receipts?.length ?? 0) > 0)
-    controls.push({ key: 'v', verb: 'view receipts' });
-  if (releasable(reading)) controls.push(RELEASE_CONTROL);
+  const receipts = !!reading.presentation?.receipts?.length;
+  if (receipts) controls.push({ key: 'v', verb: 'view receipts', short: 'receipts' });
+  if (releasable(reading))
+    controls.push(receipts ? { ...RELEASE_CONTROL, short: 'release' } : RELEASE_CONTROL);
   return [...controls, COPY_CONTROL];
 }
 
@@ -302,7 +303,7 @@ export function costSpec(origin: PopupOrigin, onRelease: boolean, receipts = fal
     initialStep: receipts ? COST_STEP.receipts : onRelease ? COST_STEP.release : COST_STEP.cost,
     steps: [
       // The copy stays on the legend row ahead of the release and the scroll hint when the row is short: it is the one control every report has.
-      { name: 'Cost', content: COST_LOADING_CONTENT, legendKeep: ['c', 'r'] },
+      { name: 'Cost', content: COST_LOADING_CONTENT, legendKeep: ['c', 'r', 'v'] },
       {
         name: 'Release',
         content: COST_LOADING_CONTENT,

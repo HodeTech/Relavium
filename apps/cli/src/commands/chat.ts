@@ -2340,8 +2340,7 @@ async function chatResumeCommandBody(
             isActive,
             ...(flushNotice === undefined ? {} : { flushNotice }),
             deliverNotice: (text) => {
-              if (chatIsInteractive(deps.io, deps.global))
-                return store.notice(text, undefined, false);
+              if (chatIsInteractive(deps.io, deps.global)) return store.notice(text);
               else return deps.io.writeErrAcknowledged(`${text}\n`);
             },
           });
@@ -3267,18 +3266,22 @@ export function createChatLineHandler(
   const noticesStopped = (): boolean =>
     workOwner !== undefined &&
     (workOwner.signal.aborted || workOwner.invocation.registry.termination !== undefined);
-  const emitOutput = (text: string): void => {
+  // Decide at the source. Warnings, human decisions and disclosures must remain readable in full.
+  const publishOutput = (text: string, informational: boolean): void => {
     // Entered commands still settle after cancellation, but may not publish new business output.
     // The invocation's final diagnostic belongs to its restored terminal, not this view/notice sink.
     if (noticesStopped()) return;
     if (interactive) {
-      store.notice(text);
+      store.notice(text, undefined, informational ? { informational: true } : undefined);
     } else {
       // The floor the store's notice applies: a refusal can carry text this process did not author (a config
       // error names the project file's keys), and the plain and `--json` drivers write straight to the terminal.
       deps.io.writeErr(`${stripTerminalControls(text)}\n`);
     }
   };
+
+  const emitOutput = (text: string) => publishOutput(text, false);
+  const emitInfo = (text: string) => publishOutput(text, true);
 
   const activityJournal = createActivityJournal(opened.db, built.sessionId, emitOutput, (rows) =>
     activityHistory?.retain(rows),
@@ -3880,7 +3883,7 @@ export function createChatLineHandler(
     if ((await built.instructions?.ready()) === false || stop || signal.aborted) return;
     if (input === '') {
       const listed = availableSkillLines(actor.inventory);
-      emitOutput(listed.length === 0 ? 'No available skills.' : listed.join('\n'));
+      emitInfo(listed.length === 0 ? 'No available skills.' : listed.join('\n'));
       return;
     }
     const name = parseSkillInvocation(input)?.name;
@@ -3898,7 +3901,7 @@ export function createChatLineHandler(
       return;
     }
     const args = input.slice(name.length).trimStart();
-    if (args === '') emitOutput(useSkillRow(entry).text);
+    if (args === '') emitInfo(useSkillRow(entry).text);
     else
       await sendUserTurn(args, display ?? '/skills ' + input, undefined, name, undefined, onPause);
   };
@@ -3979,7 +3982,7 @@ export function createChatLineHandler(
     },
     // The curated command list — a clean in-view notice in the ink TTY, a stderr list on the plain / `--json` paths.
     help: () => {
-      emitOutput(formatReplHelp(deps.surface).trimEnd());
+      emitInfo(formatReplHelp(deps.surface).trimEnd());
     },
     // `/workflows` (2.5.C S4): the project's disk catalog. A project-less cwd is reported, not an error; the same
     // loader + scanner as `relavium list`.
@@ -4011,7 +4014,7 @@ export function createChatLineHandler(
     // `/agent` (ADR-0140 §3): the interactive hosts open the report popup before dispatch (ADR-0148 §10), so this is what a plain, `--json` or
     // one-shot chat, which has no popup, shows: the same fields, as a notice, from the same definition the session holds (nothing is read or written).
     showAgent: () => {
-      emitOutput(agentNotice(boundAgent()));
+      emitInfo(agentNotice(boundAgent()));
     },
     // `/permissions` (ADR-0118 §2): this session's approvals and the recent decisions, and withdrawing an approval.
     // `/permissions` reaches here only where no popup opens (a plain, `--json` or one-shot chat): the interactive hosts open the popup
@@ -4131,7 +4134,7 @@ export function createChatLineHandler(
           (m) =>
             `  ${MODE_LABEL[m].padEnd(12)} ${MODE_DESCRIPTION[m]}${m === current ? '  (current)' : ''}`,
         );
-        emitOutput(`mode: ${MODE_LABEL[current]}\n${rows.join('\n')}`);
+        emitInfo(`mode: ${MODE_LABEL[current]}\n${rows.join('\n')}`);
         return;
       }
       const mode = parseMode(requested);
@@ -4143,7 +4146,7 @@ export function createChatLineHandler(
       const applied = modeControl.onModeChange(mode);
       // A plain, `--json` or one-shot chat says the mode in force as text, byte for byte as before (the clamp keeps it `ask`).
       if (!interactive) {
-        emitOutput(`mode: ${MODE_LABEL[store.getSnapshot().mode]}`);
+        emitInfo(`mode: ${MODE_LABEL[store.getSnapshot().mode]}`);
         return;
       }
       // ADR-0148 §6: a typed setting applies directly and writes nothing into the transcript; it is confirmed by the status line and the
@@ -4189,7 +4192,7 @@ export function createChatLineHandler(
           current === undefined
             ? 'default (provider)'
             : effortRowLabel(built.agent.model, current, offered).label;
-        emitOutput(`reasoning effort: ${currentLabel}\n${rows.join('\n')}`);
+        emitInfo(`reasoning effort: ${currentLabel}\n${rows.join('\n')}`);
         return;
       }
       // Accept EITHER a canonical tier name OR the DISPLAY label the discovery list above printed — a budget model
@@ -4218,7 +4221,7 @@ export function createChatLineHandler(
       const label = effortRowLabel(built.agent.model, tier, offered).label;
       // A plain, `--json` or one-shot chat says the tier as text, byte for byte as before.
       if (!interactive) {
-        emitOutput(`reasoning effort: ${label} — applies to your next message.`);
+        emitInfo(`reasoning effort: ${label} — applies to your next message.`);
         return;
       }
       // ADR-0148 §6: a typed setting applies directly and writes nothing into the transcript; the status line shows the tier and the host's
@@ -4230,7 +4233,7 @@ export function createChatLineHandler(
     // renders while the model is actually streaming reasoning).
     toggleReasoning: () => {
       store.toggleReasoning();
-      emitOutput(`reasoning panel: ${store.getSnapshot().reasoningVisible ? 'shown' : 'hidden'}`);
+      emitInfo(`reasoning panel: ${store.getSnapshot().reasoningVisible ? 'shown' : 'hidden'}`);
     },
     undoUnavailable: () => emitOutput('Undo is not available in this chat.'),
     openDetails: () => {
@@ -4265,7 +4268,12 @@ export function createChatLineHandler(
           deliveryPaused = true;
       });
       try {
-        emitOutput(compactionNotice(await built.session.compact('manual')));
+        const result = await built.session.compact('manual');
+        const show =
+          result.kind === 'compacted' || result.kind === 'nothing_to_compact'
+            ? emitInfo
+            : emitOutput;
+        show(compactionNotice(result));
       } catch (cause) {
         handledFailure(cause);
         // compact() rethrows an unclassified fault rather than returning a known failed outcome.
@@ -4295,7 +4303,9 @@ export function createChatLineHandler(
         emitOutput('/trim needs a positive whole number.');
         return;
       }
-      emitOutput(trimNotice(built.session.trimHistory(n)));
+      const result = built.session.trimHistory(n);
+      const show = result.kind === 'policy_refused' ? emitOutput : emitInfo;
+      show(trimNotice(result));
     },
     // `/clear` (ADR-0062 §7): end THIS conversation (persisted + resumable) and swap in a fresh session. A
     // HOST-LEVEL lifecycle swap — the handler only SIGNALS it (clearRequested + stop); the surface orchestrates the
@@ -4969,8 +4979,8 @@ export function createChatLineHandler(
       }
       if (skillName !== undefined) {
         if (built.session.lastRequestComposition() !== priorRequest)
-          emitOutput(`skill ${skillName} started · /skills`);
-        else if (interactive) emitOutput('Press ↑ to recall your skill command.');
+          emitInfo(`skill ${skillName} started · /skills`);
+        else if (interactive) emitInfo('Press ↑ to recall your skill command.');
       }
     } finally {
       follow?.finish();
@@ -6744,8 +6754,7 @@ async function buildReseatWiring(
         isActive,
         ...(flushNotice === undefined ? {} : { flushNotice }),
         deliverNotice: (text) => {
-          if (chatIsInteractive(deps.io, deps.global))
-            return seeded.store.notice(text, undefined, false);
+          if (chatIsInteractive(deps.io, deps.global)) return seeded.store.notice(text);
           else return deps.io.writeErrAcknowledged(`${text}\n`);
         },
       });
@@ -7102,7 +7111,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
           await flushNotice(() => {
             if (isCancelled()) return;
             if (!isActive()) throw new Error('The chat renderer is not ready.');
-            store.notice(text, undefined, false);
+            store.notice(text);
           });
           if (!isCancelled() && !isActive()) throw new Error('The chat renderer is not ready.');
         }
@@ -7130,7 +7139,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
         cwd: built.context.workingDir,
         selection: built.startingMode,
         currentMode: () => store.getSnapshot().mode,
-        notice: (text) => store.notice(text, undefined, false),
+        notice: (text) => store.notice(text),
         flushNotice,
         isActive,
         assertAdmitting: () => {

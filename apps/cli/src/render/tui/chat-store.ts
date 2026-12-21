@@ -357,12 +357,8 @@ export interface ChatStoreController extends ChatStore {
   /** Append command output (e.g. `/workflows`, `/cost`) as a notice transcript entry — control sequences
    *  stripped (newlines kept for multi-line output), flushes immediately. `hostLead` names the one glyph of the speaker marker's set that the
    *  host's own sentence leads its logical lines with (the model-switch notice's `⇄`); every other glyph of the set is blanked from the rows.
-   *  Only a host-owned informational receipt may opt into a one-row disclosure with a summary. */
-  notice: (
-    text: string,
-    hostLead?: 'yourTurn' | 'modelSwitch',
-    summary?: NoticeHeading | false,
-  ) => void;
+   *  Only host-owned informational receipts may opt in to a compact display. Leave actionable output unmarked. */
+  notice: (text: string, hostLead?: 'yourTurn' | 'modelSwitch', summary?: NoticeHeading) => void;
   /**
    * The frame loop: advance the spinner tick and repaint when there is coalesced (dirty) state, when a turn is in flight and not blocked on the
    * person, or while the confirmation of a wider grant is shown. A card that waits is not repainted by it (ADR-0147 §2).
@@ -2236,7 +2232,7 @@ export function createChatStore(
         state,
         stripTerminalControls(text),
         hostLead,
-        summary === undefined || summary === false
+        summary === undefined || (typeof summary === 'object' && 'informational' in summary)
           ? summary
           : typeof summary === 'string'
             ? sanitizeInline(summary)
