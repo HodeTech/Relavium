@@ -5,6 +5,7 @@ import { Box, Text } from 'ink';
 import { render } from 'ink-testing-library';
 import type { CommandCardFacts } from '../../../../chat/command-facts.js';
 import { createChatStore, type ChatStoreController } from '../../chat-store.js';
+import { detailRows } from '../../tool-fold.js';
 import { FULLSCREEN_TRANSCRIPT_BOUND } from '../../session-view-model.js';
 import {
   CARD_ENTER_NOTE,
@@ -90,7 +91,7 @@ export const APPROVAL_PRODUCERS: readonly Producer[] = [
     id: 'approval-call-list',
     file: 'render/tui/tool-review-screen.ts',
     describe:
-      'the tool-call list’s hint row (select, open, oldest/newest, close), with and without calls',
+      'the tool-call list’s key hints with and without calls and for a note that extends past the list',
   },
   {
     id: 'approval-unavailable',
@@ -412,6 +413,17 @@ const callList: Recorder = () => {
     out[label({ columns, calls: 'none' })] = [empty.empty ?? '', empty.hint.text];
     const some = callListView({ calls, selected: 1, columns, terminalRows: 24 });
     out[label({ columns, calls: 'two' })] = [some.hint.text];
+    const note = callListView({
+      calls: detailRows(
+        [{ role: 'notice', informational: true, text: 'Summary\n' + 'Step\n'.repeat(30) }],
+        new Set(['note:0']),
+        new Map(),
+      ),
+      selected: 0,
+      columns,
+      terminalRows: 24,
+    });
+    out[label({ columns, calls: 'long note' })] = [note.rows.at(-1)?.text ?? '', note.hint.text];
   }
   return out;
 };

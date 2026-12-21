@@ -821,7 +821,7 @@ export function callListView(input: {
     extra[extra.length - 1] = {
       selected: false,
       tone: 'dim',
-      text: escapedFit('    More in chat · Esc to return', width),
+      text: escapedFit('    More in chat' + separator() + 'Esc to return', width),
     };
   }
   const capacity = space - extra.length;

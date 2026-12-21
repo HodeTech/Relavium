@@ -715,9 +715,13 @@
     "columns=80 calls=none [1]": "No tool calls yet. Earlier sessions keep no previews.",
     "columns=80 calls=none [2]": "Esc close",
     "columns=80 calls=two [1]": "↑/↓, PgUp/PgDn select · Enter open · Home/End oldest/newest · Esc close",
+    "columns=80 calls=long note [1]": "    More in chat · Esc to return",
+    "columns=80 calls=long note [2]": "↑/↓ select · [t] Collapse · Esc close",
     "columns=100 calls=none [1]": "No tool calls yet. Earlier sessions keep no previews.",
     "columns=100 calls=none [2]": "Esc close",
-    "columns=100 calls=two [1]": "↑/↓, PgUp/PgDn select · Enter open · Home/End oldest/newest · Esc close"
+    "columns=100 calls=two [1]": "↑/↓, PgUp/PgDn select · Enter open · Home/End oldest/newest · Esc close",
+    "columns=100 calls=long note [1]": "    More in chat · Esc to return",
+    "columns=100 calls=long note [2]": "↑/↓ select · [t] Collapse · Esc close"
   },
   "approval-unavailable": {
     "onCard=true cause=frame not measured": "Review unavailable — enlarge terminal, narrow change, or [v] full view.",
