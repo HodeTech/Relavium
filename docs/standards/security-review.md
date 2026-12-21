@@ -1386,3 +1386,13 @@ path, and the master-key vault. When in doubt, run the checklist.
 > limits the Linux native exception to host-only read-only inspection in the
 > existing adapter. The current Linux mount profile and qualification gates
 > are in [Unit 8](../roadmap/phases/mvp-5/unit-8-os-confinement.md#36-linux-the-bubblewrap-argument-template).
+
+## Command isolation review (2026-12-22)
+
+[ADR-0266](../decisions/0266-separate-command-isolation-from-approval.md)
+amends S12 and the naming rule above. Command isolation is the user-facing
+choice. OS confinement describes the actual process limits. Standard retains
+the existing rules. Verify that stronger choices never authorize a call,
+never permit fallback from required isolation and hold without a prompter,
+including resumed runs. Check each receipt against execution and keep
+previews, saved results and live access distinct.

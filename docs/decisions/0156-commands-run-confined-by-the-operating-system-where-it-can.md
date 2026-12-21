@@ -319,3 +319,5 @@ Built in MVP-5 unit 8 ([unit-8-os-confinement.md](../roadmap/phases/mvp-5/unit-8
 ### MVP-5 Unit 9 implementation update
 
 **2026-12-04.** Only eligible verify commands use confinement in Auto. Activation still requires exact platform qualification and the existing per-command checks. [ADR-0174](0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md)
+
+> Amended 2026-12-22 by [ADR-0266](0266-separate-command-isolation-from-approval.md) for commands approved under stricter isolation preferences.
