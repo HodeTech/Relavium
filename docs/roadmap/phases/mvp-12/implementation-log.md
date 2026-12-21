@@ -7829,3 +7829,100 @@ rollback, resume and tool handoffs, held workflows and exact selection on
 retry. Check that accounting, grants, archive access and diagnostics remain
 independent of the visible history. Match the tools inventory to Vitest.
 ```
+
+### Live chat notes and reply statistics on 2026-12-21
+
+The reviewer startup notice and first workspace context message
+bypassed the disclosure used by restored history. The session host now identifies
+informational receipts at their source. Both chat hosts follow the
+[chat layout](../../../reference/cli/chat-session.md#selection-copy-and-the-documents).
+The change uses [ADR-0255](../../../decisions/0255-keep-compact-chat-views-separate-from-execution.md)
+without changing execution, stored messages, reviewer authority or requests.
+
+- `670bb6ea6` added one-line headings for live notes, automatic
+  compaction and archived history boundaries. The ordinary notice channel
+  keeps approval decisions, unavailable reviewers and faults visible.
+- The first review and separate security review identified a clipped
+  history warning, an incomplete reviewer heading and a pause in automatic
+  scrolling. `86214af2b` keeps the extra call and possible error visible,
+  separates context restrictions from counts and preserves follow mode
+  when a heading fits. Pointer and keyboard views retain separate caches.
+- The second review reproduced an overflowing note that left the reader
+  behind after collapse, inaccessible keyboard details in a small terminal
+  and unnecessary rewrapping on append. `e9fa4250c` also applies the
+  maintainer's sizing and colour refinements. Complete one-line notes
+  have no control. Longer notes have a text action without a bracket
+  marker. A note that paused following can restore it at the bottom
+  unless the reader navigated elsewhere.
+- `6d09d6fb1` handles nested toggles and preserves the reading position
+  when a change in terminal height affects keyboard access to a note.
+
+#### Verification of chat notes
+
+Mounted tests exercise Home and standalone chat with synthetic messages,
+including click, keyboard inspection, anchored scrollback, an overflowing
+note and subsequent arrivals. A wide-character receipt fits exactly at
+68 content cells and becomes expandable one column below. The restored
+history case keeps counts and a visible warning together for 250 turns.
+
+A separate local Ink probe checked 72 combinations of 54, 58, 80, 90,
+100 and 132 columns at 24 rows, mouse on and off, colour on and off, and
+the terminal and two pastel palettes. The simulated display used the real
+reviewer text and a workspace receipt. No provider or personal history
+was needed. The probe checks emitted styling and cell layout. The
+terminal controls the final appearance of faint text.
+
+The workspace suite at `6d09d6fb1` passed 52,442 tests across seven
+packages with 98 skipped. The CLI accounted for 38,203 passes and
+85 skips. Build, lint and type checks passed all 21 tasks.
+
+#### Reply statistics
+
+`dc9eb7d99` renders routine completion statistics in the same secondary
+colour and faint weight as the notes. In both interactive renderers the
+shorter zero-call label requires explicit evidence. The full transcript
+keeps the original wording. Summaries keep full contrast when a reply
+has no visible text or the turn includes incomplete usage, failed calls,
+errors, interruptions, denials or fallback attribution. Token accounting
+and timing stay intact.
+
+The local screen probe repeated the 72 combinations with an example
+reply using 371 input tokens, 714 output tokens, 97% cache share and
+11.5 seconds. Another 16 inline cases covered Home and standalone
+chat at 54, 80, 100 and 132 columns, with and without colour.
+
+After the statistics change, 1,469 tests passed across 35 affected
+CLI files. These overlap the earlier workspace run. All 21 build, lint
+and type check tasks passed. Test isolation, bundle closure, CLI and
+budget replay smoke checks and all 1,240 acceptance tool tests passed.
+The probes used synthetic replies in Ink and made no provider requests.
+
+Two independent reviews checked the difference between source text
+and visible text. The first found that Markdown could leave a blank
+reply above a faint summary. Three failures reproduced before
+`d5f17785a` moved the visibility check after layout. The second found
+that a zero-width character could survive trimming. `5b4c19f6f` measures
+the non-space cells in a copy of the rendered text. The original text
+stays available for display, selection and the transcript document.
+Tests cover blank Markdown, zero-width characters, combining accents,
+a wide character and an emoji sequence.
+
+The final run passed 2,331 tests in 83 CLI files covering Markdown,
+transcript rendering, selection and chat. All 88 local display checks,
+21 build, lint and type check tasks, smoke checks and 1,240 acceptance
+tool tests passed again. The test counts overlap. The English and
+Turkish chat guides and the generated manual were checked together.
+The website smoke test passed using local headless Chromium, including
+search, language selection and mobile navigation.
+
+#### Review of chat notes and statistics
+
+```text
+Review fbdc60bf8..development in apps/cli for MVP-12 against ADR-0255,
+ADR-0145, ADR-0068, ADR-0158 and ADR-0230. Check one-line notes and
+keyboard access across resizes, follow mode after nested disclosures,
+reviewer and history warnings, and the contrast of routine summaries
+versus stopped or incomplete turns. Compare both interactive renderers
+and the transcript document. Verify the zero-call evidence, cache
+share and time spent waiting for approval.
+```
