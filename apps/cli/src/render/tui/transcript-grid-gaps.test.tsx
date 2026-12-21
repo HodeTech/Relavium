@@ -411,7 +411,7 @@ describe('the per-reply usage line', () => {
     );
   });
 
-  it.each(['# ', '**›**', '` `'])(
+  it.each(['# ', '**›**', '` `', '# \u180e'])(
     'keeps the summary visible when Markdown leaves no text in %j',
     (text) => {
       const entries: TranscriptEntry[] = [{ role: 'assistant', text, summary }];
@@ -422,6 +422,25 @@ describe('the per-reply usage line', () => {
       expect(rest).toHaveLength(0);
       expect(transcriptRows(entries, chatGrid(80), false)[0]?.style).toBe('assistant');
       expect(transcriptDocument(entries)).toContain(text);
+    },
+  );
+
+  it.each([true, false])(
+    'measures visible cells without changing Unicode text (colour %s)',
+    (color) => {
+      const project = (text: string) =>
+        transcriptRows([{ role: 'assistant', text, summary }], chatGrid(80), color);
+      for (const text of ['\u180e', ' \u200d', '\ufe0e']) {
+        const lines = project(text);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]?.text).toContain('No tool calls');
+        expect(lines[0]?.muted).toBeUndefined();
+      }
+      for (const text of ['e\u0301', '界', '👨‍💻']) {
+        const lines = project(text);
+        expect(lines[0]?.text).toBe(text);
+        expect(lines[1]?.muted).toBe(true);
+      }
     },
   );
 

@@ -1017,7 +1017,10 @@ function entryRows(
   // Markdown can consume the last visible characters. Judge the body
   // after layout and marker removal so a lone summary keeps full contrast.
   const rows = first.trim() === '' ? [] : replyBodyRows(entry, first, cols, color, mark);
-  if (!rows.some((row) => screenModelText(row.text).trim() !== '')) rows.length = 0;
+  // Format characters may survive trimming without occupying a cell.
+  // Measure a copy only, keeping the original graphemes for display and selection.
+  if (!rows.some((row) => displayWidth(screenModelText(row.text).replace(/\s/gu, '')) > 0))
+    rows.length = 0;
   for (const line of summaryLines(entry.summary, plainFormInForce(), rows.length > 0)) {
     const text = contentOfLine(line);
     const code = entry.summary?.errorCode;
