@@ -1,4 +1,13 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  renameSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { McpDiscovery } from '@relavium/mcp';
@@ -283,6 +292,58 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       ui.host.dispose();
     }
   });
+  function changeStore() {
+    prepareSearchChoice(context, projectSearch(context).version, 'disabled').publish(accept);
+    const file = join(context.home, '.relavium', 'mcp-authority.db');
+    renameSync(file, file + '.prior');
+    copyFileSync(file + '.prior', file);
+    return file;
+  }
+
+  it('requires a new account-free review after the permission store changes', async () => {
+    const file = changeStore();
+    const prior = readFileSync(file);
+    const ui = await open('home', true, undefined, false, undefined, false, true);
+    try {
+      expect(ui.screen('inline')).toContain('Permission store changed');
+      expect(projectSearch(context).state).toBe('review_required');
+      ui.choose('guide');
+      await ui.until('Use account-free Search');
+      expect(ui.screen('inline')).toContain('Previous permissions stay blocked');
+      ui.confirm();
+      await ui.until('Project');
+      expect(projectSearch(context).value?.route).toBe('exa-public');
+      const other = join(context.home, 'another');
+      mkdirSync(other);
+      expect(projectSearch({ ...context, cwd: other }).state).toBe('review_required');
+      ui.choose('off');
+      await ui.until('Turn off search');
+      ui.confirm();
+      await ui.until('Project');
+      expect(projectSearch(context).value?.route).toBe('disabled');
+      expect(readFileSync(file)).toEqual(prior);
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      ui.host.dispose();
+    }
+  });
+
+  it('refuses a stale recovery after the original store returns', () => {
+    const file = changeStore();
+    const setup = readGuidedSetup(
+      context,
+      { assertAdmitting: accept },
+      {
+        ...policy,
+        profiles: { ...policy.profiles, publicWeb: true },
+      },
+    );
+    expect(setup.publicSearch?.enable).toBeDefined();
+    renameSync(file + '.prior', file);
+    expect(() => setup.publicSearch?.enable?.()).toThrow();
+    expect(projectSearch(context).value?.route).toBe('disabled');
+  });
+
   it('can disable and restore on-demand search with no connection or registration', async () => {
     const ui = await open('home', true, undefined, false, undefined, false, true);
     try {

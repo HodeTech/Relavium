@@ -113,10 +113,14 @@ export function readGuidedSetup(
     }
   })();
   const anonymous = choice && capable && usesPublicSearch(choice);
+  const recovery = !!choice?.searchReviewScope;
   const stored = choice?.value?.route;
   const route = stored === 'exa-mcp' || stored === 'exa-api' ? stored : undefined;
   const off =
-    choice && stored !== 'disabled' && (anonymous || choice.state !== 'off')
+    choice &&
+    stored !== 'disabled' &&
+    (!recovery || anonymous) &&
+    (anonymous || choice.state !== 'off')
       ? prepareSearchChoice(context, choice.version, anonymous ? 'disabled' : null)
       : undefined;
   const previous =
@@ -211,17 +215,12 @@ export function readGuidedSetup(
           off.publish(assertProject);
         },
       };
-  const keyed = readKeyedSetup(
-    context,
-    access,
-    prompts,
-    choice,
-    scopeLines,
-    assertProject,
-    owner.work,
-  );
+  const keyed = recovery
+    ? undefined
+    : readKeyedSetup(context, access, prompts, choice, scopeLines, assertProject, owner.work);
   const base = {
     ...(keyed ? { keyed } : {}),
+    ...(recovery ? { recovery: true } : {}),
     unavailable: !!(choice && usesPublicSearch(choice) && (!capable || access?.keyedOnly)),
     project,
     projectLocation: scope.location,
@@ -235,7 +234,7 @@ export function readGuidedSetup(
   if (!choice)
     return {
       ...base,
-      reason: 'Cannot read the project Search selection. Check local permissions.',
+      reason: 'Search is blocked. Cannot verify local permissions. Reopen Web access to retry.',
       saved: false,
       selected: false,
     };
@@ -259,7 +258,7 @@ export function readGuidedSetup(
       return { ...base, reason: conflict, saved: false, selected: false };
     }
   };
-  if (access && capable && choice.state !== 'review_required') {
+  if (access && capable && (recovery || choice.state !== 'review_required')) {
     let models: string[] | undefined;
     const status = () => {
       try {
@@ -276,7 +275,7 @@ export function readGuidedSetup(
     };
     const availability = status();
     const readiness = anonymous ? availability : undefined;
-    const saved = attachment();
+    const saved = recovery ? { ...base, saved: false, selected: false } : attachment();
     let edit: ReturnType<typeof prepareSearchChoice> | undefined;
     if (!anonymous) {
       try {
@@ -600,6 +599,7 @@ export interface DiscoveryReview {
   discover(signal: AbortSignal): Promise<UseSearchReview>;
 }
 export interface GuidedSetup {
+  readonly recovery?: boolean;
   readonly unavailable?: boolean;
   readonly publicSearch?: {
     readonly active: boolean;

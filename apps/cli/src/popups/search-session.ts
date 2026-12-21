@@ -110,26 +110,29 @@ function routes(
                 ? 'Finish setup'
                 : 'Limited free access';
   const readiness = state.route === 'exa-api' ? state.keyed?.readiness : state.readiness;
-  const status = state.publicSearch?.active
-    ? state.readiness === 'model'
-      ? modelHint
-      : state.readiness === 'refresh'
-        ? 'Enabled · Refresh tools or start a new chat'
-        : state.readiness === 'auto-blocked'
-          ? 'Auto needs risk acceptance · Open /mode'
-          : 'Exa MCP · No account · Connects when you search'
-    : state.route === 'exa-api'
-      ? (state.keyed?.status ?? 'Saved · Keyed search unavailable')
-      : state.readiness === 'model'
-        ? modelHint
-        : state.selected
-          ? origin === 'home'
-            ? 'Selected for this project · Check at chat start'
-            : (activeStatus(state) ??
-              (actions?.refresh
-                ? 'Selected · Refresh tools to reconnect'
-                : 'Selected · Check tools in a new chat'))
-          : 'Project Search · ' + (state.route === 'exa-mcp' ? 'Needs review' : state.previous);
+  const status =
+    state.recovery && !state.publicSearch?.active
+      ? 'Permission store changed · Review account-free Search'
+      : state.publicSearch?.active
+        ? state.readiness === 'model'
+          ? modelHint
+          : state.readiness === 'refresh'
+            ? 'Enabled · Refresh tools or start a new chat'
+            : state.readiness === 'auto-blocked'
+              ? 'Auto needs risk acceptance · Open /mode'
+              : 'Exa MCP · No account · Connects when you search'
+        : state.route === 'exa-api'
+          ? (state.keyed?.status ?? 'Saved · Keyed search unavailable')
+          : state.readiness === 'model'
+            ? modelHint
+            : state.selected
+              ? origin === 'home'
+                ? 'Selected for this project · Check at chat start'
+                : (activeStatus(state) ??
+                  (actions?.refresh
+                    ? 'Selected · Refresh tools to reconnect'
+                    : 'Selected · Check tools in a new chat'))
+              : 'Project Search · ' + (state.route === 'exa-mcp' ? 'Needs review' : state.previous);
   return {
     kind: 'list',
     lead: state.unavailable ? 'Unavailable · Check eligible services and model support' : status,
@@ -433,6 +436,12 @@ export function openSearchSession(
     });
   };
   const open = async (ctx: PopupContext, id: string, current: GuidedSetup, signal: AbortSignal) => {
+    if (id === 'key' && current.recovery)
+      return info(
+        ctx,
+        'Permission store changed. Saved search keys are unavailable.',
+        'Choose Without an account for a new project review. No connection made.',
+      );
     if (id === 'key' && current.keyed) return account(ctx, current);
     if (id === 'key')
       return info(
@@ -445,6 +454,13 @@ export function openSearchSession(
       const mode = refreshTools?.mode?.();
       const lines = [
         'Project · ' + current.project,
+        ...(current.recovery
+          ? [
+              'The identity of the local permission store changed.',
+              'Previous permissions stay blocked. Only account-free Search can be enabled here.',
+              'Saved keys, page access and MCP connections are unchanged.',
+            ]
+          : []),
         'Exa MCP · No account. The service receives your phrase as query and objective for five results.',
         'Auto can search without asking. Other modes show a card for each request.',
         current.publicSearch.models?.length

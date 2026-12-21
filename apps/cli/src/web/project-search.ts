@@ -1,3 +1,4 @@
+import { McpAuthorityDatabaseError } from '@relavium/db';
 import { z } from 'zod';
 
 import { currentWebRecipients } from './recipient-plan.js';
@@ -50,9 +51,28 @@ function project(context: McpRegistrationContext) {
   };
 }
 
+// ADR-0259. The previous journal never lends a decision. A different
+// physical store requires a fresh review, even on an otherwise new project.
+// Reuse the project marker so a later restoration cannot revive the old route.
+function readChoice({ home, subject }: ReturnType<typeof project>) {
+  try {
+    return { ...readPermission(home, subject), searchReviewScope: undefined };
+  } catch (error) {
+    if (!(error instanceof McpAuthorityDatabaseError) || !error.changedStore) throw error;
+    const searchReviewScope = error.changedStore;
+    const fresh = readPermission(home, { ...subject, searchReviewScope });
+    if (fresh.value && fresh.value.route !== 'exa-public' && fresh.value.route !== 'disabled')
+      return permissionConflict();
+    return {
+      ...fresh,
+      state: fresh.state === 'off' ? ('review_required' as const) : fresh.state,
+      searchReviewScope,
+    };
+  }
+}
+
 export function projectSearch(context: McpRegistrationContext) {
-  const { home, subject } = project(context);
-  return readPermission(home, subject);
+  return readChoice(project(context));
 }
 
 export function usesPublicSearch(choice: ReturnType<typeof projectSearch>) {
@@ -161,8 +181,11 @@ export function prepareSearchChoice(
     | 'exa-public'
     | 'disabled',
 ) {
-  const { home, subject, identity } = project(context);
-  const previous = readPermission(home, subject);
+  const scope = project(context);
+  const { home, subject, identity } = scope;
+  const previous = readChoice(scope);
+  const recovery = previous.searchReviewScope;
+  if (recovery && next !== 'exa-public' && next !== 'disabled') return permissionConflict();
   if (previous.version !== expected) return permissionConflict();
   const choice = () => {
     if (!next) return null;
@@ -209,7 +232,9 @@ export function prepareSearchChoice(
             readPriorAuto()?.version !== priorAuto?.version
           )
             return permissionConflict();
-          return replacePermission(home, subject, expected, proposed, verify);
+          if (readChoice(fresh).version !== expected) return permissionConflict();
+          const target = recovery ? { ...subject, searchReviewScope: recovery } : subject;
+          return replacePermission(home, target, expected, proposed, verify);
         },
         true,
       );

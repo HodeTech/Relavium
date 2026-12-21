@@ -35,7 +35,11 @@ export function withLocalMcpAuthority<T>(
   write: boolean,
   operation: (store: McpAuthorityDatabase, identity: string) => T,
   existingOnly = false,
+  searchReviewScope?: string,
 ): T | undefined {
+  if (searchReviewScope !== undefined && !/^[0-9a-f]{64}$/u.test(searchReviewScope))
+    throw new McpAuthorityDatabaseError('unavailable');
+  const filename = searchReviewScope ? 'mcp-search-' + searchReviewScope + '.db' : FILE;
   const uid = process.geteuid?.();
   if (uid === undefined) throw new McpAuthorityDatabaseError('unavailable');
   const nativeCheck = checkedPermissionStateSync();
@@ -51,7 +55,7 @@ export function withLocalMcpAuthority<T>(
   if (!hasSupportedKeyStorage(folder.path)) throw new McpAuthorityDatabaseError('unavailable');
   const file = withStateFile(
     folder,
-    FILE,
+    filename,
     write && !existingOnly ? 'append' : 'read',
     ({ fd, path, stat }) => {
       checkPermissions(fd, path);
@@ -75,6 +79,7 @@ export function withLocalMcpAuthority<T>(
   };
   const identity = mcpDigest([
     'mcp-authority-v1',
+    ...(searchReviewScope ? [filename] : []),
     folder.path,
     String(folder.stat.dev),
     String(folder.stat.ino),
