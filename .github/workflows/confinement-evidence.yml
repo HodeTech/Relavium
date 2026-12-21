@@ -86,6 +86,7 @@ jobs:
         timeout-minutes: 4
         env:
           RELAVIUM_NODE_DOWNLOAD_EVIDENCE: '1'
+          RELAVIUM_CURRENT_PROJECT_EVIDENCE: '1'
           EXPECTED_NODE_ARCH: ${{ matrix.runner == 'macos-15-intel' && 'x64' || 'arm64' }}
         run: |
           test "$(node -p process.arch)" = "$EXPECTED_NODE_ARCH"

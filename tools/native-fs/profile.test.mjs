@@ -376,7 +376,7 @@ test('Windows measurement case runs first while all production parents and eleve
   );
   assert.ok(windows.passed.includes(WINDOWS_OWNER_CASE));
   for (const [platform, count, ignored] of [
-    ['darwin', 86, 5],
+    ['darwin', 89, 5],
     ['linux', 54, 6],
   ]) {
     const population = rustPopulation(platform);
