@@ -2337,8 +2337,21 @@ that conversation while the owning host can still send or record provider
 work. Resume checks the stored agent, deployment bindings, money and transcript
 sequence again under the claim. Session contexts store reviewed fallback route
 identities and destination digests for reconfigurable built-in fallbacks. A
-resumed chat requires a matching destination before using those fallbacks. A Home model switch retains the same claim through the handoff. The old
-writer drains before the replacement verifies and adopts the saved snapshot.
+resumed chat requires a matching destination before using those fallbacks.
+Home and standalone chat retain the same claim across a model switch,
+tool refresh and any recovery attempt. The old writer drains before the
+replacement verifies and adopts the saved snapshot. A standalone
+`/clear` starts a different chat. Recheck the previous chat's visibility
+before suggesting it as a resume target.
+
+History claims open an existing private file in WAL mode. Listing and
+review allow a 2 ms busy timeout per claim file so simultaneous previews
+are less likely to mistake each other's brief probes for live work.
+Owner acquisition, publication and final checks keep zero timeout.
+These claims need no application schema or migration. A large selection
+may exceed the host's open file limit even when it fits the review.
+Keep the operation atomic and offer smaller selections.
+
 Selective publication reserves the title slot and then the primary slot
 for each distinct chat owner. Keep both until commit or rollback, even
 when an earlier client can attempt adoption. A missing claim file may

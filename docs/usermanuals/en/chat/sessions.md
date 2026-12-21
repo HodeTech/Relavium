@@ -30,9 +30,14 @@ If a local connection has a verified zero charge, missing token counts alone nee
 
 Read through the last page, press Enter and use Ctrl+Y for **Move to Deleted chats**, Ctrl+N to keep them or Esc to go back. They stay on disk but disappear from ordinary lists, Resume and export. Choose **Open Deleted chats**, select the ones you want and review **Restore chats** the same way. Verify the count and reopen Resume. Runs and [project archives](../reference/privacy.md) stay separate.
 
-Other terminals can stay open. If a chat says **In use**, save your draft, finish the work and leave that chat. Press `r` to refresh.
+Other terminals can stay open. If an older version is switching models or refreshing tools in a chat, let it finish before moving that chat.
 
-If **History is busy** appears after confirmation, wait a moment and press `v` to review the same chats. New chats stay out of the selection. If a selected chat changed, press `r` to start over. Confirm again only after checking the list. Press `d` on the receipt to see deleted chats. If the receipt warns that history could not refresh, check both lists before repeating the action.
+- **In use** means the chat is protected. Save your draft, finish the work and leave that chat. Press `r` to refresh.
+- **History is busy** after confirmation means the write could not start. Wait a moment and press `v` to review the same chats. New chats stay out of the selection.
+- **History changed** means you need a fresh review. If a selected chat changed, press `r` to start over. Check the list before confirming again.
+- If the CLI suggests a smaller group, press `r`, select fewer chats with Space and review them together.
+
+Press `d` on the receipt to see deleted chats. If the receipt warns that history could not refresh, check both lists before repeating the action.
 
 ## Make room for the next message
 

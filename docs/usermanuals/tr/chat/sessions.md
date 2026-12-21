@@ -30,9 +30,14 @@ Yerel bağlantıda ücretin sıfır olduğu doğrulanırsa eksik token sayılar�
 
 Son sayfaya kadar okuyup Enter’a basın. **Move to Deleted chats** için Ctrl+Y, sohbetleri tutmak için Ctrl+N, geri dönmek için Esc kullanın. Sohbetler diskte kalır ancak normal listelerde, Resume’da ve dışa aktarmada görünmez. **Open Deleted chats** ile istediklerinizi seçin ve **Restore chats** işlemini aynı şekilde inceleyin. Sayıyı kontrol edip Resume’ı yeniden açın. Çalıştırmalar ve [proje arşivleri](../reference/privacy.md) ayrı tutulur.
 
-Diğer terminaller açık kalabilir. **In use** görünen sohbet için taslağınızı kaydedin, çalışmayı bitirin ve o sohbetten çıkın. Listeyi `r` ile yenileyin.
+Diğer terminaller açık kalabilir. Eski bir sürümde model değiştiriyor veya araçları yeniliyorsanız o sohbeti taşımadan önce işlemin bitmesini bekleyin.
 
-Onaydan sonra **History is busy** görürseniz kısa bir süre bekleyip `v` ile aynı sohbetleri yeniden inceleyin. Bu sırada yeni sohbetler seçime eklenmez. Seçtiğiniz bir sohbet değiştiyse `r` ile listeyi baştan açın. Listeyi kontrol ettikten sonra yeniden onaylayın. İşlem tamamlandığında `d` silinenler listesini açar. Geçmiş yenilenemedi uyarısı alırsanız işlemi yinelemeden önce her iki listeyi kontrol edin.
+- **In use** görünen sohbet korunur. Taslağınızı kaydedin, çalışmayı bitirin ve o sohbetten çıkın. Listeyi `r` ile yenileyin.
+- Onaydan sonra **History is busy** görürseniz yazma işlemi başlamamıştır. Biraz bekleyip `v` ile aynı sohbetleri yeniden inceleyin. Bu sırada yeni sohbetler seçime eklenmez.
+- **History changed** görürseniz seçimi yeniden inceleyin. Seçtiğiniz bir sohbet değiştiyse `r` ile listeyi baştan açın. Listeyi kontrol ettikten sonra yeniden onaylayın.
+- CLI daha küçük bir grup önerirse `r` ile listeye dönün. Boşluk tuşuyla daha az sayıda sohbet seçip birlikte inceleyin.
+
+İşlem tamamlandığında `d` silinenler listesini açar. Geçmiş yenilenemedi uyarısı alırsanız işlemi yinelemeden önce her iki listeyi kontrol edin.
 
 ## Yeni mesaja yer açın
 

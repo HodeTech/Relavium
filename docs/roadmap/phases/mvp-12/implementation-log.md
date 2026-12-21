@@ -7733,3 +7733,99 @@ The [F01–F12 correction record](cli-uat-corrections.md) tracks the retests
 after `fb1663642`, two review rounds and a separate security review.
 It distinguishes the export verification fix from the remaining package,
 platform, provider and participant checks. Release stays on hold.
+
+### Concurrent history changes on 21 December 2026
+
+A second idle Home reproduced the reported chat deletion refusal in
+a disposable local database. Selective changes had inherited the
+whole-project archive's exclusive connection requirement.
+[ADR-0258](../../../decisions/0258-allow-readers-during-selective-history-changes.md)
+now governs chat, workflow and Activity moves and restores. The
+[operator guide](../../../reference/cli/settings.md#concurrent-history-changes)
+covers retries, older clients and the separate archive rule.
+
+#### Review outcomes
+
+- The first independent round found gaps during adoption, draft recovery,
+  hosted cleanup and refresh of another Home's results. Preserve chat and
+  title claims through commit or rollback, keep retained work protected,
+  load Activity after adoption and check hosted retirement separately from
+  the lease. The amendment to ADR-0258 records the mixed-version limit.
+- The second round found a gap while standalone chat switched writers,
+  obsolete resume hints after `/clear`, synchronous database reads during
+  dock redraws, missing contention diagnostics and unclear guidance when
+  a large reservation failed. Eight regression cases reproduced these
+  behaviors before the fixes. Both reviewers verified the corrections.
+- A separate D64 review covered the ownership, settlement, privacy and
+  terminal changes through `4be068556` and rechecked the final code
+  through `2db715a0f`. No unresolved finding remained in that scope.
+
+#### Local acceptance
+
+On macOS with Node 22.23.1, the compiled CLI used an isolated operator
+home, synthetic data and tmux. The tests included an 80 by 24 terminal
+and inline rendering. No operator conversations or paid providers were
+used.
+
+- With 267 chats and four terminals open, one separately held chat stayed
+  visible while the other 266 moved and were restored. All four Homes
+  returned to 267 chats and one workflow. SQLite integrity and foreign
+  key checks passed.
+- At a hard limit of 128 open files, the full move stopped without a
+  partial result. The inline view offered smaller groups. Moving and
+  restoring two chats then worked in the same process.
+- A real competing writer refused the move. Pressing `v` reopened the
+  original selection and required fresh confirmation. A separate stale
+  review kept the selected identities without adding new arrivals.
+- A completed local workflow and a saved worker summary each moved and
+  returned with other terminals open. Restoring ran no work.
+
+The operating system can limit the number of simultaneous claims below
+the review limit. Earlier clients cannot report every handoff or workflow
+cleanup. These checks do not qualify older hosts, physical terminals,
+Linux or Windows. They do not change the release decision.
+
+#### Automated verification
+
+- The workspace run passed all 14 tasks on the second round's code.
+  The package summaries totalled 52,433 passes and 98 skips. An earlier
+  run overlapped active edits. The successful workspace runs used stable
+  package sources.
+- Two new standalone chat cases initially tripped the acceptance tooling's
+  exact inventory. The pinned collection now contains 661 cases with 71
+  native children. Both live export controls used all 231 chat cases.
+  Removing the notice failed three cases and misrouting it failed one.
+  The entry taint control failed seven of eight after removal. All three
+  controls passed before mutation and after restoration. These selected
+  checks do not certify complete mutation suites.
+- All 1,240 acceptance-tool tests passed after the inventory update.
+  The tool lint and type checks, schema synchronization, engine dependencies,
+  bundle closure, test isolation, compiled CLI smoke and offline budget
+  replay passed. The English and Turkish manuals were rebuilt. The browser
+  smoke passed across six languages and 18 templates.
+- A further two-process test found that simultaneous ownership probes
+  could mark idle chats as in use. Of 70 synchronized pairs of list reads
+  over 15 chats, 68 had at least one temporary exclusion. Repeating the
+  experiment after `3eee63de3` produced none. Only preview probes allow a
+  2 ms busy timeout per claim file. A longer conflict still protects the
+  item. Two independent checks, including D64, confirmed that final
+  ownership checks and publication keep their zero timeout.
+- In 20 simultaneous move or restore attempts over the same nine chats,
+  exactly one of each pair committed. The other reported contention.
+  Both processes restored their connection timeouts, all nine chats
+  returned and both integrity checks passed.
+- After the preview adjustment the database suite passed all 1,611 tests
+  and 638 CLI tests passed across 20 affected files. After removing an
+  unused test parameter, the two affected database test files passed
+  all 82 cases again. These counts overlap the workspace run.
+
+#### Reviewer handoff
+
+```text
+Review 46842a737..development for MVP-12. Check packages/db and apps/cli
+against ADR-0173, ADR-0232, ADR-0256 and ADR-0258. Verify that only
+previews allow a brief ownership probe wait. Trace contested confirmation,
+rollback, resume and tool handoffs, held workflows and exact selection on
+retry. Check that accounting, grants, archive access and diagnostics remain
+independent of the visible history. Match the tools inventory to Vitest.
+```
