@@ -68,7 +68,8 @@ export interface ChatHistoryOptions {
 }
 export interface HistoryControls extends TitlePolicy {
   readonly heldSessions: () => ReadonlySet<string>;
-  readonly writerHeld: (id: string) => boolean;
+  /** Only a preview may briefly tolerate a concurrent ownership probe. */
+  readonly writerHeld: (id: string, phase?: 'preview') => boolean;
   /** External session owners keep their existing claim through commit or rollback. */
   readonly reserveWriter?: (id: string) => () => void;
   readonly now: () => number;
@@ -330,6 +331,7 @@ export function createHistorySelection(
   source: SelectionSource,
 ) {
   const batchSize = source.batchSize ?? BATCH;
+  const preview = { ...deps, writerHeld: (id: string) => deps.writerHeld(id, 'preview') };
 
   const verify = () => {
     if (!verifyDatabaseLocation(db)) throw new HistoryArchiveError('storage');
@@ -347,7 +349,14 @@ export function createHistorySelection(
     list(action: ChatHistoryAction, options: ChatHistoryOptions = {}): ChatHistoryPage {
       verify();
       return db.transaction((tx) =>
-        source.startRead()(tx, project, action, options, deps.heldSessions(), claimsForRead(deps)),
+        source.startRead()(
+          tx,
+          project,
+          action,
+          options,
+          deps.heldSessions(),
+          claimsForRead(preview),
+        ),
       );
     },
     async prepare(
@@ -394,7 +403,7 @@ export function createHistorySelection(
       const observe = claimsForRead({
         ...deps,
         writerHeld(id) {
-          const blocked = deps.writerHeld(id);
+          const blocked = preview.writerHeld(id);
           if (blocked) blockedWriters.add(id);
           return blocked;
         },

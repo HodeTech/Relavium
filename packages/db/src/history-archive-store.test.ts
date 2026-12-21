@@ -40,7 +40,7 @@ import {
 } from './schema.js';
 import { createWorkflowHistoryStore, createActivityHistoryStore } from './run-removal-store.js';
 import { createRunPinStore } from './run-pins.js';
-import { createChatHistoryStore } from './chat-history-store.js';
+import { createChatHistoryStore, type HistoryControls } from './chat-history-store.js';
 import { spendOwnerSha256, spendUsageSha256 } from './route-spend-store.js';
 import { createRouteUnpricedStore } from './route-unpriced-store.js';
 import { recordSessionActivity, listSessionActivity } from './session-activity.js';
@@ -1648,7 +1648,7 @@ it('reads worker lineage once per parent and reviewed revision, including across
 
 it('checks each Activity writer once per owner and phase across batches without reusing stale claims', async () => {
   const claims = new Set<string>();
-  const writerHeld = vi.fn((id: string) => claims.has(id));
+  const writerHeld = vi.fn<HistoryControls['writerHeld']>((id) => claims.has(id));
   for (const owner of ['one', 'two']) {
     session(owner);
     for (let i = 0; i < 32; i++) legacyWrite(owner, String(i), i + 1);
@@ -1662,7 +1662,7 @@ it('checks each Activity writer once per owner and phase across batches without 
     consistentWorkers: () => true,
   });
   expect(store.list('move', { limit: 6 }).rows).toHaveLength(6);
-  expect(writerHeld).toHaveBeenCalledTimes(2);
+  expect(writerHeld.mock.calls.map(([, phase]) => phase)).toEqual(['preview', 'preview']);
   writerHeld.mockClear();
   const stale = await store.prepare('move', 'all');
   expect(writerHeld).toHaveBeenCalledTimes(2);
@@ -1676,7 +1676,12 @@ it('checks each Activity writer once per owner and phase across batches without 
     const review = await store.prepare(action, 'all');
     expect(writerHeld).toHaveBeenCalledTimes(2);
     expect(review.publish().count).toBe(64);
-    expect(writerHeld).toHaveBeenCalledTimes(4);
+    expect(writerHeld.mock.calls.map(([, phase]) => phase)).toEqual([
+      'preview',
+      'preview',
+      undefined,
+      undefined,
+    ]);
   }
 });
 

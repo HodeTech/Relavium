@@ -244,7 +244,7 @@ export function createWorkflowHistoryStore(
   project: string,
   controls: Pick<HistoryControls, 'uuid' | 'now' | 'acceptTitle'> & {
     heldRuns: () => ReadonlySet<string>;
-    runHeld?: (id: string) => boolean;
+    runHeld?: HistoryControls['writerHeld'];
   },
 ) {
   return createHistorySelection(

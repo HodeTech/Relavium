@@ -37,6 +37,7 @@ it('requires an existing claim file and shares WAL admission with legacy clients
     try {
       legacy.sqlite.pragma('busy_timeout = 0');
       legacy.sqlite.exec('BEGIN IMMEDIATE');
+      expect(() => acquireHistoryClaim(path, 'writer', 'preview')).toThrow();
       expect(() => acquireHistoryClaim(path, 'writer')).toThrow();
       legacy.sqlite.exec('ROLLBACK');
       const release = acquireHistoryClaim(path, 'writer');

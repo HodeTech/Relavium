@@ -180,13 +180,18 @@ export function openExistingRegistryWriter(
 /**
  * Lock an existing, host-validated, content-free history claim file. Keep
  * the WAL protocol used by earlier hosts. No schema bindings or migrations
- * are needed for these short reservations. Never wait on another terminal.
+ * are needed. Only a preview may let another terminal finish its probe of
+ * the same claim file. Writers and final checks always use zero timeout.
  */
 export function acquireHistoryClaim(
   path: string,
   mode: 'writer' | 'reader' | 'exclusive',
+  phase?: 'preview',
 ): () => void {
-  const sqlite = openOwnedExistingSqlite(path, { timeout: 0 });
+  // Two previews can otherwise briefly classify each other's probe as a
+  // live chat. A real owner still excludes the item after this short wait.
+  const timeout = phase === 'preview' ? 2 : 0;
+  const sqlite = openOwnedExistingSqlite(path, { timeout });
   const close = () => {
     if (sqlite.open) sqlite.close();
   };
