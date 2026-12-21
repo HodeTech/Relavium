@@ -1,6 +1,6 @@
 # Phase 5 — Managed inference in Relavium clients
 
-> Status: Planned · **Product Phase 2** · Build Phase 5 · 2026-12-20
+> Status: Isolated client work in progress · **Product Phase 2** · Build Phase 5 · 2026-12-21
 >
 > [ADR-0252](../../decisions/0252-allow-isolated-managed-development.md) permits isolated individual pilot work.
 > Real integration still requires Product Phase 1, R1 and explicit authorization.
@@ -100,6 +100,55 @@ Review the [MVP-9 corrections](mvp-9/pr-106-corrections.md) and
 Capture CLI Home, scripted commands, chat, workflow, direct-provider setup, signed seed, offline resume and keychain behavior. Identify the owner and compatible release of each client contract. Flag legacy auth command, domain and repository references for review.
 
 **Acceptance.** Record baseline fixtures, supported hosts and the approved contract split. Demonstrate an account-free run before and after the change. Reconcile any ADR change explicitly.
+
+#### Isolated client baseline
+
+**2026-12-21 · Codex · development.** The comparison starts at
+`1b226ad7a9c74e07428c01a589a7b99a8357af23`. The [CLI manifest](../../../apps/cli/package.json)
+still says 0.1.1. That number also identifies an older published package
+and cannot select the new reader. The private comparison record pins the
+exact candidate, its input digests and the two historical source checks.
+The [lockfile](../../../pnpm-lock.yaml) SHA-256 was
+`a2ac4ec39819a047ac48854f28086f6f86942130c01c71396bb4492dac9eb6e9`.
+
+This split applies to disconnected tests under [P00-08](#p00-08-isolated-development).
+
+| Owner | Contract and compatibility |
+| --- | --- |
+| Relavium | Home, scripted commands, local execution, provider choice, credential custody, resume and local spend limits stay with the client. The internal [account reader](../../../apps/cli/src/managed/account.ts) has no CLI entry point, network or storage binding. |
+| Portal | Portal supplies account observations and errors. Negotiate each kind independently. The offline reader accepts either account generation and the original error generation. Device approval, dispatch, usage, spending permissions and orders remain service decisions with no supported client release here. |
+| Catalog and Relavium | Catalog authors the [signed technical inputs](../../reference/shared-core/signed-model-catalog.md). Relavium owns verification and provider setup. Portal selects eligible Managed offers. The direct seed retains its existing reader. [R5-02](#r5-02-define-the-official-provider-reader) owns the official profile. |
+
+**Evidence.** The same 232 selected tests ran before and after the change
+on macOS 27.0.1 arm64 with Node 22.23.1 and pnpm 9.12.3. They cover Home,
+one-turn chat, workflow text and JSON, direct setup, the signed catalog,
+offline resume and the mock keychain adapter. The built CLI completed the
+[local sample](../../../site/hello.relavium.yaml) in fresh homes with
+`--input who=Ada --input times=3 --json` both times. It returned the greeting
+and 6 with zero model tokens and cost. The build excluded the reader.
+
+Run `pnpm --filter relavium exec vitest run src/managed/account.test.ts`
+for the [reader cases](../../../apps/cli/src/managed/account.test.ts).
+The private comparison used 15 account and eight error messages.
+Keep the last accepted snapshot for the same owner across refresh and
+restore. Only a new revision can change it. An uncertain operation stays
+pending. Without a trusted attempt identity there is no lookup target.
+Observations grant no authority to spend, retry or change provider.
+
+**Release check still open.** The tested source pair is the entire isolated
+range. Neither the published 0.1.1 package nor a future MVP tag qualifies
+for Managed access. Repeat on the shipped tag and identify the actual
+minimum and latest compatible release before claiming support. Other
+[native targets](../../reference/cli/native-filesystem-metadata.md#native-component-and-delivery),
+real keychains, desktop and VS Code require separate evidence.
+
+For [R5-00](#r5-00-reconcile-product-decisions), reconcile the draft
+`relavium auth login` in the [CLI reference](../../reference/cli/commands.md)
+with the proposed [device login](../../reference/portal/api-reference.md#authentication).
+Review the historical `gateway.relavium.com` example and the
+`apps/api` location in [ADR-0017](../../decisions/0017-cloud-runtime-bun.md)
+with the [ownership review](phase-6-cloud-execution-portal.md#ownership-review).
+None supplies an endpoint or changes an accepted decision.
 
 ### R5-02 Define the official provider reader
 
