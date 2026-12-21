@@ -7926,3 +7926,105 @@ versus stopped or incomplete turns. Compare both interactive renderers
 and the transcript document. Verify the zero-call evidence, cache
 share and time spent waiting for approval.
 ```
+
+### Project Search and scrolling during replies on 2026-12-21
+
+#### Project Search
+
+The reported built-in session showed three turns with no tool calls.
+The local permissions file passed SQLite and access checks, but the
+physical identity differed from the one recorded by the journal.
+Settings showed a generic permissions error. The checks cannot establish
+why the identity changed.
+
+[ADR-0259](../../../decisions/0259-review-account-free-search-after-a-store-identity-change.md)
+keeps the prior decisions closed. `dfa3ba359` distinguishes a supported
+identity mismatch. `1b6ef6cb7` offers a fresh project choice in
+[Web access](../../../reference/cli/chat-session.md#interactive-web-access).
+An operator can review account-free Exa or turn Search off. Page reads,
+saved accounts and MCP attachments still require the original store to
+pass verification.
+
+- The first review and a separate security review covered operator
+  ownership, the project marker and withdrawal. `75c687145` preserves
+  withdrawal when a service is unavailable. The offline journey test
+  admits only the reviewed search to a simulated Exa service.
+- The second review checked chats that require a personal key and a
+  request awaiting approval. `ecaa27a4b` directs those chats to the
+  built-in agent. Restoring the original journal before dispatch causes
+  the pending request to stop without a connection.
+
+The compiled CLI ran at 92×27 and 80×24 with a temporary home, two
+projects, outbound network disabled and no access to the operator's
+journal or keychain. A copied journal reproduced the mismatch. Enter
+before the end of the review could not authorize Search. After review
+and confirmation, the isolated project showed Search enabled and
+inactive because it had no model. Turning it off survived restart.
+Cancelling the review kept it off. The second project required its own
+review. The original journal in the test stayed byte-for-byte intact.
+No live Exa request was made.
+
+#### Scrolling and selection
+
+`d17dac938` places the streaming answer in the full-screen conversation
+viewport in both hosts. The host keeps the fast bounded preview while
+following. Scrolling up freezes the published segment for reading and
+selection. The temporary rows never enter the stored transcript or
+acknowledge a tool result. See [Markdown rendering](../../../reference/cli/markdown-rendering.md)
+and the [chat controls](../../../reference/cli/chat-session.md).
+
+- The first review covered the handoff from following to reading, pending
+  Markdown and selection as more text arrives. `7d907d538` keeps the
+  visible text and pointer coordinates aligned across that handoff.
+- The second review covered a pending token or tool event, clipped
+  paragraphs, open tables and resizing. `ebe50b7ab` uses the published
+  text boundary and preserves the source row through reflow.
+- A 120×80 check caught a selection that copied row 19 when the pointer
+  was on row 32. `424b3f632` keeps the underfilled preview in place during
+  selection. The next paging action can still reach all 64 rows. The
+  code block gutter now comes from the Markdown layout module.
+
+A terminal session with a synthetic 260-row Turkish reply verified the
+wheel, paging, Ctrl+Home, Ctrl+End and a pending draft in colour and plain
+output. The viewport held the reader's place across a resize from 90×24
+to 70×22. Completion left row 236 at the top until the reader followed
+the tail again. At 120×80 the test clipboard received row 32 in both
+modes. These checks used the actual Ink renderer with simulated tokens.
+
+#### Local verification of Search and live replies
+
+The affected render suite passed 676 tests in 13 files, including all
+50 live reply cases across Home and standalone chat. The single symbol
+ownership failure from the preceding workspace run passed without an
+exception to the symbol policy. All 21 build, lint and type check tasks
+passed. The migration check, tool checks, dependency and import rules,
+catalog contract and 21 reviewer evaluation tests passed. The English and
+Turkish manuals and generated site passed the documentation check. The
+browser smoke test covered language selection, search and mobile navigation.
+
+At `424b3f632` the full workspace run passed 52,515 tests with 98
+skipped across seven packages. The CLI passed 38,275 with 85 skipped.
+Test isolation, bundle closure, CLI and budget replay smoke checks and
+all 1,240 acceptance tool tests passed.
+
+A further tall terminal check found that a complete paragraph could
+still show the earlier-text notice. Four cases reproduced it before
+`8b8cf35d5`. With that correction, 1,852 tests passed across 58 files,
+including all 54 live reply cases. Those counts overlap the workspace
+run. All 21 build, lint and type check tasks, formatting, test isolation,
+bundle closure and the compiled CLI smoke check passed again. The
+terminal checks above also passed again, including a paragraph of over
+4,000 characters that fit on one screen without a clipping notice.
+
+#### Review of project Search and live replies
+
+```text
+Review a12dea1b6..development in packages/db and apps/cli for MVP-12
+against ADR-0259, ADR-0217, ADR-0224, ADR-0068, ADR-0114 and ADR-0145.
+Trace the original journal, the independent project marker and the
+account-free choice across confirmation, dispatch, restoration and
+withdrawal. Check that no old permission or search phrase is reused.
+In both chat hosts compare the painted and copied rows through paging,
+resize, table completion and tool boundaries. Check inline output and
+the separation between a paused view and stored history.
+```

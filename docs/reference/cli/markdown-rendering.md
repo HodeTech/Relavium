@@ -363,8 +363,9 @@ Use the smaller of 84 cells and the width of the
 At 80 columns the answer has 68 cells. At 100 and 112 columns it has 84.
 The host owns the margin. A continuation row of prose starts with the first
 word after the break. A code block retains its indentation. They share parsed constructs, literal fallbacks and tab geometry. Borders, gutters and prefixes
-count toward the live row budget. Spinner, elision line, prompt and abort hint
-remain visible at 80×24. For a positive row width smaller than one wide grapheme,
+count toward the live row budget. The progress indicator, prompt and stop
+action remain visible at 80×24. Full screen advertises paging while inline
+discloses a clipped preview. For a positive row width smaller than one wide grapheme,
 the geometry layer draws `?` for that cluster as a terminating display fallback;
 source hatches retain the original cluster. At zero/invalid width, suspend
 transcript painting until resize while keeping cancellation available. Do not
@@ -397,6 +398,21 @@ blocks across resize; invalidate layout by width and color policy. Bound live
 layout caches and keep immutable entry caches scoped to entries still retained.
 Reset stream state on turn, tool-round and host changes according to existing
 assistant-text ownership; do not leak a previous fence into the next answer.
+
+Full-screen [paging](chat-session.md) shares the conversation viewport with
+the answer in progress. The host retains the published source boundary on
+each flush. A deliberate reading gesture can lay out the retained segment
+through that boundary. Subsequent tokens do not move the parked window.
+A selection uses the same screened rows as the visible answer, including
+an unfinished table. When the table closes or the terminal width changes,
+restore the logical row and clear obsolete highlights. Provisional rows
+cannot acknowledge delivery of a tool result.
+
+On a tall screen a preview can show the end of a long answer with room
+to spare. If its beginning is missing, the gap carries an earlier-text
+notice. Page Up or Ctrl+Home can reach that text even when the full
+answer fits on one page. A paragraph shown in full has no such notice.
+Ctrl+End returns to automatic following.
 
 ## Acceptance evidence
 

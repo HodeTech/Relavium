@@ -49,8 +49,13 @@ terminal's own scrollback and screen-reader support. See [accessibility](accessi
 for terminal requirements, colour and motion settings. Plain and `--json` output have no interactive grid.
 
 In full screen, **PgUp/PgDn** page through the conversation. **Ctrl+Home/Ctrl+End**
-jump to the beginning or end. Scrolling up pauses automatic following. Reaching the
-bottom resumes it. A model switch or `/clear` keeps the alternate buffer open.
+jump to the beginning or end. These keys and the mouse wheel also work while
+the agent is writing. The answer starts below the last message. Scrolling up
+holds your place, even as the agent adds text. Scroll down to the bottom or
+press **Ctrl+End** to resume following. Dragging can select the partial answer.
+A tool call replaces the preceding live segment. Only completed messages
+enter the transcript document. A model switch or `/clear` keeps the alternate
+buffer open.
 
 With mouse reporting enabled, drag to select and release to request a copy. Hold the
 pointer at the top or bottom edge to scroll faster or use the wheel while dragging.
@@ -519,7 +524,7 @@ The rest of the frame stands on the same grid in both hosts:
 - **The prompt** has its own `›` or `>` at the start of the content column. The draft uses the normal foreground, including pasted and wrapped text. The cursor cell uses inverse video.
 - **The status, hints, warnings and notifications** use the same width as the prompt rule, 68 cells at 80 columns. A warning takes priority over the brief copy message.
 - **The `/` palette** fits its list, query, rule and key hints to the content column.
-- **The live reply** uses the rows available after the draft, controls and other active panels. For a long answer, `earlier text omitted` marks a shortened live view. A count and `/details` point to tool calls when they exceed the available space.
+- **The live reply** shares the full-screen transcript viewport. The progress row shows `PgUp to read` while following and `[Ctrl+End] to follow` when paused. The draft and controls stay visible. A count and `/details` point to tool calls when they exceed the available space. Inline keeps a bounded live preview and marks a shortened answer with `earlier text omitted`.
 - **The turn above a docked sheet** stands the same way, its rows cut at the content column, and its row budget does not move.
 
 A sheet's rule and key rows and a popup keep their own geometry ([ADR-0147](../../decisions/0147-a-system-started-question-is-a-sheet-with-a-frame-and-a-wait-clock.md), [ADR-0148](../../decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)); in the full-screen renderer a standard popup is as wide as the content column up to 76 columns, so at 80×24 its box stands exactly over the content column.
@@ -1023,8 +1028,8 @@ withholds reasoning, the panel has no content to show.
 Before the first answer text, the busy line shows `Thinking…` when reasoning is
 available and no tool is executing, or `Working…` otherwise. Inline and
 [reduced motion](accessibility.md#colour-shape-and-motion) keep the progress marker
-still. The stop key remains available during the turn. A shortened live answer or
-reasoning panel marks omitted text. After a model failover the turn summary identifies
+still. The stop key remains available during the turn. A shortened inline answer
+or reasoning panel marks omitted text. After a model failover the turn summary identifies
 the producing model with `via {model}`.
 
 ### Actionable error recovery (2.5.H)
