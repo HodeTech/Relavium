@@ -2,7 +2,7 @@ import { join } from 'node:path';
 
 import { awaitConfinementCheck } from './await-check.js';
 import type { CurrentProjectConfinementStatus } from './macos-current-project.js';
-import { privateNodePath, releaseOffer, type NodeTransfer } from './node-artifact.js';
+import { nodeRelease, privateNodePath, releaseOffer, type NodeTransfer } from './node-artifact.js';
 import {
   assertRuntimeProof,
   destinationAvailable,
@@ -30,6 +30,7 @@ export interface NodeChoice {
   readonly version: string;
   readonly current: boolean;
   readonly privateCopy: boolean;
+  readonly withdrawn?: true;
 }
 
 export interface NodeDownload {
@@ -69,6 +70,7 @@ export interface NodeSetup {
     download: NodeDownload,
     signal: AbortSignal,
     progress: (text: string) => void,
+    onPublished?: () => void,
   ) => Promise<NodeChoice>;
   readonly remove: (choice: NodeChoice, signal: AbortSignal) => Promise<void>;
 }
@@ -80,6 +82,7 @@ interface Review {
   readonly profile: Profile;
   readonly verified: Map<NodeChoice, string>;
   offer?: NodeDownload;
+  retired?: { choice: NodeChoice; stamp: string };
 }
 
 function candidates(profile: Profile, seen: Seen) {
@@ -162,6 +165,9 @@ export function createNodeSetup(
         r.verified.set(fresh, stamp);
         return fresh;
       });
+      const old = batch.review.retired;
+      if (old && runtimeStamp(old.choice.path) === old.stamp)
+        r.retired = { choice: Object.freeze({ ...old.choice }), stamp: old.stamp };
       return { ...batch, choices };
     } catch {
       // A changed file invalidates the batch. Start with the current selection.
@@ -199,7 +205,32 @@ export function createNodeSetup(
     if (isPrivateRuntime(home, canonical) && canonical !== privateNodePath(home))
       throw new NodeSetupError('file');
     const stamp = runtimeStamp(canonical);
-    await checkRuntimeReceipt(home, canonical);
+    try {
+      await checkRuntimeReceipt(home, canonical);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof NodeSetupError) || error.reason !== 'withdrawn') throw error;
+      if (
+        !manual &&
+        canonical === privateNodePath(home) &&
+        r.seen.runtime !== canonical &&
+        runtimeStamp(canonical) === stamp
+      ) {
+        // Deliberately absent from r.verified. This handle cannot be selected.
+        r.retired = {
+          stamp,
+          choice: Object.freeze({
+            path: canonical,
+            source: 'Private download',
+            version: nodeRelease.version,
+            current: false,
+            privateCopy: true,
+            withdrawn: true,
+          }),
+        };
+      }
+      return { kind: 'withdrawn' };
+    }
     signal.throwIfAborted();
     const result = await probe?.check(canonical, signal);
     signal.throwIfAborted();
@@ -211,7 +242,7 @@ export function createNodeSetup(
     const pin =
       !r.seen.runtime &&
       canonical === process.execPath &&
-      (manual || result.version !== process.versions.node);
+      (manual || canonical === privateNodePath(home) || result.version !== process.versions.node);
     const choice = Object.freeze({
       path: canonical,
       source: pin ? 'Use this Node path' : source,
@@ -238,7 +269,7 @@ export function createNodeSetup(
       throw error;
     }
     requireReview(signal, r);
-    if ('kind' in result) throw new NodeSetupError(result.kind);
+    if ('kind' in result) throw new NodeSetupError(result.kind, result.version);
     return result;
   }
 
@@ -312,7 +343,8 @@ export function createNodeSetup(
       }
       requireReview(signal, r);
       const incomplete = incompleteSource !== undefined;
-      const removable = choices.find((choice) => choice.privateCopy && !choice.current);
+      const removable =
+        r.retired?.choice ?? choices.find((choice) => choice.privateCopy && !choice.current);
       let unavailable = 'No approved download is available. Choose an existing file.';
       const offer = releaseOffer(profile.home, profile.versions);
       if (offer && !incomplete && choices.length === 0) {
@@ -336,7 +368,7 @@ export function createNodeSetup(
         incomplete,
         ...(continuation ? { more: true } : {}),
         ...(issue ? { issue } : {}),
-        ...(removable ? { removable } : {}),
+        ...(removable && removable.path !== process.execPath ? { removable } : {}),
         ...(r.offer ? { download: r.offer } : { unavailable }),
       };
     },
@@ -377,7 +409,7 @@ export function createNodeSetup(
         ? 'saved'
         : 'uncertain';
     },
-    async acquire(offer, signal, progress) {
+    async acquire(offer, signal, progress, onPublished) {
       const r = requireReview(signal);
       if (offer !== r.offer) throw new NodeSetupError('stale');
       delete r.offer;
@@ -398,6 +430,7 @@ export function createNodeSetup(
             throw new NodeSetupError('integrity');
         },
         lifetime,
+        onPublished,
       );
       try {
         return await verify(r, offer.path, 'Private download', signal);
@@ -408,7 +441,8 @@ export function createNodeSetup(
     async remove(choice, signal) {
       const r = requireReview(signal);
       if (!choice.privateCopy || choice.current) throw new NodeSetupError('busy');
-      const stamp = await checkedChoice(r, choice, signal);
+      const stamp =
+        choice === r.retired?.choice ? r.retired.stamp : await checkedChoice(r, choice, signal);
       requireReview(signal, r);
       lifetime.assertAdmitting?.();
       await removeRuntime(r.profile.home, choice.path, stamp, signal, lifetime.assertAdmitting);

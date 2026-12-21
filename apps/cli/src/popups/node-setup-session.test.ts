@@ -348,6 +348,65 @@ describe('Node for confined tests', () => {
     expect(test.rows().highlighted).toBe('choice-1');
   });
 
+  it('allows Escape while rechecking the current choice and ignores a late success', async () => {
+    let finish: (() => void) | undefined;
+    const test = rig(
+      { ...found, choices: [{ ...local, current: true }] },
+      {
+        save: () =>
+          new Promise((resolve) => {
+            finish = () => resolve('unchanged');
+          }),
+      },
+    );
+    await tick();
+    test.key(ENTER);
+    await tick();
+    expect(test.text()).toContain('Checking readiness');
+    test.key(ESC);
+    finish?.();
+    await tick();
+    expect(test.step().spec.name).toBe('Choose');
+    expect(test.refresh).not.toHaveBeenCalled();
+  });
+  it('shows the installed and allowed versions after an incompatible manual choice', async () => {
+    const test = rig(none);
+    await tick();
+    test.key(DOWN);
+    test.key(ENTER);
+    test.settle();
+    test.check.mockRejectedValueOnce(new NodeSetupError('version', '24.1.0'));
+    test.host.paste(local.path);
+    test.key(ENTER);
+    await tick();
+    expect(test.text()).toContain('24.1.0');
+    expect(test.text()).toContain(version);
+  });
+  it('finishes checking a published download without reporting cancellation or changing the project', async () => {
+    let release: (() => void) | undefined;
+    const test = rig(none, {
+      acquire: async (_offer, _signal, _progress, installed) => {
+        installed?.();
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return copy;
+      },
+    });
+    await tick();
+    test.key(ENTER);
+    test.arm();
+    test.answer();
+    await tick();
+    test.key(ESC);
+    expect(test.text()).toContain('Checking the saved copy');
+    release?.();
+    await tick();
+    expect(test.text()).toContain('Downloaded');
+    expect(test.step().spec.name).toBe('Review');
+    expect(test.save).not.toHaveBeenCalled();
+  });
+
   it('checks an unchanged choice without opening a save confirmation', async () => {
     const test = rig({ ...found, choices: [{ ...local, current: true }] });
     await tick();

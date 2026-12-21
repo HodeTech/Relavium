@@ -244,7 +244,7 @@ function openMode(request: SettingsOpenRequest): PopupOpenResult {
     if (
       opened.opened &&
       confinement !== undefined &&
-      (member.scope === 'home' || confinement.peek() === undefined)
+      (member.scope === 'home' || confinement.currentProject || confinement.peek() === undefined)
     ) {
       const { context } = opened;
       startPopupWork(

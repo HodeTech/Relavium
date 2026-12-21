@@ -104,6 +104,80 @@ describe.skipIf(!qualified)('Node setup on the qualified current project profile
     expect(service.nodeSetup?.profile()).toBeUndefined();
   });
 
+  it('retains an unverified outcome across same-chat host replacements, not new chats', async () => {
+    await service.close();
+    const observation = observeChatProject(workspace, 'one', {}).observation;
+    const build = () =>
+      createSessionConfinement({
+        workspace,
+        home,
+        currentProject: true,
+        currentProjectObservation: observation,
+      });
+    service = build();
+    service.outcomeUnverified?.();
+    await service.close();
+    service = build();
+    expect(await service.detect()).toMatchObject({ reason: 'start-failed' });
+    expect(await service.refresh?.()).toMatchObject({ reason: 'start-failed' });
+    await service.close();
+    service = createSessionConfinement({
+      workspace,
+      home,
+      currentProject: true,
+      currentProjectObservation: observeChatProject(workspace, 'two', {}, observation).observation,
+    });
+    expect(await service.detect()).not.toMatchObject({ reason: 'start-failed' });
+  });
+  it('does not publish an outdated refusal when a selection changes mid-check', async () => {
+    await service.detect();
+    const other = createCurrentProjectConfinement(home, workspace);
+    const initial = other.status();
+    if (initial.kind !== 'off') throw new Error('Unexpected grant');
+    await writeFile(path, 'fixture', { mode: 0o700 });
+    const original = local.localNodePath;
+    const route = vi.spyOn(local, 'localNodePath').mockImplementationOnce(async (...args) => {
+      await other.save(initial, true, path, () => {});
+      return original(...args);
+    });
+    try {
+      expect(await service.refresh?.()).toMatchObject({ reason: 'current-project-grant-changed' });
+      expect(await service.detect()).toMatchObject({ reason: 'node-test-opt-in' });
+    } finally {
+      route.mockRestore();
+    }
+  });
+  it('waits for the previous candidate to retire before starting another check', async () => {
+    await service.detect();
+    const probe = service.nodeSetup;
+    if (!probe) throw new Error('Missing setup');
+    let release: (() => void) | undefined;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const original = local.localNodePath;
+    const route = vi.spyOn(local, 'localNodePath').mockImplementationOnce(async (...args) => {
+      await pending;
+      return original(...args);
+    });
+    try {
+      const cancel = new AbortController();
+      const first = probe.check(path, cancel.signal);
+      await vi.waitFor(() => expect(route).toHaveBeenCalledOnce());
+      cancel.abort();
+      expect(await first).toEqual({ kind: 'unknown' });
+      const next = probe.check(path, new AbortController().signal);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(route).toHaveBeenCalledOnce();
+      release?.();
+      expect(await next).toEqual({ kind: 'file' });
+      expect(route).toHaveBeenCalledTimes(2);
+    } finally {
+      release?.();
+      route.mockRestore();
+    }
+  });
+
   it('distinguishes a known publisher rejection and missing selection on refresh', async () => {
     await service.close();
     service = createSessionConfinement({

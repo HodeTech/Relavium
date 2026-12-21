@@ -57,6 +57,7 @@ export function openAccessOverview(
   let local: PermissionsSnapshot | undefined;
   let webFacts: AccessFacts | undefined;
   let epoch = 0;
+  let isolation = 'Unverified';
   const overview = (context: PopupContext) => {
     const grants = local?.session;
     const decisions = local?.decisions;
@@ -128,7 +129,7 @@ export function openAccessOverview(
       {
         id: 'auto',
         label: 'Auto and command isolation',
-        tag: read(() => permissions.confinement?.peek()?.kind) ?? 'Unverified',
+        tag: isolation,
         effect: 'Review Auto safeguards, isolation and reviewer settings.',
       },
       {
@@ -171,13 +172,30 @@ export function openAccessOverview(
     const readAt = ++epoch;
     local = read(permissions.port.load);
     webFacts = undefined;
+    const { confinement } = permissions;
+    isolation = confinement ? 'Checking' : 'Unverified';
     overview(context);
-    if (!web) return;
     const active = () =>
       !context.signal.aborted &&
       epoch === readAt &&
       context.stepIndex() === 0 &&
       host.getSnapshot().frame?.runId === context.runId;
+    if (confinement) {
+      const showIsolation = (tag: string) => {
+        if (!active()) return;
+        isolation = tag;
+        overview(context);
+      };
+      startPopupWork(
+        port.workOwner,
+        async () => {
+          const state = await confinement.detect(context.signal).catch(() => undefined);
+          showIsolation(state?.kind ?? 'Unverified');
+        },
+        () => showIsolation('Unverified'),
+      );
+    }
+    if (!web) return;
     const fail = () => {
       if (active()) {
         webFacts = { search: unreadable, pages: unreadable, domains: unreadable };

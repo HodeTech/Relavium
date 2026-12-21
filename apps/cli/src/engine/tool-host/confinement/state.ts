@@ -64,7 +64,10 @@ const UNAVAILABLE = {
 /** Local diagnostic evidence only. Dispatch verifies its own runtime and project grant. */
 export type NodeCheck =
   | { readonly kind: 'verified'; readonly version: string }
-  | { readonly kind: 'signature' | 'version' | 'file' | 'unknown'; readonly version?: string };
+  | {
+      readonly kind: 'signature' | 'version' | 'file' | 'unknown' | 'selection' | 'withdrawn';
+      readonly version?: string;
+    };
 
 export interface NodeRuntimeProbe {
   readonly profile: () =>

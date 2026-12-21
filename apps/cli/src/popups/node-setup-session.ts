@@ -66,6 +66,10 @@ function reason(issue: NodeScan['issue']): string {
   switch (issue?.kind) {
     case 'file':
       return 'The selected file is missing or can’t be used.';
+    case 'selection':
+      return 'Review the private copy for this project first.';
+    case 'withdrawn':
+      return 'This Node release was withdrawn. Choose another copy.';
     case 'signature':
       return 'This copy didn’t pass the official Node.js signature check.';
     case 'version':
@@ -136,7 +140,7 @@ function choices(scan: NodeScan, message?: string): PopupContent {
     rows.push({
       id: 'remove',
       label: 'Remove downloaded copy',
-      detail: 'Node ' + scan.removable.version,
+      detail: 'Node ' + scan.removable.version + (scan.removable.withdrawn ? ' · Withdrawn' : ''),
       enterVerb: 'review',
     });
   rows.push(BACK);
@@ -399,6 +403,7 @@ export function openNodeSetup(input: NodeSetupInput): void {
       report([
         'Enter the full path to a local Node file outside this project.',
         'Enter completes a unique match or checks the selected file.',
+        ...(scan ? ['Required here · Node ' + scan.versions.join(' or ')] : []),
         ...(message ? [message] : []),
       ]),
       [],
@@ -441,10 +446,25 @@ export function openNodeSetup(input: NodeSetupInput): void {
       REVIEW,
       'Preparing download',
       async (signal) => {
-        const choice = await setup.acquire(offer, signal, (what) => {
-          if (!signal.aborted && downloading)
-            context.setContent(REVIEW, { kind: 'loading', what }, [], false);
-        });
+        const choice = await setup.acquire(
+          offer,
+          signal,
+          (what) => {
+            if (!signal.aborted && downloading)
+              context.setContent(REVIEW, { kind: 'loading', what }, [], false);
+          },
+          () => {
+            if (signal.aborted) return;
+            downloading = false;
+            context.setContent(
+              RESULT,
+              { kind: 'loading', what: 'Downloaded · Checking the saved copy' },
+              [],
+              false,
+            );
+            context.goToStep(RESULT);
+          },
+        );
         if (signal.aborted || !scan) return;
         downloading = false;
         downloaded = choice;
@@ -506,7 +526,7 @@ export function openNodeSetup(input: NodeSetupInput): void {
         : 'Saving choice';
     run(
       context,
-      RESULT,
+      choice.current ? REVIEW : RESULT,
       what,
       async (signal) => {
         if (removing) {
@@ -515,6 +535,7 @@ export function openNodeSetup(input: NodeSetupInput): void {
           return;
         }
         const outcome = await setup.save(choice, signal);
+        if (signal.aborted) return;
         const detail = await recheck(choice);
         if (signal.aborted) return;
         if (outcome === 'uncertain') {

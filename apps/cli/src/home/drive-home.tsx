@@ -2141,7 +2141,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             chat: {
               ...config.chat,
               ...chatDriverPreferenceFields(start.loaded.config.chat),
-              confinement: start.loaded.config.chat.confinement,
               defaultMode: start.loaded.config.chat.defaultMode,
               defaultModeSource: start.loaded.config.chat.defaultModeSource,
               promptCache: start.loaded.config.chat.promptCache,
@@ -2386,7 +2385,6 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             chat: {
               ...config.chat,
               ...chatDriverPreferenceFields(start.loaded.config.chat),
-              confinement: start.loaded.config.chat.confinement,
               defaultModel: start.loaded.config.chat.defaultModel,
               defaultProvider: start.loaded.config.chat.defaultProvider,
               defaultModelSource: start.loaded.config.chat.defaultModelSource,

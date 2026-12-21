@@ -178,15 +178,18 @@ export async function checkRuntimeReceipt(home: string, executable: string): Pro
   if (!isPrivateRuntime(home, executable)) {
     if (withdrawnNodeDigests.size === 0) return;
     const size = lstatSync(executable).size;
-    if (
-      size > 256 * 1024 * 1024 ||
-      withdrawnNodeDigests.has(await digest(executable, size, runtimeStamp(executable)))
-    )
-      throw new NodeSetupError('integrity');
+    if (size > 256 * 1024 * 1024) throw new NodeSetupError('integrity');
+    if (withdrawnNodeDigests.has(await digest(executable, size, runtimeStamp(executable))))
+      throw new NodeSetupError('withdrawn');
     return;
   }
+  await checkOwnership(home, executable);
   if (withdrawnNodeDigests.has(nodeRelease.members[1].sha256))
-    throw new NodeSetupError('integrity');
+    throw new NodeSetupError('withdrawn');
+}
+
+// A withdrawn artifact can prove ownership for removal, never for execution.
+async function checkOwnership(home: string, executable: string) {
   const { record, key } = receiptProof(home, executable);
   if (proofs.get(executable) === key) return;
   const entries = [
@@ -207,13 +210,15 @@ export async function checkRuntimeReceipt(home: string, executable: string): Pro
   proofs.set(executable, key);
 }
 
+function assertOwnership(home: string, path: string) {
+  if (proofs.get(path) !== receiptProof(home, path).key) throw new NodeSetupError('integrity');
+}
+
 export function assertRuntimeProof(home: string, path: string) {
-  if (
-    isPrivateRuntime(home, path) &&
-    (withdrawnNodeDigests.has(nodeRelease.members[1].sha256) ||
-      proofs.get(path) !== receiptProof(home, path).key)
-  )
-    throw new NodeSetupError('integrity');
+  if (!isPrivateRuntime(home, path)) return;
+  if (withdrawnNodeDigests.has(nodeRelease.members[1].sha256))
+    throw new NodeSetupError('withdrawn');
+  assertOwnership(home, path);
 }
 
 // A lease remains visible across project reset and grant withdrawal. A lost owner
@@ -280,17 +285,18 @@ export async function removeRuntime(
   signal: AbortSignal,
   assertAdmitting?: () => void,
 ): Promise<void> {
-  if (privateNodePath(home) !== path) throw new NodeSetupError('busy');
+  if (privateNodePath(home) !== path || process.execPath === path) throw new NodeSetupError('busy');
   try {
+    await checkOwnership(home, path);
     const move = await directoryTransition();
     withRuntimeBarrier(home, (ensureUnused) => {
       ensureUnused(path);
-      assertRuntimeProof(home, path);
+      assertOwnership(home, path);
       const expected = installation(home, path);
       const owned = new Map(
         files.map((name) => [name, identity(inspect(join(dirname(path), name), 0))]),
       );
-      assertRuntimeProof(home, path);
+      assertOwnership(home, path);
       verifyContents(dirname(path));
       if (runtimeStamp(path) !== stamp) throw new NodeSetupError('busy');
       signal.throwIfAborted();
@@ -359,6 +365,7 @@ export async function installRuntime(
   eligible: () => boolean,
   verify: (path: string) => Promise<void>,
   lifetime: NodeTransfer = {},
+  onPublished?: () => void,
 ) {
   let published = false;
   const check = () => {
@@ -408,6 +415,7 @@ export async function installRuntime(
         published = true;
         if (!confirmed) throw new NodeSetupError('retained');
       });
+      onPublished?.();
       await checkRuntimeReceipt(home, offer.path);
       if (installation(home, offer.path) !== expected) throw new NodeSetupError('retained');
     } finally {

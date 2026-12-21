@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import type { ConfinementAvailability } from '../engine/tool-host/confinement/state.js';
 import { loadChatConfig } from '../config/load.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { ApprovalCache } from '../chat/chat-mode.js';
@@ -13,7 +14,7 @@ import { openSettings, type SettingsSurface } from './settings-port.js';
 import { settingsRig, DOWN, ENTER, ESC } from './settings.test-support.js';
 import { currentStep } from './popup-reducer.js';
 
-function harness(project = 'Atlas', unreadable = false) {
+function harness(project = 'Atlas', unreadable = false, confinement?: ConfinementAvailability) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'access-')));
   const cwd = join(home, project);
   mkdirSync(cwd);
@@ -81,7 +82,12 @@ function harness(project = 'Atlas', unreadable = false) {
       ...(closed ? { closed } : {}),
       origin: homeSurface ? 'home' : 'chat',
       ...(direct ? { section: 'web' } : {}),
-      port: { surface, announce, operator, permissions: { port: permissions } },
+      port: {
+        surface,
+        announce,
+        operator,
+        permissions: { port: permissions, ...(confinement ? { confinement } : {}) },
+      },
     });
     const key = (input: string, event: Parameters<typeof rig.press>[1] = {}) => {
       rig.settle();
@@ -124,6 +130,27 @@ function harness(project = 'Atlas', unreadable = false) {
   };
   return { open, home, cwd, get, egress };
 }
+
+it('reloads isolation from live state without trusting a previous answer', async () => {
+  const detect = vi
+    .fn<ConfinementAvailability['detect']>()
+    .mockResolvedValueOnce({ kind: 'off' })
+    .mockResolvedValue({ kind: 'unavailable', reason: 'current-project-grant-required' });
+  const ui = await harness('Atlas', false, {
+    peek: () => ({ kind: 'active', mechanism: 'seatbelt', version: 'fixture' }),
+    detect,
+  }).open('home', 'overlay', 'permissions');
+  const tag = () => {
+    const content = ui.screen()?.state.content;
+    return content?.kind === 'list'
+      ? content.rows.find((row) => row.id === 'auto')?.tag
+      : undefined;
+  };
+  await vi.waitFor(() => expect(tag()).toBe('off'));
+  ui.choose('reload');
+  await vi.waitFor(() => expect(tag()).toBe('unavailable'));
+  expect(detect).toHaveBeenCalledTimes(2);
+});
 
 it('shows a project name with spaces and Unicode separately from the exact review path', async () => {
   const ui = await harness('Atlas 東京').open('home', 'overlay', 'operator', true);

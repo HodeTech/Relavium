@@ -10,6 +10,7 @@ import { createNativeProcessController } from '../../../process/native-process-o
 import { createNodeFsCapability } from '../fs.js';
 import { createNodeProcessCapability } from '../process.js';
 import { createCurrentProjectConfinement } from './macos-current-project.js';
+import { withdrawnNodeDigests, nodeRelease } from './node-artifact.js';
 import { checkRuntimeReceipt, claimRuntimeUse } from './node-install.js';
 import { createNodeSetup } from './node-setup.js';
 import { createSessionConfinement } from './provider.js';
@@ -74,6 +75,19 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_NODE_DOWNLOAD_E
       expect(choice.privateCopy).toBe(true);
       expect(progress).toHaveBeenCalledWith('Verifying download');
       expect(project.status()).toEqual(initial);
+      const actual = process.execPath;
+      try {
+        process.execPath = choice.path;
+        expect(await service.refresh?.()).toMatchObject({
+          reason: 'current-project-runtime-required',
+          nodeIssue: { kind: 'selection' },
+        });
+        const discovered = await createNodeSetup(service).scan(signal);
+        expect(discovered.removable).toBeUndefined();
+        expect(discovered.choices[0]).toMatchObject({ current: false, privateCopy: true });
+      } finally {
+        process.execPath = actual;
+      }
       const reopened = createNodeSetup(service);
       const second = await reopened.scan(signal);
       expect(second.download).toBeUndefined();
@@ -123,8 +137,30 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_NODE_DOWNLOAD_E
       await expect(setup.remove(last, signal)).rejects.toMatchObject({ reason: 'busy' });
       const referenced = other.status();
       if (referenced.kind !== 'off') throw new Error('Expected saved path only.');
-      await other.save(referenced, false, undefined, () => {});
-      await setup.remove(last, signal);
+      const probe = service.nodeSetup;
+      if (!probe) throw new Error('Missing probe.');
+      const check = vi.spyOn(probe, 'check');
+      const withdrawal = vi
+        .spyOn(withdrawnNodeDigests, 'has')
+        .mockImplementation((digest) => digest === nodeRelease.members[1].sha256);
+      try {
+        await expect(checkRuntimeReceipt(home, choice.path)).rejects.toMatchObject({
+          reason: 'withdrawn',
+        });
+        const afterWithdrawal = await setup.scan(signal);
+        expect(afterWithdrawal.download).toBeUndefined();
+        expect(afterWithdrawal.choices.some((item) => item.privateCopy)).toBe(false);
+        const remove = afterWithdrawal.removable;
+        if (!remove?.withdrawn) throw new Error('Missing removal after withdrawal');
+        await expect(setup.save(remove, signal)).rejects.toMatchObject({ reason: 'stale' });
+        await expect(setup.remove(remove, signal)).rejects.toMatchObject({ reason: 'busy' });
+        await other.save(referenced, false, undefined, () => {});
+        await setup.remove(remove, signal);
+        expect(check.mock.calls.some(([path]) => path === choice.path)).toBe(false);
+      } finally {
+        withdrawal.mockRestore();
+        check.mockRestore();
+      }
       await expect(readFile(choice.path)).rejects.toMatchObject({ code: 'ENOENT' });
       await mkdir(join(choice.path, '..'), { mode: 0o700 });
       await writeFile(choice.path, 'replacement');

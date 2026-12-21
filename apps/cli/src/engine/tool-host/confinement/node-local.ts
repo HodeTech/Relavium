@@ -7,6 +7,8 @@ import { isProtectedPath } from '../fs.js';
 
 import { namesProjectCredentialPath } from './operator-protected-paths.js';
 const failureText = {
+  selection: 'Review this private copy for the current project first.',
+  withdrawn: 'This Node release was withdrawn. Choose another copy.',
   file: 'Choose a local executable named node outside the project. Use its full path without links.',
   signature: 'This copy did not pass the Node publisher check. Choose another copy.',
   version: 'This version cannot run isolated tests here. Choose a listed version.',
@@ -27,14 +29,20 @@ const failureText = {
 export class NodeSetupError extends Error {
   readonly reason: keyof typeof failureText;
 
-  constructor(reason: keyof typeof failureText) {
+  readonly version: string | undefined;
+  constructor(reason: keyof typeof failureText, version?: string) {
     super(failureText[reason]);
     this.reason = reason;
+    this.version = version && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/u.test(version) ? version : undefined;
   }
 }
 
 export function nodeSetupFailure(error: unknown): string {
-  if (error instanceof NodeSetupError) return failureText[error.reason];
+  if (error instanceof NodeSetupError) {
+    if (error.reason === 'version' && error.version)
+      return 'Node ' + error.version + ' cannot run isolated tests here.';
+    return failureText[error.reason];
+  }
   if (hasCode(error, 'ENOSPC')) return failureText.space;
   return failureText.unknown;
 }

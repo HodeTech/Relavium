@@ -70,6 +70,13 @@ describe('the fields a new chat reads again', () => {
     expect({ ...startup, ...chatDriverPreferenceFields(now) }.maxToolCorrections).toBe(7);
   });
 
+  it('uses the current global switch on a new chat and drops a reset override', () => {
+    const auto = resolveConfig({}).chat;
+    const off = resolveConfig({ global: { preferences: { confinement: 'off' } } }).chat;
+    expect({ ...auto, ...chatDriverPreferenceFields(off) }.confinement).toBe('off');
+    expect({ ...off, ...chatDriverPreferenceFields(auto) }.confinement).toBeUndefined();
+  });
+
   it('carry a confinement opt-in and its removal over the startup snapshot', () => {
     const resolve = (enabled?: boolean) =>
       resolveConfig({

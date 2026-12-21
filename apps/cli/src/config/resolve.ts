@@ -488,6 +488,7 @@ export function chatDriverPreferenceFields(chat: ResolvedChatConfig, selection =
     autoCompact: chat.autoCompact,
     compactThreshold: chat.compactThreshold,
     commandTimeoutSeconds: chat.commandTimeoutSeconds,
+    confinement: chat.confinement,
     nodeTestConfinement: chat.nodeTestConfinement,
   };
 }

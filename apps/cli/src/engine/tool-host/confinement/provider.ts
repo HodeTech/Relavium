@@ -90,7 +90,12 @@ import {
   sameLinuxFileVersion,
 } from './linux-worktree.js';
 import { nodeSignatureFailure, mismatchedNodeVersion } from './macos-node-diagnostic.js';
-import { assertRuntimeProof, checkRuntimeReceipt, claimRuntimeUse } from './node-install.js';
+import {
+  assertRuntimeProof,
+  checkRuntimeReceipt,
+  claimRuntimeUse,
+  isPrivateRuntime,
+} from './node-install.js';
 import { hasCode, localNodePath, NodeSetupError } from './node-local.js';
 import { createMacDeveloperToolVerifier } from './macos-developer-tools.js';
 import { createMacosAttachmentInspector } from './macos-attachment-inspector.js';
@@ -179,6 +184,10 @@ type StoppedReason = Extract<
   Unavailable,
   'start-failed' | 'workspace-protection' | 'linux-workspace-output'
 >;
+
+// A host can be replaced inside a single chat. Its stop must survive the
+// replacement without becoming a global failure for unrelated conversations.
+const projectStops = new WeakMap<ProjectConfinementObservation, StoppedReason>();
 
 interface Backend {
   readonly executable: string;
@@ -956,6 +965,11 @@ function probeBackend(
   );
   verifiedBackends.set(key, result);
   return result;
+}
+
+function nodeProbeFailure(cause: unknown): Exclude<NodeCheck, { kind: 'verified' }> {
+  if (cause instanceof NodeSetupError && cause.reason === 'withdrawn') return { kind: 'withdrawn' };
+  return { kind: 'unknown' };
 }
 
 function nodeCheckFailure(cause: unknown): Exclude<NodeCheck, { kind: 'verified' }> {
@@ -1773,6 +1787,10 @@ export function createSessionConfinement(
           options.currentProjectObservation,
         )
       : undefined;
+  const projectStop = () =>
+    live && options.currentProjectObservation
+      ? projectStops.get(options.currentProjectObservation)
+      : undefined;
   let setup:
     | {
         readonly identity: string;
@@ -1781,7 +1799,7 @@ export function createSessionConfinement(
         readonly versions: readonly string[];
       }
     | undefined;
-  const setupChecks = new Set<Promise<NodeCheck>>();
+  let setupTail: Promise<NodeCheck> | undefined;
   const stopSetup = new AbortController();
   let currentVolume: Awaited<ReturnType<NonNullable<typeof live>['attach']>> | undefined;
   let inspectedProjectSettings: string | undefined;
@@ -2685,6 +2703,7 @@ export function createSessionConfinement(
   function currentSetup() {
     if (
       closed ||
+      projectStop() !== undefined ||
       setup === undefined ||
       state === undefined ||
       state.kind === 'off' ||
@@ -2731,9 +2750,13 @@ export function createSessionConfinement(
         // An identity held by the probe is never authority to launch a command.
         return result.kind === 'verified' ? { kind: 'verified', version: result.version } : result;
       };
-      const check = inspectCandidate().catch((): NodeCheck => ({ kind: 'unknown' }));
-      setupChecks.add(check);
-      void check.then(() => setupChecks.delete(check));
+      // Race only the caller's wait. A second check on this provider joins
+      // the previous scratch cleanup even after cancellation or a timeout.
+      const check = Promise.resolve(setupTail).then(inspectCandidate).catch(nodeProbeFailure);
+      setupTail = check;
+      void check.then(() => {
+        if (setupTail === check) setupTail = undefined;
+      });
       return awaitConfinementCheck(() => check, cancel).catch(
         (): NodeCheck => ({ kind: 'unknown' }),
       );
@@ -2778,6 +2801,12 @@ export function createSessionConfinement(
         reason: 'current-project-runtime-required',
         nodeIssue: selected,
       };
+    if (current.runtime === undefined && isPrivateRuntime(workspace.home, selected))
+      return {
+        kind: 'unavailable',
+        reason: 'current-project-runtime-required',
+        nodeIssue: { kind: 'selection' },
+      };
     if (current.runtime !== undefined && selected !== current.runtime)
       return {
         kind: 'unavailable',
@@ -2821,7 +2850,7 @@ export function createSessionConfinement(
       selected,
       versions.map(([, version]) => version),
       'project',
-    ).catch((): CheckedRuntime => ({ kind: 'unknown' }));
+    ).catch(nodeProbeFailure);
     if (checked.kind !== 'verified')
       return { kind: 'unavailable', reason: 'node-launch-unverified', nodeIssue: checked };
     try {
@@ -3026,8 +3055,10 @@ export function createSessionConfinement(
   }
 
   function peek(): ConfinementState | undefined {
-    if (state === undefined) return undefined;
-    let result = state;
+    const stop = projectStop();
+    const initial = stop === undefined ? state : unavailable(stop);
+    if (initial === undefined) return undefined;
+    let result = initial;
     if (result.kind === 'active' && failedBackends.has(result.mechanism))
       result = unavailable('start-failed');
     if (result.kind === 'active' && result.currentProject === true) {
@@ -3035,6 +3066,14 @@ export function createSessionConfinement(
       if (current?.kind !== 'granted' || current.revision !== currentProfile?.revision)
         result = unavailable('current-project-grant-changed');
     }
+    if (
+      result.kind === 'unavailable' &&
+      live &&
+      inspectedProjectSettings !== undefined &&
+      !refreshBlocked() &&
+      projectSettingsStamp(live.status()) !== inspectedProjectSettings
+    )
+      result = unavailable('current-project-grant-changed');
     return live?.requiresConfinement() === true
       ? { ...result, currentProjectRequired: true }
       : result;
@@ -3090,6 +3129,7 @@ export function createSessionConfinement(
   function refreshBlocked(): boolean {
     return (
       closed ||
+      projectStop() !== undefined ||
       state?.kind === 'off' ||
       (state?.kind === 'unavailable' &&
         (state.reason === 'start-failed' ||
@@ -3131,6 +3171,8 @@ export function createSessionConfinement(
   }
 
   function stopped(reason: StoppedReason): void {
+    if (live && options.currentProjectObservation)
+      projectStops.set(options.currentProjectObservation, reason);
     if (state?.kind === 'unavailable' && state.reason === reason) return;
     state = unavailable(reason);
     try {
@@ -3448,7 +3490,7 @@ export function createSessionConfinement(
     close: async () => {
       closed = true;
       stopSetup.abort();
-      await Promise.all([inspection, gitInspection, ...setupChecks]);
+      await Promise.all([inspection, gitInspection, setupTail]);
       await Promise.allSettled([
         ...macChecks,
         ...linuxRuntimes.values(),

@@ -66,6 +66,12 @@ function nodeProblem(
   const find = profile !== undefined && confinement.currentProject !== undefined;
   let reason: string;
   switch (issue.kind) {
+    case 'selection':
+      reason = 'This project needs its own selection before using the private copy of Node.';
+      break;
+    case 'withdrawn':
+      reason = 'This Node release was withdrawn. Choose a different copy.';
+      break;
     case 'signature':
       reason = 'This copy didn’t pass the official Node.js signature check.';
       break;
