@@ -193,4 +193,11 @@ it('preserves the excerpt and limit in Details, without duplicating the receipt'
   expect(fields).toContain('Search limit reached.');
   expect(fields).not.toMatch(/server text|Result summary/iu);
   expect(fields.split('This search did not open any pages.')).toHaveLength(2);
+  store.closeDetails();
+  for (let i = 0; i < 32; i++) sources.guided(String(i), 'Next', 'Other', false);
+  const expired = details();
+  expect(expired).toContain('Source details expired');
+  expect(expired).toContain('Response shortened.');
+  expect(expired).toContain('Search limit reached.');
+  expect(expired).not.toMatch(/Example|Other|server text/iu);
 });

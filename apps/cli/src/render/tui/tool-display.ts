@@ -11,6 +11,8 @@ export interface ToolDisplay {
   /** Stay honest about evicted evidence without retaining any source data. */
   readonly networkNotSent?: true;
   readonly hadSources?: true;
+  /** Fixed facts only, for Details after eviction of the response. */
+  readonly expiredSummary?: string;
   /** The reviewer approved this command in place of a card (ADR-0158 section 10): the row says so. */
   readonly reviewed?: true;
   readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'];

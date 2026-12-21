@@ -2773,6 +2773,7 @@ function updateToolDisplay(
       outcome: event.outcome,
       ...(event.networkNotSent ? { networkNotSent: true as const } : {}),
       ...(observation?.hadSources ? { hadSources: true as const } : {}),
+      ...(observation?.expiredSummary ? { expiredSummary: observation.expiredSummary } : {}),
       ...(observation?.target ? { target: observation.target } : {}),
       // The typed search observation already supplies a readable Outcome in /details.
       // Do not repeat the network journal's technical label above it.
@@ -2789,7 +2790,8 @@ function detailsDocument(selected: ToolDisplay, sources?: LiveSources) {
   const unavailable = selected.networkNotSent
     ? 'Request not sent.'
     : selected.hadSources
-      ? 'Source details expired or unavailable. No request repeated.'
+      ? (selected.expiredSummary ? selected.expiredSummary + ' ' : '') +
+        'Source details expired or unavailable. No request repeated.'
       : selected.outcome !== 'running' &&
           (selected.toolId === 'web_search' || selected.toolId === 'http_request')
         ? selected.outcome === 'denied'

@@ -256,6 +256,7 @@ export function liveSources() {
           : '';
       return {
         hadSources: true as const,
+        ...(item.guidedSearch === 'Server text' ? { expiredSummary: outcomeLabel(item) } : {}),
         ...(item.webLimit ? { webLimit: item.webLimit } : {}),
         ...(item.kind === 'Page read' && item.excerpt ? { pageExcerpt: true as const } : {}),
         ...(item.guidedSearch ? { guidedSearch: item.guidedSearch } : {}),
