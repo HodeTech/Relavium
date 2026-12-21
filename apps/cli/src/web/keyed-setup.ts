@@ -125,10 +125,11 @@ export function readKeyedSetup(
   const actions: Action[] = [];
   try {
     const account = searchAccount(home, profile);
-    if (account.searchReviewScope !== choice?.searchReviewScope) return permissionConflict();
+    if (choice && account.searchReviewScope !== choice.searchReviewScope)
+      return permissionConflict();
     const recovery = account.searchReviewScope
       ? [
-          'Permission store changed. Previous keys and permissions stay blocked.',
+          'Keys and permissions from the original store stay blocked.',
           'This separate key is shared only with projects you approve here. Restoring or replacing the permissions file can make it inaccessible.',
           'Remove this key before restoring the file. Check earlier charges in your Exa account.',
         ]
@@ -137,6 +138,7 @@ export function readKeyedSetup(
     const eligible = () => {
       try {
         return (
+          !!choice &&
           access?.tty.isTTY === true &&
           access.profiles.keyed === profile &&
           !!profile.egress &&
@@ -202,6 +204,13 @@ export function readKeyedSetup(
         },
       });
     }
+    if (!choice)
+      return {
+        status: 'Cannot verify project Search · Local key management only',
+        tag: 'Needs review',
+        lines: [...scopeLines, ...recovery, count],
+        actions,
+      };
     const staged = account.state === 'staged';
     const qualified = eligible();
     const source = qualified

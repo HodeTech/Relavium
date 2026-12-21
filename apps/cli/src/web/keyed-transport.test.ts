@@ -245,6 +245,26 @@ describe.skipIf(process.platform === 'win32')(
       expect(mock).toHaveBeenCalledOnce();
       expect(searchTestStatus(home, active()).checked).toBeUndefined();
     });
+    it('keeps a pending receipt if the original journal returns after test admission', async () => {
+      const file = join(home, '.relavium', 'mcp-authority.db');
+      renameSync(file, file + '.original');
+      copyFileSync(file + '.original', file);
+      searchAccount(home, profile).change('save', accept, 'separate-offline-key');
+      const run = test();
+      const open = vi.mocked(egress.openConnection).mockImplementationOnce(() => {
+        renameSync(file, file + '.changed');
+        renameSync(file + '.original', file);
+        return Promise.resolve(reply(200, JSON.stringify(payload)));
+      });
+      const signal = new AbortController().signal;
+      await expect(run(signal)).rejects.toThrow();
+      expect(searchTestStatus(home, active()).pending).toBe(false);
+      renameSync(file, file + '.original');
+      renameSync(file + '.changed', file);
+      expect(searchTestStatus(home, active()).pending).toBe(true);
+      await expect(run(signal)).rejects.toThrow();
+      expect(open).toHaveBeenCalledOnce();
+    });
     it('journals before admission and never reuses a confirmation', async () => {
       const run = test();
       const signal = new AbortController().signal;

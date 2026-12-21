@@ -155,6 +155,40 @@ describe.skipIf(process.platform === 'win32')('isolated search account', () => {
     expect(resolve(previous.version)).toBe(first);
   });
 
+  it.each(['discard', 'remove', 'cleanup'] as const)(
+    'does not %s after restoration during a native marker read',
+    (action) => {
+      view().change('save', accept, first);
+      const file = replaceStore();
+      view().change('save', accept, second);
+      if (action === 'discard' || action === 'cleanup') {
+        cleanup = action === 'cleanup';
+        incomplete = action === 'discard';
+        expect(() => view().change('save', accept, 'replacement-key')).toThrow();
+        cleanup = incomplete = false;
+      }
+      const pending = view();
+      const existing = [...keys.keys()].filter((id) => id.startsWith('search:'));
+      const get = keys.get.bind(keys);
+      let restored = false;
+      vi.spyOn(keys, 'get').mockImplementation((id) => {
+        if (id === 'search-control:exa' && !restored) {
+          renameSync(file, file + '.changed');
+          renameSync(file + '.original', file);
+          restored = true;
+        }
+        return get(id);
+      });
+      expect(() => pending.change(action, accept)).toThrow();
+      expect(restored).toBe(true);
+      expect([...keys.keys()].filter((id) => id.startsWith('search:'))).toEqual(existing);
+      renameSync(file, file + '.original');
+      renameSync(file + '.changed', file);
+      view().change(action, accept);
+      expect(view().state).toBe(action === 'remove' ? 'empty' : 'ready');
+    },
+  );
+
   it('rejects an unsafe file and a re-copied recovery database without another fallback', () => {
     view().change('save', accept, first);
     const file = replaceStore();
@@ -278,42 +312,50 @@ describe.skipIf(process.platform === 'win32')('isolated search account', () => {
       expect(earlier.current()).toBe(action === 'discard');
     },
   );
-  it('keeps the previous key identifiable but blocks new tests and selections while staging', async () => {
-    const { readGuidedSetup } = await import('./guided-setup.js');
-    view().change('save', accept, first);
-    const { project } = select('one');
-    const secondProject = { home, cwd: join(home, 'other') };
-    mkdirSync(secondProject.cwd);
-    const settings = (target: typeof project) =>
-      readGuidedSetup(
-        target,
-        { assertAdmitting: accept },
-        {
-          profiles: { current: () => true, enabled: () => false, keyed: profile },
-          tty: { isTTY: true },
-          recipients: () => recipients,
-          chat: () => ({ mode: 'auto', toolModel: true, inRegistry: true, autoAccepted: true }),
-        },
-      ).keyed;
-    const prior = settings(secondProject);
-    const use = prior?.actions.find((action) => action.id === 'use');
-    const test = prior?.actions.find((action) => action.id === 'test');
-    if (!use || !test) throw new Error('Expected setup choices.');
-    incomplete = true;
-    expect(() => view().change('save', accept, second)).toThrow();
-    const signal = new AbortController().signal;
-    for (const action of [test, use])
-      await expect(Promise.resolve().then(() => action.run('home', signal))).rejects.toThrow();
-    expect(profile.egress?.resolveHost).not.toHaveBeenCalled();
-    expect(profile.egress?.openConnection).not.toHaveBeenCalled();
-    for (const target of [project, secondProject]) {
-      const ui = settings(target);
-      expect(ui?.actions.map((a) => a.id)).toEqual(['finish', 'discard', 'remove']);
-      expect(ui?.status).toContain('Previous key');
-      expect(ui?.lines.join(' ')).toContain('can still use credits');
-    }
-    expect(resolve(key().version)).toBe(first);
-  });
+  it.each([false, true])(
+    'keeps the previous key identifiable but blocks new tests and selections while staging (recovery %s)',
+    async (recovery) => {
+      const { readGuidedSetup } = await import('./guided-setup.js');
+      view().change('save', accept, first);
+      if (recovery) {
+        replaceStore();
+        view().change('save', accept, 'new-separate-account');
+      }
+      const { project } = select('one');
+      const secondProject = { home, cwd: join(home, 'other') };
+      mkdirSync(secondProject.cwd);
+      const settings = (target: typeof project) =>
+        readGuidedSetup(
+          target,
+          { assertAdmitting: accept },
+          {
+            profiles: { current: () => true, enabled: () => false, keyed: profile },
+            tty: { isTTY: true },
+            recipients: () => recipients,
+            chat: () => ({ mode: 'auto', toolModel: true, inRegistry: true, autoAccepted: true }),
+          },
+        ).keyed;
+      const prior = settings(secondProject);
+      const use = prior?.actions.find((action) => action.id === 'use');
+      const test = prior?.actions.find((action) => action.id === 'test');
+      if (!use || !test) throw new Error('Expected setup choices.');
+      incomplete = true;
+      expect(() => view().change('save', accept, second)).toThrow();
+      const signal = new AbortController().signal;
+      for (const action of [test, use])
+        await expect(Promise.resolve().then(() => action.run('home', signal))).rejects.toThrow();
+      expect(profile.egress?.resolveHost).not.toHaveBeenCalled();
+      expect(profile.egress?.openConnection).not.toHaveBeenCalled();
+      for (const target of [project, secondProject]) {
+        const ui = settings(target);
+        expect(ui?.actions.map((a) => a.id)).toEqual(['finish', 'discard', 'remove']);
+        expect(ui?.status).toContain('Previous key');
+        if (recovery) expect(ui?.lines.join(' ')).toContain('from the original store');
+        expect(ui?.lines.join(' ')).toContain('can still use credits');
+      }
+      expect(resolve(key().version)).toBe(recovery ? 'new-separate-account' : first);
+    },
+  );
   it('never activates a staged value that failed its custody check', () => {
     incomplete = true;
     expect(() => view().change('save', accept, first)).toThrowError(

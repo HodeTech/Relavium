@@ -184,8 +184,9 @@ function setMarker(keys: KeychainStore, expected: string) {
     throw classified('credential_failed', new SearchAccountError('locked'));
 }
 
-function erase(keys: KeychainStore, id: string) {
+function erase(keys: KeychainStore, id: string, beforeMutation: () => void) {
   if (keys.get(control)?.startsWith(id + ':')) throw new SearchAccountError('cleanup');
+  beforeMutation();
   keys.delete(account(id));
   if (keys.get(account(id)) !== null) throw new SearchAccountError('cleanup');
 }
@@ -247,6 +248,14 @@ export function searchAccount(home: string, profile: KeyedProfile) {
           const publish = (value: Slot | null) => {
             expected = replacePermission(home, subject, expected, value, check);
           };
+          // Native calls can block while the user restores a store. Recheck
+          // the exact published revision after each read and before each write.
+          const beforeMutation = () => {
+            check();
+            const live = readSlot(home);
+            if (live.identity !== identity || live.version !== expected)
+              throw new SearchAccountError('changed');
+          };
           const base = { identity, profile: profileId, active: null, next: null, retired: null };
           let current: Slot = previous ?? { ...base, state: 'ready' };
           let failure: SearchAccountError['reason'] = 'locked';
@@ -258,16 +267,17 @@ export function searchAccount(home: string, profile: KeyedProfile) {
             }
             const keys = keyring(profile, identity);
             if (action === 'remove') {
+              beforeMutation();
               setMarker(keys, 'withdrawn');
               for (const id of [current.active, current.next, current.retired])
-                if (id) erase(keys, id);
+                if (id) erase(keys, id, beforeMutation);
               publish(null);
               return;
             }
             if (action === 'discard') {
               if (!current.next) return permissionConflict();
               failure = 'cleanup';
-              erase(keys, current.next);
+              erase(keys, current.next, beforeMutation);
               publish(current.active ? { ...current, state: 'ready', next: null } : null);
               return;
             }
@@ -276,7 +286,7 @@ export function searchAccount(home: string, profile: KeyedProfile) {
               current = { ...current, state: 'staged', next };
               publish(current);
               failure = 'incomplete';
-              check();
+              beforeMutation();
               keys.set(
                 account(next),
                 JSON.stringify({ id: next, secret: input, check: mcpDigest([next, input]) }),
@@ -293,14 +303,14 @@ export function searchAccount(home: string, profile: KeyedProfile) {
               // Stop the old generation before changing the independent
               // native marker. Neither generation works through a crash here.
               if (current.state !== 'switching') publish({ ...current, state: 'switching' });
-              check();
+              beforeMutation();
               setMarker(keys, marker(next, key));
               current = { ...base, state: 'ready', active: next, retired: current.active };
               publish(current);
             }
             if (current.retired) {
               failure = 'cleanup';
-              erase(keys, current.retired);
+              erase(keys, current.retired, beforeMutation);
               publish({ ...current, retired: null });
             }
           } catch (error) {

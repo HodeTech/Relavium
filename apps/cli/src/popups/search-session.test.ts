@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import type { McpDiscovery } from '@relavium/mcp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNetworkSession } from '../mcp/network-session.js';
+import { searchAccount } from '../web/keyed-account.js';
 import { keyedSession } from '../web/keyed-session.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { McpRegistrationRestrictedError } from '../config/write.js';
@@ -383,6 +384,57 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     expect(view.offReview).toBeDefined();
   });
 
+  it('keeps only local maintenance when the recovery project marker is unreadable', async () => {
+    changeStore();
+    const entries = new Map<string, string>();
+    const profile = {
+      current: () => true,
+      noninteractive: () => true,
+      egress: offlineWebEgress(),
+      keychain: () => ({
+        get: (id: string) => entries.get(id) ?? null,
+        set: (id: string, value: string) => {
+          entries.set(id, value);
+        },
+        delete: (id: string) => entries.delete(id),
+      }),
+    };
+    searchAccount(context.home, profile).change('save', accept, 'temporary-recovery-key');
+    const marker = join(
+      context.home,
+      '.relavium',
+      'mcp-attachment-anchors-v1',
+      mcpDigest([
+        'chat-permission-v1',
+        'destination',
+        'project-search',
+        mcpAttachmentProjectIdentity(context),
+      ]),
+    );
+    const original = readFileSync(marker);
+    writeFileSync(marker, 'damaged');
+    const read = () =>
+      readGuidedSetup(
+        context,
+        { assertAdmitting: accept },
+        { ...policy, profiles: { ...policy.profiles, publicWeb: true, keyed: profile } },
+        createNativePromptChannel().flow,
+      );
+    const state = read();
+    expect(state.keyed?.actions.map((action) => action.id)).toEqual(['remove']);
+    expect(state.publicSearch).toBeUndefined();
+    const stale = state.keyed?.actions[0];
+    if (!stale) throw new Error('Missing withdrawal');
+    const signal = new AbortController().signal;
+    writeFileSync(marker, original);
+    await expect(stale.run('home', signal)).rejects.toThrow();
+    writeFileSync(marker, 'damaged');
+    await read().keyed?.actions[0]?.run('home', signal);
+    expect(searchAccount(context.home, profile).state).toBe('empty');
+    expect(readFileSync(marker, 'utf8')).toBe('damaged');
+    expect(profile.egress.openConnection).not.toHaveBeenCalled();
+  });
+
   it('refuses a stale recovery after the original store returns', () => {
     const file = changeStore();
     const setup = readGuidedSetup(
@@ -486,8 +538,11 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         await ui.until('Tasks');
         ui.escape();
         await ui.until('Permissions');
-        if (!recovery)
-          await vi.waitFor(() => expect(ui.rows().all.join()).toContain('Search · Unavailable'));
+        await vi.waitFor(() =>
+          expect(ui.rows().all.join()).toContain(
+            recovery ? 'Search · Needs review' : 'Search · Unavailable',
+          ),
+        );
         expect(ui.rows().highlighted).toBe('web');
         ui.key('w');
         await ui.until('Tasks');

@@ -460,7 +460,7 @@ export function openSearchSession(
           ? [
               'The identity of the local permission store changed.',
               'Previous permissions stay blocked. This choice uses no account.',
-              'Previous keys, page reads and attached MCP tools remain unavailable.',
+              'Keys from the original store, page reads and attached MCP tools remain unavailable.',
             ]
           : []),
         'Exa MCP · No account. The service receives your phrase as query and objective for five results.',
