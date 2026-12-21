@@ -118,6 +118,7 @@ import {
 
 import {
   ToolCancelledError,
+  ToolCommandStoppedError,
   ToolDeniedByUserError,
   ToolDispatchError,
   ToolPolicyError,
@@ -794,8 +795,15 @@ export type UserCommandOutcome =
       readonly isolationBlocked?: true;
       readonly message: string;
     }
-  | { readonly kind: 'failed'; readonly message: string }
-  | { readonly kind: 'cancelled' };
+  | {
+      readonly kind: 'failed';
+      readonly message: string;
+      readonly attention?: ToolCancelledError['managedCommandAttention'];
+    }
+  | {
+      readonly kind: 'cancelled';
+      readonly attention?: ToolCancelledError['managedCommandAttention'];
+    };
 
 /** Structural guard for the `run_command` dispatch result (a {@link ProcessResult}) — validates the FULL shape at
  *  the boundary via `in`-narrowing (no cast), so a future tool-shape drift is caught, not silently mis-read. */
@@ -1949,7 +1957,20 @@ export class AgentSession {
       };
     } catch (err) {
       if (err instanceof AgentTurnError) return { kind: 'failed', message: err.message };
-      if (err instanceof ToolCancelledError) return { kind: 'cancelled' };
+      if (err instanceof ToolCancelledError)
+        return {
+          kind: 'cancelled',
+          ...(err.managedCommandAttention ? { attention: err.managedCommandAttention } : {}),
+        };
+      if (err instanceof ToolCommandStoppedError && err.needsManagedAttention)
+        return {
+          kind: 'failed',
+          message: err.message,
+          attention: {
+            ...(err.offline ? { offline: err.offline } : {}),
+            ...(err.managedProgress ? { progress: err.managedProgress } : {}),
+          },
+        };
       // An allowlist MISS with no approval regime is a policy denial with `command_not_allowed` — the host shows its fixed
       // "not allowed here" line (under a regime the miss is a request to the hook instead); any other `tool_denied` (an approval reject / protected path) is a plain
       // decline. Both messages are secret-free (the error classes never echo the resolved command value).

@@ -24,7 +24,7 @@ import { authoredSystemPrompt } from './authored-system-prompt.js';
 import { WorkflowGraphError } from '../errors.js';
 import { ADMISSION_CEILINGS } from '../limits.js';
 import { BUILTIN_TOOLS } from '../tools/builtins.js';
-import { ToolExecutionError, ToolPolicyError } from '../tools/errors.js';
+import { ToolExecutionError, ToolPolicyError, ToolCommandStoppedError } from '../tools/errors.js';
 import { createToolRegistry } from '../tools/registry.js';
 import type {
   ProcessResult,
@@ -1982,6 +1982,38 @@ describe('AgentSession.runUserCommand — the `!`-shell escape (2.5.D, ADR-0061)
     expect(outcome.kind === 'failed' && outcome.message).toContain('run_command');
     expect(outcome.kind === 'failed' && outcome.message).not.toContain('secret-path'); // raw detail not echoed
   });
+
+  it.each([false, true])(
+    'keeps offline attention on typed commands with cancel %s',
+    async (cancel) => {
+      const ref: { s?: AgentSession } = {};
+      const { registry } = commandRegistry(() => {
+        if (cancel) ref.s?.cancel();
+        return Promise.reject(
+          new ToolCommandStoppedError(undefined, 'unverified', {
+            offline: 'unconfirmed',
+            managed: true,
+            output: 'private',
+            managedProgress: {
+              exitCode: 7,
+              confirmedWrites: 0,
+              pendingWrite: false,
+              cleanup: 'unconfirmed',
+              publication: 'complete',
+            },
+          }),
+        );
+      });
+      const { deps } = harness([], { toolPolicy: { allowedCommands: ['pnpm test'] } }, registry);
+      ref.s = startedSession(deps);
+      const outcome = await ref.s.runUserCommand('pnpm', ['test']);
+      expect(outcome).toMatchObject({
+        kind: cancel ? 'cancelled' : 'failed',
+        attention: { offline: 'unconfirmed', progress: { exitCode: 7 } },
+      });
+      expect(JSON.stringify(outcome)).not.toContain('private');
+    },
+  );
 
   it('classifies a mid-command cancel as `cancelled` (an aborted dispatch signal, not a failure)', async () => {
     // The spawn cancels the session mid-run — aborting the dispatch signal `runUserCommand` armed — then rejects.

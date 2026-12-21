@@ -419,6 +419,9 @@ export function openOperatorSettings(
       enter: 'edit',
     },
   );
+  const offlineLoading = specs.length;
+  specs.push({ name: 'Offline tools', back: projectReturn, content: report([]) });
+  let offlineCancel: AbortController | undefined;
   const offlineStep = specs.length;
   specs.push({
     name: 'Offline tools',
@@ -949,7 +952,7 @@ export function openOperatorSettings(
       const status = offline.state();
       rows.push({
         id: 'offline-setup',
-        label: 'Offline tools',
+        label: status === 'uncertain' ? 'Inspect offline cleanup' : 'Offline tools',
         detail: status === 'selected' ? 'Selected' : status === 'off' ? 'Optional' : status,
         enterVerb: 'review',
         effect:
@@ -2040,12 +2043,18 @@ export function openOperatorSettings(
           const ticket = ++offlineAttempt;
           offlineArmed = false;
           offlinePending = undefined;
-          context.setContent(offlineStep, { kind: 'loading', what: 'Checking offline access' });
-          context.goToStep(offlineStep);
+          offlineCancel = new AbortController();
+          const check = AbortSignal.any([
+            context.signal,
+            offlineCancel.signal,
+            AbortSignal.timeout(30000),
+          ]);
+          context.setContent(offlineLoading, { kind: 'loading', what: 'Checking offline access' });
+          context.goToStep(offlineLoading);
           const relevant = () =>
             !context.signal.aborted &&
             ticket === offlineAttempt &&
-            context.stepIndex() === offlineStep;
+            context.stepIndex() === offlineLoading;
           startPopupWork(
             request.port.workOwner,
             async () => {
@@ -2054,13 +2063,14 @@ export function openOperatorSettings(
                   ? service.discard()
                   : id.startsWith('offline-file-')
                     ? service.change(id.slice('offline-file-'.length))
-                    : await service.review(id === 'offline-withdraw', context.signal);
+                    : await service.review(id === 'offline-withdraw', check);
               if (!relevant()) return;
               if (pending.lines.some((line) => scrubPopupText(line) !== line))
                 throw new OfflineSetupError(
                   'This review contains text that cannot be shown exactly. No changes made.',
                 );
               offlinePending = pending;
+              context.goToStep(offlineStep);
               context.setContent(
                 offlineStep,
                 { ...report(pending.lines.map((line) => scrubPopupText(line))), page: true },
@@ -2071,7 +2081,7 @@ export function openOperatorSettings(
             (error) => {
               if (relevant())
                 context.setContent(
-                  offlineStep,
+                  offlineLoading,
                   report([
                     'Offline tools unavailable.',
                     error instanceof OfflineSetupError
@@ -2124,14 +2134,8 @@ export function openOperatorSettings(
               ...previewIsolation(
                 entry ?? '',
                 mode,
-                confinement?.offline
-                  ? {
-                      ...(stale || !observed ? { kind: 'off' as const } : observed),
-                      offlineTools: confinement.offline.state(),
-                    }
-                  : stale
-                    ? undefined
-                    : observed,
+                stale ? undefined : observed,
+                confinement?.offline?.state(),
               ),
               ...(stale ? ['Settings changed. Readiness will be checked in a new chat.'] : []),
             ]),
@@ -2546,6 +2550,11 @@ export function openOperatorSettings(
           context.close();
           request.returnToSettings();
           return;
+        }
+        if (from === offlineLoading) {
+          offlineCancel?.abort();
+          offlineCancel = undefined;
+          if (to !== offlineStep) offlineAttempt++;
         }
         if (from === offlineStep) {
           offlineAttempt++;

@@ -122,3 +122,30 @@ execution reported uncertainty. The engine listed zero remaining labeled
 jobs. A separate Linux namespace check in the local VM could not establish
 a new user namespace. Native Linux, Intel macOS, Windows and WSL qualification
 cannot be inferred from this environment.
+
+## Step 2 reviews
+
+The initial full run passed 27 of 28 tasks. A CLI source scan mistook
+two Engine protocol fragments for UI commands. Separating the path from
+the query and the scratch location from its environment key fixed both.
+The scan and offline suites then passed 109 tests. All seven builds passed.
+
+Three reviewers in each round checked execution, publication and user
+interaction, including a separate security sitting. The first round led
+to independent ownership checks after cancellation, exact review rendering,
+an input inventory with its own result cap and a final route check before
+local launch. The second round tested actual wrapped rows, retained cleanup
+warnings for typed commands, exposed undo coverage and separated cancellable
+review from confirmation. The [event contract](../../reference/contracts/sse-event-schema.md)
+and cancellation tests cover the new status. On the final focused run
+690 CLI tests passed with four conditional skips. The core session suite
+passed 129 tests. A subsequent test also cancelled the pending scan.
+
+A synthetic Git checkout on the same Mac used a locally verified signed
+Node 22.24.0 installation. Native readiness took 2,058 ms. The first test
+took 4,809 ms and its repeat 868 ms. Checked file publication, grant
+withdrawal and rejection of an unsigned selection passed. The setup suite
+also verified missing Git and changed permissions. The other architecture
+fixture and a separately provisioned checkout were absent. A separate
+Linux image check applied two files each from build and format, one
+explicit review per file.

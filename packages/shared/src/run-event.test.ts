@@ -1161,6 +1161,29 @@ describe('cost:updated and sequenceNumber invariants', () => {
     });
   });
 
+  it('preserves closed offline cleanup evidence through parsing', () => {
+    const base = { ...valid['agent:tool_result'], success: false };
+    const progress = {
+      exitCode: 7,
+      confirmedWrites: 0,
+      pendingWrite: false,
+      publication: 'complete',
+      cleanup: 'unconfirmed',
+    };
+    for (const offline of ['unconfirmed', 'not-sent', 'retired']) {
+      const managedCommandAttention = {
+        offline,
+        ...(offline === 'unconfirmed' ? { progress } : {}),
+      };
+      expect(RunEventSchema.parse({ ...base, managedCommandAttention })).toMatchObject({
+        managedCommandAttention,
+      });
+    }
+    expect(
+      RunEventSchema.safeParse({ ...base, managedCommandAttention: { offline: 'done' } }).success,
+    ).toBe(false);
+  });
+
   it('accepts an optional non-negative integer durationMs on agent:tool_result, and omitting it stays valid', () => {
     const base = valid['agent:tool_result'];
     expect(RunEventSchema.safeParse(base).success).toBe(true);

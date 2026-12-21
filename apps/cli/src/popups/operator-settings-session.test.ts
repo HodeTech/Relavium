@@ -783,6 +783,23 @@ describe('operator Settings', () => {
       run: () => Promise.reject(new Error('unexpected launch')),
     };
     const test = projectSettings({ kind: 'off', identity: 'fixture' }, false, cwd, service);
+    const delayed = projectSettings({ kind: 'off', identity: 'fixture' }, false, cwd, {
+      ...service,
+      review: (_withdraw, signal) =>
+        new Promise((_resolve, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              reject(new Error('Cancelled'));
+            },
+            { once: true },
+          );
+        }),
+    });
+    delayed.select('offline-setup');
+    expect(delayed.step().state.content.kind).toBe('loading');
+    delayed.key('', ESC);
+    expect(delayed.step().state.content.kind).toBe('list');
     test.select('offline-setup');
     await vi.waitFor(() => expect(test.step().state.content.kind).toBe('report'));
     test.settle();

@@ -248,6 +248,8 @@ function verify(value: unknown, id: string, image: string, label: string) {
         WorkingDir: z.literal('/work'),
         Labels: z.object({ [LABEL]: z.literal(label) }),
         Tty: z.literal(false),
+        OpenStdin: z.literal(true),
+        StdinOnce: z.literal(true),
         Entrypoint: z.tuple([z.literal('/usr/local/bin/node')]),
         Cmd: z.tuple([z.literal('-e'), z.literal(OFFLINE_ENTRY)]),
       }),
@@ -353,12 +355,14 @@ export async function runOfflineEngine(opts: {
     stream = await attach(socket, prefix, signal);
     const received = receive(stream, signal).catch(() => undefined);
     await opts.revalidate();
+    if (stream.destroyed || stream.readableEnded || !stream.writable) throw error();
     opts.admit();
     await call('POST', prefix + '/start');
     const payload =
       JSON.stringify({ argv: opts.argv, files: opts.files, timeout: opts.timeout }) + '\n';
     opts.admit();
     signal.throwIfAborted();
+    if (stream.destroyed || stream.readableEnded || !stream.writable) throw error();
     start = performance.now();
     attempted = true;
     stream.write(payload);

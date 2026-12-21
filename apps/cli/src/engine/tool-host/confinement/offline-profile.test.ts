@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNodeFsCapability } from '../fs.js';
 import { createNodeProcessCapability } from '../process.js';
+import { wrapRows } from '../../../popups/frame-model.js';
 import { scrubPopupText } from '../../../popups/popup-text.js';
 import { offlineCommand } from './offline-command.js';
 import { offlineProfile } from './offline-profile.js';
@@ -167,6 +168,24 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
     });
     await expect(settings().spawn('pnpm', ['test'], {}, {})).rejects.toThrow();
     expect(execute).toHaveBeenCalledTimes(2);
+  });
+  it('preserves spaces across the narrowest report and shows undo coverage', async () => {
+    await grant();
+    const changes = ['y', ' y'].map((suffix, index) => ({
+      name: 'dist/file' + String(index) + '.txt',
+      text: 'x'.repeat(57) + suffix,
+    }));
+    execute.mockResolvedValueOnce({ ...success, changes });
+    await settings().spawn('pnpm', ['run', 'build'], {}, {});
+    const [left, right] = ['1', '2'].map((key) =>
+      service
+        .change(key)
+        .lines.filter((line) => line.startsWith('+ '))
+        .flatMap((line) => wrapRows(scrubPopupText(line), 58)),
+    );
+    expect(left).not.toEqual(right);
+    expect(right?.join(' ')).toContain(' y');
+    await expect(service.change('1').confirm(signal, admit)).resolves.toContain('Undo');
   });
   it('can publish siblings without accepting other source changes', async () => {
     await writeFile(join(workspace, 'next.ts'), 'original');

@@ -1034,6 +1034,7 @@ function buildSessionRuntime(
         });
   const factoryEnv = assembleToolEnv({
     commandIsolation: launch.commandIsolation,
+    extraInstructionPaths,
     profile: 'chat-read-write',
     fsScopeTier: context.fsScopeTier,
     workspaceDir: context.workingDir,

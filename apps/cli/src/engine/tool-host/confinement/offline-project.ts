@@ -13,7 +13,8 @@ import {
 } from '../../../instructions/owned-state.js';
 import { withOwnedStateClaim } from '../../../instructions/owned-state-claim.js';
 import { namesInstructionPath } from '../../../instructions/write-floor.js';
-import { offlineInventory, isProtectedPath, isSensitiveReadPath } from '../fs.js';
+import { toolUndoOutcome } from '../fs-touch.js';
+import { undoCoverageText, offlineInventory, isProtectedPath, isSensitiveReadPath } from '../fs.js';
 import { namesProjectCredentialPath } from './operator-protected-paths.js';
 import type { OfflineInput } from './offline-engine.js';
 
@@ -226,14 +227,30 @@ function show(text: string) {
     /[\p{Cf}\p{Cc}]/u.test(text.replace(/[\n\r\t]/gu, ''))
   )
     throw refused();
-  return text
-    .split('\n')
-    .map((line) =>
-      JSON.stringify(line).replace(
-        /[\u005b\u005d]|[^\x20-\x7e]| (?= )/g,
-        (unit) => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'),
-      ),
-    );
+  // The settings report trims each wrapped edge. Keep every content space inside
+  // quotes and mark continuations explicitly, even at the smallest width.
+  const lines: string[] = [];
+  for (const line of text.split('\n')) {
+    let part = '',
+      prefix = '';
+    const flush = () => {
+      lines.push(prefix + '"' + part + '"');
+      prefix = 'cont. ';
+      part = '';
+    };
+    for (const character of line) {
+      const encoded = JSON.stringify(character)
+        .slice(1, -1)
+        .replace(
+          /[\u005b\u005d]|[^\x20-\x7e]/g,
+          (unit) => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'),
+        );
+      if (part.length + encoded.length > 46) flush();
+      part += encoded;
+    }
+    flush();
+  }
+  return lines;
 }
 
 export function proposal(
@@ -265,7 +282,7 @@ export function proposal(
   verify();
   const lines = [
     'Review one file - ' + name,
-    'Only this change will be applied. Review every line. Text is quoted.',
+    'Only this change will be applied. Quoted text uses JSON escapes. Lines marked cont. continue the previous line.',
     ...(before === null ? ['New file'] : show(before).map((line) => '- ' + line)),
     ...show(text).map((line) => '+ ' + line),
   ];
@@ -283,18 +300,22 @@ export function proposal(
       if (!write) throw refused();
       let started = false,
         applied = false;
-      let message = 'Applied one reviewed file. Other files are unchanged.';
+      let message = 'Applied one reviewed file.';
+      let undo = '';
+      let refusal: Error | undefined;
       try {
         if (write.before !== before || write.after !== text) throw refused();
         verify();
         admit();
         started = true;
-        await write.execute(signal);
+        const written = await write.execute(signal);
         applied = true;
+        const coverage = toolUndoOutcome(written);
+        undo = ' Undo ' + (coverage ? undoCoverageText(coverage) : 'not recorded') + '.';
         if (before === null) output?.(name, true);
         else await original.accepted(name, text, signal);
       } catch (error) {
-        if (!started) throw error;
+        if (!started) refusal = error instanceof Error ? error : refused();
         message = applied
           ? 'File applied. Check the project before reviewing other changes.'
           : 'Write outcome uncertain. Check the file and its folder before retrying.';
@@ -302,12 +323,14 @@ export function proposal(
         try {
           await write.release();
         } catch {
+          refusal = undefined;
           message = applied
             ? 'File applied. Cleanup unconfirmed. Inspect the project.'
             : 'Cleanup unconfirmed. Check the file and its folder before retrying.';
         }
       }
-      return message;
+      if (refusal !== undefined) throw refusal;
+      return message + undo;
     },
   };
 }

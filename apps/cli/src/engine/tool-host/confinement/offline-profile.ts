@@ -51,7 +51,14 @@ export function offlineProfile(options: OfflineOptions) {
     ),
   });
   function state(): OfflineState {
-    if (uncertain) return 'uncertain';
+    if (uncertain) {
+      try {
+        if (record.read()?.enabled === false) return 'withdrawn';
+      } catch {
+        return 'uncertain';
+      }
+      return 'uncertain';
+    }
     if (closed) return 'unavailable';
     try {
       const value = record.read();
@@ -83,6 +90,10 @@ export function offlineProfile(options: OfflineOptions) {
   async function review(withdraw: boolean, signal: AbortSignal): Promise<OfflineReview> {
     const seen = record.read();
     if (closed) throw refused();
+    if (uncertain && !withdraw)
+      throw new OfflineSetupError(
+        'Check your local engine for jobs labeled dev.relavium.temporary-job. Start a new chat after confirming cleanup.',
+      );
     if (withdraw) {
       if (!seen?.enabled) throw refused();
       return {
@@ -124,8 +135,9 @@ export function offlineProfile(options: OfflineOptions) {
     return {
       lines: [
         'Allow offline tools for this project?',
-        root,
-        'Local Docker Engine - Linux - ' + engine.socketPath,
+        JSON.stringify(root).replaceAll(' ', '\\u0020'),
+        'Local Docker Engine - Linux - ' +
+          JSON.stringify(engine.socketPath).replaceAll(' ', '\\u0020'),
         'Image - ' + image,
         'Trust this engine and image only if they contain no credentials. The image supplies tools and dependencies.',
         'Protected and Isolated can run TypeScript, Vitest, pnpm scripts and Turbo here, including workflows. Auto can run eligible commands without another prompt.',

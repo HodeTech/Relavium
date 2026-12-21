@@ -84,6 +84,34 @@ async function dispatchError(
 }
 
 describe('a stopped model command reaches the model as itself', () => {
+  it('preserves private job evidence on cancellation without replay', async () => {
+    const abort = new AbortController();
+    const journal = recordingJournal();
+    const registry = createToolRegistry({
+      tools: BUILTIN_TOOLS,
+      host: {
+        process: {
+          spawn: () => {
+            abort.abort();
+            return Promise.reject(
+              new ToolCommandStoppedError(undefined, 'unverified', {
+                managed: true,
+                offline: 'not-sent',
+                output: 'private',
+              }),
+            );
+          },
+        },
+      },
+    });
+    const dispatch = registry.dispatch(CALL, { ...context(journal), signal: abort.signal });
+    await expect(dispatch).rejects.toMatchObject({
+      code: 'cancelled',
+      managedCommandAttention: { offline: 'not-sent' },
+    });
+    await expect(dispatch).rejects.not.toHaveProperty('cause');
+    expect(journal.order).toEqual(['prepare', 'settle:ambiguous']);
+  });
   it('keeps managed progress on late cancellation without including captured output', async () => {
     const abort = new AbortController();
     const journal = recordingJournal();

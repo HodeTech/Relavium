@@ -19,6 +19,7 @@ import {
 } from '../../notes/quote-sources.js';
 import { isDeepStrictEqual } from 'node:util';
 
+import { formatManagedCommandAttention } from './chat-projection.js';
 import type { UserCommandOutcome } from '@relavium/core';
 import type { ReasoningEffort, RunStatus } from '@relavium/shared';
 
@@ -5493,6 +5494,12 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     if (outcome.kind === 'denied') {
       if (!outcome.isolationBlocked)
         active.store.note(shellDenyHint(parsed, outcome.allowlist, mode));
+      return;
+    }
+    if (outcome.attention) {
+      active.store.notice(
+        formatManagedCommandAttention(outcome.attention.progress, outcome.attention.offline),
+      );
       return;
     }
     active.store.note(

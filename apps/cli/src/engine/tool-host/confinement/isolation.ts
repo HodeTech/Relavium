@@ -70,11 +70,12 @@ export function previewIsolation(
   input: string,
   mode: CommandIsolation,
   state: ConfinementState | undefined,
+  offline = state?.offlineTools,
 ): string[] {
   const { tokens, unterminatedQuote } = tokenizeCommandLine(input);
   if (!tokens[0] || unterminatedQuote || /[\p{Cc}\p{Cf}]/u.test(input))
     return ['Enter a single command with complete quotes.'];
-  const route = isolationRoute(mode, tokens, state?.offlineTools);
+  const route = isolationRoute(mode, tokens, offline);
   const major = tokens[0] === 'node' ? inProcessNodeTestMajor(tokens.slice(1)) : undefined;
   const heading = ISOLATION_LABEL[mode] + ' · Preview only';
   const recheck = 'Nothing ran. Permissions and readiness are checked again at launch.';

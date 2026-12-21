@@ -209,6 +209,7 @@ import {
   shellDenyHint,
   type ShellCommand,
 } from './shell.js';
+import { formatManagedCommandAttention } from './chat-projection.js';
 import type { UserCommandOutcome } from '@relavium/core';
 import {
   EMPTY_HISTORY,
@@ -3098,6 +3099,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     if (outcome.kind === 'denied') {
       if (!outcome.isolationBlocked)
         props.store.note(shellDenyHint(parsed, outcome.allowlist, mode));
+      return;
+    }
+    if (outcome.attention) {
+      props.store.notice(
+        formatManagedCommandAttention(outcome.attention.progress, outcome.attention.offline),
+      );
       return;
     }
     props.store.note(
