@@ -204,13 +204,8 @@ export function readKeyedSetup(
         },
       });
     }
-    if (!choice)
-      return {
-        status: 'Cannot verify project Search · Local key management only',
-        tag: 'Needs review',
-        lines: [...scopeLines, ...recovery, count],
-        actions,
-      };
+    // A missing project decision disables grants above. Keep independent
+    // account receipts and any prior generation's charge warning visible.
     const staged = account.state === 'staged';
     const qualified = eligible();
     const source = qualified

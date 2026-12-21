@@ -412,7 +412,6 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       ]),
     );
     const original = readFileSync(marker);
-    writeFileSync(marker, 'damaged');
     const read = () =>
       readGuidedSetup(
         context,
@@ -420,19 +419,28 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         { ...policy, profiles: { ...policy.profiles, publicWeb: true, keyed: profile } },
         createNativePromptChannel().flow,
       );
+    const signal = new AbortController().signal;
+    const test = read().keyed?.actions.find((action) => action.id === 'test');
+    if (!test) throw new Error('Missing test action');
+    profile.egress.resolveHost.mockResolvedValueOnce(['93.184.216.34']);
+    profile.egress.openConnection.mockRejectedValueOnce(new Error('No reply'));
+    await test.run('home', signal);
+    writeFileSync(marker, 'damaged');
     const state = read();
     expect(state.keyed?.actions.map((action) => action.id)).toEqual(['remove']);
+    expect(state.keyed?.status).toContain('May have been charged');
+    expect(state.keyed?.lines.join(' ')).toContain('Outcome unknown');
     expect(state.publicSearch).toBeUndefined();
     const stale = state.keyed?.actions[0];
     if (!stale) throw new Error('Missing withdrawal');
-    const signal = new AbortController().signal;
     writeFileSync(marker, original);
     await expect(stale.run('home', signal)).rejects.toThrow();
     writeFileSync(marker, 'damaged');
     await read().keyed?.actions[0]?.run('home', signal);
     expect(searchAccount(context.home, profile).state).toBe('empty');
     expect(readFileSync(marker, 'utf8')).toBe('damaged');
-    expect(profile.egress.openConnection).not.toHaveBeenCalled();
+    expect(read().keyed?.lines.join(' ')).toContain('may have used credits');
+    expect(profile.egress.openConnection).toHaveBeenCalledOnce();
   });
 
   it('refuses a stale recovery after the original store returns', () => {
