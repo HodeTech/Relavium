@@ -5102,7 +5102,8 @@ export function driveInk(ctx: ChatDriveContext): Promise<ChatDriveOutcome> {
     ctx.io.nativeStdout?.columns,
   );
   emitIntro(ctx.intro, alternateScreen, {
-    notice: (text, hostLead) => ctx.store.notice(text, hostLead),
+    notice: (text, hostLead) =>
+      ctx.store.notice(text, hostLead, ctx.introIsClear ? { informational: true } : undefined),
     writeOut: (text) => ctx.io.writeOut(text),
     columns: ctx.io.nativeStdout?.columns,
   });

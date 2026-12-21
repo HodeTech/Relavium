@@ -166,6 +166,7 @@ import {
   NO_PROJECT_NOTICE,
   clearedNotice,
   compactionNotice,
+  manualCompactionHeading,
   COMPACTION_UNKNOWN_WINDOW_NOTICE,
   costNotice,
   receiptReviewLines,
@@ -366,6 +367,7 @@ import {
 import { nodeWaitForContinue, nodeWriteOut } from '../render/scrollback.js';
 import { resolveCopyOnSelect, resolveMouseMode, resolveRenderMode } from '../render/render-mode.js';
 import {
+  type NoticeHeading,
   type TranscriptEntry,
   type TranscriptBound,
   type SessionViewSeed,
@@ -681,6 +683,7 @@ export interface ChatDriveContext {
    * resumed session is visibly a resume. The seeded footer additionally carries the bound model + prior totals.
    */
   readonly intro?: string;
+  readonly introIsClear?: true;
   /**
    * Flush the session's terminal (`session:cancelled`) — a headless driver MUST call this once its input loop
    * ends, while its render subscription is still attached, so the `--json` stream includes its sole terminal
@@ -2498,6 +2501,7 @@ interface ReplWiring {
   ) => void | Promise<void>;
   /** Resolve a switch only after the line handler has applied the new session's mode and effort. */
   readonly intro?: string | (() => string);
+  readonly introIsClear?: true;
   /** `[chat].max_messages` — the default bound a bare `/trim` uses (ADR-0062); absent ⇒ `/trim` needs an inline `n`. */
   readonly chatMaxMessages?: number;
   /** The catalog port of the `/models` popup (ADR-0148 §3; the reseat of ADR-0059) — built per session (its `boundModel` is the current
@@ -3267,12 +3271,12 @@ export function createChatLineHandler(
     workOwner !== undefined &&
     (workOwner.signal.aborted || workOwner.invocation.registry.termination !== undefined);
   // Decide at the source. Warnings, human decisions and disclosures must remain readable in full.
-  const publishOutput = (text: string, informational: boolean): void => {
+  const publishOutput = (text: string, heading?: NoticeHeading): void => {
     // Entered commands still settle after cancellation, but may not publish new business output.
     // The invocation's final diagnostic belongs to its restored terminal, not this view/notice sink.
     if (noticesStopped()) return;
     if (interactive) {
-      store.notice(text, undefined, informational ? { informational: true } : undefined);
+      store.notice(text, undefined, heading);
     } else {
       // The floor the store's notice applies: a refusal can carry text this process did not author (a config
       // error names the project file's keys), and the plain and `--json` drivers write straight to the terminal.
@@ -3280,8 +3284,8 @@ export function createChatLineHandler(
     }
   };
 
-  const emitOutput = (text: string) => publishOutput(text, false);
-  const emitInfo = (text: string) => publishOutput(text, true);
+  const emitOutput = (text: string) => publishOutput(text);
+  const emitInfo = (text: string) => publishOutput(text, { informational: true });
 
   const activityJournal = createActivityJournal(opened.db, built.sessionId, emitOutput, (rows) =>
     activityHistory?.retain(rows),
@@ -4269,11 +4273,7 @@ export function createChatLineHandler(
       });
       try {
         const result = await built.session.compact('manual');
-        const show =
-          result.kind === 'compacted' || result.kind === 'nothing_to_compact'
-            ? emitInfo
-            : emitOutput;
-        show(compactionNotice(result));
+        publishOutput(compactionNotice(result), manualCompactionHeading(result));
       } catch (cause) {
         handledFailure(cause);
         // compact() rethrows an unclassified fault rather than returning a known failed outcome.
@@ -6224,6 +6224,7 @@ async function buildFreshChatWiring(
     driverLimits: delegationLimits(driverChat, start.loaded),
     startSession: () => built.session.start(),
     intro,
+    introIsClear: true,
     modelCatalog: buildChatModelsPort(
       deps.opened,
       deps.providers,
@@ -7217,6 +7218,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
       // The ink driver's second-SIGINT hard `process.exit` bypasses the finally below — give it a best-effort MCP
       // teardown to run first so a forced quit never orphans a spawned stdio child (no-op when no servers).
       ...(built.closeMcp === undefined ? {} : { onForceExit: built.closeMcp }),
+      ...(wiring.introIsClear ? { introIsClear: true as const } : {}),
       ...(intro === undefined ? {} : { intro: typeof intro === 'function' ? intro() : intro }),
       onAbort,
       onModeChange,

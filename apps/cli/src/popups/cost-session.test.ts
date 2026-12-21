@@ -12,6 +12,7 @@ import { CliError } from '../process/errors.js';
 import { pauseForBudget } from './budget-pause.js';
 import { COST_STEP } from './cost-popup.js';
 import { CTRL, ENTER, ESC } from './doctor.test-support.js';
+import { fittedLegendItems } from './frame-model.js';
 import { popupLegend } from './popup-reducer.js';
 import { CHORD_STEP_WINDOW_MS } from './popup-host.js';
 import type { CostPort, CostReading, CostRelease } from './report-port.js';
@@ -200,7 +201,7 @@ describe('the report (ADR-0148 §10)', () => {
     await settleWork();
     const frame = r.host.getSnapshot().frame;
     if (!frame) throw new Error('Missing cost frame');
-    const keys = popupLegend(frame, 5, 66).items.map((item) =>
+    const keys = fittedLegendItems(popupLegend(frame, 5, 66), 66).map((item) =>
       'keys' in item ? item.keys : undefined,
     );
     expect(keys).toEqual(expect.arrayContaining(['v', 'r', 'c']));

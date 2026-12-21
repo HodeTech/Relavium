@@ -199,13 +199,14 @@ function contextSections(reading: ContextReading): ContextSection[] {
       invalid,
       limited,
     } = reading.skills;
+    const activeItems = (count: number) => count + (count === 1 ? ' active item' : ' active items');
     const alerts = [
       limited ? 'Scan limit reached' : '',
       invalid ? invalid + ' invalid' : '',
-      activeOmitted.size ? activeOmitted.size + ' active items omitted from request' : '',
+      activeOmitted.size ? activeItems(activeOmitted.size) + ' omitted from request' : '',
       omitted ? omitted + ' omitted' : '',
     ].filter(Boolean);
-    const counts = catalog + ' listed · ' + active + ' active items';
+    const counts = catalog + ' listed · ' + activeItems(active);
     sections.push({
       id: 'skills',
       label: 'Skills',

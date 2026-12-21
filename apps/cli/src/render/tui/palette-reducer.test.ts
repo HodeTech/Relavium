@@ -566,6 +566,26 @@ describe('stepPalette', () => {
     });
   });
 
+  it.each(['home-chat', 'standalone-chat'] as const)(
+    '%s keeps /edit arguments after palette navigation',
+    (surface) => {
+      const entries = buildPaletteEntries(surface, {
+        hasSession: true,
+        hasKey: true,
+        hasSavedSessions: true,
+      });
+      for (const key of [{ home: true }, { end: true }]) {
+        let at = opened(entries, 'up');
+        for (const char of 'edit --here') at = press(at, char);
+        at = press(at, '', key);
+        expect(foldPaletteKey('', { return: true }, at)).toEqual({
+          kind: 'run',
+          command: undefined,
+        });
+      }
+    },
+  );
+
   describe('jump: Home and End go to the first and the last row that can act', () => {
     it('lands on enabled rows only', () => {
       const { list } = opened([dim('a'), entry('b', 'x'), entry('c', 'y'), dim('d')]);

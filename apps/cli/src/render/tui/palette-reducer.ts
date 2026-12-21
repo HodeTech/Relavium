@@ -237,6 +237,9 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
       )
         return { kind: 'run', command: undefined };
       const typed = state.query.trim();
+      // Dropping --here would send the transcript to an external editor.
+      // Preserve even invalid arguments for validation after Home/End or a move.
+      if (/^edit\s/iu.test(typed)) return { kind: 'run', command: undefined };
       if (
         list.entries.some(
           ({ skill }) =>

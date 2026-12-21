@@ -570,6 +570,19 @@ function groupInt(n: number): string {
  *  (the FULL summary is preserved in the durable transcript + `chat-export`; ADR-0062 §7). */
 const SUMMARY_PREVIEW_CHARS = 800;
 
+function incompleteSummary(coverage: UsageCoverage | undefined) {
+  return coverage === undefined || !isUsageCoverageComplete(coverage);
+}
+
+/** Keep the coverage qualification in the heading even when the preview is closed. */
+export function manualCompactionHeading(result: CompactionResult) {
+  if (result.kind === 'nothing_to_compact') return { informational: true } as const;
+  if (result.kind !== 'compacted') return undefined;
+  return incompleteSummary(result.summaryUsageCoverage)
+    ? 'Context compacted · Usage incomplete'
+    : 'Context compacted · ~' + groupInt(result.tokensAfter) + ' tokens';
+}
+
 /**
  * The `/compact` (and auto-compaction) result notice (ADR-0062) — the token deltas + the summariser spend, plus
  * a preview of the summary (the lossy, paid operation is inspectable, §7). The summary is model output, so it is
@@ -586,7 +599,7 @@ export function compactionNotice(result: CompactionResult): string {
           : summary;
       return (
         `⟳ Compacted the conversation — ~${groupInt(result.tokensBefore)} → ~${groupInt(result.tokensAfter)} ` +
-        `context tokens (summary usage: ${groupInt(result.summaryTokens.input)} in / ${groupInt(result.summaryTokens.output)} out${result.summaryUsageCoverage === undefined || !isUsageCoverageComplete(result.summaryUsageCoverage) ? '; known observations, usage incomplete' : ''}).\n` +
+        `context tokens (summary usage: ${groupInt(result.summaryTokens.input)} in / ${groupInt(result.summaryTokens.output)} out${incompleteSummary(result.summaryUsageCoverage) ? '; known observations, usage incomplete' : ''}).\n` +
         `Summary:\n${preview}`
       );
     }

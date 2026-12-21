@@ -1,3 +1,4 @@
+import { manualCompactionHeading } from '../../chat/repl-info.js';
 import { createChatStore } from './chat-store.js';
 import { FULLSCREEN_TRANSCRIPT_BOUND } from './session-view-model.js';
 import { REVIEWER_NOTICES } from '../../chat/reviewer-port.js';
@@ -283,6 +284,33 @@ it.each(['keyboard', 'mouse'] as const)(
     expect(text).toContain('and sent to the model');
     expect(text).toContain('not sent to the model');
     expect(text).toContain('/edit --here');
+  },
+);
+it.each(['keyboard', 'mouse'] as const)(
+  'keeps incomplete summary usage visible in %s mode',
+  (mode) => {
+    const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+    store.notice(
+      'Compacted the conversation.\nSummary follows.',
+      undefined,
+      manualCompactionHeading({
+        kind: 'compacted',
+        reason: 'manual',
+        summary: 'Short summary',
+        keptMessageCount: 2,
+        tokensBefore: 100,
+        tokensAfter: 20,
+        summaryTokens: { input: 7, output: 3 },
+        summaryUsageCoverage: { unverified: false, pendingInvocations: 0, unknownCalls: 1 },
+      }),
+    );
+    const rows = wrapTranscript(
+      fold(store.getSnapshot().state.transcript, new Set(), undefined, mode),
+      68,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.text).toContain('Usage incomplete');
+    expect(rows[0]?.text).toContain(mode === 'mouse' ? 'Click to expand' : '/details');
   },
 );
 it('signals where the rest of a long note can be read from Details', () => {

@@ -8,6 +8,7 @@ import {
   catalogNotice,
   clearedNotice,
   compactionNotice,
+  manualCompactionHeading,
   costNotice,
   trimNotice,
   modelSwitchNotice,
@@ -142,7 +143,7 @@ describe('compactionNotice / trimNotice (ADR-0062)', () => {
   ])(
     'qualifies manual summary token observations with $name coverage',
     ({ coverage, incomplete }) => {
-      const notice = compactionNotice({
+      const result: CompactionResult = {
         kind: 'compacted',
         reason: 'manual',
         summary: 'offline summary',
@@ -151,7 +152,11 @@ describe('compactionNotice / trimNotice (ADR-0062)', () => {
         tokensAfter: 20,
         summaryTokens: { input: 7, output: 3 },
         ...(coverage === undefined ? {} : { summaryUsageCoverage: coverage }),
-      });
+      };
+      const notice = compactionNotice(result);
+      expect(manualCompactionHeading(result)).toBe(
+        incomplete ? 'Context compacted · Usage incomplete' : 'Context compacted · ~20 tokens',
+      );
       expect(notice).toContain('summary usage: 7 in / 3 out');
       expect(notice.includes('; known observations, usage incomplete')).toBe(incomplete);
       expect(notice).not.toMatch(/\$|free/);

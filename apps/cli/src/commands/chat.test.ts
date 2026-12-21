@@ -5210,7 +5210,11 @@ describe('chatResumeCommand (2.N)', () => {
       seen.push(ctx.handle.sessionId);
       ctx.startSession();
       await ctx.onActivated?.(() => !ctx.shouldStop()); // activates the resumed notice surface, or is absent for fresh sessions
-      if (call++ === 0) return { kind: 'clear' }; // the resumed session's /clear swap
+      if (call++ === 0) {
+        expect(ctx.introIsClear).toBeUndefined();
+        return { kind: 'clear' };
+      }
+      expect(ctx.introIsClear).toBe(true);
       await ctx.processLine('/exit');
       return { kind: 'exit' };
     };
