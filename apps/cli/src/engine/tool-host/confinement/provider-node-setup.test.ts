@@ -13,6 +13,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createNativeProcessController } from '../../../process/native-process-owner.js';
+import { nodeInstallRoot } from './node-artifact.js';
 import { loadNativeMetadataProtocol } from '../fs-native-metadata.js';
 import { createCurrentProjectConfinement, observeChatProject } from './macos-current-project.js';
 import * as local from './node-local.js';
@@ -180,6 +182,76 @@ describe.skipIf(!qualified)('Node setup on the qualified current project profile
       route.mockRestore();
     }
   });
+
+  it('retains the grant and offers recovery for a saved private target of the other CPU', async () => {
+    await service.close();
+    service = createSessionConfinement({
+      workspace,
+      home,
+      currentProject: true,
+      nodeTestOptIn: true,
+    });
+    await service.detect();
+    const project = service.currentProject;
+    const before = project?.status();
+    if (!project || before?.kind !== 'off') throw new Error('Missing project');
+    const other = join(nodeInstallRoot(home), '22.24.0', process.arch === 'x64' ? 'arm64' : 'x64');
+    await mkdir(other, { recursive: true, mode: 0o700 });
+    const target = join(other, 'node');
+    await writeFile(target, 'other architecture', { mode: 0o500 });
+    await project.save(before, true, target, () => {});
+    expect(await service.refresh?.()).toMatchObject({
+      kind: 'unavailable',
+      reason: 'current-project-runtime-required',
+      currentProjectRequired: true,
+      nodeIssue: { kind: 'architecture' },
+    });
+    expect(project.status()).toMatchObject({ kind: 'granted', runtime: target });
+    expect(service.nodeSetup?.profile()).toBeDefined();
+  });
+
+  it.skipIf(process.env['RELAVIUM_CURRENT_PROJECT_EVIDENCE'] !== '1')(
+    'retries a read-only self-check, refuses missing Git and stops after a launch failure',
+    async () => {
+      await service.close();
+      const owner = createNativeProcessController();
+      const native = { ...owner };
+      service = createSessionConfinement({
+        workspace,
+        home,
+        currentProject: true,
+        nativeProcesses: native,
+      });
+      await service.detect();
+      const signal = new AbortController().signal;
+      const probe = service.nodeSetup;
+      const git = service.gitRead;
+      if (!probe?.prepareDownload || !git) throw new Error('Expected Git preflight');
+      vi.stubEnv('PATH', workspace);
+      try {
+        expect(await probe.prepareDownload(signal)).toBeUndefined();
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      const reserve = vi
+        .spyOn(native, 'reserve')
+        .mockImplementationOnce(owner.reserve)
+        .mockRejectedValueOnce(new Error('Temporary failure'));
+      try {
+        expect(await git.detect()).toMatchObject({ reason: 'probe-failed' });
+        expect(await git.detect()).toMatchObject({ kind: 'active' });
+        const ready = await probe.prepareDownload(signal);
+        expect(ready?.()).toBe(true);
+        git.startFailed();
+        expect(ready?.()).toBe(false);
+        expect(await probe.prepareDownload(signal)).toBeUndefined();
+        expect(await git.detect()).toMatchObject({ reason: 'start-failed' });
+      } finally {
+        reserve.mockRestore();
+      }
+    },
+    15_000,
+  );
 
   it('distinguishes a known publisher rejection and missing selection on refresh', async () => {
     await service.close();

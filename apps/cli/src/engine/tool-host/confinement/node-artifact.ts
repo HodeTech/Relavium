@@ -10,7 +10,7 @@ import {
   type EgressWorkOptions,
 } from '@relavium/db';
 
-import { hostNodeRelease } from './node-distribution.js';
+import { hostNodeRelease, nodeDistribution } from './node-distribution.js';
 import { NodeSetupError } from './node-local.js';
 import type { NodeDownload } from './node-setup.js';
 
@@ -30,6 +30,18 @@ export function nodeInstallRoot(home: string) {
 export function privateNodePath(home: string) {
   const { version, architecture } = nodeRelease();
   return join(nodeInstallRoot(home), version, architecture, 'node');
+}
+
+// A project can retain a selection made by the other CLI architecture.
+// This identifies only a reserved destination. It grants no rights over its files.
+export function otherPrivateNodeTarget(home: string, path: string) {
+  const current = hostNodeRelease();
+  if (!current) return false;
+  const other = nodeDistribution('darwin', current.architecture === 'arm64' ? 'x64' : 'arm64');
+  return (
+    other !== undefined &&
+    path === join(nodeInstallRoot(home), other.version, other.architecture, 'node')
+  );
 }
 
 export function releaseOffer(home: string, versions: readonly string[]): NodeDownload | undefined {

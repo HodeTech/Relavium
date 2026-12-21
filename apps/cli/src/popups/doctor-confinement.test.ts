@@ -139,7 +139,6 @@ describe('Doctor local Node setup (ADR-0263)', () => {
   );
 
   it.each([
-    'qualification-pending',
     'windows-platform',
     'platform',
     'macos-version',
@@ -157,10 +156,28 @@ describe('Doctor local Node setup (ADR-0263)', () => {
     expect(result.check.detail).toContain('Eligible Auto commands stop');
     expect(result.check.detail).not.toContain('find Node');
   });
+  it.each(['windows-platform', 'platform'] as const)(
+    'keeps %s informational without project access',
+    async (reason) => {
+      const state = { kind: 'unavailable', reason } as const;
+      const result = await readDoctorConfinement(
+        { peek: () => state, detect: () => Promise.resolve(state) },
+        'home',
+        false,
+        new AbortController().signal,
+      );
+      expect(result.check.status).toBe('ok');
+      expect(result.check.detail).toContain('Isolated Node tests are unavailable');
+      expect(result.check.detail).not.toContain('Eligible Auto commands stop');
+      expect(result.find).toBeUndefined();
+    },
+  );
+
   it('distinguishes unavailable Linux publication from a missing Node installation', () => {
     expect(nodePlatformLimit('qualification-pending', 'linux')).toContain(
       'apply isolated test changes on Linux',
     );
+    expect(nodePlatformLimit('qualification-pending', 'darwin')).toBeUndefined();
     expect(nodePlatformLimit('windows-platform', 'win32')).toContain('Windows');
   });
 

@@ -143,6 +143,7 @@ function describe(
       'Isolated Node tests are unavailable',
       platformLimit + stop,
       'You can keep chatting. Changing Node won’t enable isolation.',
+      { off: confinementCheck(state).status === 'ok' },
     );
   if (
     state.reason === 'current-project-runtime-required' ||

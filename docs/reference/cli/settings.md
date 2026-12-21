@@ -281,9 +281,10 @@ the selected model and approval mode under **Reviewer**.
 **Confinement for Node tests** starts Off. Enable it for the next eligible
 macOS chat. Use `node --test --experimental-test-isolation=none`
 with Node 22 or `node --test --test-isolation=none` with Node 24. Test files share
-one Node process. The signed Node version and macOS build must match a
-[current-project profile](../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
-or a [managed checkout profile](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md).
+one Node process. The [current-project route](../../decisions/0265-check-node-setup-by-host-capability.md)
+uses signed Node 22 and checks local isolation capabilities. A
+[managed checkout](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md)
+still requires an exact Node and macOS profile.
 `/mode`, `/permissions`, and `/doctor` show confinement status.
 [Supported scope](command-permissions.md#confinement-in-auto)
 
@@ -323,7 +324,9 @@ Doctor explains why changing Node cannot enable it. Chat remains available.
   outside the project. Enter completes a unique match or checks the file.
   Use the actual executable path. Linked and protected paths are refused.
 - **Review download.** With no suitable local result, an eligible release
-  can offer a private copy. Read the version, architecture, exact source,
+  can offer a private copy. Relavium first checks that it can run a
+  read-only Git version check under isolation. If that fails, check Git
+  in `/doctor`, then retry. Read the version, architecture, exact source,
   size and location. Press **Enter**, then **Ctrl+Y**. Only this step
   connects to `nodejs.org`, which sees the request and IP address. No
   project files, conversation or provider credentials accompany it.

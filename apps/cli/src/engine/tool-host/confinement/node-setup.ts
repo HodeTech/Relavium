@@ -2,7 +2,13 @@ import { join } from 'node:path';
 
 import { awaitConfinementCheck } from './await-check.js';
 import type { CurrentProjectConfinementStatus } from './macos-current-project.js';
-import { nodeRelease, privateNodePath, releaseOffer, type NodeTransfer } from './node-artifact.js';
+import {
+  nodeRelease,
+  otherPrivateNodeTarget,
+  privateNodePath,
+  releaseOffer,
+  type NodeTransfer,
+} from './node-artifact.js';
 import {
   assertRuntimeProof,
   destinationAvailable,
@@ -82,7 +88,7 @@ interface Review {
   readonly seen: Seen;
   readonly profile: Profile;
   readonly verified: Map<NodeChoice, string>;
-  offer?: NodeDownload;
+  offer?: { readonly value: NodeDownload; readonly ready: () => boolean };
   retired?: { choice: NodeChoice; stamp: string };
 }
 
@@ -203,6 +209,7 @@ export function createNodeSetup(
     signal.throwIfAborted();
     const canonical = await localNodePath(home, root, path);
     signal.throwIfAborted();
+    if (otherPrivateNodeTarget(home, canonical)) return { kind: 'architecture' };
     if (isPrivateRuntime(home, canonical) && canonical !== privateNodePath(home))
       throw new NodeSetupError('file');
     const stamp = runtimeStamp(canonical);
@@ -354,7 +361,11 @@ export function createNodeSetup(
             unavailable = 'Reset the missing project choice before downloading another copy.';
           else if (destinationAvailable(profile.home, root)) {
             await directoryTransition();
-            r.offer = offer;
+            const ready = await probe.prepareDownload?.(signal);
+            if (ready?.()) r.offer = { value: offer, ready };
+            else
+              unavailable =
+                'Couldn’t verify Git for isolated tests. Check /doctor, then try again.';
           } else unavailable = 'The private copy couldn’t be verified. Choose another file.';
         } catch {
           unavailable = 'Private storage unavailable. Choose an existing file.';
@@ -373,7 +384,7 @@ export function createNodeSetup(
         ...(continuation ? { more: true } : {}),
         ...(issue ? { issue } : {}),
         ...(removable && removable.path !== process.execPath ? { removable } : {}),
-        ...(r.offer ? { download: r.offer } : { unavailable }),
+        ...(r.offer ? { download: r.offer.value } : { unavailable }),
       };
     },
     async check(value, signal) {
@@ -415,7 +426,8 @@ export function createNodeSetup(
     },
     async acquire(offer, signal, progress, onPublished) {
       const r = requireReview(signal);
-      if (offer !== r.offer) throw new NodeSetupError('stale');
+      const review = r.offer;
+      if (!review || offer !== review.value) throw new NodeSetupError('stale');
       delete r.offer;
       const { home, versions } = r.profile;
       await installRuntime(
@@ -426,7 +438,7 @@ export function createNodeSetup(
         progress,
         () => {
           requireReview(signal, r);
-          return releaseOffer(home, versions)?.url === offer.url;
+          return review.ready() && releaseOffer(home, versions)?.url === offer.url;
         },
         async (path) => {
           const result = await probe.check(path, signal);

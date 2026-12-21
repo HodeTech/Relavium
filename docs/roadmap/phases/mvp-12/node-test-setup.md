@@ -289,7 +289,13 @@ admits [pinned artifacts](../../../../apps/cli/src/engine/tool-host/confinement/
 for Node 22.24.0 on macOS 15 and later. Match the [running process architecture](https://nodejs.org/api/process.html#processarch)
 with the native adapter. An x64 CLI uses x64 even under translation.
 Hardware model, release date and Apple build number do not select a
-download. The [original profile](../../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
+download. A saved private path for the other target
+leads to a new selection. Only its matching process can use or remove it.
+Before offering a download, verify the same confined Git launcher used
+for the inventory with a bounded version check. Hold no snapshot or grant.
+A pending transfer checks its local eligibility again. Retry inconclusive
+prelaunch checks and preserve stops after launch failures.
+The [original profile](../../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
 retains only its earlier local compatibility exception for 22.23.1.
 Managed checkouts retain separate qualification.
 

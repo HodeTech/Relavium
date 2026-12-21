@@ -90,6 +90,7 @@ import {
   prepareLinuxLowerTree,
   sameLinuxFileVersion,
 } from './linux-worktree.js';
+import { otherPrivateNodeTarget } from './node-artifact.js';
 import { currentProjectNodeVersions, hostNodeRelease } from './node-distribution.js';
 import { nodeSignatureFailure, mismatchedNodeVersion } from './macos-node-diagnostic.js';
 import {
@@ -969,6 +970,14 @@ function probeBackend(
       cause instanceof LinuxWorkspaceUnsupportedError ? 'linux-workspace-output' : 'probe-failed',
   );
   verifiedBackends.set(key, result);
+  if (!workspaceWrites) {
+    // A completed, inconclusive self-check may be retried. Session-level
+    // launch failures and uncertain outcomes remain sticky in stopGit.
+    void result.then((reason) => {
+      if (reason === 'probe-failed' && verifiedBackends.get(key) === result)
+        verifiedBackends.delete(key);
+    });
+  }
   return result;
 }
 
@@ -1794,7 +1803,7 @@ export function createSessionConfinement(
         readonly versions: readonly string[];
       }
     | undefined;
-  let setupTail: Promise<NodeCheck> | undefined;
+  let setupTail: Promise<unknown> | undefined;
   const stopSetup = new AbortController();
   let currentVolume: Awaited<ReturnType<NonNullable<typeof live>['attach']>> | undefined;
   let inspectedProjectSettings: string | undefined;
@@ -1892,7 +1901,10 @@ export function createSessionConfinement(
       detect: (signal) =>
         awaitConfinementCheck(() => {
           const known = peekGit();
-          if (known !== undefined) return Promise.resolve(known);
+          if (known?.kind === 'unavailable' && known.reason === 'probe-failed') {
+            gitInspection = undefined;
+            gitState = undefined;
+          } else if (known !== undefined) return Promise.resolve(known);
           gitInspection ??= inspectGit()
             .catch(() => unavailable('probe-failed'))
             .then((result) => {
@@ -2715,7 +2727,32 @@ export function createSessionConfinement(
     return setup;
   }
 
+  function queueSetupCheck<T>(inspect: () => Promise<T>) {
+    const check = Promise.resolve(setupTail).then(inspect);
+    setupTail = check;
+    const retire = () => {
+      if (setupTail === check) setupTail = undefined;
+    };
+    void check.then(retire, retire);
+    return check;
+  }
+
   const nodeSetup: NodeRuntimeProbe = {
+    async prepareDownload(signal) {
+      const context = currentSetup();
+      if (!context || !gitRead) return undefined;
+      const cancel = AbortSignal.any([signal, stopSetup.signal, AbortSignal.timeout(3000)]);
+      // Only after an explicit scan with no local match. Check the same
+      // read-only Git launcher used for inventory, without reading project data.
+      const inspect = async () => {
+        cancel.throwIfAborted();
+        const ready = await currentProjectGit(context.workspace.root).availability?.(cancel);
+        const guard = () => currentSetup() === context && gitRead.peek()?.kind === 'active';
+        return !cancel.aborted && ready === 'ready' && guard() ? guard : undefined;
+      };
+      const check = queueSetupCheck(() => inspect().catch(() => undefined));
+      return awaitConfinementCheck(() => check, cancel).catch(() => undefined);
+    },
     profile() {
       const context = currentSetup();
       return context === undefined
@@ -2743,11 +2780,7 @@ export function createSessionConfinement(
       };
       // Race only the caller's wait. A second check on this provider joins
       // the previous scratch cleanup even after cancellation or a timeout.
-      const check = Promise.resolve(setupTail).then(inspectCandidate).catch(nodeProbeFailure);
-      setupTail = check;
-      void check.then(() => {
-        if (setupTail === check) setupTail = undefined;
-      });
+      const check = queueSetupCheck(() => inspectCandidate().catch(nodeProbeFailure));
       return awaitConfinementCheck(() => check, cancel).catch(
         (): NodeCheck => ({ kind: 'unknown' }),
       );
@@ -2794,6 +2827,12 @@ export function createSessionConfinement(
         kind: 'unavailable',
         reason: 'current-project-runtime-required',
         nodeIssue: selected,
+      };
+    if (otherPrivateNodeTarget(workspace.home, selected))
+      return {
+        kind: 'unavailable',
+        reason: 'current-project-runtime-required',
+        nodeIssue: { kind: 'architecture' },
       };
     if (current.runtime === undefined && isPrivateRuntime(workspace.home, selected))
       return {

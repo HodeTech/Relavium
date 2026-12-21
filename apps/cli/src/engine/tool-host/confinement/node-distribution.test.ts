@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import * as distribution from './node-distribution.js';
 import { releaseOffer, withdrawnNodeDigests } from './node-artifact.js';
@@ -54,8 +55,17 @@ describe('current-project support (ADR-0265)', () => {
           bytes,
           url: 'https://nodejs.org/dist/v22.24.0/node-v22.24.0-darwin-' + cpu + '.tar.gz',
         });
-        expect(offer?.path.replaceAll('\\\\', '/').endsWith('/22.24.0/' + cpu + '/node')).toBe(
-          true,
+        expect(offer?.path).toBe(
+          join(
+            '/home',
+            'Library',
+            'Application Support',
+            'Relavium',
+            'Test Runtimes',
+            '22.24.0',
+            cpu,
+            'node',
+          ),
         );
         expect(offer?.diskBytes).toBeGreaterThan(
           release.members[0].bytes + release.members[1].bytes,

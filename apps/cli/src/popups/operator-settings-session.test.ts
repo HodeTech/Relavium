@@ -1728,6 +1728,42 @@ describe('operator Settings', () => {
     expect(existsSync(globalConfigPath(home))).toBe(false);
   });
 
+  it.each([false, true])(
+    'shows the platform limit and permits turning off a saved switch (enabled=%s)',
+    (enabled) => {
+      if (enabled) {
+        mkdirSync(join(home, '.relavium'), { recursive: true });
+        writeFileSync(globalConfigPath(home), '[preferences]\nnode_test_confinement = true\n');
+      }
+      const state = { kind: 'unavailable', reason: 'windows-platform' } as const;
+      const test = rig('safeguards', {
+        surface: 'standalone-chat',
+        permissions: {
+          port: {
+            surface: 'chat',
+            load: () => ({ session: [] }),
+            withdraw: () => ({ tone: 'note', text: 'No approval.' }),
+          },
+          confinement: { peek: () => state, detect: () => Promise.resolve(state) },
+        },
+      });
+      const content = test.step().state.content;
+      if (content.kind !== 'list') throw new Error('Expected safeguard rows.');
+      const row = content.rows.find((item) => item.label === 'Confinement for Node tests');
+      if (enabled) {
+        expect(row?.detail).toContain('unavailable here');
+        expect(row?.effect).toContain('Windows');
+        expect(row?.enterVerb).toBe('toggle');
+      } else {
+        expect(row?.enterVerb).toBe('view reason');
+        for (let index = 0; index < 20 && test.rows().highlighted !== row?.id; index++)
+          test.key('', DOWN);
+        test.key('', ENTER);
+        expect(test.lines().join(' ')).toContain('Windows');
+      }
+    },
+  );
+
   it('explains when the operator configuration turns confinement off', () => {
     const off = { kind: 'off' } as const;
     const test = rig('safeguards', {

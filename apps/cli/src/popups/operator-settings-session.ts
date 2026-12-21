@@ -755,6 +755,10 @@ export function openOperatorSettings(
     const on =
       row.kind === 'count' && row.default === undefined && configured !== undefined ? 'On · ' : '';
     const confinementState = row.name === 'node_test_confinement' ? confinement?.peek() : undefined;
+    const inactiveNodeSetting =
+      configured === true && confinementState?.kind === 'unavailable'
+        ? nodePlatformLimit(confinementState.reason)
+        : undefined;
     const awaitingNodeProfile =
       row.name === 'node_test_confinement' &&
       configured !== true &&
@@ -765,9 +769,11 @@ export function openOperatorSettings(
       (loaded?.config.instructions.enabled ?? config().instructions?.enabled) === false;
     const common = {
       id: settingId(row),
-      detail: skillsPaused
-        ? 'Paused · instructions off'
-        : `${on}${valueLabel(row, configured ?? row.default)}${tail}`,
+      detail: inactiveNodeSetting
+        ? 'On · saved · unavailable here'
+        : skillsPaused
+          ? 'Paused · instructions off'
+          : `${on}${valueLabel(row, configured ?? row.default)}${tail}`,
       match: `${row.detail} ${row.name.replaceAll('_', ' ')} ${row.tasks ?? ''}`,
     };
     const resolved = activeLimit(row);
@@ -820,9 +826,10 @@ export function openOperatorSettings(
           }
         : {}),
       effect:
-        isBudgetKey(row.name) && row.timing !== 'user-turn'
+        inactiveNodeSetting ??
+        (isBudgetKey(row.name) && row.timing !== 'user-turn'
           ? row.detail
-          : `${row.detail} ${timing(row)}`,
+          : `${row.detail} ${timing(row)}`),
       effectDetails: extra,
       enterVerb: row.kind === 'toggle' ? 'toggle' : 'edit',
       ...(row.kind === 'toggle' ? { deliberateEnter: true } : {}),

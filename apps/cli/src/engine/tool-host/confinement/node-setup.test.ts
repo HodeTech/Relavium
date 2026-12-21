@@ -16,7 +16,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nodeEgressDeps } from '@relavium/db';
 import { preparePermissionState } from '../fs-native-metadata.js';
 import { createCurrentProjectConfinement, withRuntimeBarrier } from './macos-current-project.js';
-import { withdrawnNodeDigests } from './node-artifact.js';
+import * as install from './node-install.js';
+import { nodeInstallRoot, withdrawnNodeDigests } from './node-artifact.js';
 import * as distribution from './node-distribution.js';
 import * as paths from './node-local.js';
 import { localNodePath, NodeSetupError } from './node-local.js';
@@ -137,6 +138,57 @@ describe.skipIf(process.platform === 'win32')('local Node choice and project rev
     expect(result.choices).toEqual([
       expect.objectContaining({ path: process.execPath, current: false, version: changed }),
     ]);
+  });
+
+  it.each(['arm64', 'x64'])(
+    'keeps a saved private target of the other CPU out of %s choices and removal',
+    async (cpu) => {
+      vi.mocked(distribution.hostNodeRelease).mockReturnValue(
+        distribution.nodeDistribution('darwin', cpu),
+      );
+      const other = join(nodeInstallRoot(home), '22.24.0', cpu === 'x64' ? 'arm64' : 'x64');
+      await mkdir(other, { recursive: true, mode: 0o700 });
+      const target = join(other, 'node');
+      await writeFile(target, 'fixture', { mode: 0o500 });
+      const before = project.status();
+      if (before.kind !== 'off') throw new Error('Missing project');
+      await project.save(before, true, target, () => {});
+      const scan = await setup.scan(signal);
+      expect(scan.issue).toEqual({ kind: 'architecture' });
+      expect(scan.choices.map((item) => item.path)).not.toContain(target);
+      expect(scan.removable).toBeUndefined();
+      expect(scan.incomplete).toBe(false);
+      await expect(setup.check(target, signal)).rejects.toMatchObject({ reason: 'architecture' });
+      expect(vi.mocked(probe.check).mock.calls.some(([file]) => file === target)).toBe(false);
+    },
+  );
+
+  it('preflights Git only for a potential download and refuses a stale preflight before connecting', async () => {
+    const network = vi.spyOn(nodeEgressDeps, 'openConnection');
+    vi.spyOn(install, 'directoryTransition').mockResolvedValue(() => true);
+    vi.spyOn(probe, 'profile').mockReturnValue({ home, versions: ['22.24.0'] });
+    vi.mocked(probe.check).mockResolvedValue({ kind: 'architecture' });
+    const prepareDownload = vi
+      .fn<NonNullable<NodeRuntimeProbe['prepareDownload']>>()
+      .mockResolvedValue(undefined);
+    setup = createNodeSetup({
+      nodeSetup: { ...probe, prepareDownload },
+      currentProject: project,
+      peek: () => undefined,
+      detect: () => Promise.resolve({ kind: 'off' }),
+    });
+    const blocked = await setup.scan(signal);
+    expect(blocked.download).toBeUndefined();
+    expect(blocked.unavailable).toContain('Git');
+    let ready = true;
+    prepareDownload.mockResolvedValue(() => ready);
+    const { download } = await setup.scan(signal);
+    if (!download) throw new Error('Expected a reviewed offer');
+    ready = false;
+    await expect(setup.acquire(download, signal, vi.fn())).rejects.toMatchObject({
+      reason: 'unavailable',
+    });
+    expect(network).not.toHaveBeenCalled();
   });
 
   it('refuses manual selection of a withdrawn executable outside private storage before probing it', async () => {

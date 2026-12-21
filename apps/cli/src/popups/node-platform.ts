@@ -11,7 +11,7 @@ export function nodePlatformLimit(
     case 'qualification-pending':
       return platform === 'linux'
         ? 'Relavium can’t safely apply isolated test changes on Linux yet.'
-        : 'Relavium hasn’t verified test isolation on this system.';
+        : undefined;
     case 'platform':
       return 'Relavium can’t isolate Node tests on this operating system.';
     case 'macos-version':
