@@ -873,9 +873,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       uuid,
       heldSessions: () =>
         new Set([...retiringChats.keys(), ...(controller?.heldChatIds?.() ?? [])]),
-      writerHeld: (id: string) => sessionWriterHeld(globalConfigDir(homeDir), id),
+      writerHeld: (id: string, phase?: 'preview') =>
+        sessionWriterHeld(globalConfigDir(homeDir), id, phase),
       reserveWriter: (id: string) => reserveHistoryWriter(globalConfigDir(homeDir), id),
-      runHeld: (id: string) => hostedRunHeld(globalConfigDir(homeDir), id),
+      runHeld: (id: string, phase?: 'preview') =>
+        hostedRunHeld(globalConfigDir(homeDir), id, phase),
       heldRuns: () => {
         const held = new Set(readHeldTerminalRunIds(terminalOutboxPath(homeDir)));
         const { active, last } = hostedRuns.snapshot();

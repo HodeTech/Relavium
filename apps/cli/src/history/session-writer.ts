@@ -123,10 +123,10 @@ export function claimSessionWriter(root: string, sessionId: string): () => void 
 /** Maintenance already owns admission to the history DB at publication.
  * Probe existing claims only. Missing claims must not create lock files
  * for every historical session during a read-only preview. Fail closed. */
-export function sessionWriterHeld(root: string, sessionId: string): boolean {
+export function sessionWriterHeld(root: string, sessionId: string, phase?: 'preview'): boolean {
   try {
-    takeWriter(root, sessionId, false)?.();
-    takeWriter(root, sessionId, false, 'title')?.();
+    takeWriter(root, sessionId, false, 'chat', phase)?.();
+    takeWriter(root, sessionId, false, 'title', phase)?.();
     return false;
   } catch {
     return true;
@@ -156,9 +156,9 @@ export function holdHostedRun(root: string, id: string): () => void {
   return release;
 }
 
-export function hostedRunHeld(root: string, id: string): boolean {
+export function hostedRunHeld(root: string, id: string, phase?: 'preview'): boolean {
   try {
-    takeWriter(root, id, false, 'run')?.();
+    takeWriter(root, id, false, 'run', phase)?.();
     return false;
   } catch {
     return true;
@@ -170,6 +170,7 @@ function takeWriter(
   sessionId: string,
   create: boolean,
   kind: 'chat' | 'title' | 'run' = 'chat',
+  phase?: 'preview',
 ) {
   const directory = join(root, kind === 'run' ? 'run-holders' : 'session-writers');
   const name = createHash('sha256').update(sessionId, 'utf8').digest('hex');
@@ -205,7 +206,7 @@ function takeWriter(
     )
       throw new Error('Private session writer file is unavailable.');
     const mode = kind === 'run' ? (create ? 'reader' : 'exclusive') : 'writer';
-    close = acquireHistoryClaim(path, mode);
+    close = acquireHistoryClaim(path, mode, phase);
     const current = lstatSync(path, { bigint: true });
     const currentParent = lstatSync(directory, { bigint: true });
     if (
