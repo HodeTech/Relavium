@@ -158,6 +158,7 @@ export function TranscriptRow(
   const { line, grid, color } = props;
   const accent = line.margin === 'yourTurn' && line.style === 'user';
   const disclosure = line.action?.kind === 'tool-group';
+  const note = disclosure && line.margin === 'notice';
   return (
     <MarginRow
       role={line.margin}
@@ -169,12 +170,12 @@ export function TranscriptRow(
       markEmphasis={accent ? 'bold' : undefined}
     >
       <Text
-        {...(line.toolOrigin || line.style === 'summary' || line.style === 'notice'
+        {...(line.toolOrigin || line.style === 'summary' || (line.style === 'notice' && !note)
           ? {}
           : transcriptStyleProps(line.style, color))}
         wrap={props.form === 'word' ? 'wrap' : 'truncate-end'}
       >
-        {disclosure ? (
+        {disclosure && !note ? (
           <Emph kinds="bold">
             <TranscriptRowBody line={line} color={color} segments={props.segments} />
           </Emph>

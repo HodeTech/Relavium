@@ -10,6 +10,7 @@ const projectionCache = new WeakMap<
   {
     displays: ReadonlyMap<string, ToolDisplay> | undefined;
     expanded: ReadonlySet<string>;
+    mouse: boolean;
     entries: readonly TranscriptEntry[];
   }
 >();
@@ -92,9 +93,11 @@ export function groupToolCalls(
   transcript: readonly TranscriptEntry[],
   expanded: ReadonlySet<string>,
   displays?: ReadonlyMap<string, ToolDisplay>,
+  mouse = false,
 ): readonly TranscriptEntry[] {
   const cached = projectionCache.get(transcript);
-  if (cached?.expanded === expanded && cached.displays === displays) return cached.entries;
+  if (cached?.expanded === expanded && cached.displays === displays && cached.mouse === mouse)
+    return cached.entries;
   const output: TranscriptEntry[] = [];
   let pending: ToolCallView[] = [];
   let first: ToolEntry | undefined;
@@ -138,7 +141,7 @@ export function groupToolCalls(
         const disclosure = entry.disclosure;
         output.push({
           ...entry,
-          disclosure: { ...disclosure, expanded: expanded.has(disclosure.id) },
+          disclosure: { ...disclosure, expanded: expanded.has(disclosure.id), mouse },
         });
       } else if (entry.role === 'notice' && entry.retainedBoundary && output.length === 1) {
         const firstRow = output[0];
@@ -186,7 +189,7 @@ export function groupToolCalls(
     output.length === transcript.length && output.every((entry, i) => transcript[i] === entry)
       ? transcript
       : output;
-  projectionCache.set(transcript, { expanded, displays, entries });
+  projectionCache.set(transcript, { expanded, displays, entries, mouse });
   return entries;
 }
 

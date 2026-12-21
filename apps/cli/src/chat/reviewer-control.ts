@@ -270,7 +270,15 @@ export function createReviewerControl(input: ReviewerControlInput): ReviewerCont
       // Said once for the chat, at its first turn: a `/models` reseat builds this control before it adopts the old state, so the notice waits
       // for the first turn, by which time the carried state already says it was heard.
       if (input.interactive && state.announceStart(!current.ok))
-        store.notice(startNoticeOf(settings, current));
+        store.notice(
+          startNoticeOf(settings, current),
+          undefined,
+          !current.ok
+            ? undefined
+            : settings.mode === 'on'
+              ? 'Reviewer is on · Can approve by mistake'
+              : 'Reviewer in shadow · No approvals',
+        );
     },
     facts: () => factsOf(built, settings, currentModel(), state, localCheckOnly),
   };

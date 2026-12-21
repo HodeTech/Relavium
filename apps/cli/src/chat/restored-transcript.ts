@@ -96,6 +96,27 @@ function restoredToolOutcome(
   }
 }
 type Region = 'summary' | 'trim' | 'retained';
+function historyBoundary(region: Region, withheld: boolean, hasSummary: boolean) {
+  if (region === 'summary')
+    return {
+      text: 'Archived history — compaction produced a saved summary. Summaries are lossy and may omit details or previously trimmed messages.',
+      summary: 'Archived · Summary may omit details',
+    };
+  if (region === 'trim')
+    return hasSummary
+      ? {
+          text: 'Later history removed by /trim — outside retained conversation text. A saved summary may still survive.',
+          summary: 'Trimmed · Saved summary may remain',
+        }
+      : { text: 'Archived history removed by /trim.', summary: 'Archived · Removed by /trim' };
+  return withheld
+    ? { text: 'Saved conversation history begins here.', summary: 'Saved history begins here' }
+    : {
+        text: 'Retained conversation text begins here.',
+        summary: 'Retained conversation begins here',
+      };
+}
+
 function recordedAnswer(message: SessionMessage): string {
   return message.content
     .flatMap((part) =>
@@ -244,7 +265,10 @@ export function restoreSessionTranscript(options: {
       : `${visibleCalls} structural tool ${callWord(visibleCalls)} restored; ${hiddenCalls} omitted tool ${callWord(hiddenCalls)}. Targets, previews, results and diff statistics are unavailable. `;
   const overview = [
     `Restored ${visible} entries`,
-    ...(visibleCalls ? [`${visibleCalls} tool ${callWord(visibleCalls)}`] : []),
+    // Prioritize omitted evidence over counts that can be inspected in the body.
+    ...(visibleCalls && !omitted && !hiddenCalls && !withheld && retained
+      ? [`${visibleCalls} tool ${callWord(visibleCalls)}`]
+      : []),
     ...(omitted ? [`${omitted} earlier`] : []),
     ...(hiddenCalls ? [`${hiddenCalls} ${callWord(hiddenCalls)} omitted`] : []),
     ...(withheld ? ['Worker evidence withheld'] : []),
@@ -262,27 +286,15 @@ export function restoreSessionTranscript(options: {
   for (const unit of selected) {
     const region = regionOf(unit);
     if (region !== previous) {
+      const boundary = historyBoundary(region, withheld, summaryBoundary !== undefined);
       if (region === 'retained' && entries.length === 1)
-        entries.push({
-          role: 'notice',
-          text: withheld
-            ? 'Saved conversation history begins here.'
-            : 'Retained conversation text begins here.',
-          retainedBoundary: true,
-        });
+        entries.push({ role: 'notice', text: boundary.text, retainedBoundary: true });
       else
         entries.push(
-          notice(
-            region === 'summary'
-              ? 'Archived history — compaction produced a saved summary. Summaries are lossy and may omit details or previously trimmed messages.'
-              : region === 'trim'
-                ? summaryBoundary === undefined
-                  ? 'Archived history removed by /trim.'
-                  : 'Later history removed by /trim — outside retained conversation text. A saved summary may still survive.'
-                : withheld
-                  ? 'Saved conversation history begins here.'
-                  : 'Retained conversation text begins here.',
-          ),
+          notice(boundary.text, {
+            id: 'resume:boundary:' + unit.user.sequenceNumber,
+            summary: boundary.summary,
+          }),
         );
       previous = region;
     }

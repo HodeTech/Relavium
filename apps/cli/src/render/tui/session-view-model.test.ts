@@ -1030,7 +1030,7 @@ describe('session-view-model', () => {
     ({ coverage, incomplete }) => {
       const event = events().compacted('auto-threshold');
       const state = reduceSessionEvent(
-        initialSessionViewState(undefined, INLINE_TRANSCRIPT_BOUND),
+        initialSessionViewState(undefined, FULLSCREEN_TRANSCRIPT_BOUND),
         {
           ...event,
           ...(coverage === undefined ? {} : { summaryUsageCoverage: coverage }),
@@ -1040,6 +1040,7 @@ describe('session-view-model', () => {
       if (notice?.role !== 'notice') throw new Error('automatic summary notice missing');
       expect(notice.text).toContain('auto-compacted');
       expect(notice.text.includes('known observations, usage incomplete')).toBe(incomplete);
+      expect(notice.disclosure?.summary.includes('Usage incomplete')).toBe(incomplete);
       expect(notice.text).not.toMatch(/\$|free/);
     },
   );

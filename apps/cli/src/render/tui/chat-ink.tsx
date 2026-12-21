@@ -37,7 +37,7 @@ import {
   useWindowSize,
   type Key,
 } from 'ink';
-import { BackdropDim, Text, usePlainGlyphs, type TextProps } from './text.js';
+import { BackdropDim, Text, useMouseHints, usePlainGlyphs, type TextProps } from './text.js';
 import {
   createElement,
   useCallback,
@@ -1777,10 +1777,11 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   useLayoutEffect(() => {
     if (viewport?.scroll.following !== false) lastSeen.current = state.transcript.length;
   }, [viewport?.scroll.following, state.transcript.length]);
+  const mouse = useMouseHints();
   const presentedTranscript =
     viewport?.expandedToolGroups === undefined
       ? state.transcript
-      : groupToolCalls(state.transcript, viewport.expandedToolGroups, props.toolDisplays);
+      : groupToolCalls(state.transcript, viewport.expandedToolGroups, props.toolDisplays, mouse);
   const wrappedTranscript = useMemo(
     () =>
       fullScreen
@@ -3512,6 +3513,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         props.store.getSnapshot().state.transcript,
         groups.currentExpanded(),
         props.store.getSnapshot().toolDisplays,
+        groups.mouse,
       ),
       chatGrid(windowSize.columns), // the grid `ChatView` draws with: its viewport's columns are these
       scrollGeomRef.current.height,
@@ -3615,6 +3617,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       snapshot.state.transcript,
       groups.currentExpanded(),
       snapshot.toolDisplays,
+      groups.mouse,
     );
     const grid = chatGrid(windowSize.columns);
     const rows = transcriptRows(
@@ -4450,6 +4453,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       snapshot.state.transcript,
       groups.currentExpanded(),
       snapshot.toolDisplays,
+      groups.mouse,
     );
     const lines = transcriptRows(
       transcript,

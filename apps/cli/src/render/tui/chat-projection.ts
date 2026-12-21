@@ -741,6 +741,36 @@ function webLimitLabel(kind: NonNullable<ToolCallView['webLimit']>): string {
   return (kind === 'search' ? 'Search' : 'Page') + ' limit reached for this turn';
 }
 
+type NoteDisclosure = NonNullable<Extract<TranscriptEntry, { role: 'notice' }>['disclosure']>;
+
+/** Reserve space for an action before clipping a long informational summary.
+ * Only the measured heading is clickable. Expanded text remains selectable. */
+function noteHeading(note: NoteDisclosure, cols: number): DisplayLine {
+  const plain = plainFormInForce();
+  const separator = legendSeparator(plain);
+  const marker = note.expanded ? '[-] ' : '[+] ';
+  const summary = blankMarkerGlyphs(screenText(sanitizeInline(note.summary))).replaceAll(
+    ' · ',
+    separator,
+  );
+  const toggle = note.expanded ? 'collapse' : 'expand';
+  const click = 'Click to ' + toggle;
+  const hints = note.mouse
+    ? [click + separator + '/details', click, '/details']
+    : ['/details' + separator + 't to ' + toggle, '/details'];
+  const label = marker + summary;
+  const suffix = [...hints.map((hint) => separator + hint), ' /details'].find(
+    (hint) => displayWidth(label + hint) <= cols,
+  );
+  const fallback = separator + (note.mouse ? click : '/details');
+  // A saved interruption can need every column for the instruction to check effects.
+  // Prefer the complete label to a hint when the hint alone would force truncation.
+  const hint =
+    suffix ?? (displayWidth(label) > cols && displayWidth(fallback) + 16 <= cols ? fallback : '');
+  const text = clipLine(label, Math.max(0, cols - displayWidth(hint)), plain ? '...' : '…') + hint;
+  return { text, style: 'notice', margin: 'notice', action: { kind: 'tool-group', id: note.id } };
+}
+
 /** The disclosure is a read-only action on this measured row. Prefer one line.
  * Never clip an outcome or a warning to make the keyboard hint fit. */
 function disclosureRows(
@@ -748,16 +778,16 @@ function disclosureRows(
   expanded: boolean,
   summary: string,
   cols: number,
-  toolOrigin?: readonly ToolCallView[],
+  toolOrigin: readonly ToolCallView[],
 ): DisplayLine[] {
   const label =
     (expanded ? '[-] ' : '[+] ') +
     (plainFormInForce() ? summary.replaceAll(' · ', ' | ') : summary);
   const hint = legendSeparator(plainFormInForce()) + '/details';
   const text = label + (displayWidth(label + hint) <= cols ? hint : ' /details');
-  return hangingRows(text, 'notice', cols, toolOrigin ? 'toolCall' : 'notice').map((line) => ({
+  return hangingRows(text, 'notice', cols, 'toolCall').map((line) => ({
     ...line,
-    ...(toolOrigin ? { toolOrigin } : {}),
+    toolOrigin,
     action: { kind: 'tool-group', id },
   }));
 }
@@ -899,14 +929,7 @@ function entryRows(
     );
   if (entry.role === 'notice') {
     const header =
-      entry.disclosure?.expanded === undefined
-        ? []
-        : disclosureRows(
-            entry.disclosure.id,
-            entry.disclosure.expanded,
-            entry.disclosure.summary,
-            cols,
-          );
+      entry.disclosure?.expanded === undefined ? [] : [noteHeading(entry.disclosure, cols)];
     if (entry.disclosure?.expanded === false) return header;
     return header.concat(
       noticeLines(
@@ -915,7 +938,12 @@ function entryRows(
           : first,
         entry.hostLead,
       ).flatMap((line, index) =>
-        hangingRows(line.text, 'notice', cols, line.margin ?? (index === 0 ? 'notice' : undefined)),
+        hangingRows(
+          line.text,
+          'notice',
+          cols,
+          line.margin ?? (index === 0 && header.length === 0 ? 'notice' : undefined),
+        ),
       ),
     );
   }

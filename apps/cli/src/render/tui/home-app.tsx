@@ -836,6 +836,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       snapshot.state.transcript,
       groups.currentExpanded(),
       snapshot.toolDisplays,
+      groups.mouse,
     );
     const lines = transcriptRows(
       transcript,
@@ -953,6 +954,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             store.getSnapshot().state.transcript,
             groups.currentExpanded(),
             store.getSnapshot().toolDisplays,
+            groups.mouse,
           ),
           chatGrid(size.cols), // the grid the hosted `ChatView` draws with: its viewport's columns are these
           scrollGeomRef.current.height,
@@ -1065,6 +1067,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       snapshot.state.transcript,
       groups.currentExpanded(),
       snapshot.toolDisplays,
+      groups.mouse,
     );
     const grid = chatGrid(size.cols);
     const rows = transcriptRows(

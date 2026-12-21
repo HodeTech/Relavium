@@ -94,7 +94,13 @@ describe('the host request-context boundary', () => {
     const [section] = host.source({ operation: 'idle', turnPolicy: undefined }).sections;
     if (section === undefined) throw new Error('Expected an environment frame');
     expect(unwrapUntrusted(section)).toContain('workspace: ' + expected + '\n');
-    expect(host.claimFirstSend()).toBe(
+    const receipt = host.claimFirstSend();
+    expect(receipt?.summary).toBe(
+      expected === 'unknown'
+        ? 'Workspace context sent · No project here'
+        : 'Workspace context sent',
+    );
+    expect(receipt?.text).toBe(
       expected === 'unknown'
         ? 'Workspace context sent · no project in this directory · /cost'
         : 'Workspace context sent · /cost',
@@ -160,7 +166,7 @@ describe('the host request-context boundary', () => {
       const section = host.source({ operation: 'idle', turnPolicy: undefined }).sections[0];
       if (section === undefined) throw new Error('Expected an environment frame');
       expect(unwrapUntrusted(section)).toContain('workspace: unknown\n');
-      expect(host.claimFirstSend()).toContain('no project in this directory');
+      expect(host.claimFirstSend()?.text).toContain('no project in this directory');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

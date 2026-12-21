@@ -34,6 +34,11 @@ import {
 
 export const SurfacePalette = createContext<EffectivePalette | undefined>(undefined);
 const PlainGlyphContext = createContext(false);
+const MouseHintContext = createContext(true);
+
+export function useMouseHints(): boolean {
+  return useContext(MouseHintContext);
+}
 
 /** Local to the mounted surface. A colour-capable terminal may still need ASCII. */
 export function usePlainGlyphs(color: boolean): boolean {
@@ -98,10 +103,12 @@ export function Text(props: Readonly<TextProps>): ReactElement | null {
 
 type Display = import('../surface-display.js').SurfaceDisplay;
 function PaintRoot({ display, children }: { display: Display; children: ReactNode }) {
-  const { palette, plainGlyphs } = useSyncExternalStore(display.subscribe, display.snapshot);
+  const { palette, plainGlyphs, mouse } = useSyncExternalStore(display.subscribe, display.snapshot);
   return (
     <PlainGlyphContext.Provider value={plainGlyphs}>
-      <SurfacePalette.Provider value={palette}>{children}</SurfacePalette.Provider>
+      <MouseHintContext.Provider value={mouse}>
+        <SurfacePalette.Provider value={palette}>{children}</SurfacePalette.Provider>
+      </MouseHintContext.Provider>
     </PlainGlyphContext.Provider>
   );
 }

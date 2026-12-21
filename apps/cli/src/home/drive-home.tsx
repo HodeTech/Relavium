@@ -2101,8 +2101,8 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             onRequestContextFault: (notice) => {
               store.notice(notice);
             },
-            onRequestContextSent: (notice) => {
-              store.notice(notice);
+            onRequestContextSent: (notice, summary) => {
+              store.notice(notice, undefined, summary);
             },
             ...(profiles ? { networkProfiles: profiles } : {}),
             startingMode: start.startingMode,
@@ -2334,10 +2334,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         const storeRef: { current?: ChatStoreController } = {};
         const askPort = createAskUserPort();
         const delegationPort = createDelegationPort();
-        const pendingNotes: string[] = [];
-        const noteToStore = (text: string): undefined => {
-          if (storeRef.current !== undefined) storeRef.current.notice(text);
-          else pendingNotes.push(text);
+        const pendingNotes: { text: string; summary: string | undefined }[] = [];
+        const noteToStore = (text: string, summary?: string): undefined => {
+          if (storeRef.current !== undefined) storeRef.current.notice(text, undefined, summary);
+          else pendingNotes.push({ text, summary });
         };
         const noteBudget = (warning: ChatBudgetWarning): void =>
           noteToStore(budgetWarningText(warning));
@@ -2483,7 +2483,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           askPort.bind(store);
           // Flush any notice that fired DURING the build (an effort-withheld or unpriced note on the reseated model)
           // into the transcript now that the store exists — it would otherwise have been written to erased stderr.
-          for (const note of pendingNotes) store.notice(note);
+          for (const { text, summary } of pendingNotes) store.notice(text, undefined, summary);
           pendingNotes.length = 0;
           transferred = true;
           return await wireHomeChatSession(runtime, built, store, {

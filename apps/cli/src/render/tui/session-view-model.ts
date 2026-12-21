@@ -216,6 +216,7 @@ export type TranscriptEntry =
         readonly id: string;
         readonly summary: string;
         readonly expanded?: boolean;
+        readonly mouse?: boolean;
       };
       readonly retainedBoundary?: true;
       /**
@@ -647,13 +648,23 @@ export function appendNotice(
   state: SessionViewState,
   text: string,
   hostLead?: 'yourTurn' | 'modelSwitch',
+  summary?: string,
 ): SessionViewState {
+  // The full-screen transcript is append-only, including across model switches.
+  // Inline scrollback cannot be expanded, so it always gets the original notice.
+  const fold =
+    summary !== undefined &&
+    summary !== '' &&
+    hostLead === undefined &&
+    carriesSeedTranscript(state.transcriptBound);
   return {
     ...state,
-    transcript: appendTranscript(
-      state.transcript,
-      hostLead === undefined ? { role: 'notice', text } : { role: 'notice', text, hostLead },
-    ),
+    transcript: appendTranscript(state.transcript, {
+      role: 'notice',
+      text,
+      ...(hostLead === undefined ? {} : { hostLead }),
+      ...(fold ? { disclosure: { id: `live:note:${state.transcript.length}`, summary } } : {}),
+    }),
   };
 }
 
@@ -910,13 +921,20 @@ export function reduceSessionEvent(
       // The moment is over — clear `compacting`. A MANUAL /compact is noticed by the command itself (its full
       // summary + token deltas); the view surfaces only an AUTOMATIC compaction concisely, so an auto-compaction
       // mid-conversation is never a silent context swap (ADR-0062 §7). Numbers only ⇒ no sanitization needed.
+      const incomplete =
+        event.summaryUsageCoverage === undefined ||
+        !isUsageCoverageComplete(event.summaryUsageCoverage);
       const noticed =
         event.reason !== 'manual'
           ? appendNotice(
               base,
               `⟳ Context auto-compacted to fit the window — ~${grouped(event.tokensBefore)} → ` +
                 `~${grouped(event.tokensAfter)} tokens (summary usage: ${grouped(event.tokensUsed.input)} in / ` +
-                `${grouped(event.tokensUsed.output)} out${event.summaryUsageCoverage === undefined || !isUsageCoverageComplete(event.summaryUsageCoverage) ? '; known observations, usage incomplete' : ''}).`,
+                `${grouped(event.tokensUsed.output)} out${incomplete ? '; known observations, usage incomplete' : ''}).`,
+              undefined,
+              incomplete
+                ? 'Context auto-compacted · Usage incomplete'
+                : `Context auto-compacted · ~${grouped(event.tokensAfter)} tokens`,
             )
           : base;
       return { ...noticed, compacting: false };

@@ -3487,9 +3487,7 @@ describe('chatCommand', () => {
     const seen: (readonly { role: string; text: string }[])[] = [];
     let call = 0;
     const reseatThenExit: ChatDriver = async (ctx) => {
-      seen.push(
-        ctx.store.getSnapshot().state.transcript.map((e) => ({ role: e.role, text: e.text })),
-      );
+      seen.push(ctx.store.getSnapshot().state.transcript);
       ctx.startSession();
       void ctx.onActivated?.(() => !ctx.shouldStop());
       if (call++ === 0) {
@@ -3517,7 +3515,11 @@ describe('chatCommand', () => {
     // assistant entry arrives through the event stream, which this fake does not run. The carry is what is asserted.)
     expect(seen[1]).toEqual([
       { role: 'user', text: 'first' },
-      { role: 'notice', text: 'Workspace context sent · /cost' },
+      {
+        role: 'notice',
+        text: 'Workspace context sent · /cost',
+        disclosure: { id: 'live:note:1', summary: 'Workspace context sent' },
+      },
     ]);
   });
 

@@ -4343,7 +4343,9 @@ workflow:
     // user reads the prior conversation with an inline "model changed" marker beneath it.
     const carried = reseated?.store.getSnapshot().state.transcript ?? [];
     const contextNotice = 'Workspace context sent · /cost';
-    expect(carried.filter((entry) => entry.text === contextNotice)).toHaveLength(1);
+    expect(carried.filter((entry) => entry.text === contextNotice)).toMatchObject([
+      { disclosure: { summary: 'Workspace context sent' } },
+    ]);
     expect(
       carried.filter((entry) => entry.text !== contextNotice).map((entry) => entry.role),
     ).toEqual(['user', 'assistant', 'notice']);

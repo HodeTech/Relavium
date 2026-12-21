@@ -2,6 +2,7 @@ import { useRef, useSyncExternalStore } from 'react';
 import { reflowTranscriptOffset, transcriptAnchor } from './chat-projection.js';
 
 import type { ChatStoreController } from './chat-store.js';
+import { useMouseHints } from './text.js';
 import { chatGrid } from './chat-grid.js';
 import type { MouseEvent } from './mouse.js';
 import type { ViewportGeometry } from './scroll.js';
@@ -122,7 +123,9 @@ export function useToolGroups(
   const expanded = useSyncExternalStore(owner?.subscribe ?? noSubscription, currentExpanded);
   const displayedGroups = useRef(expanded);
   const openedByClick = useRef<string | undefined>(undefined);
+  const mouse = useMouseHints();
   return {
+    mouse,
     expanded,
     currentExpanded,
     onFrame: (frame: ToolInteractionFrame) => {

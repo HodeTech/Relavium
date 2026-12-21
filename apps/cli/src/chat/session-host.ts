@@ -229,7 +229,7 @@ export interface BuildChatSessionOptions {
   /** A new standalone view schedules disk work after its first frame. */
   readonly deferInstructionsUntilPaint?: boolean;
   readonly onRequestContextFault?: (notice: string) => undefined;
-  readonly onRequestContextSent?: (notice: string) => undefined;
+  readonly onRequestContextSent?: (notice: string, summary?: string) => undefined;
   /** CLI-private resolved start; its invocation authority is never persisted in session state. */
   readonly startingMode?: ChatModeSelection;
   /** Supplied only by a host with qualified network profiles. */
@@ -1377,7 +1377,11 @@ function buildSessionRuntime(
   const contextSent =
     opts.onRequestContextSent === undefined
       ? undefined
-      : ownSessionNotification(opts.workOwner, opts.onRequestContextSent);
+      : ownSessionNotification(
+          opts.workOwner,
+          ({ text, summary }: { text: string; summary?: string }) =>
+            opts.onRequestContextSent?.(text, summary),
+        );
   const instructionCancel = new AbortController();
   const instructionSignal =
     opts.workOwner === undefined
@@ -1943,7 +1947,7 @@ function buildSessionRuntime(
               opts.chat.promptCache?.ttl === '1h' &&
               requestContextState?.claimShortCacheLifetime() === true
             )
-              contextSent(SHORT_PROMPT_CACHE_LIFETIME_NOTICE);
+              contextSent({ text: SHORT_PROMPT_CACHE_LIFETIME_NOTICE });
             return undefined;
           },
         }),

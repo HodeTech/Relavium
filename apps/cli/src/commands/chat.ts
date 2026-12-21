@@ -1035,7 +1035,8 @@ export const defaultReplLifecycle: ReplLifecycle = {
  * primary buffer: pre-loop, between swaps, and — crucially — on the **plain / `--json`** drivers, which never render
  * the view store, so a notice pushed there would vanish silently ({@link liveNoticeSinkFor}).
  */
-let liveSessionNotice: ((text: string) => void) | undefined;
+type LiveNoticeSink = (text: string, summary?: string) => void;
+let liveSessionNotice: LiveNoticeSink | undefined;
 let liveCompactionNotice: ((text: string, isCancelled: () => boolean) => Promise<void>) | undefined;
 
 function compactionStartNotice(
@@ -1064,14 +1065,14 @@ function compactionStartNotice(
 function liveNoticeSinkFor(
   interactive: boolean,
   store: ChatStoreController,
-): ((text: string) => void) | undefined {
-  return interactive ? (text) => store.notice(text) : undefined;
+): LiveNoticeSink | undefined {
+  return interactive ? (text, summary) => store.notice(text, undefined, summary) : undefined;
 }
 
 /** Emit a session-side notice through the live view-store (renders in the transcript, survives the alt buffer) when an
  *  interactive session is live, else the raw-`io` fallback (primary buffer / the plain + `--json` streams). */
-function emitLiveNotice(io: CliIo, text: string): undefined {
-  if (liveSessionNotice !== undefined) liveSessionNotice(text);
+function emitLiveNotice(io: CliIo, text: string, summary?: string): undefined {
+  if (liveSessionNotice !== undefined) liveSessionNotice(text, summary);
   else io.writeErr(`${text}\n`);
 }
 
@@ -1365,7 +1366,9 @@ async function chatCommandBody(
           onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
           ...(deps.global.json || (printing && deps.global.verbosity === 'quiet')
             ? {}
-            : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
+            : {
+                onRequestContextSent: (notice, summary) => emitLiveNotice(deps.io, notice, summary),
+              }),
           startingMode: start.startingMode,
           ...askUserOption(askPort, interactive),
           ...(delegationPort === undefined ? {} : { delegation: delegationPort.delegates }),
@@ -2064,7 +2067,9 @@ async function chatResumeCommandBody(
           onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
           ...(deps.global.json
             ? {}
-            : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
+            : {
+                onRequestContextSent: (notice, summary) => emitLiveNotice(deps.io, notice, summary),
+              }),
           startingMode: start.startingMode,
           ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
           ...(delegationPort === undefined ? {} : { delegation: delegationPort.delegates }),
@@ -6009,7 +6014,7 @@ async function buildFreshChatWiring(
       onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
       ...(deps.global.json
         ? {}
-        : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
+        : { onRequestContextSent: (notice, summary) => emitLiveNotice(deps.io, notice, summary) }),
       startingMode: start.startingMode,
       ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
       ...(delegationPort === undefined ? {} : { delegation: delegationPort.delegates }),
@@ -6513,7 +6518,7 @@ async function buildReseatWiring(
       onRequestContextFault: (notice) => emitLiveNotice(deps.io, notice),
       ...(deps.global.json
         ? {}
-        : { onRequestContextSent: (notice) => emitLiveNotice(deps.io, notice) }),
+        : { onRequestContextSent: (notice, summary) => emitLiveNotice(deps.io, notice, summary) }),
       startingMode: start.startingMode,
       ...askUserOption(askPort, chatIsInteractive(deps.io, deps.global)),
       ...(delegationPort === undefined ? {} : { delegation: delegationPort.delegates }),

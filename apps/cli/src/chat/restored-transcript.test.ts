@@ -333,6 +333,10 @@ describe('safe initial archive display', () => {
       expect(
         entries.some((entry) => entry.text === 'Retained conversation text begins here.'),
       ).toBe(true);
+      const rows = wrapTranscript(groupToolCalls(entries, new Set()), 68);
+      expect(rows.some((row) => row.text.includes('Summary may omit details'))).toBe(true);
+      expect(rows.some((row) => row.text.includes('Saved summary may remain'))).toBe(trim);
+      expect(rows.some((row) => row.text.includes('Summaries are lossy'))).toBe(false);
       expect(transcriptDocument(entries)).not.toContain('PRIVATE saved summary');
     },
   );

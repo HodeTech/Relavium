@@ -1,6 +1,7 @@
 import './force-color.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { REVIEWER_NOTICES } from '../../chat/reviewer-port.js';
 import { createChatStore } from './chat-store.js';
 import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
 import { chatGrid } from './chat-grid.js';
@@ -129,6 +130,81 @@ describe('interactive tool groups in both chat hosts', () => {
   afterEach(() => {
     chat?.unmount();
     chat = undefined;
+  });
+
+  it.each(['hosted', 'standalone'] as const)(
+    '%s: each live note is a single dim row with its own click target and readable original',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      const m = await mount(
+        { ...variant, color: true, size: { cols: 80, rows: 24 } },
+        { seed: { transcript: [{ role: 'user', text: 'selam nasılsın?' }] } },
+      );
+      chat = m;
+      m.store.notice(
+        REVIEWER_NOTICES.startOn,
+        undefined,
+        'Reviewer is on · Can approve by mistake',
+      );
+      m.store.notice('Workspace context sent · /cost', undefined, 'Workspace context sent');
+      m.store.notice(REVIEWER_NOTICES.firstApproval);
+      await vi.waitFor(() => expect(m.text()).toContain('A command is running'));
+      const at = (phrase: string) => m.frame().findIndex((row) => row.includes(phrase));
+      const first = at('Reviewer is on');
+      expect(m.frame()[first - 1]).toContain('selam nasılsın?');
+      expect(at('Workspace context sent')).toBe(first + 1);
+      expect(at('A command is running')).toBe(first + 2);
+      for (const row of [first, first + 1]) {
+        expect(m.frame()[row]).toContain('Click to expand');
+        const ink = m.cells()[row]?.filter((cell) => cell.char.trim() !== '');
+        expect(ink?.every((cell) => cell.style.dim && !cell.style.bold)).toBe(true);
+      }
+      expect(m.text()).not.toMatch(/separate model request|\/cost/u);
+      const click = async (phrase: string) => {
+        const row = at(phrase) + 1;
+        expect(row).toBeGreaterThan(0);
+        m.key(`\x1b[<0;55;${row}M`);
+        await m.settle();
+        m.key(`\x1b[<0;55;${row}m`);
+        await m.settle();
+      };
+      await click('Reviewer is on');
+      await vi.waitFor(() => expect(m.text()).toContain('separate model request'));
+      expect(m.text()).toContain('Click to collapse');
+      expect(m.text()).not.toContain('/cost');
+      await click('Reviewer is on');
+      await vi.waitFor(() => expect(m.text()).not.toContain('separate model request'));
+      await click('Workspace context sent');
+      await vi.waitFor(() => expect(m.text()).toContain('/cost'));
+      expect(m.text()).not.toContain('separate model request');
+    },
+  );
+
+  it('preserves full inline notices and fits the keyboard hint into a single plain row without mouse support', () => {
+    const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
+    store.notice(REVIEWER_NOTICES.startOn, undefined, 'Reviewer is on');
+    expect(store.getSnapshot().state.transcript).toEqual([
+      { role: 'notice', text: REVIEWER_NOTICES.startOn },
+    ]);
+    const source: TranscriptEntry[] = [
+      {
+        role: 'notice',
+        text: 'Original disclosure',
+        disclosure: { id: 'live:note:0', summary: 'Review\n' + '界'.repeat(70) },
+      },
+    ];
+    const rows = (mouse: boolean) =>
+      transcriptRows(
+        groupToolCalls(source, NO_EXPANDED_GROUPS, undefined, mouse),
+        chatGrid(80),
+        false,
+      );
+    expect(rows(true)[0]?.text).toContain('Click to expand');
+    const keyboard = rows(false);
+    expect(keyboard).toHaveLength(1);
+    expect(keyboard[0]?.text).toMatch(/Review .*\.\.\. \| \/details$/u);
+    expect(keyboard[0]?.text).not.toContain('Click');
+    expect(transcriptDocument(source)).toContain('Original disclosure');
   });
 
   it('keeps the newest call selected after an inline Home model switch with a reviewed command', async () => {
