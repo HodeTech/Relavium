@@ -1,9 +1,9 @@
 # ADR-0264: Qualify Node 22.24.0 for guided current-project setup
 
-- **Status**: Accepted
+- **Status**: Superseded by [ADR-0265](0265-check-node-setup-by-host-capability.md)
 - **Date**: 2026-12-21
 - **Amends**: [ADR-0189](0189-enable-the-first-current-project-node-confinement-profile.md) for one additional runtime on the same opt-in host
-- **Related**: [Project scope](0185-confine-eligible-commands-from-the-current-project.md), [setup](0263-guide-node-setup-for-confined-tests.md), [release record](../roadmap/phases/mvp-12/node-test-setup.md#release-record), [evidence](../roadmap/phases/mvp-12/implementation-log.md#guided-node-setup)
+- **Related**: [ADR-0265](0265-check-node-setup-by-host-capability.md) (supersedes this), [Project scope](0185-confine-eligible-commands-from-the-current-project.md), [setup](0263-guide-node-setup-for-confined-tests.md), [release record](../roadmap/phases/mvp-12/node-test-setup.md#release-record), [evidence](../roadmap/phases/mvp-12/implementation-log.md#guided-node-setup)
 
 ## Context
 

@@ -303,7 +303,8 @@ to reflect ADR-0220 of 2026-12-14.
 | 0261 | [Review a new search account after a store change](0261-review-a-new-search-account-after-a-store-change.md) | Accepted | 2026-12-21 |
 | 0262 | [Browse the current chat without an external editor](0262-browse-the-current-chat-without-an-external-editor.md) | Accepted | 2026-12-21 |
 | 0263 | [Guide Node setup for confined tests](0263-guide-node-setup-for-confined-tests.md) | Accepted | 2026-12-21 |
-| 0264 | [Qualify Node 22.24.0 for guided current-project setup](0264-qualify-node-22-24-for-guided-current-project-setup.md) | Accepted | 2026-12-21 |
+| 0264 | [Qualify Node 22.24.0 for guided current-project setup](0264-qualify-node-22-24-for-guided-current-project-setup.md) | Superseded by 0265 | 2026-12-21 |
+| 0265 | [Check Node setup by host capability](0265-check-node-setup-by-host-capability.md) | Accepted | 2026-12-21 |
 
 ## Creating a new ADR
 

@@ -4,6 +4,8 @@
 - **Date**: 2026-12-21
 - **Related**: [Local first](../standards/architectural-principles.md#3-local-first-by-default), [popup ownership](0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md), [one setting per action](0172-settings-edits-operator-preferences-one-row-at-a-time.md), [current project](0185-confine-eligible-commands-from-the-current-project.md), [qualification](0189-enable-the-first-current-project-node-confinement-profile.md), [design and acceptance](../roadmap/phases/mvp-12/node-test-setup.md)
 
+> Amended 2026-12-21 by [ADR-0265](0265-check-node-setup-by-host-capability.md) for release lifetime and host checks.
+
 ## Context
 
 A Mac can run Relavium successfully and still lack a suitable Node executable
