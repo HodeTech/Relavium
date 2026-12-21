@@ -25,9 +25,15 @@ Yeni satır için Shift+Enter veya Ctrl+J kullanın. Giriş alanı etkinse takip
 
 Yanıt sırasında Ctrl+C işlemi durdurur ve bekleyen mesajları askıya alır. İki saniye içinde iki kez basarsanız çıkış istersiniz. Sohbet boştayken gönderilmemiş içerik varsa silme ekranını okuyun. Yalnızca Ctrl+Y içeriği siler. Esc taslağı korur. Giriş boşken yukarı ok bekleyen en yeni mesajı geri alır. Ctrl+X ardından `q` ile kuyruğu açın. `d` ile kaldırmadan önce seçili mesajı okuyun. Sohbet boştayken boş girişte Enter bekleyen grubu gönderebilir. Taslaklar ve kuyruk geçicidir.
 
-**No tool calls**, sohbetin bu yanıt için araç çağrısı kaydetmediğini gösterir. Bir araç isteği canlı listede görünmeden reddedildiyse yanıt özetinde ret sayısını görürsünüz. Model bir dosyayı değiştirdiğini veya görev verdiğini söylüyorsa dosyayı, `/details` veya `/activity` kayıtlarını kontrol edin.
+## Yanıt özetini ve notları okuyun
 
-Tam ekranda geçmişten yüklenen bir notu veya iş akışı isteklerini okumak için `[+]` başlığına tıklayın. Kapatmak için `[-]` başlığına tıklayın. Klavyeyle `/details` açın, yukarı veya aşağı okla satırı seçin, `t` tuşuna basın ve notu orada okuyun. Esc ile sohbete dönün. Satır içi görünümde notların tamamı terminal geçmişinde kalır. Kabul edilen istek çalıştırılmayı bekliyor olabilir. Devam etmeden önce hataları ve sonucu belirsiz işlemleri okuyun. `/copy-last` son yanıtı kopyalamayı dener. Panoyu ve varsa kısaltma uyarısını kontrol edin. Kullanımı görmek için `/cost`, [taslağı koruyarak ad değiştirmek](sessions.md) için Ctrl+X ardından `r`, sohbetten çıkmak için `/exit` kullanın.
+Yanıtın altındaki soluk satırda kullanımı ve süreyi görebilirsiniz. **0 tools**, bu yanıt için kaydedilmiş bir araç çağrısı olmadığını belirtir. Sohbet dökümünde aynı bilgi **No tool calls** olarak görünür. Bir araç isteği canlı listede görünmeden reddedildiyse yanıt özetinde ret sayısını görürsünüz. Model bir dosyayı değiştirdiğini veya görev verdiğini söylüyorsa dosyayı, `/details` veya `/activity` kayıtlarını kontrol edin.
+
+Tam ekranda kısa notlar tek satırda eksiksiz görünür. Uzun bir notu açmak için başlığına tıklayın. Kapatmak için tekrar tıklayın. Klavyeyle okumak için yanıt tamamlandığında `/details` komutunu açın, yukarı veya aşağı okla notu seçin ve `t` tuşuna basın. Esc ile sohbete dönün. Satır içi görünümde notların tamamı terminal geçmişinde kalır.
+
+İş akışı isteklerini grup halinde açmak için `[+]`, kapatmak için `[-]` işaretine tıklayın. Kabul edilen bir istek hâlâ çalıştırılmayı bekliyor olabilir. Devam etmeden önce hataları ve sonucu belirsiz işlemleri inceleyin.
+
+`/copy-last` son yanıtı kopyalamayı dener. Panoyu ve varsa kısaltma uyarısını kontrol edin. Kullanımı görmek için `/cost`, [taslağı koruyarak ad değiştirmek](sessions.md) için Ctrl+X ardından `r`, sohbetten çıkmak için `/exit` kullanın.
 
 ## Kabuk komutlarıyla
 
