@@ -653,8 +653,15 @@ tool and the host's typed reason. It pairs the [fixed feedback](built-in-tools.m
 with an empty argument object for that call. Sibling results and
 continuation tokens stay in order. No extra send, permission card, route
 change or counter reset follows. An unproductive round still counts
-against the correction budget. Other network stops keep their existing
-handling, including a changed recipient before the next model request.
+against the correction budget.
+
+[ADR-0260](../../decisions/0260-finish-chat-after-a-failed-search.md) applies
+those checks to an unsent search after a confirmed service failure.
+The host marks this separate refusal as `search_stopped` and distinguishes
+it from exhaustion. The failed request retains its own receipt. The new
+call is recorded as denied and shown as skipped. Search remains closed
+until the next turn. Uncertain sends, cancellation and changes in authority
+or recipients keep their original handling.
 
 ## Instantiation
 
@@ -892,6 +899,7 @@ type ToolLiveEvent =
       readonly workflowCause?: WorkflowAttemptEvidence['cause'];
       readonly networkNotSent?: true;
       readonly networkLimit?: 'search' | 'page'; // Display only, confirmed unsent at the local limit.
+      readonly searchSkipped?: true; // Display only, unsent after a confirmed failure.
       readonly summary?: string;
       readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'] };
 type ToolLiveObserver = (event: ToolLiveEvent) => void;

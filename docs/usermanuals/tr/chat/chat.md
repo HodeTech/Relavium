@@ -29,6 +29,8 @@ Yanıt sırasında Ctrl+C işlemi durdurur ve bekleyen mesajları askıya alır.
 
 ## Yanıt özetini ve notları okuyun
 
+`read_file ✓ completed → docs/rehber.md` satırı, ajanın hangi dosyayı okuduğunu gösterir. Olağan işlemlerde araç adı ve dosya yolu gri görünür. Renkler kapalıyken de işlem durumunu yazıyla görebilirsiniz. Bir çağrıyı incelemek için `/details` komutunu açın.
+
 Yanıtın altındaki soluk satırda kullanımı ve süreyi görebilirsiniz. **0 tools**, bu yanıt için kaydedilmiş bir araç çağrısı olmadığını belirtir. Sohbet dökümünde aynı bilgi **No tool calls** olarak görünür. Bir araç isteği canlı listede görünmeden reddedildiyse yanıt özetinde ret sayısını görürsünüz. Model bir dosyayı değiştirdiğini veya görev verdiğini söylüyorsa dosyayı, `/details` veya `/activity` kayıtlarını kontrol edin.
 
 Tam ekranda kısa notlar tek satırda eksiksiz görünür. Uzun bir notu açmak için başlığına tıklayın. Kapatmak için tekrar tıklayın. Klavyeyle okumak için yanıt tamamlandığında `/details` komutunu açın, yukarı veya aşağı okla notu seçin ve `t` tuşuna basın. Esc ile sohbete dönün. Satır içi görünümde notların tamamı terminal geçmişinde kalır.

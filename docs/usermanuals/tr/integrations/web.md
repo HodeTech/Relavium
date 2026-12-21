@@ -8,7 +8,11 @@ Etkileşimli sohbette araç destekleyen bir modelle yerleşik ajanı kullanın. 
 
 > https://relavium.ai/ sayfasını oku ve hangi örneklerin simülasyon olduğunu söyle. Sayfada açıkça yazılanlarla kendi yorumunu ayrı belirt.
 
-Onaydan önce istek kartını okuyun. Hedef site sayfanın yolunu ve sorgusunu alır. Okuyucu herkese açık HTTPS adreslerini kullanır, yönlendirmeleri izlemez ve bazen yalnızca bir kesit döndürür. Adresiniz yoksa önce arama isteyin. Bir arama sonucu sayfanın okunduğunu kanıtlamaz. Gerçek çağrıyı `/details` ile kontrol edin.
+Onaydan önce istek kartını okuyun. Hedef site sayfanın yolunu ve sorgusunu alır. Okuyucu herkese açık HTTPS adreslerini kullanır, yönlendirmeleri izlemez ve bazen yalnızca bir kesit döndürür. Adresiniz yoksa önce arama isteyin.
+
+`web_search ✓ completed` ifadesi, arama hizmetinden metin geldiğini gösterir. Arama sırasında bağlantılardaki sayfalar açılmaz. Gelen metni `/details` ile inceleyebilir, bir bilgiyi doğrulamak için ajandan ilgili sayfayı okumasını isteyebilirsiniz.
+
+Bir arama başarısız olursa o turda yeni arama yapılmaz. Model önceki sonuçlarla yanıt verebilir. **Skipped**, o isteğin gönderilmeden atlandığını belirtir. Ayrıntılar için başarısız çağrıyı `/details` ile açın. Hizmet hatası ve hız sınırı ayrı gösterilir.
 
 ## Arama hesabı seçin
 
@@ -16,9 +20,13 @@ Arama sorgunuzu tek bir Exa bağlantısına gönderir. Hata olursa bağlantı ke
 
 ## Ayarlarda “Permission store changed” görünüyorsa
 
-Relavium önceki izinlerinizi saklayan dosyayı doğrulayamadı. Arama sorgusu gönderilmedi. Bu proje için yeniden seçim yapmak üzere `/settings web` ekranını açın, `s` tuşuna basın ve **Without an account** seçeneğini açın. Açıklamanın tamamını okuyup Enter, ardından Ctrl+Y ile onaylayın. Yeni aramaları engellemek için **Turn off search** seçeneğini kullanın.
+Yerel izin dosyasının kimliği kayıtla eşleşmiyor. Önceki anahtarlar ve izinler kullanıma kapalı kalır. Ayarları açmak arama başlatmaz. `/settings web` ekranında `s` tuşuna basın.
 
-Bu seçim yalnızca hesapsız aramayı açar. Dosya doğrulanamadığı sürece kayıtlı anahtarlar, bağlı MCP araçları ve sayfa okuma kullanılamaz. Sunuluyorsa **Refresh tools** ile araçları yenileyin veya yerleşik ajanla yeni bir sohbet açın. Önceki mesajınız tekrar gönderilmez. Arama isteğinizi yeniden yazın.
+- Bu projede hesapsız arama için **Without an account** seçeneğini onaylayın.
+- Ücretli arama için **With my search key** → **Save key** yolunu izleyin. Anahtarı maskeli alana yeniden girin. Ayrı bir hesap kaydı oluşturulur. Etkinleştirmek için **Use in this project** seçeneğini ayrıca onaylayın. **Test key** isteğe bağlıdır ve kredi harcayabilir.
+- Aramayı kapatmak için **Turn off search** seçeneğini kullanın.
+
+Sayfa okuma ve bağlı MCP araçları kullanıma kapalı kalır. Varsa **Refresh tools** seçeneğini kullanın veya yerleşik ajanla yeni bir sohbet açın. Relavium eski sorguları yeniden göndermez. İzin dosyasını geri yükleyecekseniz önce **Remove key** ile ayrı kaydettiğiniz anahtarı kaldırın. Geri yüklemeden sonra bu anahtara erişemeyebilirsiniz.
 
 ## İstekleri sınırlayın
 

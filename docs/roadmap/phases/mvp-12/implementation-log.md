@@ -8028,3 +8028,103 @@ In both chat hosts compare the painted and copied rows through paging,
 resize, table completion and tool boundaries. Check inline output and
 the separation between a paused view and stored history.
 ```
+
+### Search outcomes and account recovery on 2026-12-21
+
+The reported transcript showed one completed account-free search,
+a response the host could not use and a local refusal. The final
+`tool_denied` came from a later attempt to search in the same turn.
+The report did not establish the reason for the unusable response.
+A separate Settings report showed a changed permission store. The
+supported development build includes the account option. The physical
+identity check on the existing file still failed. File modes and
+ownership passed. The cause of the identity change remains unknown.
+
+#### Tool activity
+
+`70f83f352`, `862cf6368` and `aa66d1167` distinguish routine activity
+from conversation text and retain full contrast for warnings. An
+account-free success ends at `completed`. [Details](../../../reference/cli/chat-session.md#interactive-web-access)
+explains what returned and distinguishes it from a page read.
+The first review found blank targets, imprecise paid status labels
+and an unnecessary change to recorded receipts. The second found
+that eviction also removed the fact that a response was shortened.
+The display now retains that fact without retaining the excerpt.
+
+In a pseudo-terminal, injected live events exercised the terminal,
+pastel dark, pastel light and plain palettes in each renderer. Eight
+80-column checks covered normal calls and a refusal. Eight narrower
+component checks covered a success, a service error and a skipped call.
+The compiled Home requires at least 80 columns and 24 rows.
+
+#### A failed search in a batch
+
+[ADR-0260](../../../decisions/0260-finish-chat-after-a-failed-search.md)
+keeps Search closed after a failure while allowing a model answer.
+The [offline chat journey](../../../../apps/cli/src/chat/web-journey.test.tsx)
+reproduced the missing answer in Ask and Auto. With `8dd0af6ba` the
+provider got the first excerpt, the failure and an empty argument
+object for the skipped call. Only two queries went out to the
+fixture. The third triggered no prompt or charge. A paid search
+failure on the last allowed call retained its own reason.
+
+Both review rounds and a separate defensive review covered the
+dispatch and handoff boundaries. `6af762ee8` checks the query before
+classifying a skip and aligns the Details list with the transcript.
+`4c576846b` retains the unknown-outcome warning and separates mixed
+skips and command denials. The command pause still requires a new
+instruction. Cancellation, changed recipients and an uncertain send
+retain their existing handling.
+
+#### A separate personal key
+
+[ADR-0261](../../../decisions/0261-review-a-new-search-account-after-a-store-change.md)
+extends the separate journal to a fresh account and its test receipts.
+`a9dd09d9b` keeps the existing project marker and isolates the new
+account. Two reviews and a separate defensive review covered restoration,
+operator claims, masked entry and withdrawals. `75f9276a5` rechecks
+custody before each native mutation. A damaged project marker still
+allows independently verified local removal. `ab506839f` keeps a pending
+charge warning visible in that state.
+
+In an isolated home, the compiled CLI reproduced the changed identity.
+At 80×24 in full screen and 100×30 with `--no-alt-screen`, Settings
+reached the masked field after the review and Ctrl+Y. Esc returned
+to the account screen. The original file was byte-identical after
+cancellation. [Popup checks](../../../../apps/cli/src/popups/search-session.test.ts),
+[account checks](../../../../apps/cli/src/web/keyed-account.test.ts) and
+[transport checks](../../../../apps/cli/src/web/keyed-transport.test.ts)
+used synthetic keys, in-memory keychain services and offline connections.
+No real Exa request or charge was tested. The original operator account,
+permissions and keychain were left unchanged.
+
+#### Verification
+
+All 21 build, lint and type check tasks passed. Formatting, the CLI
+and budget replay smoke checks, tool lint and type checks, isolation,
+bundle closure, schema synchronization, catalog contract, dependency
+and import checks and 21 reviewer evaluation tests passed.
+The mixed denial test added one case to the permanent collection.
+`a3cbdbf22` updated the expected count to 662 without changing the
+71 native children. All 1,240 acceptance-tool tests passed on rerun.
+The updated English and Turkish manuals, site generator, seven
+installer tests and browser smoke check passed.
+
+An intermediate workspace run overlapped the new restoration and
+damaged-marker tests and their fixes. The rerun on stable package
+sources passed all 14 tasks with 52,567 tests passing and 98 skipped
+across seven packages. The CLI accounted for 38,326 passes and 85
+skips. The 221 checks in the four Search journey, popup, account and
+transport files are included in those totals.
+
+#### Review of search outcomes and account recovery
+
+```text
+Review 9fe9ee241..development for MVP-12 against ADR-0215, ADR-0218,
+ADR-0225, ADR-0247, ADR-0260 and ADR-0261. Trace a successful query,
+a service error and an unsent search in one batch. Compare the
+transcript, Details, model handoff and history through source eviction
+and recipient changes. Verify that failures never select a different
+route. Exercise the separate account across review, test, activation,
+interruption, restoration and removal. Check both chat hosts and Home.
+```

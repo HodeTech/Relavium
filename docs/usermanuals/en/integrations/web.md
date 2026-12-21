@@ -8,7 +8,11 @@ Use `/settings web` or `/permissions` then `w`. Press `s` for search and `p` for
 
 > Read https://relavium.ai/ and tell me which examples are simulated. Separate what the page actually says from your interpretation.
 
-Read the request card before approving. The destination receives the page path and query. The reader uses public HTTPS, follows no redirects and can return only an excerpt. If you have no URL, ask for a search first. A search hit alone is insufficient evidence that a page was read. Check the actual call in `/details`.
+Read the request card before approving. The destination receives the page path and query. The reader uses public HTTPS, follows no redirects and can return only an excerpt. If you have no URL, ask for a search first.
+
+`web_search ✓ completed` means the search service returned text. The search did not open the linked pages. Use `/details` to inspect the response and ask the agent to read a specific page to check a claim.
+
+A failed search closes Search for that turn. The model can still answer from earlier results. **Skipped** means no further query was sent for that call. Check the failed call in `/details`. A service error and a rate limit have different labels.
 
 ## Choose a search account
 
@@ -16,9 +20,13 @@ Search sends your query to one Exa route. There is no automatic switch after fai
 
 ## If Settings says “Permission store changed”
 
-Relavium could not verify the file holding your earlier permissions. No search was sent. To make a fresh choice in the current project, open `/settings web`, press `s` and select **Without an account**. Read the entire review, press Enter, then Ctrl+Y. Choose **Turn off search** to block new searches instead.
+The local permissions file no longer matches the saved record. Earlier keys and permissions stay blocked. Opening Settings sends no query. Open `/settings web` and press `s`.
 
-This choice only restores account-free search. Saved keys, attached MCP tools and page reads remain unavailable while the file cannot be verified. Use **Refresh tools** if offered or open a new built-in chat, then ask again. Relavium does not resend your earlier message.
+- Choose **Without an account** to approve account-free search for this project.
+- For paid search, choose **With my search key** → **Save key**. Enter the key again in the masked field. This creates a separate account. Choose **Use in this project** and confirm to enable it. **Test key** is optional and may cost credits.
+- Choose **Turn off search** to block further searches.
+
+Page reads and attached MCP tools remain unavailable. Use **Refresh tools** if offered or open a new built-in chat. Relavium does not resend earlier queries. If you plan to restore the permissions file, first remove the separate key through **Remove key**. It may be inaccessible after restoration.
 
 ## Limit requests
 

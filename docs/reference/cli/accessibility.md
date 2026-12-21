@@ -274,9 +274,13 @@ approval key cannot confirm the next screen. See
 key guard. A masked paste is never an instruction to send the test.
 
 Both renderers describe whether a personal-key search was sent and
-distinguish empty results from unusable ones. Guided search shows
-unverified server text or `No usable response`. The paid route warns
-of possible credits. Inspect a call with `/details`. Live evidence expires and a
+distinguish empty results from unusable ones. Account-free search shows
+`web_search ✓ completed` when it returns readable text and
+a short reason for a service error, empty response, unsupported format
+or response the host could not display safely. A later request marked
+`skipped` was never sent. The paid route
+warns of possible credits. Inspect the service and the retained response
+with `/details`. Live evidence expires and a
 restored conversation cannot open the old source. The
 [local checks](../../roadmap/phases/mvp-7/results.md) leave real
 assistive technology and participant trials open.

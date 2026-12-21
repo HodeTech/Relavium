@@ -2431,13 +2431,20 @@ marker or a stale version cannot authorize a send.
 
 [ADR-0259](../../decisions/0259-review-account-free-search-after-a-store-identity-change.md)
 covers a changed physical store identity. The original store stays closed.
-A fresh account-free Search or Off decision uses a separate private
+Fresh account-free, personal-key and Off decisions use a separate private
 `mcp-search-<scope>.db` journal. The scope binds the verified current
 store identity and the recorded identity. The journal has its own file
 identity and the same custody and revision checks. Both journals use the
 same independent project Search marker. A missing or mismatched recovery
 decision requires review. No account, attachment or page permission
 transfers. A different store or project invalidates that choice.
+
+[ADR-0261](../../decisions/0261-review-a-new-search-account-after-a-store-change.md)
+uses separate account and account-test markers for this scope. The
+keychain service uses the recovery journal's physical identity. Count
+affected selections within that journal. Require the same scope at
+save, project review, test and dispatch. A second identity mismatch
+cannot create another fallback. Keep the previous journal closed.
 
 A confirmed account test receives its own attempt identity. Prepare
 before admission, settle only that attempt and retain unresolved work

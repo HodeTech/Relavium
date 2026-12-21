@@ -29,6 +29,8 @@ Ctrl+C during a reply stops it and pauses waiting messages. Press it twice withi
 
 ## Read a reply and its notes
 
+A row such as `read_file ✓ completed → docs/guide.md` shows what the agent did. Routine tool names and paths appear in grey. The status word stays visible with colour off. Open `/details` to inspect a call.
+
 The faint line below a routine reply shows usage and time. **0 tools** means the chat recorded no tool calls for that reply. The transcript document says **No tool calls**. If a tool request was denied before it appeared in the live list, the reply summary shows the denial count. Before relying on a claimed edit or assignment, check the file, `/details` or `/activity`.
 
 In full screen, a short note appears in full. Click a longer note’s heading to expand it and click again to close it. To use the keyboard, open `/details` when chat is idle, select the note with Up or Down and press `t`. Esc returns to chat. Inline mode keeps the full notes in scrollback.

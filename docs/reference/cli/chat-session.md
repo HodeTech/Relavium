@@ -505,7 +505,7 @@ Who spoke is told in the margin, and **a row's mark is data the host sets, never
 
 - **Your message** starts with a bold `›` in the full-screen margin (`>` without colour), followed by two spaces. Only the first visual row is bold. Continuation rows use normal weight.
 - **A reply** is plain and unmarked: its margin is blank (the inline renderer's word is below).
-- **Tool calls** use `▸` (`->` without colour) in the margin. The text gives the tool name, outcome and any available target or change count. Long rows wrap under the first line. Omitted calls have their own count. See [tool groups](#selection-copy-and-the-documents).
+- **Tool calls** use `▸` (`->` without colour) in the margin. The text gives the tool name, outcome and any available target or change count. An arrow introduces a visible target. With colour enabled, routine tool names and targets use the palette's secondary grey at normal intensity. The outcome keeps its own colour and word. Warnings, denied calls, failures, uncertain outcomes and possible charges keep full contrast. Long rows wrap under the first line. Omitted calls have their own count. See [tool groups](#selection-copy-and-the-documents).
 - **Notices** start with `note` in the margin. With colour enabled, [informational notes](#selection-copy-and-the-documents) use the palette's secondary grey with faint intensity for both the margin and the one-line text. Other notices keep a dim margin and normal foreground text. The host gives the question record its own `›` and the model switch its own `⇄` (`<->` in plain form) on the first row of each line that carries that lead.
 
 ### Wrapping and blank rows
@@ -1322,18 +1322,34 @@ permissions or switching to Auto does not increase these
 
 **Permission store changed** means the previous local permissions
 cannot be verified against this file. No search has been sent.
-Open `/settings web`, press `s` and select **Without an account** to
-review a fresh project choice. Read the full report, press Enter, then
-confirm with Ctrl+Y. Or choose **Turn off search**. The previous journal and saved
-keys remain intact. This [recovery](../shared-core/database-schema.md#mcp-authority-store--mvp-9)
-covers account-free Search only. Page reads, saved accounts and attached
-MCP tools remain unavailable while that mismatch persists. If a chat
+Open `/settings web` and press `s`. Choose **Without an account**,
+**With my search key** or **Turn off search**. Read the review, press
+Enter and confirm with Ctrl+Y. For paid search, **Save key** creates a
+[separate account](provider-and-model-management.md#search-accounts).
+Choose **Use in this project** and confirm separately before using it.
+
+The [recovery journal](../shared-core/database-schema.md#mcp-authority-store--mvp-9)
+leaves the earlier file and keys intact. Previous accounts, page reads
+and attached MCP tools remain unavailable during the mismatch. If a chat
 needs a refresh, use **Refresh tools** or open a new built-in chat and
 ask again. The CLI never replays the previous message.
+
+When Search returns an error, the model can still answer from earlier
+results and state any gaps. A later call marked **skipped** was never
+sent. Search stays closed for this turn. Commands and attached tools
+may pause to prevent switching routes. Use `/details` to check the
+failed request. A service error alone does not establish a rate limit.
 
 If a configured tool cannot send, check your connection and
 `/permissions`. The chat stays open. Review any uncertain outcome
 before repeating the request.
+
+A row such as `web_search ✓ completed` means
+the search service returned readable text. The host cannot infer a
+result count from that text. The search itself opened no pages.
+A separate page read can follow. A personal-key search distinguishes
+results from an empty list and an unreadable response. Its row retains
+the send status and any warning about possible credits.
 
 Open `/details` on a completed call. **Sources for this turn** distinguishes
 a hit or server excerpt, an attempted page, a read and a truncated

@@ -758,6 +758,7 @@ description, so the two must change together.
 | Class | Model-facing text |
 |---|---|
 | Local chat search limit ([ADR-0225](../../decisions/0225-keep-web-evidence-at-the-turn-limit.md)) | Search limit reached for this turn. This search was not sent. Answer from available results, state any gaps and do not retry. |
+| Local skip after a failed search ([ADR-0260](../../decisions/0260-finish-chat-after-a-failed-search.md)) | The previous search failed. This search was not sent. Answer from available results, state any gaps and do not retry or switch services. |
 | Local chat page limit | Page limit reached for this turn. This page was not requested. Use the available evidence, state any gaps and do not retry. |
 | `user` | The user declined this tool call. Nothing was run or changed, and the call must not be repeated. Stop this action and wait for new instructions. Do not retry by changing content, targets or tools, or by creating parent folders. *(+ ` The user's reason: "<their words>"` when they gave one.)* A declined class F command also adds `For future authorized file operations use make_directory, move_file or delete_file.` |
 | `mode` | This action is not available in the current mode *(+ ` (<mode label>)`, e.g. `plan mode is read-only`)*. Nothing was run or changed. Describe what you would do, so the user can switch modes or do it themselves. |

@@ -436,6 +436,13 @@ for [project Search](chat-session.md#interactive-web-access) is a separate
 action. Review the affected project count before replacing or removing
 a key. Replacement requires a fresh choice in each project.
 
+After **Permission store changed**, a fresh account has its own
+[review and test history](../shared-core/database-schema.md#mcp-authority-store--mvp-9).
+Earlier keys stay inaccessible. Check prior charges with Exa. To remove
+the separate key, use **Remove key** while this store is active.
+Restoring or replacing the permissions file can leave the separate key
+in the OS keychain without access through this menu.
+
 ## Model picker and preferences
 
 For a published built-in, model details and human-readable listings distinguish
