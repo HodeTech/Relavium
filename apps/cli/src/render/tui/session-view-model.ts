@@ -215,6 +215,8 @@ export type TranscriptEntry =
       readonly disclosure?: {
         readonly id: string;
         readonly summary: string;
+        /** Context restrictions remain visible even when the history receipt is folded. */
+        readonly warning?: string;
         readonly expanded?: boolean;
         readonly mouse?: boolean;
       };

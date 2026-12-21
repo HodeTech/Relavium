@@ -158,21 +158,26 @@ export function TranscriptRow(
   const { line, grid, color } = props;
   const accent = line.margin === 'yourTurn' && line.style === 'user';
   const disclosure = line.action?.kind === 'tool-group';
-  const note = disclosure && line.margin === 'notice';
+  // SGR faint alone can leave the default foreground unchanged. Use the
+  // palette's secondary ink for the entire heading, including its margin.
+  const note = disclosure && !line.toolOrigin;
+  const noteStyle = note ? colorProps(color, ROLE_COLOUR.secondary) : undefined;
   return (
     <MarginRow
       role={line.margin}
       grid={grid}
       form={props.form}
       mark={
-        accent ? colorProps(color, ROLE_COLOUR.accent) : transcriptStyleProps(line.style, color)
+        noteStyle ??
+        (accent ? colorProps(color, ROLE_COLOUR.accent) : transcriptStyleProps(line.style, color))
       }
       markEmphasis={accent ? 'bold' : undefined}
     >
       <Text
-        {...(line.toolOrigin || line.style === 'summary' || (line.style === 'notice' && !note)
-          ? {}
-          : transcriptStyleProps(line.style, color))}
+        {...(noteStyle ??
+          (line.toolOrigin || line.style === 'summary' || line.style === 'notice'
+            ? {}
+            : transcriptStyleProps(line.style, color)))}
         wrap={props.form === 'word' ? 'wrap' : 'truncate-end'}
       >
         {disclosure && !note ? (

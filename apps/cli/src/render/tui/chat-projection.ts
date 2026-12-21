@@ -745,7 +745,7 @@ type NoteDisclosure = NonNullable<Extract<TranscriptEntry, { role: 'notice' }>['
 
 /** Reserve space for an action before clipping a long informational summary.
  * Only the measured heading is clickable. Expanded text remains selectable. */
-function noteHeading(note: NoteDisclosure, cols: number): DisplayLine {
+function noteHeading(note: NoteDisclosure, cols: number): DisplayLine[] {
   const plain = plainFormInForce();
   const separator = legendSeparator(plain);
   const marker = note.expanded ? '[-] ' : '[+] ';
@@ -755,20 +755,22 @@ function noteHeading(note: NoteDisclosure, cols: number): DisplayLine {
   );
   const toggle = note.expanded ? 'collapse' : 'expand';
   const click = 'Click to ' + toggle;
-  const hints = note.mouse
-    ? [click + separator + '/details', click, '/details']
-    : ['/details' + separator + 't to ' + toggle, '/details'];
+  const primary = note.mouse ? click : '/details when idle';
   const label = marker + summary;
-  const suffix = [...hints.map((hint) => separator + hint), ' /details'].find(
-    (hint) => displayWidth(label + hint) <= cols,
+  const available = cols - displayWidth(label);
+  const fallback = separator + primary;
+  const suffix = [fallback, ' ' + primary, separator + '/details', ' /details'].find(
+    (hint) => displayWidth(hint) <= available,
   );
-  const fallback = separator + (note.mouse ? click : '/details');
   // A saved interruption can need every column for the instruction to check effects.
   // Prefer the complete label to a hint when the hint alone would force truncation.
-  const hint =
-    suffix ?? (displayWidth(label) > cols && displayWidth(fallback) + 16 <= cols ? fallback : '');
+  const hint = suffix ?? (available < 0 && displayWidth(fallback) + 16 <= cols ? fallback : '');
   const text = clipLine(label, Math.max(0, cols - displayWidth(hint)), plain ? '...' : '…') + hint;
-  return { text, style: 'notice', margin: 'notice', action: { kind: 'tool-group', id: note.id } };
+  // At widths below the interactive floor keep counts and recovery steps intact.
+  const protectedLabel = note.id === 'resume:history' || note.id.startsWith('resume:stop:');
+  return hangingRows(protectedLabel && !suffix ? label : text, 'notice', cols, 'notice').map(
+    (row) => ({ ...row, action: { kind: 'tool-group', id: note.id } }),
+  );
 }
 
 /** The disclosure is a read-only action on this measured row. Prefer one line.
@@ -929,8 +931,20 @@ function entryRows(
     );
   if (entry.role === 'notice') {
     const header =
-      entry.disclosure?.expanded === undefined ? [] : [noteHeading(entry.disclosure, cols)];
-    if (entry.disclosure?.expanded === false) return header;
+      entry.disclosure?.expanded === undefined ? [] : noteHeading(entry.disclosure, cols);
+    if (entry.disclosure?.expanded === false) {
+      const warning = entry.disclosure.warning;
+      if (warning)
+        header.push(
+          ...hangingRows(
+            warning.replaceAll(' · ', legendSeparator(plainFormInForce())),
+            'hint',
+            cols,
+            'notice',
+          ),
+        );
+      return header;
+    }
     return header.concat(
       noticeLines(
         entry.launches

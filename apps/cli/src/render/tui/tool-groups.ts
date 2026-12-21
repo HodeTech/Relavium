@@ -213,7 +213,14 @@ export function useToolGroups(
       }
       openedByClick.current = currentExpanded().has(action.id) ? undefined : action.id;
       owner.toggleToolGroup(action.id);
-      // Keep the disclosure in place, rather than following the newly grown tail.
+      const row = event.row - 1 - geometry.top + frame.firstRow;
+      if (frame.lines[row]?.margin === 'notice') {
+        // A click already restored the pre-gesture follow state. Keep it for
+        // notes unless following the new tail would scroll the heading away.
+        // onFrame still reflows a reader who deliberately scrolled up.
+        const after = liveFrame();
+        if (after && after.lines.length - row <= geometry.height) return undefined;
+      }
       return frame.firstRow;
     },
   };

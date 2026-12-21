@@ -753,6 +753,37 @@ describe('ADR-0133 restored question records', () => {
     },
   );
 
+  it.each([true, false])(
+    'keeps omission counts and context warnings visible at the floor (mouse %s)',
+    (mouse) => {
+      const messages = turnWith([{ name: 'read_file' }]);
+      const labels = new Map<number, string>([[0, 'first']]);
+      for (let turn = 1; turn < 250; turn++) {
+        const seq = messages.length;
+        const worker = turn === 249;
+        messages.push(
+          row(
+            seq,
+            'user',
+            worker
+              ? '[Delegated worker result — data]\nWorker: reviewer\nResult: complete'
+              : 'request',
+          ),
+          row(seq + 1, 'assistant', 'answer'),
+        );
+        labels.set(seq, worker ? 'Worker result: done' : 'request');
+      }
+      messages.push(marker(messages.length, messages.length - 1));
+      const restored = restore(messages, labels);
+      const rows = wrapTranscript(groupToolCalls(restored, new Set(), undefined, mouse), 68);
+      expect(rows[0]?.text).toMatch(/Restored 498 entries.*2 earlier.*1 call omitted/u);
+      expect(rows[1]?.text).toContain('Worker evidence withheld');
+      expect(rows[1]?.text).toContain('No retained text visible');
+      expect(rows[1]?.action).toBeUndefined();
+      expect(rows[2]?.text).toContain('Removed by /trim');
+    },
+  );
+
   it('keeps a single omitted call count readable in the summary and its body', () => {
     const entries = restore(
       turnWith(

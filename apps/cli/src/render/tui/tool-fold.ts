@@ -5,15 +5,20 @@ import type { ToolDisplay } from './tool-display.js';
 export const NO_EXPANDED_GROUPS: ReadonlySet<string> = new Set();
 
 type ToolEntry = Extract<TranscriptEntry, { role: 'tools' }>;
-const projectionCache = new WeakMap<
-  readonly TranscriptEntry[],
-  {
-    displays: ReadonlyMap<string, ToolDisplay> | undefined;
-    expanded: ReadonlySet<string>;
-    mouse: boolean;
-    entries: readonly TranscriptEntry[];
-  }
->();
+// Details and click validation use a keyboard projection. They must not evict
+// the pointer surface's wrapped rows while inspecting the same transcript.
+const makeProjectionCache = () =>
+  new WeakMap<
+    readonly TranscriptEntry[],
+    {
+      displays: ReadonlyMap<string, ToolDisplay> | undefined;
+      expanded: ReadonlySet<string>;
+      entries: readonly TranscriptEntry[];
+    }
+  >();
+
+const pointerCache = makeProjectionCache();
+const keyboardCache = makeProjectionCache();
 
 export function toolOutcome(call: ToolCallView, display?: ToolDisplay): ToolDisplay['outcome'] {
   if (display) return display.outcome;
@@ -95,9 +100,9 @@ export function groupToolCalls(
   displays?: ReadonlyMap<string, ToolDisplay>,
   mouse = false,
 ): readonly TranscriptEntry[] {
+  const projectionCache = mouse ? pointerCache : keyboardCache;
   const cached = projectionCache.get(transcript);
-  if (cached?.expanded === expanded && cached.displays === displays && cached.mouse === mouse)
-    return cached.entries;
+  if (cached?.expanded === expanded && cached.displays === displays) return cached.entries;
   const output: TranscriptEntry[] = [];
   let pending: ToolCallView[] = [];
   let first: ToolEntry | undefined;
@@ -189,7 +194,7 @@ export function groupToolCalls(
     output.length === transcript.length && output.every((entry, i) => transcript[i] === entry)
       ? transcript
       : output;
-  projectionCache.set(transcript, { expanded, displays, entries, mouse });
+  projectionCache.set(transcript, { expanded, displays, entries });
   return entries;
 }
 

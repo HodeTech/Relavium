@@ -133,7 +133,7 @@ describe('interactive tool groups in both chat hosts', () => {
   });
 
   it.each(['hosted', 'standalone'] as const)(
-    '%s: each live note is a single dim row with its own click target and readable original',
+    '%s: each live note is a single gray row with its own click target and readable original',
     async (host) => {
       const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
       const m = await mount(
@@ -144,20 +144,20 @@ describe('interactive tool groups in both chat hosts', () => {
       m.store.notice(
         REVIEWER_NOTICES.startOn,
         undefined,
-        'Reviewer is on · Can approve by mistake',
+        'Reviewer on · Extra call may approve in error',
       );
       m.store.notice('Workspace context sent · /cost', undefined, 'Workspace context sent');
       m.store.notice(REVIEWER_NOTICES.firstApproval);
       await vi.waitFor(() => expect(m.text()).toContain('A command is running'));
       const at = (phrase: string) => m.frame().findIndex((row) => row.includes(phrase));
-      const first = at('Reviewer is on');
+      const first = at('Reviewer on');
       expect(m.frame()[first - 1]).toContain('selam nasılsın?');
       expect(at('Workspace context sent')).toBe(first + 1);
       expect(at('A command is running')).toBe(first + 2);
       for (const row of [first, first + 1]) {
         expect(m.frame()[row]).toContain('Click to expand');
         const ink = m.cells()[row]?.filter((cell) => cell.char.trim() !== '');
-        expect(ink?.every((cell) => cell.style.dim && !cell.style.bold)).toBe(true);
+        expect(ink?.every((cell) => cell.style.fg === '90' && !cell.style.bold)).toBe(true);
       }
       expect(m.text()).not.toMatch(/separate model request|\/cost/u);
       const click = async (phrase: string) => {
@@ -168,21 +168,26 @@ describe('interactive tool groups in both chat hosts', () => {
         m.key(`\x1b[<0;55;${row}m`);
         await m.settle();
       };
-      await click('Reviewer is on');
+      await click('Reviewer on');
       await vi.waitFor(() => expect(m.text()).toContain('separate model request'));
       expect(m.text()).toContain('Click to collapse');
       expect(m.text()).not.toContain('/cost');
-      await click('Reviewer is on');
+      await click('Reviewer on');
       await vi.waitFor(() => expect(m.text()).not.toContain('separate model request'));
       await click('Workspace context sent');
       await vi.waitFor(() => expect(m.text()).toContain('/cost'));
       expect(m.text()).not.toContain('separate model request');
+      await click('Workspace context sent');
+      await vi.waitFor(() => expect(m.text()).not.toContain('/cost'));
+      for (let i = 0; i < 25; i++) m.store.appendUser('Message ' + i);
+      await vi.waitFor(() => expect(m.text()).toContain('Message 24'));
+      expect(m.text()).not.toContain('New messages below');
     },
   );
 
   it('preserves full inline notices and fits the keyboard hint into a single plain row without mouse support', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
-    store.notice(REVIEWER_NOTICES.startOn, undefined, 'Reviewer is on');
+    store.notice(REVIEWER_NOTICES.startOn, undefined, 'Reviewer on');
     expect(store.getSnapshot().state.transcript).toEqual([
       { role: 'notice', text: REVIEWER_NOTICES.startOn },
     ]);
@@ -199,10 +204,12 @@ describe('interactive tool groups in both chat hosts', () => {
         chatGrid(80),
         false,
       );
-    expect(rows(true)[0]?.text).toContain('Click to expand');
+    const pointer = rows(true);
+    expect(pointer[0]?.text).toContain('Click to expand');
     const keyboard = rows(false);
     expect(keyboard).toHaveLength(1);
-    expect(keyboard[0]?.text).toMatch(/Review .*\.\.\. \| \/details$/u);
+    expect(rows(true)).toBe(pointer);
+    expect(keyboard[0]?.text).toMatch(/Review .*\.\.\. \| \/details when idle$/u);
     expect(keyboard[0]?.text).not.toContain('Click');
     expect(transcriptDocument(source)).toContain('Original disclosure');
   });

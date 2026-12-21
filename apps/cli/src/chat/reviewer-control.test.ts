@@ -198,13 +198,16 @@ describe('the port a chat holds', () => {
     expect(spoken.store.getSnapshot().state.transcript).toMatchObject([
       {
         text: spoken.notices[0],
-        disclosure: { summary: 'Reviewer is on · Can approve by mistake' },
+        disclosure: { summary: 'Reviewer on · Extra call may approve in error' },
       },
     ]);
     const observing = control(shadow);
     observing.control.typedTurn([TYPED]);
     expect(observing.store.getSnapshot().state.transcript).toMatchObject([
-      { text: observing.notices[0], disclosure: { summary: 'Reviewer in shadow · No approvals' } },
+      {
+        text: observing.notices[0],
+        disclosure: { summary: 'Shadow review · Extra model call, no approvals' },
+      },
     ]);
   });
 });

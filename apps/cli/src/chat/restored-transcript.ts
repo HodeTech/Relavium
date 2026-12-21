@@ -251,7 +251,10 @@ export function restoreSessionTranscript(options: {
   const visibleCalls = selected.reduce((count, unit) => count + (unit.tools?.length ?? 0), 0);
   const omitted = total - visible;
   const retained = selected.some((unit) => regionOf(unit) === 'retained');
-  const notice = (text: string, disclosure?: { id: string; summary: string }): TranscriptEntry => ({
+  const notice = (
+    text: string,
+    disclosure?: { id: string; summary: string; warning?: string },
+  ): TranscriptEntry => ({
     role: 'notice',
     text,
     ...(disclosure && options.transcriptBound !== INLINE_TRANSCRIPT_BOUND ? { disclosure } : {}),
@@ -271,13 +274,15 @@ export function restoreSessionTranscript(options: {
       : []),
     ...(omitted ? [`${omitted} earlier`] : []),
     ...(hiddenCalls ? [`${hiddenCalls} ${callWord(hiddenCalls)} omitted`] : []),
+  ].join(' · ');
+  const warning = [
     ...(withheld ? ['Worker evidence withheld'] : []),
     ...(retained ? [] : ['No retained text visible']),
   ].join(' · ');
   const entries: TranscriptEntry[] = [
     notice(
       `Restored ${visible} history entries${omittedNotice} ${toolNotice}Display limits do not change model context.${withheld ? ' Earlier worker evidence and related text are withheld from model context.' : ''}${retained ? '' : ' No retained conversation text is visible.'}`,
-      { id: 'resume:history', summary: overview },
+      { id: 'resume:history', summary: overview, ...(warning ? { warning } : {}) },
     ),
   ];
   if (policy !== undefined) entries.push(notice(policy));
