@@ -726,13 +726,68 @@ function hangingRows(
  */
 export const CHAT_PROSE_COLUMNS = 84;
 
+export interface PaintedReply {
+  readonly columns: number;
+  readonly color: boolean;
+  readonly rows: readonly DisplayLine[];
+}
+
+const readingFrames = new WeakMap<TranscriptEntry, PaintedReply>();
+
+/** A clipped paragraph can wrap at a different word than its full layout. On the first
+ * reading gesture keep exactly the painted suffix, including styles. Join only when
+ * the entire suffix matches the same text, allowing for spaces consumed by wrapping. */
+function pinPaintedRows(rows: DisplayLine[], frame: PaintedReply): DisplayLine[] {
+  const tail = frame.rows;
+  if (
+    !tail.length ||
+    tail.length > rows.length ||
+    tail.every((row, i) => row.text === rows[rows.length - tail.length + i]?.text)
+  )
+    return rows;
+  const code = tail.every((row) => row.text.startsWith('│ '));
+  const suffix = tail
+    .map((row) => (code ? row.text.slice(2) : row.text))
+    .join('')
+    .replace(/ /gu, '');
+  let left = suffix.length;
+  if (!left) return rows;
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index];
+    if (!row) return rows;
+    let at = row.text.length;
+    const start = code && row.text.startsWith('│ ') ? 2 : 0;
+    while (at > start && left > 0) {
+      const c = row.text.charAt(--at);
+      if (c !== ' ' && c !== suffix.charAt(--left)) return rows;
+    }
+    if (left) continue;
+    const before = rows.slice(0, index);
+    if (row.text.slice(start, at).trim()) {
+      const text = row.text.slice(0, at);
+      let remaining = at;
+      const spans = row.spans?.flatMap((span) => {
+        if (remaining <= 0) return [];
+        const part = { ...span, text: span.text.slice(0, remaining) };
+        remaining -= part.text.length;
+        return [part];
+      });
+      before.push({ ...row, text, ...(spans ? { spans } : {}) });
+    }
+    return before.concat(tail);
+  }
+  return rows;
+}
+
 /** A paused answer keeps the live parser's provisional blocks, including a verbatim open table. */
 export function readingEntry(
   text: string,
   blocks: readonly MarkdownBlock[] | undefined,
+  painted: PaintedReply | undefined,
 ): TranscriptEntry {
   const entry: TranscriptEntry = { role: 'assistant', text };
   if (blocks) entryParseCache.set(entry, blocks);
+  if (painted) readingFrames.set(entry, painted);
   return entry;
 }
 
@@ -1145,6 +1200,11 @@ function wrapEntry(
     return speaker === undefined ? screened : speakerWord(screened, speaker);
   });
   // Blank Markdown bodies discarded above cannot own summary selections.
+  const frame = readingFrames.get(entry);
+  if (frame && frame.columns === Math.min(cols, CHAT_PROSE_COLUMNS) && frame.color === color) {
+    const pinned = pinPaintedRows(result, frame);
+    if (pinned !== result) return pinned;
+  }
   if (marks.length > 0 && result[0]?.style === 'assistant') sourceGroups.set(result, marks);
   return result;
 }

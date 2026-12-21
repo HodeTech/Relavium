@@ -1,4 +1,5 @@
-import { readingEntry } from './chat-projection.js';
+import { readingEntry, type PaintedReply } from './chat-projection.js';
+
 import type { ChatStoreSnapshot } from './chat-store.js';
 import {
   reduceScroll,
@@ -7,6 +8,11 @@ import {
   type ScrollState,
 } from './scroll.js';
 import type { SessionViewState, TranscriptEntry } from './session-view-model.js';
+
+const frames = new WeakMap<SessionViewState, PaintedReply>();
+export function pinReplyFrame(state: SessionViewState, frame: PaintedReply): void {
+  frames.set(state, frame);
+}
 
 /** View-only snapshot of a running segment. Never feed it to the session, tools or acknowledgements. */
 export interface ReadingReply {
@@ -52,13 +58,13 @@ export function readReply(
   if (current(prior, state)) return prior;
   const existing = replies.get(state);
   if (existing) return existing;
-  const { text, blocks } = snapshot.markdown.readingProjection(snapshot.color);
+  const { text, blocks } = snapshot.readStream(snapshot.color);
   const reply: ReadingReply = {
     segment: state.liveToolCalls,
     turn: state.turnCount,
     started: state.turnStartedAtMs,
     length: state.turnText.length,
-    entry: readingEntry(text, blocks),
+    entry: readingEntry(text, blocks, frames.get(state)),
   };
   replies.set(state, reply);
   return reply;

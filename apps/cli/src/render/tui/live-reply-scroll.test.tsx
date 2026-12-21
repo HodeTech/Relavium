@@ -192,6 +192,7 @@ describe.each(['home', 'standalone'])('streaming in %s', (host) => {
         (_, i) => '- Line-' + String(i + 1).padStart(3, '0') + ' ' + 'line '.repeat(13),
       ).join('\n');
       await append(m, source);
+      expect(m.text()).toContain('Earlier text available with Page Up');
       m.key('\x1b[1;5H');
       await m.settle();
       expect(numbers(m)[0]).toBe('Line-001');
@@ -200,35 +201,39 @@ describe.each(['home', 'standalone'])('streaming in %s', (host) => {
       m.unmount();
     }
   });
-  it('keeps a pending table literal when navigating and selecting', async () => {
-    const m = await start(host, true);
-    try {
-      await append(
-        m,
-        '|Row|Data|\n|---|---|\n' +
-          Array.from(
-            { length: 30 },
-            (_, i) =>
-              '|' +
-              String(i + 101) +
-              '|' +
-              (i % 4 === 0 ? 'alpha beta gamma delta '.repeat(3) : 'Beta') +
-              '|',
-          ).join('\n'),
-      );
-      const before = m.frame().filter((row) => row.includes('|'));
-      expect(before.length).toBeGreaterThan(2);
-      m.key('\x1b[<64;30;8M');
-      await m.settle();
-      expect(m.frame().filter((row) => row.includes('|'))).toContain(before[0]);
-      expect(m.text()).not.toContain('│');
-      m.key('\x1b[<65;30;8M');
-      await m.settle();
-      expect(m.frame().filter((row) => row.includes('|'))).toEqual(before);
-    } finally {
-      m.unmount();
-    }
-  });
+  it.each(['', '\n'])(
+    'keeps a pending table literal when navigating and selecting (%j)',
+    async (ending) => {
+      const m = await start(host, true);
+      try {
+        await append(
+          m,
+          '|Row|Data|\n|---|---|\n' +
+            Array.from(
+              { length: 30 },
+              (_, i) =>
+                '|' +
+                String(i + 101) +
+                '|' +
+                (i % 4 === 0 ? 'alpha beta gamma delta '.repeat(3) : 'Beta') +
+                '|',
+            ).join('\n') +
+            ending,
+        );
+        const before = m.frame().filter((row) => row.includes('|'));
+        expect(before.length).toBeGreaterThan(2);
+        m.key('\x1b[<64;30;8M');
+        await m.settle();
+        expect(m.frame().filter((row) => row.includes('|'))).toContain(before[0]);
+        expect(m.text()).not.toContain('│');
+        m.key('\x1b[<65;30;8M');
+        await m.settle();
+        expect(m.frame().filter((row) => row.includes('|'))).toEqual(before);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
   it.each([true, false])(
     'copies exactly the live selection across growth (start in history %s)',
     async (mixed) => {
@@ -296,6 +301,137 @@ describe.each(['home', 'standalone'])('streaming in %s', (host) => {
       m.key('\x1b[<0;10;9M');
       await m.settle();
       expect(m.frame()[8]).toBe(previous);
+    } finally {
+      m.unmount();
+    }
+  });
+  it.each(['token', 'tool'])('copies the painted rows across an unpublished %s', async (event) => {
+    const copied: string[] = [];
+    const m = await start(host, true, copied);
+    try {
+      await append(m, lines(99));
+      const target = m.frame()[8]?.slice(8, 16);
+      expect(target).toMatch(/Line-\d+/u);
+      const next = { ...base, sequenceNumber: 3, nodeId: 'n', model: 'm' };
+      m.store.apply(
+        event === 'token'
+          ? { ...next, type: 'agent:token', token: '\n- Line-100' }
+          : { ...next, type: 'agent:tool_call', toolId: 'read_file', toolInput: {} },
+      );
+      m.key('\x1b[<0;9;9M');
+      await m.settle();
+      m.key('\x1b[<32;16;9M');
+      m.key('\x1b[<0;16;9m');
+      await m.settle();
+      expect(copied).toEqual([target]);
+    } finally {
+      m.unmount();
+    }
+  });
+  it.each(['**Answer** ', "The day's news. "])(
+    'selects the exact word under the pointer after %s',
+    async (prefix) => {
+      const copied: string[] = [];
+      const m = await start(host, true, copied);
+      try {
+        await append(
+          m,
+          prefix +
+            Array.from({ length: 1048 }, (_, i) => 'word' + String(i).padStart(4, '0')).join(' '),
+        );
+        const target = m.frame()[8]?.slice(6, 14);
+        expect(target).toMatch(/word\d+/u);
+        m.key('\x1b[<0;7;9M');
+        await m.settle();
+        m.key('\x1b[<32;14;9M');
+        m.key('\x1b[<0;14;9m');
+        await m.settle();
+        expect(copied).toEqual([target]);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+  it('reflows the current live source row on resize', async () => {
+    const m = await start(host, true);
+    try {
+      await append(
+        m,
+        Array.from(
+          { length: 80 },
+          (_, i) =>
+            '- Line-' + String(i + 1).padStart(3, '0') + ' ' + 'alpha beta gamma '.repeat(4),
+        ).join('\n'),
+      );
+      for (let i = 0; i < 4; i++) {
+        m.key('\x1b[5~');
+        await m.settle();
+      }
+      const first = numbers(m)[0];
+      expect(first).toBeDefined();
+      m.resize(100, 24);
+      await m.settle();
+      expect(numbers(m).slice(0, 2)).toContain(first);
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it('keeps the visible record and clears a stale highlight on table completion', async () => {
+    const m = await start(host, true);
+    try {
+      const table =
+        '|Key|Value|\n|---|---|\n' +
+        Array.from(
+          { length: 80 },
+          (_, i) =>
+            '|Line-' + String(i + 1).padStart(3, '0') + '|' + 'alpha beta gamma '.repeat(5) + '|',
+        ).join('\n');
+      await append(m, table);
+      m.key('\x1b[5~');
+      await m.settle();
+      const first = numbers(m)[0];
+      expect(first).toBeDefined();
+      m.key('\x1b[<0;8;9M');
+      await m.settle();
+      m.key('\x1b[<32;15;9M');
+      m.key('\x1b[<0;15;9m');
+      await m.settle();
+      m.store.apply({
+        ...base,
+        type: 'session:turn_completed',
+        sequenceNumber: 3,
+        stopReason: 'stop',
+        tokensUsed: { input: 1, output: 1 },
+      });
+      await m.settle();
+      expect(numbers(m).slice(0, 2), m.text()).toContain(first);
+      expect(
+        m
+          .cells()
+          .slice(2, 15)
+          .flat()
+          .some((c) => c.style.inverse),
+      ).toBe(false);
+    } finally {
+      m.unmount();
+    }
+  });
+
+  it.each(['list', 'fence'])('keeps the last open %s in place across a press', async (kind) => {
+    const m = await start(host, true);
+    try {
+      const answer =
+        kind === 'list'
+          ? lines(100) + '\n\n'
+          : '\x60\x60\x60ts\n' +
+            Array.from({ length: 1048 }, (_, i) => 'word' + String(i).padStart(4, '0')).join(' ');
+      await append(m, answer);
+      const target = m.frame()[8];
+      expect(target).toMatch(/word|Line-/u);
+      m.key('\x1b[<0;9;9M');
+      await m.settle();
+      expect(m.frame()[8]).toBe(target);
     } finally {
       m.unmount();
     }

@@ -254,6 +254,7 @@ function ChatRegion(
           readonly scroll: ScrollState;
           readonly expandedToolGroups?: ReadonlySet<string>;
           readonly onToolFrame?: (frame: ToolInteractionFrame) => void;
+          readonly onReplyReflow?: (offset: number) => void;
           /** The active mouse selection, document-ordered (2.6.F Step 6). */
           readonly selection?: SelectionRange | undefined;
           readonly onMeasure: (geom: ViewportGeometry) => void;
@@ -1648,6 +1649,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
                     scroll,
                     expandedToolGroups: groups.expanded,
                     onToolFrame: groups.onFrame,
+                    onReplyReflow: (offset: number) => {
+                      if (scrollRef.current !== scroll) return;
+                      cancelSelectionDrag();
+                      applySelection(undefined);
+                      applyScroll({ ...scroll, offset });
+                    },
                     // Document-ordered here, once: the viewport draws it, `copySelection` re-derives it for the clipboard.
                     ...(selection === undefined
                       ? {}

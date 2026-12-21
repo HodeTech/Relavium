@@ -564,7 +564,13 @@ export function layoutMarkdown(
     const markLine =
       mark &&
       ((at: number, index: number, first: number, rest: number) =>
-        mark(result.length + at, blockIndex, index + 1, first, rest));
+        mark(
+          result.length + at,
+          blockIndex,
+          block.tableSource ? Math.max(0, index - 1) : index + 1,
+          first,
+          rest,
+        ));
     // Header, separator, fence language and rules precede any authored body row.
     if (block.kind === 'table' || block.kind === 'rule' || (block.kind === 'code' && block.info))
       mark?.(result.length, blockIndex, 0);

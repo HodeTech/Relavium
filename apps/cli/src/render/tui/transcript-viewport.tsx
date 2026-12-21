@@ -34,6 +34,7 @@ export interface TranscriptViewportProps {
   /** The full transcript already flattened to the grid's rows (`transcriptRows`, at {@link ChatGrid.content}). */
   readonly lines: readonly DisplayLine[];
   /** Bounded, already screened tail while following. Keep the completed layout cached. */
+  readonly clipped?: boolean;
   readonly live?: readonly DisplayLine[] | undefined;
   /**
    * The chat's grid the rows were laid for (MVP-11 unit 9): each row is drawn as its margin cell and its content cell. The viewport's box stays
@@ -123,8 +124,13 @@ export function TranscriptViewport(props: Readonly<TranscriptViewportProps>): Re
   // frozen offset (Step 4b-2). `windowLines` re-clamps too (belt-and-suspenders against a stale offset).
   // A blank separator matches entryGap on completion. Slice only visible rows, even in very long chats.
   const tail = props.live?.length && height > 0 ? props.live.slice(-height) : [];
-  if (tail.length && tail.length < height && props.lines.length)
-    tail.unshift({ style: 'assistant', text: '' });
+  // A tall screen can have more rows than the bounded preview. Do not imply continuity
+  // between a partial paragraph and history when a source cut is visible.
+  if (tail.length && tail.length < height) {
+    if (props.clipped)
+      tail.unshift({ style: 'notice', muted: true, text: 'Earlier text available with Page Up' });
+    else if (props.lines.length) tail.unshift({ style: 'assistant', text: '' });
+  }
   const historyHeight = height - tail.length;
   const offset = effectiveOffset(props.scroll, {
     totalLines: props.lines.length,

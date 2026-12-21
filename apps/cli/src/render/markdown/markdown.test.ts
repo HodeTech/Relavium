@@ -122,3 +122,29 @@ describe('full-screen text while streaming', () => {
     expect(stream.viewportTail(68, 24, color).map((line) => line.text)).toEqual(['Another answer']);
   });
 });
+
+it.each([true, false])('keeps the break after a full source row (color %s)', (color) => {
+  const stream = new MarkdownStream();
+  const source = ('word '.repeat(13) + 'end ').repeat(60);
+  stream.append(source);
+  stream.viewportTail(68, 15, color);
+  stream.append('next sentence');
+  const end = stream.viewportTail(68, 15, color);
+  expect(end.at(-1)?.text).toBe('next sentence');
+  expect(end.at(-2)?.text).toMatch(/end$/u);
+});
+it('keeps the absolute tab origin and a bounded single cluster', () => {
+  const stream = new MarkdownStream();
+  stream.append('x'.repeat(4013));
+  stream.viewportTail(68, 15, false);
+  stream.append('\tX');
+  expect(stream.viewportTail(68, 15, false).at(-1)?.text).toMatch(/x {3}X$/u);
+  stream.reset();
+  stream.append('a' + '\u0301'.repeat(8200));
+  expect(
+    stream
+      .viewportTail(68, 15, false)
+      .map((row) => row.text)
+      .join('').length,
+  ).toBeLessThanOrEqual(4000);
+});

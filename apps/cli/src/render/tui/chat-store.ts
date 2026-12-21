@@ -192,8 +192,9 @@ export interface ChatStoreSnapshot {
   readonly queueControls: QueueControls | undefined;
   readonly markdown: Pick<
     MarkdownStream,
-    'tail' | 'plainTail' | 'sourceTail' | 'elided' | 'readingProjection' | 'viewportTail'
+    'tail' | 'plainTail' | 'sourceTail' | 'elided' | 'viewportTail'
   >;
+  readonly readStream: ReturnType<MarkdownStream['reader']>;
   readonly displaySuspended: boolean;
   readonly state: SessionViewState;
   /** The active chat mode (ADR-0057) — REPL-set (Shift+Tab / `/mode`), shown in the footer. */
@@ -802,6 +803,7 @@ export function createChatStore(
     queue,
     queueControls,
     markdown,
+    readStream: markdown.reader(),
     displaySuspended: false,
     state,
     mode,
@@ -883,6 +885,7 @@ export function createChatStore(
       tick: tickCount,
       color,
       markdown,
+      readStream: markdown.reader(),
       displaySuspended: terminal.overflowed,
     };
     for (const listener of listeners) {

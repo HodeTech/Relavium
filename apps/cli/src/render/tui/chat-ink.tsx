@@ -279,6 +279,8 @@ import {
   stripTerminalControls,
   transcriptRows,
   transcriptScrollGeometry,
+  transcriptAnchor,
+  reflowTranscriptOffset,
   transcriptSelectionText,
   CHAT_PROSE_COLUMNS,
   type DockedTurnRow,
@@ -330,6 +332,7 @@ import {
 } from './scroll.js';
 import {
   readReply,
+  pinReplyFrame,
   readingTranscript,
   moveTranscript,
   withReading,
@@ -655,6 +658,7 @@ interface ChatViewProps {
         readonly scroll: ScrollState;
         readonly expandedToolGroups?: ReadonlySet<string>;
         readonly onToolFrame?: (frame: ToolInteractionFrame) => void;
+        readonly onReplyReflow?: (offset: number) => void;
         readonly onMeasure: (geom: ViewportGeometry) => void;
       }
     | undefined;
@@ -1860,6 +1864,30 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     // `grid` is rebuilt every render; its content width is what the rows depend on.
     [fullScreen, grid.content, displayedTranscript, color, props.toolDisplays, plain],
   );
+  // Resizing or completing a table changes the physical row count. Keep the same logical
+  // source row under the reader and drop the old cell selection before accepting another gesture.
+  const parked = useRef<
+    { scroll: ScrollState; lines: readonly DisplayLine[]; width: number } | undefined
+  >(undefined);
+  useLayoutEffect(() => {
+    const before = parked.current;
+    const scroll = viewport?.scroll;
+    const reading = scroll?.reading && displayedTranscript !== presentedTranscript;
+    parked.current =
+      reading && wrappedTranscript
+        ? { scroll, lines: wrappedTranscript, width: grid.content }
+        : undefined;
+    if (
+      !before ||
+      before.scroll !== scroll ||
+      !wrappedTranscript ||
+      (reading && before.width === grid.content)
+    )
+      return;
+    const point = transcriptAnchor(before.lines, scroll.offset);
+    const offset = point && reflowTranscriptOffset(wrappedTranscript, point);
+    viewport?.onReplyReflow?.(offset ?? scroll.offset);
+  });
   // A durable host always supplies its own verified label. A transcript
   // preview without a host has no editable or persisted name.
   const firstLine = props.chatTitle === undefined ? firstUserLine(state.transcript) : undefined;
@@ -1954,11 +1982,26 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
         <TranscriptViewport
           lines={wrappedTranscript}
           live={streamingRows}
+          clipped={!!streamingRows && state.liveTokensTruncated && props.markdown?.elided === true}
           grid={grid}
           color={color}
           scroll={viewport.scroll}
           selection={viewport.selection}
-          onMeasure={viewport.onMeasure}
+          onMeasure={(geometry) => {
+            if (
+              streamingRows &&
+              state.liveTokensTruncated &&
+              geometry.height > 0 &&
+              streamingRows.length >= geometry.height
+            ) {
+              pinReplyFrame(state, {
+                columns: Math.min(CHAT_PROSE_COLUMNS, grid.content),
+                color,
+                rows: streamingRows.slice(-geometry.height),
+              });
+            }
+            viewport.onMeasure(geometry);
+          }}
           terminalRows={viewport.rows}
           onDisplay={(firstRow, endRow, measuredWidth) => {
             // Only completed entries participate in host actions and delivery acknowledgements.
@@ -4655,6 +4698,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           scroll,
           expandedToolGroups: groups.expanded,
           onToolFrame: groups.onFrame,
+          onReplyReflow: (offset: number) => {
+            if (scrollRef.current !== scroll) return;
+            cancelSelectionDrag();
+            applySelection(undefined);
+            applyScroll({ ...scroll, offset });
+          },
           // Document-ordered here, once: the viewport draws it, `copySelection` re-derives it for the clipboard.
           ...(selection === undefined ? {} : { selection: normalizeSelection(selection) }),
           // Lift the viewport's live geometry into the ref the scroll keymap reduces against (no re-render).

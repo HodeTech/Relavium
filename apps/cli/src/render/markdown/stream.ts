@@ -2541,6 +2541,10 @@ class CanonicalInlineCheckpoint {
  * the per-frame API. A resize only invalidates the one bounded layout cache.
  */
 export class MarkdownStream {
+  private simpleProse = true;
+  private flow:
+    | { columns: number; rows: number; chunks: number; closed: string[]; raw: string }
+    | undefined;
   private headingContent:
     | { offset: number; body: number; at: number; content: HeadingContent }
     | undefined;
@@ -2552,10 +2556,6 @@ export class MarkdownStream {
   private openingInfo: { at: number; mode: 'run' | 'info' } | undefined;
   private invalidOpening = false;
   private source: string[] = [];
-  private flowing:
-    | { columns: number; rows: number; color: boolean; consumed: number; lines: string[] }
-    | undefined;
-  private simpleProse = true;
   private sourceLength = 0;
   private sourceWindow = '';
   private clippedSource: string | undefined;
@@ -2577,7 +2577,13 @@ export class MarkdownStream {
   private inline = new CanonicalInlineCheckpoint(this.columns);
   private generation = 0;
   private cached:
-    | { generation: number; columns: number; rows: number; lines: readonly MarkdownDisplayLine[] }
+    | {
+        generation: number;
+        viewport: boolean;
+        columns: number;
+        rows: number;
+        lines: readonly MarkdownDisplayLine[];
+      }
     | undefined;
   private blockWork = 0;
   private semanticWork = 0;
@@ -2653,10 +2659,58 @@ export class MarkdownStream {
     return this.inline.textWork;
   }
 
-  plainTail(columns: number, maxRows: number): readonly MarkdownDisplayLine[] {
+  /** Keep the start of a clipped paragraph still across small appends. This gives the
+   * word wrapper a stable origin without retaining an unbounded row or losing tabs. */
+  private visibleSource(viewport: boolean): string {
+    const text = this.sourceTail();
+    if (!viewport || this.sourceLength <= LIVE_SOURCE_LIMIT) return text;
+    const step = 512;
+    const skipped = Math.ceil((this.sourceLength - LIVE_SOURCE_LIMIT) / step) * step;
+    const clipped = sourceTail(text, this.sourceLength - skipped);
+    return this.columns.secondRegionalIndicator(this.sourceLength - clipped.length)
+      ? clipped.slice(2)
+      : clipped;
+  }
+
+  viewportTail(columns: number, rows: number, color: boolean): readonly MarkdownDisplayLine[] {
+    if (!Number.isSafeInteger(columns) || columns < 1 || !Number.isSafeInteger(rows) || rows < 1)
+      return [];
+    if (this.simpleProse && this.sourceLength > LIVE_SOURCE_LIMIT && columns <= 256) {
+      const lines = this.proseRows(columns, rows);
+      if (lines) return lines;
+    }
+    return color ? this.tail(columns, rows, true) : this.plainTail(columns, rows, true);
+  }
+
+  /** Rewrap the last source row only. Keep its raw break spaces, even when wrapping
+   * consumes them without drawing a following row. Fall back for oversized or replaced cells. */
+  private proseRows(columns: number, rows: number): readonly MarkdownDisplayLine[] | undefined {
+    const previous = this.flow;
+    const state =
+      previous && previous.columns === columns && previous.rows === rows
+        ? previous
+        : { columns, rows, chunks: 0, closed: [], raw: '' };
+    const source = state.raw + this.source.slice(state.chunks).join('');
+    const lines = wrapText(source, columns, true);
+    const last = lines.pop() ?? '';
+    const start = source.lastIndexOf(last);
+    if (start < 0 || source.length - start > LIVE_SOURCE_LIMIT) {
+      this.simpleProse = false;
+      this.flow = undefined;
+      return undefined;
+    }
+    const closed = state.closed.concat(lines).slice(-rows);
+    this.flow = { columns, rows, chunks: this.source.length, closed, raw: source.slice(start) };
+    return closed
+      .concat(last)
+      .slice(-rows)
+      .map((text) => ({ text, spans: [{ text }] }));
+  }
+
+  plainTail(columns: number, maxRows: number, viewport = false): readonly MarkdownDisplayLine[] {
     if (!Number.isFinite(columns) || columns < 1 || !Number.isFinite(maxRows) || maxRows < 1)
       return [];
-    const source = this.sourceTail();
+    const source = this.visibleSource(viewport);
     const spaces = this.columns.tabSpaces(
       this.sourceLength - source.length,
       this.sourceLength,
@@ -2673,11 +2727,11 @@ export class MarkdownStream {
   append(chunk: string): void {
     if (!chunk) return;
     const initialOffset = this.sourceLength;
-    // Keep the same word boundaries as a finalized, unstyled paragraph, even past the live
-    // source window. Anything that may interpret as Markdown stays with the semantic projection.
+    // Only a single unstyled paragraph with no tab, combining sequence or markup
+    // is eligible for the exact raw-row continuation below.
     if (
       this.simpleProse &&
-      ((!this.sourceLength && !/^\p{L}/u.test(chunk)) || /[^\p{L}\p{N} .,;!?:]/u.test(chunk))
+      ((!this.sourceLength && !/^\p{L}/u.test(chunk)) || /[^\p{L}\p{N} .,;!?:’'-]/u.test(chunk))
     )
       this.simpleProse = false;
     this.source.push(chunk);
@@ -3371,18 +3425,21 @@ export class MarkdownStream {
     this.inline.reset();
   }
 
-  tail(columns: number, maxRows: number): readonly MarkdownDisplayLine[] {
+  tail(columns: number, maxRows: number, viewport = false): readonly MarkdownDisplayLine[] {
     if (!Number.isFinite(columns) || columns < 1 || !Number.isFinite(maxRows) || maxRows < 1)
       return [];
     const rows = Math.floor(maxRows);
     if (
       this.cached?.generation === this.generation &&
+      this.cached.viewport === viewport &&
       this.cached.columns === columns &&
       this.cached.rows === rows
     )
       return this.cached.lines;
     const pending = this.pendingSize
-      ? this.sourceTail().slice(-Math.min(this.pendingSize, LIVE_SOURCE_LIMIT))
+      ? this.visibleSource(viewport && this.pendingSize > LIVE_SOURCE_LIMIT).slice(
+          -Math.min(this.pendingSize, LIVE_SOURCE_LIMIT),
+        )
       : '';
     const cutOffset = this.sourceLength - pending.length;
     const current =
@@ -3515,7 +3572,8 @@ export class MarkdownStream {
       return this.inline.project(block.text, body, end);
     };
     const selected: Preview[] = [];
-    let budget = LIVE_SOURCE_LIMIT - pending.length;
+    let budget =
+      viewport && this.pendingSize > LIVE_SOURCE_LIMIT ? 0 : LIVE_SOURCE_LIMIT - pending.length;
     for (let i = this.previews.length - 1; i >= 0 && budget > 0; i--) {
       const preview = this.previews[i];
       if (!preview) continue;
@@ -3746,50 +3804,36 @@ export class MarkdownStream {
     const laidOut = [...stableLines, ...layoutMarkdown(expandedBlocks, columns)];
     this.layoutElided = laidOut.length > rows;
     const lines = laidOut.slice(-rows);
-    this.cached = { generation: this.generation, columns, rows, lines };
+    this.cached = { generation: this.generation, viewport, columns, rows, lines };
     return lines;
   }
 
-  /** A moving source cut can change the first word of every visible row on each token.
-   * For unstyled text, continue wrapping just the open row and new chunks. The retained
-   * rows are bounded by the terminal. A resize rebuilds this one layout at its new width. */
-  viewportTail(columns: number, rows: number, color: boolean): readonly MarkdownDisplayLine[] {
-    if (!Number.isSafeInteger(columns) || columns < 1 || !Number.isSafeInteger(rows) || rows < 1)
-      return [];
-    if (color && !this.simpleProse) return this.tail(columns, rows);
-    if (this.sourceLength <= LIVE_SOURCE_LIMIT)
-      return color ? this.tail(columns, rows) : this.plainTail(columns, rows);
-    let window = this.flowing;
-    if (!window || window.columns !== columns || window.rows !== rows || window.color !== color)
-      window = { columns, rows, color, consumed: 0, lines: [] };
-    if (window.consumed < this.source.length) {
-      const open = window.lines.pop() ?? '';
-      const added = this.source.slice(window.consumed).join('');
-      const lines = wrapText(open + added, columns, true);
-      window.lines = window.lines.concat(lines).slice(-rows);
-      window.consumed = this.source.length;
-      this.flowing = window;
-    }
-    return window.lines.map((text) => ({ text, spans: [{ text }] }));
-  }
-
-  /** Join once on a deliberate reading gesture. Never called by the per-token render path. */
-  readingProjection(color: boolean): { text: string; blocks?: readonly MarkdownBlock[] } {
-    const text = this.source.join('');
-    return color ? { text, blocks: this.openBlocks(text) } : { text };
+  /** Freeze the published fragment boundary, without joining or parsing the entire answer on each flush.
+   * reset() replaces the array. An unpublished token or tool event cannot change an older reader. */
+  reader(): (color: boolean) => { text: string; blocks?: readonly MarkdownBlock[] } {
+    const source = this.source;
+    const end = source.length;
+    const open = this.pendingSize > 0;
+    const table = this.pendingTable;
+    return (color: boolean) => {
+      const text = source.slice(0, end).join('');
+      if (!color) return { text };
+      const blocks = [...parseMarkdown(text)];
+      // A trailing LF may already have an empty block of its own. Until the next line
+      // closes the table, header and rows must stay verbatim (ADR-0114).
+      const index = table
+        ? blocks.findLastIndex((block) => block.kind === 'table')
+        : blocks.length - 1;
+      if (!open && text.endsWith('\n') && blocks.at(-1)?.source === '') blocks.pop();
+      const last = blocks[index];
+      if (open && last?.kind === 'table')
+        blocks[index] = { ...literal(last.source), tableSource: true };
+      return { text, blocks };
+    };
   }
 
   snapshot(): readonly MarkdownBlock[] {
-    return this.openBlocks(this.source.join(''));
-  }
-
-  /** Includes unfinished tables in their current verbatim form. */
-  private openBlocks(text: string): readonly MarkdownBlock[] {
-    const blocks = [...parseMarkdown(text)];
-    const last = blocks[blocks.length - 1];
-    if (last?.kind === 'table' && this.pendingSize > 0)
-      blocks[blocks.length - 1] = { ...literal(last.source), tableSource: true };
-    return blocks;
+    return this.reader()(true).blocks ?? [];
   }
 
   finish(): readonly MarkdownBlock[] {
@@ -3806,8 +3850,8 @@ export class MarkdownStream {
     this.openingInfo = undefined;
     this.invalidOpening = false;
     this.source = [];
+    this.flow = undefined;
     this.simpleProse = true;
-    this.flowing = undefined;
     this.sourceLength = 0;
     this.sourceWindow = '';
     this.clippedSource = undefined;
