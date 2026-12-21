@@ -411,6 +411,20 @@ describe('the per-reply usage line', () => {
     );
   });
 
+  it.each(['# ', '**›**', '` `'])(
+    'keeps the summary visible when Markdown leaves no text in %j',
+    (text) => {
+      const entries: TranscriptEntry[] = [{ role: 'assistant', text, summary }];
+      const [only, ...rest] = transcriptRows(entries, chatGrid(80), true);
+      expect(only).toMatchObject({ style: 'summary', margin: 'agent' });
+      expect(only?.text).toContain('No tool calls');
+      expect(only?.muted).toBeUndefined();
+      expect(rest).toHaveLength(0);
+      expect(transcriptRows(entries, chatGrid(80), false)[0]?.style).toBe('assistant');
+      expect(transcriptDocument(entries)).toContain(text);
+    },
+  );
+
   it('keeps wrapped metrics quiet, but never lowers warning or attribution contrast', () => {
     const rows = (change: Partial<TurnSummary>, text = 'answer') =>
       transcriptRows(

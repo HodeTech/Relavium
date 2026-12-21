@@ -617,12 +617,11 @@ function routineMetrics(summary: TurnSummary): boolean {
 
 /**
  * Project ONE transcript entry to its LOGICAL display lines — prefixes, styles, and display-boundary sanitization,
- * but NO width-wrapping (a returned `text` may still contain `\n`). The single source of the transcript's rendered
- * CONTENT: {@link wrapEntry} wraps these to terminal rows for the viewport, and {@link transcriptDocument} joins them
- * unwrapped for the `/edit` hatch (2.6.F Step 5d) — so the on-screen transcript and the one handed to `$EDITOR` can
- * never disagree about what the conversation said.
+ * but NO width-wrapping (a returned `text` may still contain `\n`). The screen and the unwrapped document share
+ * {@link entryContent} and {@link summaryLines}. Only the screen can judge whether Markdown left a visible
+ * body, so it formats the summary after layout. The document keeps the full wording (ADR-0145 §6).
  *
- * Sanitization happens HERE, once, for every consumer: a `user` entry becomes `> {text}` (the TEXT FORM's own prefix,
+ * A `user` entry becomes `> {text}` (the TEXT FORM's own prefix,
  * {@link TEXT_FORM_YOUR_TURN}, in every form of the screen: the `/edit`, `/copy` and `/scrollback` documents keep it, and
  * the screen takes it off and draws the host's marker in the margin instead, {@link wrapEntry}); a `notice` its text; an
  * `assistant` entry its text, then the one-line summary (a leading space), then the optional recovery-hint line (the
@@ -633,7 +632,17 @@ export function entryLines(
   entry: TranscriptEntry,
   displays?: ReadonlyMap<string, ToolDisplay>,
   plain = false,
-  target: 'document' | 'screen' = 'document',
+): DisplayLine[] {
+  const lines = entryContent(entry, displays, plain);
+  return entry.role === 'assistant' && entry.summary
+    ? lines.concat(summaryLines(entry.summary, plain, false))
+    : lines;
+}
+
+function entryContent(
+  entry: TranscriptEntry,
+  displays: ReadonlyMap<string, ToolDisplay> | undefined,
+  plain: boolean,
 ): DisplayLine[] {
   if (entry.role === 'tools') {
     const lines: DisplayLine[] = [];
@@ -669,24 +678,24 @@ export function entryLines(
       { text: entry.turn ? formatTurnSummary(entry.turn, plain, text) : text, style: 'notice' },
     ];
   }
-  // Judge emptiness once, as drawn. Host marker glyphs alone leave no
-  // visible reply. Its summary is then the only row and needs full contrast.
-  const text = stripTerminalControls(entry.text);
-  const body = target === 'screen' && screenModelText(text).trim() === '' ? '' : text;
-  const lines: DisplayLine[] = [{ text: body, style: 'assistant' }];
-  if (entry.summary === undefined) return lines;
-  const muted = target === 'screen' && body !== '' && routineMetrics(entry.summary);
-  const label = muted && entry.summary.toolsRan === false ? '0 tools' : undefined;
+  return [{ text: stripTerminalControls(entry.text), style: 'assistant' }];
+}
+
+function summaryLines(
+  summary: TurnSummary | undefined,
+  plain: boolean,
+  hasVisibleScreenReply: boolean,
+): DisplayLine[] {
+  if (!summary) return [];
+  const lines: DisplayLine[] = [];
+  const muted = hasVisibleScreenReply && routineMetrics(summary);
+  const label = muted && summary.toolsRan === false ? '0 tools' : undefined;
   lines.push({
-    text: ` ${formatTurnSummary(entry.summary, plain, label)}`,
+    text: ` ${formatTurnSummary(summary, plain, label)}`,
     style: 'summary',
     ...(muted ? { muted: true } : {}),
   });
-  const hint = errorRecoveryHint(
-    entry.summary.errorCode,
-    entry.summary.errorMessage,
-    entry.summary,
-  );
+  const hint = errorRecoveryHint(summary.errorCode, summary.errorMessage, summary);
   if (hint !== undefined) lines.push({ text: ` ${plain ? '->' : '→'} ${hint}`, style: 'hint' });
   return lines;
 }
@@ -952,7 +961,7 @@ function entryRows(
   mark: MarkMarkdownRow,
 ): DisplayLine[] {
   if (entry.role === 'tools') return toolCallRows(entry, cols, displays);
-  const source = entryLines(entry, displays, plainFormInForce(), 'screen');
+  const source = entryContent(entry, displays, plainFormInForce());
   const first = source[0]?.text ?? '';
   if (entry.role === 'user')
     return hangingRows(
@@ -1005,8 +1014,11 @@ function entryRows(
       ),
     );
   }
-  const rows = first === '' ? [] : replyBodyRows(entry, first, cols, color, mark);
-  for (const line of source.slice(1)) {
+  // Markdown can consume the last visible characters. Judge the body
+  // after layout and marker removal so a lone summary keeps full contrast.
+  const rows = first.trim() === '' ? [] : replyBodyRows(entry, first, cols, color, mark);
+  if (!rows.some((row) => screenModelText(row.text).trim() !== '')) rows.length = 0;
+  for (const line of summaryLines(entry.summary, plainFormInForce(), rows.length > 0)) {
     const text = contentOfLine(line);
     const code = entry.summary?.errorCode;
     if (line.style === 'summary' && code !== undefined) {
@@ -1119,7 +1131,8 @@ function wrapEntry(
     const screened = screenRow(row);
     return speaker === undefined ? screened : speakerWord(screened, speaker);
   });
-  if (marks.length > 0) sourceGroups.set(result, marks);
+  // Blank Markdown bodies discarded above cannot own summary selections.
+  if (marks.length > 0 && result[0]?.style === 'assistant') sourceGroups.set(result, marks);
   return result;
 }
 
