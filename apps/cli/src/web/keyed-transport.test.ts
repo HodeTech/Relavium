@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { renameSync, copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { formatDateTime } from '../render/notation.js';
@@ -221,6 +221,29 @@ describe.skipIf(process.platform === 'win32')(
       });
       expect(await request()).toEqual({ state: 'changed', sent: false });
       expect(egress.openConnection).not.toHaveBeenCalled();
+    });
+    it('keeps a separate account test and stops before send when the original store returns', async () => {
+      const signal = new AbortController().signal;
+      const file = join(home, '.relavium', 'mcp-authority.db');
+      const originalTest = test();
+      renameSync(file, file + '.original');
+      copyFileSync(file + '.original', file);
+      const old = readFileSync(file);
+      await expect(originalTest(signal)).rejects.toThrow();
+      searchAccount(home, profile).change('save', accept, 'separate-offline-key');
+      const mock = vi
+        .mocked(egress.openConnection)
+        .mockResolvedValue(reply(200, JSON.stringify(payload)));
+      expect(await test()(signal)).toContain('Exa search results');
+      expect(searchTestStatus(home, active()).checked).toBeTypeOf('number');
+      expect(readFileSync(file)).toEqual(old);
+      vi.mocked(egress.resolveHost).mockImplementationOnce(() => {
+        renameSync(file + '.original', file);
+        return Promise.resolve(['93.184.216.34']);
+      });
+      expect(await request()).toMatchObject({ sent: false, state: 'changed' });
+      expect(mock).toHaveBeenCalledOnce();
+      expect(searchTestStatus(home, active()).checked).toBeUndefined();
     });
     it('journals before admission and never reuses a confirmation', async () => {
       const run = test();

@@ -419,9 +419,12 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       ui.host.dispose();
     }
   });
-  it.each(['home', 'home-chat', 'standalone-chat'] as const)(
+  it.each(['home', 'home-chat', 'standalone-chat', 'recovery'] as const)(
     'saves a masked key separately from test and selection in %s',
-    async (surface) => {
+    async (scenario) => {
+      const recovery = scenario === 'recovery';
+      if (recovery) changeStore();
+      const surface = recovery ? 'home' : scenario;
       let now = 0;
       const channel = createNativePromptChannel({ now: () => now });
       const keys = new Map<string, string>();
@@ -437,7 +440,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
           delete: (id: string) => keys.delete(id),
         }),
       };
-      const ui = await open(surface, true, undefined, false, { channel, profile });
+      const ui = await open(surface, true, undefined, false, { channel, profile }, false, recovery);
       const key = 'example-masked-value';
       const submit = {
         upArrow: false,
@@ -467,6 +470,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         await ui.until('With my search key');
         ui.choose('save');
         await ui.until('Review key change');
+        if (recovery) expect(JSON.stringify(ui.step().state.content)).toContain('separate key');
         ui.confirm();
         await vi.waitFor(() => expect(input.getSnapshot().kind).toBe('password'));
         input.shown(input.getSnapshot());
@@ -482,7 +486,8 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         await ui.until('Tasks');
         ui.escape();
         await ui.until('Permissions');
-        await vi.waitFor(() => expect(ui.rows().all.join()).toContain('Search · Unavailable'));
+        if (!recovery)
+          await vi.waitFor(() => expect(ui.rows().all.join()).toContain('Search · Unavailable'));
         expect(ui.rows().highlighted).toBe('web');
         ui.key('w');
         await ui.until('Tasks');
@@ -507,7 +512,7 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
         await ui.until('With my search key');
         expect(ui.closed).not.toHaveBeenCalled();
         expect(keys.size).toBe(2);
-        expect(projectSearch(context).state).toBe('off');
+        expect(projectSearch(context).state).toBe(recovery ? 'review_required' : 'off');
         ui.choose('test');
         await ui.until('Review test');
         const preview = JSON.stringify(ui.step().state.content);

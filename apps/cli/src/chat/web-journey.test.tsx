@@ -797,6 +797,45 @@ describe.skipIf(process.platform === 'win32')('selected personal search in Plan'
 
 describe.skipIf(process.platform === 'win32')('public research in a fresh project', () => {
   it.each([true, false])(
+    'rechecks a new account at approval after recovery (restored %s)',
+    async (restore) => {
+      const { home, cwd, deps, f } = await fixture(
+        false,
+        true,
+        [call('recovered', 'web_search', { query }), textTurn(answer)],
+        'fresh',
+        () => {
+          if (restore) renameSync(file + '.original', file);
+          return Promise.resolve({ outcome: 'approve', scope: 'once' } as const);
+        },
+      );
+      const context = { home, cwd };
+      const profile = f.networkReview.profiles.keyed;
+      if (!profile) throw new Error('Missing account');
+      prepareSearchChoice(context, projectSearch(context).version, 'disabled').publish(accept);
+      const file = join(home, '.relavium', 'mcp-authority.db');
+      renameSync(file, file + '.original');
+      copyFileSync(file + '.original', file);
+      const read = () => readGuidedSetup(context, { assertAdmitting: accept }, f.networkReview);
+      read().publicSearch?.enable?.();
+      searchAccount(home, profile).change('save', accept, 'separate-offline-key');
+      expect(read().publicSearch?.active).toBe(true);
+      const use = read().keyed?.actions.find((action) => action.id === 'use');
+      if (!use) throw new Error('Missing account action');
+      await use.run('home', new AbortController().signal);
+      expect(projectSearch(context).value?.route).toBe('exa-api');
+      expect(f.sends).toEqual([]);
+      await research(deps, f, restore ? 'ask' : 'auto');
+      expect(f.requests[0]?.tools?.find((t) => t.name === 'web_search')?.description).toContain(
+        'credits',
+      );
+      expect(f.requests[0]?.tools?.map((t) => t.name)).not.toContain('http_request');
+      expect(f.mcp.methods).toEqual([]);
+      expect(f.sends).toEqual(restore ? [] : ['web_search']);
+      expect(JSON.stringify(f.requests)).not.toContain('separate-offline-key');
+    },
+  );
+  it.each([true, false])(
     'rechecks the recovered route at dispatch (original store restored during approval %s)',
     async (restore) => {
       let restored = false;

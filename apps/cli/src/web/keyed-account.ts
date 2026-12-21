@@ -12,6 +12,7 @@ import {
 import { mcpDigest, withLocalMcpAuthority } from '../mcp/authority-store.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
+import { accountSubject, assertSearchScope, readSearchStore } from './search-store.js';
 import { apiSearchProof, type KeyedSearchBinding } from './project-search.js';
 
 /** An injected host profile. Neither a project file nor a provider option
@@ -44,7 +45,7 @@ const slot = z
   })
   .strict();
 type Slot = z.infer<typeof slot>;
-const subject = permissionSubject('destination', ['search-key', 'exa-api'], slot);
+const primary = permissionSubject('destination', ['search-key', 'exa-api'], slot);
 const profileId = apiSearchProof('profile');
 const control = 'search-control:exa';
 const account = (id: string) => 'search:' + id;
@@ -58,22 +59,41 @@ const storedKey = z
   .strict();
 
 function readSlot(home: string) {
-  const result = withLocalMcpAuthority(home, false, (store, identity) => {
-    const row = inspectPermission(home, subject, store);
-    const value = row.value;
-    // A failed journal append may have advanced the independent marker.
-    // The prior record is useful only for a reviewed withdrawal. Never
-    // reconstruct a usable binding or a resumable save from this fallback.
-    const withdrawal =
-      row.state === 'review_required'
-        ? (store.read(subject)?.payload.value ?? undefined)
-        : undefined;
-    if ((value && value.identity !== identity) || (withdrawal && withdrawal.identity !== identity))
-      return permissionConflict();
-    return { ...row, identity, withdrawal };
-  });
+  return readSearchStore((scope) => readSlotAt(home, scope));
+}
+
+function readSlotAt(home: string, scope: string | undefined) {
+  const subject = accountSubject(primary, scope);
+  const result = withLocalMcpAuthority(
+    home,
+    false,
+    (store, identity) => {
+      const row = inspectPermission(home, subject, store);
+      const value = row.value;
+      // A failed journal append may have advanced the independent marker.
+      // The prior record is useful only for a reviewed withdrawal. Never
+      // reconstruct a usable binding or a resumable save from this fallback.
+      const withdrawal =
+        row.state === 'review_required'
+          ? (store.read(subject)?.payload.value ?? undefined)
+          : undefined;
+      if (
+        (value && value.identity !== identity) ||
+        (withdrawal && withdrawal.identity !== identity)
+      )
+        return permissionConflict();
+      return { ...row, identity, withdrawal, subject };
+    },
+    false,
+    scope,
+  );
   if (result) return result;
-  return { ...inspectPermission(home, subject), identity: undefined, withdrawal: undefined };
+  return {
+    ...inspectPermission(home, subject),
+    identity: undefined,
+    withdrawal: undefined,
+    subject,
+  };
 }
 
 function version(value: Slot) {
@@ -102,6 +122,9 @@ export function keyedBinding(
   const id = version(value);
   return Object.freeze({
     route: 'exa-api' as const,
+    ...(observed.subject.searchReviewScope
+      ? { searchReviewScope: observed.subject.searchReviewScope }
+      : {}),
     version: id,
     current: () => {
       if (egress !== profile.egress || !profile.current()) return false;
@@ -115,10 +138,14 @@ export function keyedBinding(
   });
 }
 
-function impact(home: string, value: Slot | undefined) {
+function impact(home: string, value: Slot | undefined, scope: string | undefined) {
   const projects = value?.active
-    ? withLocalMcpAuthority(home, false, (store) =>
-        store.keyedSearchProjects(apiSearchProof(version(value))),
+    ? withLocalMcpAuthority(
+        home,
+        false,
+        (store) => store.keyedSearchProjects(apiSearchProof(version(value))),
+        false,
+        scope,
       )
     : { count: 0, proof: mcpDigest([]) };
   if (!projects) return permissionConflict();
@@ -170,7 +197,9 @@ export type AccountChange = 'save' | 'finish' | 'discard' | 'remove' | 'cleanup'
 export function searchAccount(home: string, profile: KeyedProfile) {
   const observed = readSlot(home);
   const previous = observed.value ?? observed.withdrawal;
-  const affected = impact(home, previous);
+  const { subject } = observed;
+  const scope = subject.searchReviewScope;
+  const affected = impact(home, previous, scope);
   const state = observed.state === 'review_required' ? 'repair' : (previous?.state ?? 'empty');
   const allowed: AccountChange[] = [];
   if (state === 'empty' || (state === 'ready' && !previous?.retired)) allowed.push('save');
@@ -180,6 +209,7 @@ export function searchAccount(home: string, profile: KeyedProfile) {
   if (previous || state === 'repair') allowed.push('remove');
   return Object.freeze({
     state,
+    searchReviewScope: scope,
     affected: affected.count,
     // Observation only. No dispatch capability or keychain read.
     savedVersion: usable(observed.value) ? version(observed.value) : undefined,
@@ -195,6 +225,7 @@ export function searchAccount(home: string, profile: KeyedProfile) {
           const check = () => {
             verify();
             assertCurrent();
+            assertSearchScope(home, scope);
             if (
               (action === 'save' || action === 'finish') &&
               (!profile.egress || !profile.current())
@@ -205,10 +236,11 @@ export function searchAccount(home: string, profile: KeyedProfile) {
           const now = readSlot(home);
           if (
             now.version !== observed.version ||
-            impact(home, now.value ?? now.withdrawal).proof !== affected.proof
+            now.subject.searchReviewScope !== scope ||
+            impact(home, now.value ?? now.withdrawal, scope).proof !== affected.proof
           )
             return permissionConflict();
-          const identity = withLocalMcpAuthority(home, true, (_store, id) => id);
+          const identity = withLocalMcpAuthority(home, true, (_store, id) => id, false, scope);
           if (!identity || (previous && previous.identity !== identity))
             return permissionConflict();
           let expected = now.version;
@@ -309,6 +341,9 @@ export function egressCredentialResolver(
   } catch {
     throw new SearchAccountError('locked');
   }
-  replacePermission(home, subject, row.version, { ...value, state: 'lost' }, verify);
+  replacePermission(home, row.subject, row.version, { ...value, state: 'lost' }, () => {
+    verify();
+    assertSearchScope(home, row.subject.searchReviewScope);
+  });
   throw new SearchAccountError('lost');
 }

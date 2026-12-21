@@ -10,12 +10,13 @@ import {
 } from '../mcp/anchored-permission.js';
 import type { KeyedProfile } from './keyed-account.js';
 import type { KeyedSearchBinding } from './project-search.js';
+import { accountSubject, assertSearchScope, readSearchStore } from './search-store.js';
 import { prepareKeyedQuery } from './search-request.js';
 import { sendKeyedSearch, searchOutcomes, searchSummary } from './keyed-transport.js';
 
 const timestamp = z.number().int().safe().nonnegative().max(8640000000000000);
 const maxOpen = 64;
-const attempt = permissionSubject(
+const primary = permissionSubject(
   'destination',
   ['management', 'exa-api-test'],
   z
@@ -50,7 +51,10 @@ const uncertain = 'Previous test may have used credits. Check the account before
 /** A fresh confirmation can supersede a prepared attempt. It cannot
  * dispatch it again. The old row survives in the append-only journal. */
 export function searchTestStatus(home: string, binding?: Pick<KeyedSearchBinding, 'version'>) {
-  const row = readPermission(home, attempt);
+  const { row, scope } = readSearchStore((scope) => ({
+    row: readPermission(home, accountSubject(primary, scope)),
+    scope,
+  }));
   const prior = row.value;
   const same = !!prior && prior.binding === binding?.version;
   const last = prior?.outcome;
@@ -87,6 +91,7 @@ export function searchTestStatus(home: string, binding?: Pick<KeyedSearchBinding
       .join(' ') || undefined;
   return {
     version: row.version,
+    searchReviewScope: scope,
     checked: same ? (prior?.checked ?? undefined) : undefined,
     summary,
     pending,
@@ -106,6 +111,8 @@ export function prepareSearchTest(
   assertCurrent: () => void,
   work?: import('@relavium/db').EgressWorkOptions,
 ) {
+  const scope = binding.searchReviewScope;
+  const attempt = accountSubject(primary, scope);
   const query = prepareKeyedQuery({ query: ACCOUNT_TEST_PHRASE, maxResults: 1 });
   if (!query || !binding.current()) return permissionConflict();
   let used = false;
@@ -119,7 +126,8 @@ export function prepareSearchTest(
     };
     const prepared = withMcpOperatorClaim(home, (verify) => {
       const before = searchTestStatus(home, binding);
-      if (before.version !== expected) return permissionConflict();
+      if (before.version !== expected || before.searchReviewScope !== scope)
+        return permissionConflict();
       const data = {
         id: randomUUID(),
         binding: binding.version,
@@ -160,7 +168,12 @@ export function prepareSearchTest(
       admit: current,
       identify: () => 'test',
     });
-    const settled = withMcpOperatorClaim(home, (verify) => {
+    const settled = withMcpOperatorClaim(home, (verifyClaim) => {
+      const verify = () => {
+        verifyClaim();
+        assertSearchScope(home, scope);
+      };
+      verify();
       const row = readPermission(home, attempt);
       const head = row.value;
       if (!head) return false;

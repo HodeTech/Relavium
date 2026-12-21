@@ -1,4 +1,4 @@
-import { McpAuthorityDatabaseError } from '@relavium/db';
+import { assertSearchScope, readSearchStore } from './search-store.js';
 import { z } from 'zod';
 
 import { currentWebRecipients } from './recipient-plan.js';
@@ -55,20 +55,16 @@ function project(context: McpRegistrationContext) {
 // physical store requires a fresh review, even on an otherwise new project.
 // Reuse the project marker so a later restoration cannot revive the old route.
 function readChoice({ home, subject }: ReturnType<typeof project>) {
-  try {
-    return { ...readPermission(home, subject), searchReviewScope: undefined };
-  } catch (error) {
-    if (!(error instanceof McpAuthorityDatabaseError) || !error.changedStore) throw error;
-    const searchReviewScope = error.changedStore;
+  return readSearchStore((searchReviewScope) => {
+    if (!searchReviewScope) return { ...readPermission(home, subject), searchReviewScope };
     const fresh = readPermission(home, { ...subject, searchReviewScope });
-    if (fresh.value && fresh.value.route !== 'exa-public' && fresh.value.route !== 'disabled')
-      return permissionConflict();
+    if (fresh.value?.route === 'exa-mcp') return permissionConflict();
     return {
       ...fresh,
       state: fresh.state === 'off' ? ('review_required' as const) : fresh.state,
       searchReviewScope,
     };
-  }
+  });
 }
 
 export function projectSearch(context: McpRegistrationContext) {
@@ -81,6 +77,7 @@ export function usesPublicSearch(choice: ReturnType<typeof projectSearch>) {
 
 export interface KeyedSearchBinding {
   readonly route: 'exa-api';
+  readonly searchReviewScope?: string;
   readonly version: string;
   readonly current: () => boolean;
 }
@@ -185,12 +182,15 @@ export function prepareSearchChoice(
   const { home, subject, identity } = scope;
   const previous = readChoice(scope);
   const recovery = previous.searchReviewScope;
-  if (recovery && next !== 'exa-public' && next !== 'disabled') return permissionConflict();
+  if (recovery && (!next || (typeof next !== 'string' && next.source.route !== 'exa-api')))
+    return permissionConflict();
   if (previous.version !== expected) return permissionConflict();
   const choice = () => {
     if (!next) return null;
     if (typeof next === 'string') return selection.parse({ route: next });
     const { source, recipients } = next;
+    if (source.route === 'exa-api' && source.searchReviewScope !== recovery)
+      return permissionConflict();
     const binding = searchBindingProof(context, source);
     if (!binding || !currentWebRecipients(recipients)) return permissionConflict();
     return selection.parse({
@@ -234,7 +234,10 @@ export function prepareSearchChoice(
             return permissionConflict();
           if (readChoice(fresh).version !== expected) return permissionConflict();
           const target = recovery ? { ...subject, searchReviewScope: recovery } : subject;
-          return replacePermission(home, target, expected, proposed, verify);
+          return replacePermission(home, target, expected, proposed, () => {
+            verify();
+            assertSearchScope(home, recovery);
+          });
         },
         true,
       );
@@ -255,6 +258,7 @@ export function selectedSearchCurrent(
     return (
       selected.version === revision &&
       selected.value?.route === source.route &&
+      (source.route !== 'exa-api' || source.searchReviewScope === selected.searchReviewScope) &&
       (selected.value.route === 'exa-api' ||
         (source.route === 'exa-mcp' && source.target.subject === selected.value.subject)) &&
       selected.value.recipients === recipients.proof &&

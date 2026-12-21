@@ -216,9 +216,15 @@ export function readGuidedSetup(
           off.publish(assertProject);
         },
       };
-  const keyed = recovery
-    ? undefined
-    : readKeyedSetup(context, access, prompts, choice, scopeLines, assertProject, owner.work);
+  const keyed = readKeyedSetup(
+    context,
+    access,
+    prompts,
+    choice,
+    scopeLines,
+    assertProject,
+    owner.work,
+  );
   const base = {
     ...(keyed ? { keyed } : {}),
     ...(recovery ? { recovery: true } : {}),
@@ -245,7 +251,7 @@ export function readGuidedSetup(
       saved: false,
       selected: false,
       reason: recovery
-        ? 'Permission store changed. Saved search keys are unavailable. Start a built-in chat to review account-free search.'
+        ? 'Start a built-in chat for account-free Search. Previous keys are unavailable.'
         : 'Account-free search needs the built-in chat agent. Use your search key or start a built-in chat.',
     };
   // A saved MCP attachment and public Search have independent lifetimes.

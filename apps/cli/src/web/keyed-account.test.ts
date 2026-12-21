@@ -1,4 +1,13 @@
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, readdirSync } from 'node:fs';
+import {
+  renameSync,
+  copyFileSync,
+  chmodSync,
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  readFileSync,
+  readdirSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -75,6 +84,98 @@ describe.skipIf(process.platform === 'win32')('isolated search account', () => {
     };
   });
   afterEach(() => rmSync(home, { recursive: true, force: true }));
+  function replaceStore() {
+    const file = join(home, '.relavium', 'mcp-authority.db');
+    renameSync(file, file + '.original');
+    copyFileSync(file + '.original', file);
+    return file;
+  }
+  it('keeps the original account isolated during a separate review, replacement and withdrawal', () => {
+    const services = new Map<string, Map<string, string>>();
+    const opens: string[] = [];
+    profile = {
+      ...profile,
+      keychain(service) {
+        opens.push(service);
+        const entries = services.get(service) ?? new Map<string, string>();
+        services.set(service, entries);
+        return {
+          get: (id) => entries.get(id) ?? null,
+          set: (id, value) => {
+            entries.set(id, value);
+          },
+          delete: (id) => entries.delete(id),
+        };
+      },
+    };
+    view().change('save', accept, first);
+    const previous = key();
+    const { project } = select('one');
+    const original = opens[0];
+    if (!original) throw new Error('Missing original keychain');
+    const before = new Map(services.get(original));
+    const stale = view();
+    const file = replaceStore();
+    const oldBytes = readFileSync(file);
+    opens.length = 0;
+    expect(view()).toMatchObject({ state: 'empty', affected: 0 });
+    expect(keyedBinding(home, profile)).toBeUndefined();
+    expect(previous.current()).toBe(false);
+    expect(() => resolve(previous.version)).toThrow();
+    expect(() => stale.change('remove', accept)).toThrow();
+    expect(opens).toEqual([]);
+    const choice = projectSearch(project);
+    expect(choice.state).toBe('review_required');
+    expect(() =>
+      prepareSearchChoice(project, choice.version, { source: previous, recipients }),
+    ).toThrow();
+    view().change('save', accept, second);
+    const active = key();
+    expect(projectSearch(project).state).toBe('review_required');
+    expect(resolve(active.version)).toBe(second);
+    const selected = select('one');
+    expect(selectedSearchCurrent(project, selected.version, active, recipients)).toBe(true);
+    select('two');
+    expect(view().affected).toBe(2);
+    view().change('save', accept, second);
+    expect(active.current()).toBe(false);
+    expect(view().affected).toBe(0);
+    const replacement = key();
+    expect(selectedSearchCurrent(project, selected.version, replacement, recipients)).toBe(false);
+    searchAccount(home, { ...profile, egress: undefined }).change('remove', accept);
+    expect(replacement.current()).toBe(false);
+    expect(opens).not.toContain(original);
+    expect(services.size).toBe(2);
+    expect(services.get(original)).toEqual(before);
+    expect(readFileSync(file)).toEqual(oldBytes);
+    const fresh = view();
+    renameSync(file + '.original', file);
+    expect(() => fresh.change('save', accept, second)).toThrow();
+    expect(projectSearch(project).state).toBe('review_required');
+    expect(resolve(previous.version)).toBe(first);
+  });
+
+  it('rejects an unsafe file and a re-copied recovery database without another fallback', () => {
+    view().change('save', accept, first);
+    const file = replaceStore();
+    chmodSync(file, 0o644);
+    expect(view).toThrow();
+    chmodSync(file, 0o600);
+    view().change('save', accept, second);
+    const list = () =>
+      readdirSync(join(home, '.relavium')).filter(
+        (name) => name.startsWith('mcp-search-') && name.endsWith('.db'),
+      );
+    const [journal] = list();
+    if (!journal) throw new Error('Missing separate review');
+    const path = join(home, '.relavium', journal);
+    expect(readFileSync(path).includes(second)).toBe(false);
+    renameSync(path, path + '.old');
+    copyFileSync(path + '.old', path);
+    expect(view).toThrow();
+    expect(list()).toEqual([journal]);
+  });
+
   recordingCase(
     'counts a silent search key readback failure and a retired key left for cleanup',
     async () => {

@@ -125,6 +125,14 @@ export function readKeyedSetup(
   const actions: Action[] = [];
   try {
     const account = searchAccount(home, profile);
+    if (account.searchReviewScope !== choice?.searchReviewScope) return permissionConflict();
+    const recovery = account.searchReviewScope
+      ? [
+          'Permission store changed. Previous keys and permissions stay blocked.',
+          'This separate key is shared only with projects you approve here. Restoring or replacing the permissions file can make it inaccessible.',
+          'Remove this key before restoring the file. Check earlier charges in your Exa account.',
+        ]
+      : [];
 
     const eligible = () => {
       try {
@@ -158,6 +166,7 @@ export function readKeyedSetup(
         label,
         lines: [
           ...scopeLines,
+          ...recovery,
           ...(id === 'save' || id === 'finish'
             ? [
                 ...searchAccountTerms,
@@ -213,6 +222,7 @@ export function readKeyedSetup(
       home,
       account.savedVersion ? { version: account.savedVersion } : undefined,
     );
+    if (test.searchReviewScope !== account.searchReviewScope) return permissionConflict();
     if (!access?.profiles.keyed && account.state === 'empty' && !test.pending) return undefined;
     const checked =
       test.checked !== undefined
@@ -222,7 +232,9 @@ export function readKeyedSetup(
     const state = cleanup
       ? 'Key saved · cleanup pending'
       : account.state === 'empty'
-        ? 'No key saved'
+        ? account.searchReviewScope
+          ? 'Previous keys unavailable · Save a separate key'
+          : 'No key saved'
         : account.state === 'ready'
           ? checked
           : account.state === 'lost'
@@ -238,6 +250,7 @@ export function readKeyedSetup(
     ];
     const lines = [
       ...scopeLines,
+      ...recovery,
       ...searchAccountTerms,
       ...observation,
       ...(previous
@@ -311,6 +324,7 @@ export function readKeyedSetup(
         id: 'test',
         label: 'Test key · may use credits',
         lines: [
+          ...recovery,
           ...searchAccountTerms,
           'Send once · “' + ACCOUNT_TEST_PHRASE + '” · one result. No model receives it.',
           'This test may use search credits. No project access granted.',
@@ -328,6 +342,7 @@ export function readKeyedSetup(
           label: 'Use in this project',
           lines: [
             ...scopeLines,
+            ...recovery,
             ...searchAccountTerms,
             ...observation,
             'Results go to ' +

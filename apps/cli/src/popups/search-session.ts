@@ -111,8 +111,8 @@ function routes(
                 : 'Limited free access';
   const readiness = state.route === 'exa-api' ? state.keyed?.readiness : state.readiness;
   const status =
-    state.recovery && state.offReview && state.publicSearch?.enable
-      ? 'Permission store changed · Review account-free Search'
+    state.recovery && !state.route && state.offReview && state.publicSearch?.enable
+      ? 'Permission store changed · Review Search for this project'
       : state.publicSearch?.active
         ? state.readiness === 'model'
           ? modelHint
@@ -444,12 +444,6 @@ export function openSearchSession(
     });
   };
   const open = async (ctx: PopupContext, id: string, current: GuidedSetup, signal: AbortSignal) => {
-    if (id === 'key' && current.recovery)
-      return info(
-        ctx,
-        'Permission store changed. Saved search keys are unavailable.',
-        'Choose Without an account for a new project review. No connection made.',
-      );
     if (id === 'key' && current.keyed) return account(ctx, current);
     if (id === 'key')
       return info(
@@ -465,8 +459,8 @@ export function openSearchSession(
         ...(current.recovery
           ? [
               'The identity of the local permission store changed.',
-              'Previous permissions stay blocked. Only account-free Search can be enabled here.',
-              'Saved search keys, page reads and attached MCP tools remain unavailable.',
+              'Previous permissions stay blocked. This choice uses no account.',
+              'Previous keys, page reads and attached MCP tools remain unavailable.',
             ]
           : []),
         'Exa MCP · No account. The service receives your phrase as query and objective for five results.',
