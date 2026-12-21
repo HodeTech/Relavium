@@ -71,6 +71,7 @@ import { chordOf, pressesOnly } from './chord-guard.js';
 import { isInterruptKey } from './interrupt-keymap.js';
 import {
   groupToolCalls,
+  noteMode,
   scrollToolDetails,
   useToolGroups,
   type ToolInteractionFrame,
@@ -836,7 +837,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       snapshot.state.transcript,
       groups.currentExpanded(),
       snapshot.toolDisplays,
-      groups.mouse,
+      noteMode(groups.mouse, size.cols, size.rows),
     );
     const lines = transcriptRows(
       transcript,
@@ -954,7 +955,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
             store.getSnapshot().state.transcript,
             groups.currentExpanded(),
             store.getSnapshot().toolDisplays,
-            groups.mouse,
+            noteMode(groups.mouse, size.cols, size.rows),
           ),
           chatGrid(size.cols), // the grid the hosted `ChatView` draws with: its viewport's columns are these
           scrollGeomRef.current.height,
@@ -1067,7 +1068,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       snapshot.state.transcript,
       groups.currentExpanded(),
       snapshot.toolDisplays,
-      groups.mouse,
+      noteMode(groups.mouse, size.cols, size.rows),
     );
     const grid = chatGrid(size.cols);
     const rows = transcriptRows(
@@ -1224,10 +1225,10 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       } else {
         routeSelection(mouse);
         observeSelectionDrag(mouse);
-        const anchor = groups.routeClick(mouse, scrollGeomRef.current);
+        const anchor = groups.routeClick(mouse, scrollGeomRef.current, scrollRef.current);
         if (anchor !== undefined) {
           applySelection(undefined);
-          applyScroll({ offset: anchor, following: false });
+          applyScroll(anchor);
         }
       }
     } else {

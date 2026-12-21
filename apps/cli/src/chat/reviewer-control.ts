@@ -276,8 +276,14 @@ export function createReviewerControl(input: ReviewerControlInput): ReviewerCont
           !current.ok
             ? undefined
             : settings.mode === 'on'
-              ? 'Reviewer on · Extra call may approve in error'
-              : 'Shadow review · Extra model call, no approvals',
+              ? {
+                  summary: 'Reviewer on · Extra call may approve in error',
+                  compact: 'Reviewer on · Extra call can err',
+                }
+              : {
+                  summary: 'Shadow review · Extra model call, no approvals',
+                  compact: 'Shadow · Extra call, no approvals',
+                },
         );
     },
     facts: () => factsOf(built, settings, currentModel(), state, localCheckOnly),

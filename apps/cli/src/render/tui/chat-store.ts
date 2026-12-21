@@ -129,6 +129,7 @@ import {
   reduceToolLiveEvent,
   type SessionViewSeed,
   type SessionViewState,
+  type NoticeHeading,
   type TranscriptBound,
   type TurnStage,
   type WarningLifetime,
@@ -352,7 +353,7 @@ export interface ChatStoreController extends ChatStore {
    *  stripped (newlines kept for multi-line output), flushes immediately. `hostLead` names the one glyph of the speaker marker's set that the
    *  host's own sentence leads its logical lines with (the model-switch notice's `⇄`); every other glyph of the set is blanked from the rows.
    *  Only a host-owned informational receipt may opt into a one-row disclosure with a summary. */
-  notice: (text: string, hostLead?: 'yourTurn' | 'modelSwitch', summary?: string) => void;
+  notice: (text: string, hostLead?: 'yourTurn' | 'modelSwitch', summary?: NoticeHeading) => void;
   /**
    * The frame loop: advance the spinner tick and repaint when there is coalesced (dirty) state, when a turn is in flight and not blocked on the
    * person, or while the confirmation of a wider grant is shown. A card that waits is not repainted by it (ADR-0147 §2).
@@ -2223,7 +2224,14 @@ export function createChatStore(
         state,
         stripTerminalControls(text),
         hostLead,
-        summary === undefined ? undefined : sanitizeInline(summary),
+        summary === undefined
+          ? undefined
+          : typeof summary === 'string'
+            ? sanitizeInline(summary)
+            : {
+                summary: sanitizeInline(summary.summary),
+                compact: sanitizeInline(summary.compact),
+              },
       );
       flush();
     },

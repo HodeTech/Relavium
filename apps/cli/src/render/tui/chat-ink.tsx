@@ -305,6 +305,7 @@ import { clipLine } from './sheet-frame.js';
 import { displayWidth, wrapText, wrapWords } from './viewport.js';
 import {
   groupToolCalls,
+  noteMode,
   scrollToolDetails,
   useToolGroups,
   type ToolInteractionFrame,
@@ -1781,7 +1782,12 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   const presentedTranscript =
     viewport?.expandedToolGroups === undefined
       ? state.transcript
-      : groupToolCalls(state.transcript, viewport.expandedToolGroups, props.toolDisplays, mouse);
+      : groupToolCalls(
+          state.transcript,
+          viewport.expandedToolGroups,
+          props.toolDisplays,
+          noteMode(mouse, viewport.cols, props.terminalRows ?? viewport.rows),
+        );
   const wrappedTranscript = useMemo(
     () =>
       fullScreen
@@ -3513,7 +3519,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         props.store.getSnapshot().state.transcript,
         groups.currentExpanded(),
         props.store.getSnapshot().toolDisplays,
-        groups.mouse,
+        noteMode(groups.mouse, windowSize.columns, windowSize.rows),
       ),
       chatGrid(windowSize.columns), // the grid `ChatView` draws with: its viewport's columns are these
       scrollGeomRef.current.height,
@@ -3617,7 +3623,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       snapshot.state.transcript,
       groups.currentExpanded(),
       snapshot.toolDisplays,
-      groups.mouse,
+      noteMode(groups.mouse, windowSize.columns, windowSize.rows),
     );
     const grid = chatGrid(windowSize.columns);
     const rows = transcriptRows(
@@ -3899,10 +3905,10 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
           } else {
             routeSelection(mouse);
             observeSelectionDrag(mouse);
-            const anchor = groups.routeClick(mouse, scrollGeomRef.current);
+            const anchor = groups.routeClick(mouse, scrollGeomRef.current, scrollRef.current);
             if (anchor !== undefined) {
               applySelection(undefined);
-              applyScroll({ offset: anchor, following: false });
+              applyScroll(anchor);
             }
           }
         } else {
@@ -4453,7 +4459,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       snapshot.state.transcript,
       groups.currentExpanded(),
       snapshot.toolDisplays,
-      groups.mouse,
+      noteMode(groups.mouse, windowSize.columns, windowSize.rows),
     );
     const lines = transcriptRows(
       transcript,

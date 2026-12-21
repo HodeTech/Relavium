@@ -775,12 +775,16 @@ describe('ADR-0133 restored question records', () => {
       }
       messages.push(marker(messages.length, messages.length - 1));
       const restored = restore(messages, labels);
-      const rows = wrapTranscript(groupToolCalls(restored, new Set(), undefined, mouse), 68);
+      const rows = wrapTranscript(
+        groupToolCalls(restored, new Set(), undefined, mouse ? 'mouse' : 'keyboard'),
+        68,
+      );
       expect(rows[0]?.text).toMatch(/Restored 498 entries.*2 earlier.*1 call omitted/u);
       expect(rows[1]?.text).toContain('Worker evidence withheld');
       expect(rows[1]?.text).toContain('No retained text visible');
       expect(rows[1]?.action).toBeUndefined();
-      expect(rows[2]?.text).toContain('Removed by /trim');
+      expect(rows[2]?.text).toBe('Archived history removed by /trim.');
+      expect(rows[2]?.action).toBeUndefined();
     },
   );
 

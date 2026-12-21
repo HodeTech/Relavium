@@ -6,7 +6,7 @@ import { Emph } from './emphasis-view.js';
 import { SELECTED_ROW } from './emphasis.js';
 import { MarginRow } from './margin-row.js';
 import { MarkdownText } from './markdown-text.js';
-import { colorProps, transcriptStyleProps } from './projection.js';
+import { colorProps, dimProps, transcriptStyleProps } from './projection.js';
 import type { RowSegments } from './selection.js';
 import { Text } from './text.js';
 import type { DisplayLine } from './viewport.js';
@@ -160,8 +160,9 @@ export function TranscriptRow(
   const disclosure = line.action?.kind === 'tool-group';
   // SGR faint alone can leave the default foreground unchanged. Use the
   // palette's secondary ink for the entire heading, including its margin.
-  const note = disclosure && !line.toolOrigin;
-  const noteStyle = note ? colorProps(color, ROLE_COLOUR.secondary) : undefined;
+  const noteStyle = line.mutedNote
+    ? { ...colorProps(color, ROLE_COLOUR.secondary), ...dimProps(color) }
+    : undefined;
   return (
     <MarginRow
       role={line.margin}
@@ -180,7 +181,7 @@ export function TranscriptRow(
             : transcriptStyleProps(line.style, color)))}
         wrap={props.form === 'word' ? 'wrap' : 'truncate-end'}
       >
-        {disclosure && !note ? (
+        {disclosure && !line.mutedNote ? (
           <Emph kinds="bold">
             <TranscriptRowBody line={line} color={color} segments={props.segments} />
           </Emph>

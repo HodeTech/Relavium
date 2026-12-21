@@ -5,12 +5,12 @@ import type { ChatStoreController } from './chat-store.js';
 import { useMouseHints } from './text.js';
 import { chatGrid } from './chat-grid.js';
 import type { MouseEvent } from './mouse.js';
-import type { ViewportGeometry } from './scroll.js';
+import type { ScrollState, ViewportGeometry } from './scroll.js';
 import type { TranscriptEntry } from './session-view-model.js';
 import type { DisplayLine, TranscriptAction } from './viewport.js';
 
 import { NO_EXPANDED_GROUPS } from './tool-fold.js';
-export { NO_EXPANDED_GROUPS, groupToolCalls } from './tool-fold.js';
+export { NO_EXPANDED_GROUPS, groupToolCalls, noteMode } from './tool-fold.js';
 
 export interface ToolInteractionFrame {
   readonly source: readonly TranscriptEntry[];
@@ -123,6 +123,9 @@ export function useToolGroups(
   const expanded = useSyncExternalStore(owner?.subscribe ?? noSubscription, currentExpanded);
   const displayedGroups = useRef(expanded);
   const openedByClick = useRef<string | undefined>(undefined);
+  // Keep the exact pause we introduced. Any deliberate navigation replaces
+  // the scroll object and therefore cancels the automatic return to the tail.
+  const notePause = useRef<{ id: string; scroll: ScrollState } | undefined>(undefined);
   const mouse = useMouseHints();
   return {
     mouse,
@@ -164,7 +167,11 @@ export function useToolGroups(
       if (pin.owner !== owner) return false;
       return selectionStillPinned(pin.frame.lines, rows, startLine, endLine);
     },
-    routeClick: (event: MouseEvent, geometry: ViewportGeometry) => {
+    routeClick: (
+      event: MouseEvent,
+      geometry: ViewportGeometry,
+      scroll: ScrollState,
+    ): ScrollState | undefined => {
       const frame = visible.current;
       if (event.kind !== 'press' && event.kind !== 'release') {
         pressed.current = undefined;
@@ -211,17 +218,30 @@ export function useToolGroups(
         owner.openDetails(action.id);
         return undefined;
       }
-      openedByClick.current = currentExpanded().has(action.id) ? undefined : action.id;
+      const opening = !currentExpanded().has(action.id);
+      openedByClick.current = opening ? action.id : undefined;
       owner.toggleToolGroup(action.id);
+      const pause = { offset: frame.firstRow, following: false };
       const row = event.row - 1 - geometry.top + frame.firstRow;
       if (frame.lines[row]?.margin === 'notice') {
         // A click already restored the pre-gesture follow state. Keep it for
         // notes unless following the new tail would scroll the heading away.
         // onFrame still reflows a reader who deliberately scrolled up.
         const after = liveFrame();
+        const previous = notePause.current;
+        notePause.current = undefined;
+        if (
+          !opening &&
+          previous?.id === action.id &&
+          previous.scroll === scroll &&
+          after &&
+          after.lines.length - frame.firstRow <= geometry.height
+        )
+          return { offset: frame.firstRow, following: true };
         if (after && after.lines.length - row <= geometry.height) return undefined;
+        if (opening && scroll.following) notePause.current = { id: action.id, scroll: pause };
       }
-      return frame.firstRow;
+      return pause;
     },
   };
 }

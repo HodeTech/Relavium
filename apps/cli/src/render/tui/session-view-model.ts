@@ -201,6 +201,8 @@ export interface LaunchCounts {
   readonly attention: number;
 }
 
+export type NoticeHeading = string | Readonly<{ summary: string; compact: string }>;
+
 /** One rendered transcript entry — a user line, a completed assistant turn, or a command-output notice. */
 export type TranscriptEntry =
   | { readonly role: 'user'; readonly text: string }
@@ -215,6 +217,7 @@ export type TranscriptEntry =
       readonly disclosure?: {
         readonly id: string;
         readonly summary: string;
+        readonly compact?: string;
         /** Context restrictions remain visible even when the history receipt is folded. */
         readonly warning?: string;
         readonly expanded?: boolean;
@@ -650,13 +653,14 @@ export function appendNotice(
   state: SessionViewState,
   text: string,
   hostLead?: 'yourTurn' | 'modelSwitch',
-  summary?: string,
+  heading?: NoticeHeading,
 ): SessionViewState {
+  const label = typeof heading === 'string' ? { summary: heading } : heading;
   // The full-screen transcript is append-only, including across model switches.
   // Inline scrollback cannot be expanded, so it always gets the original notice.
   const fold =
-    summary !== undefined &&
-    summary !== '' &&
+    label !== undefined &&
+    label.summary !== '' &&
     hostLead === undefined &&
     carriesSeedTranscript(state.transcriptBound);
   return {
@@ -665,7 +669,7 @@ export function appendNotice(
       role: 'notice',
       text,
       ...(hostLead === undefined ? {} : { hostLead }),
-      ...(fold ? { disclosure: { id: `live:note:${state.transcript.length}`, summary } } : {}),
+      ...(fold ? { disclosure: { id: `live:note:${state.transcript.length}`, ...label } } : {}),
     }),
   };
 }
@@ -935,7 +939,10 @@ export function reduceSessionEvent(
                 `${grouped(event.tokensUsed.output)} out${incomplete ? '; known observations, usage incomplete' : ''}).`,
               undefined,
               incomplete
-                ? 'Context auto-compacted · Usage incomplete'
+                ? {
+                    summary: 'Context auto-compacted · Usage incomplete',
+                    compact: 'Compacted · Usage incomplete',
+                  }
                 : `Context auto-compacted · ~${grouped(event.tokensAfter)} tokens`,
             )
           : base;

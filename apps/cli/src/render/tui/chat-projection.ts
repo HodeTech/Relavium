@@ -748,28 +748,34 @@ type NoteDisclosure = NonNullable<Extract<TranscriptEntry, { role: 'notice' }>['
 function noteHeading(note: NoteDisclosure, cols: number): DisplayLine[] {
   const plain = plainFormInForce();
   const separator = legendSeparator(plain);
-  const marker = note.expanded ? '[-] ' : '[+] ';
-  const summary = blankMarkerGlyphs(screenText(sanitizeInline(note.summary))).replaceAll(
-    ' · ',
-    separator,
-  );
+  const safe = (value: string) =>
+    blankMarkerGlyphs(screenText(sanitizeInline(value))).replaceAll(' · ', separator);
+  const summary = safe(note.summary);
   const toggle = note.expanded ? 'collapse' : 'expand';
   const click = 'Click to ' + toggle;
   const primary = note.mouse ? click : '/details when idle';
-  const label = marker + summary;
-  const available = cols - displayWidth(label);
   const fallback = separator + primary;
-  const suffix = [fallback, ' ' + primary, separator + '/details', ' /details'].find(
-    (hint) => displayWidth(hint) <= available,
-  );
+  const label =
+    note.compact && displayWidth(summary + fallback) > cols ? safe(note.compact) : summary;
+  const available = cols - displayWidth(label);
+  const suffix = [
+    fallback,
+    ' ' + primary,
+    ...(note.mouse ? [separator + 'Click'] : []),
+    separator + '/details',
+    ' /details',
+  ].find((hint) => displayWidth(hint) <= available);
   // A saved interruption can need every column for the instruction to check effects.
   // Prefer the complete label to a hint when the hint alone would force truncation.
   const hint = suffix ?? (available < 0 && displayWidth(fallback) + 16 <= cols ? fallback : '');
   const text = clipLine(label, Math.max(0, cols - displayWidth(hint)), plain ? '...' : '…') + hint;
   // At widths below the interactive floor keep counts and recovery steps intact.
-  const protectedLabel = note.id === 'resume:history' || note.id.startsWith('resume:stop:');
+  const protectedLabel =
+    note.compact !== undefined ||
+    note.id === 'resume:history' ||
+    note.id.startsWith('resume:stop:');
   return hangingRows(protectedLabel && !suffix ? label : text, 'notice', cols, 'notice').map(
-    (row) => ({ ...row, action: { kind: 'tool-group', id: note.id } }),
+    (row) => ({ ...row, mutedNote: true, action: { kind: 'tool-group', id: note.id } }),
   );
 }
 
@@ -930,8 +936,20 @@ function entryRows(
       'yourTurn',
     );
   if (entry.role === 'notice') {
-    const header =
-      entry.disclosure?.expanded === undefined ? [] : noteHeading(entry.disclosure, cols);
+    // Fit the complete receipt first, using the same cells as the viewport.
+    // A resize may remove or restore the disclosure without changing its state.
+    if (entry.disclosure) {
+      const original = screenText(first).replaceAll(' · ', legendSeparator(plainFormInForce()));
+      if (
+        entry.disclosure.expanded === undefined ||
+        (!original.includes('\n') && displayWidth(original) <= cols)
+      )
+        return hangingRows(original, 'notice', cols, 'notice').map((line) => ({
+          ...line,
+          mutedNote: true,
+        }));
+    }
+    const header = entry.disclosure ? noteHeading(entry.disclosure, cols) : [];
     if (entry.disclosure?.expanded === false) {
       const warning = entry.disclosure.warning;
       if (warning)

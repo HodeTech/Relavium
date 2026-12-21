@@ -9,6 +9,7 @@ import { transcriptDocument, transcriptRows, transcriptScrollGeometry } from './
 import type { TranscriptEntry } from './session-view-model.js';
 import {
   groupToolCalls,
+  noteMode,
   NO_EXPANDED_GROUPS,
   sameSelectionAnchor,
   selectionStillPinned,
@@ -154,12 +155,16 @@ describe('interactive tool groups in both chat hosts', () => {
       expect(m.frame()[first - 1]).toContain('selam nasılsın?');
       expect(at('Workspace context sent')).toBe(first + 1);
       expect(at('A command is running')).toBe(first + 2);
+      expect(m.frame()[first]).toContain('Click to expand');
+      expect(m.frame()[first + 1]?.trim()).toMatch(/^note +Workspace context sent · \/cost$/u);
+      expect(m.text()).not.toContain('[+]');
       for (const row of [first, first + 1]) {
-        expect(m.frame()[row]).toContain('Click to expand');
         const ink = m.cells()[row]?.filter((cell) => cell.char.trim() !== '');
-        expect(ink?.every((cell) => cell.style.fg === '90' && !cell.style.bold)).toBe(true);
+        expect(
+          ink?.every((cell) => cell.style.fg === '90' && cell.style.dim && !cell.style.bold),
+        ).toBe(true);
       }
-      expect(m.text()).not.toMatch(/separate model request|\/cost/u);
+      expect(m.text()).not.toContain('separate model request');
       const click = async (phrase: string) => {
         const row = at(phrase) + 1;
         expect(row).toBeGreaterThan(0);
@@ -171,19 +176,77 @@ describe('interactive tool groups in both chat hosts', () => {
       await click('Reviewer on');
       await vi.waitFor(() => expect(m.text()).toContain('separate model request'));
       expect(m.text()).toContain('Click to collapse');
-      expect(m.text()).not.toContain('/cost');
+      expect(m.text()).not.toContain('[-]');
       await click('Reviewer on');
       await vi.waitFor(() => expect(m.text()).not.toContain('separate model request'));
       await click('Workspace context sent');
-      await vi.waitFor(() => expect(m.text()).toContain('/cost'));
-      expect(m.text()).not.toContain('separate model request');
-      await click('Workspace context sent');
-      await vi.waitFor(() => expect(m.text()).not.toContain('/cost'));
+      expect(m.text().match(/Workspace context sent/gu)).toHaveLength(1);
+      expect(m.text()).not.toContain('Click to collapse');
       for (let i = 0; i < 25; i++) m.store.appendUser('Message ' + i);
       await vi.waitFor(() => expect(m.text()).toContain('Message 24'));
       expect(m.text()).not.toContain('New messages below');
     },
   );
+
+  it.each(['hosted', 'standalone'] as const)(
+    '%s: closing an overflowing note at the tail resumes following, while an earlier reader stays anchored',
+    async (host) => {
+      const mount = host === 'hosted' ? mountHostedChat : mountStandaloneChat;
+      const m = await mount({ ...variant, size: { cols: 80, rows: 24 } });
+      chat = m;
+      m.store.notice(
+        REVIEWER_NOTICES.startOn,
+        undefined,
+        'Reviewer on · Extra call may approve in error',
+      );
+      for (let i = 0; i < 13; i++) m.store.notice('Tail ' + i);
+      const click = async (label: string) => {
+        await vi.waitFor(() => expect(m.text()).toContain(label));
+        const row = m.frame().findIndex((line) => line.includes(label)) + 1;
+        m.key(`\x1b[<0;10;${row}M`);
+        await m.settle();
+        m.key(`\x1b[<0;10;${row}m`);
+        await m.settle();
+      };
+      await click('Reviewer on');
+      await vi.waitFor(() => expect(m.text()).toContain('separate model request'));
+      expect(m.text()).not.toContain('Tail 12');
+      await click('Click to collapse');
+      await vi.waitFor(() => expect(m.text()).toContain('Tail 12'));
+      for (let i = 13; i < 32; i++) m.store.notice('Tail ' + i);
+      await vi.waitFor(() => expect(m.text()).toContain('Tail 31'));
+      m.key('\x1b[5~');
+      await m.settle();
+      m.key('\x1b[5~');
+      await m.settle();
+      await click('Reviewer on');
+      await click('Click to collapse');
+      m.store.notice('Later message');
+      await m.settle();
+      expect(m.text()).toContain('Reviewer on');
+      expect(m.text()).not.toContain('Later message');
+    },
+  );
+
+  it('uses the complete note at the exact cell limit and only offers expansion for overflow', () => {
+    const original = '界'.repeat(34);
+    const source: TranscriptEntry[] = [
+      {
+        role: 'notice',
+        text: original,
+        disclosure: { id: 'live:note:1', summary: 'Note summary' },
+      },
+    ];
+    const presented = groupToolCalls(source, NO_EXPANDED_GROUPS, undefined, 'mouse');
+    const at = (cols: number) => transcriptRows(presented, chatGrid(cols), true);
+    expect(at(80)).toEqual([
+      { text: original, style: 'notice', margin: 'notice', mutedNote: true },
+    ]);
+    expect(at(79)[0]?.text).toBe('Note summary · Click to expand');
+    expect(at(79)[0]?.action?.id).toBe('live:note:1');
+    expect(at(100)[0]?.action).toBeUndefined();
+    expect(at(100)[0]?.text).toBe(original);
+  });
 
   it('preserves full inline notices and fits the keyboard hint into a single plain row without mouse support', () => {
     const store = createChatStore(false, undefined, INLINE_TRANSCRIPT_BOUND);
@@ -194,13 +257,13 @@ describe('interactive tool groups in both chat hosts', () => {
     const source: TranscriptEntry[] = [
       {
         role: 'notice',
-        text: 'Original disclosure',
+        text: 'Original disclosure ' + 'long '.repeat(16),
         disclosure: { id: 'live:note:0', summary: 'Review\n' + '界'.repeat(70) },
       },
     ];
     const rows = (mouse: boolean) =>
       transcriptRows(
-        groupToolCalls(source, NO_EXPANDED_GROUPS, undefined, mouse),
+        groupToolCalls(source, NO_EXPANDED_GROUPS, undefined, mouse ? 'mouse' : 'keyboard'),
         chatGrid(80),
         false,
       );
@@ -209,6 +272,21 @@ describe('interactive tool groups in both chat hosts', () => {
     const keyboard = rows(false);
     expect(keyboard).toHaveLength(1);
     expect(rows(true)).toBe(pointer);
+    const initial = groupToolCalls(source, NO_EXPANDED_GROUPS, undefined, 'mouse');
+    const appended = groupToolCalls([...source, tool(5)], NO_EXPANDED_GROUPS, undefined, 'mouse');
+    expect(appended[0]).toBe(initial[0]);
+    for (const [cols, rows] of [
+      [58, 24],
+      [80, 20],
+    ] as const) {
+      const staticView = groupToolCalls(
+        source,
+        NO_EXPANDED_GROUPS,
+        undefined,
+        noteMode(false, cols, rows),
+      );
+      expect(transcriptRows(staticView, chatGrid(cols))[0]?.text).toContain('Original disclosure');
+    }
     expect(keyboard[0]?.text).toMatch(/Review .*\.\.\. \| \/details when idle$/u);
     expect(keyboard[0]?.text).not.toContain('Click');
     expect(transcriptDocument(source)).toContain('Original disclosure');
@@ -465,7 +543,7 @@ describe('interactive tool groups in both chat hosts', () => {
               })),
               {
                 role: 'notice',
-                text: 'Interrupted. Stop marker saved. Check any effects before continuing.',
+                text: 'Interrupted. Stop marker saved. Unfinished answer omitted. Check any effects before continuing.',
                 disclosure: {
                   id: 'resume:stop:51',
                   summary: 'Interrupted · failed · stop saved · Check effects first',
@@ -477,14 +555,14 @@ describe('interactive tool groups in both chat hosts', () => {
       );
       chat = m;
       await vi.waitFor(() => expect(m.text()).toContain('Check effects first'));
-      expect(m.text()).toContain('/details');
+      expect(m.text()).toContain('Click');
       const row = m.frame().findIndex((line) => line.includes('Interrupted')) + 1;
       m.key('\x1b[<0;10;' + row + 'M');
       await m.settle();
       m.key('\x1b[<0;10;' + row + 'm');
       await m.settle();
-      await vi.waitFor(() => expect(m.text()).toContain('[-] Interrupted'));
-      expect(m.text()).toContain('Stop marker saved');
+      await vi.waitFor(() => expect(m.text()).toContain('Stop marker saved'));
+      expect(m.text()).not.toContain('[-]');
     },
   );
   it.each(['hosted', 'standalone'] as const)(

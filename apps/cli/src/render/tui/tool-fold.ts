@@ -1,3 +1,4 @@
+import { homeFitsTerminal } from './home-floor.js';
 import { parseSessionToolCallId } from '@relavium/shared';
 import type { TranscriptEntry, ToolCallView, TurnSummary } from './session-view-model.js';
 import type { ToolDisplay } from './tool-display.js';
@@ -17,8 +18,42 @@ const makeProjectionCache = () =>
     }
   >();
 
-const pointerCache = makeProjectionCache();
-const keyboardCache = makeProjectionCache();
+// Keyboard-only readers need the original text when Details cannot open.
+// Use the terminal dimensions here, before subtracting the chat chrome.
+export function noteMode(mouse: boolean, cols: number, rows: number) {
+  if (mouse) return 'mouse';
+  return homeFitsTerminal(cols, rows) ? 'keyboard' : 'static';
+}
+const projectionCaches = {
+  mouse: makeProjectionCache(),
+  keyboard: makeProjectionCache(),
+  static: makeProjectionCache(),
+};
+type NoteEntry = Extract<TranscriptEntry, { role: 'notice' }>;
+const noteCaches = {
+  mouse: new WeakMap<NoteEntry, NoteEntry>(),
+  keyboard: new WeakMap<NoteEntry, NoteEntry>(),
+};
+
+// An append changes the transcript array, but not the earlier notices.
+// Reuse each projection so the row cache can retain measured text.
+function projectNote(
+  entry: NoteEntry,
+  mode: keyof typeof projectionCaches,
+  expanded: ReadonlySet<string>,
+) {
+  if (!entry.disclosure || mode === 'static') return entry;
+  const open = expanded.has(entry.disclosure.id);
+  const cache = noteCaches[mode];
+  const previous = cache.get(entry);
+  if (previous?.disclosure?.expanded === open) return previous;
+  const next = {
+    ...entry,
+    disclosure: { ...entry.disclosure, expanded: open, mouse: mode === 'mouse' },
+  };
+  cache.set(entry, next);
+  return next;
+}
 
 export function toolOutcome(call: ToolCallView, display?: ToolDisplay): ToolDisplay['outcome'] {
   if (display) return display.outcome;
@@ -98,9 +133,9 @@ export function groupToolCalls(
   transcript: readonly TranscriptEntry[],
   expanded: ReadonlySet<string>,
   displays?: ReadonlyMap<string, ToolDisplay>,
-  mouse = false,
+  mode: keyof typeof projectionCaches = 'keyboard',
 ): readonly TranscriptEntry[] {
-  const projectionCache = mouse ? pointerCache : keyboardCache;
+  const projectionCache = projectionCaches[mode];
   const cached = projectionCache.get(transcript);
   if (cached?.expanded === expanded && cached.displays === displays) return cached.entries;
   const output: TranscriptEntry[] = [];
@@ -143,11 +178,7 @@ export function groupToolCalls(
     if (entry.role !== 'tools') {
       flush();
       if (entry.role === 'notice' && entry.disclosure) {
-        const disclosure = entry.disclosure;
-        output.push({
-          ...entry,
-          disclosure: { ...disclosure, expanded: expanded.has(disclosure.id), mouse },
-        });
+        output.push(projectNote(entry, mode, expanded));
       } else if (entry.role === 'notice' && entry.retainedBoundary && output.length === 1) {
         const firstRow = output[0];
         if (firstRow?.role === 'notice' && firstRow.disclosure?.id === 'resume:history')
