@@ -298,6 +298,7 @@ to reflect ADR-0220 of 2026-12-14.
 | 0256 | [Recover individual workflow and agent history items](0256-recover-individual-workflow-and-agent-history-items.md) | Accepted | 2026-12-19 |
 | 0257 | [Bound local chat requests and wait for route capacity](0257-bound-local-chat-requests-and-wait-for-route-capacity.md) | Accepted | 2026-12-20 |
 | 0258 | [Allow readers during selective history changes](0258-allow-readers-during-selective-history-changes.md) | Accepted | 2026-12-21 |
+| 0259 | [Review account-free search after a store identity change](0259-review-account-free-search-after-a-store-identity-change.md) | Accepted | 2026-12-21 |
 
 ## Creating a new ADR
 
