@@ -355,7 +355,7 @@ import { flowText } from '../render/tui/flow-text.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import { chatSurfaceOf, noticeSurfaceOf, type Surface } from '../render/surface.js';
 import { KEY_SHAPED_COMMAND_NOTICE, looksLikeProviderKey } from '../render/provider-key-shape.js';
-import { nodeCreateTempDocument, createNodeSpawnEditor } from '../render/editor.js';
+import { nodeCreateTempDocument, createNodeSpawnEditor, resolveEditor } from '../render/editor.js';
 import {
   createHatches,
   hoistedTerminal,
@@ -2340,7 +2340,8 @@ async function chatResumeCommandBody(
             isActive,
             ...(flushNotice === undefined ? {} : { flushNotice }),
             deliverNotice: (text) => {
-              if (chatIsInteractive(deps.io, deps.global)) return store.notice(text);
+              if (chatIsInteractive(deps.io, deps.global))
+                return store.notice(text, undefined, false);
               else return deps.io.writeErrAcknowledged(`${text}\n`);
             },
           });
@@ -3003,6 +3004,7 @@ export interface ChatLineHandler extends ChatModeControl {
  * tokens are sanitized (non-printable → `?`, truncated) so a crafted arg can't smuggle a control sequence.
  */
 function validateSlashTokens(command: ReplCommand, tokens: readonly string[]): string | undefined {
+  if (command.name === 'edit' && tokens.length > 1) return 'Use /edit or /edit --here.';
   if (command.name === 'cost' && tokens.includes('--release') && tokens.includes('--receipts'))
     return 'Inspect receipts separately with /cost --receipts. Nothing was released.';
   const flags = new Set((command.args ?? []).map((arg) => arg.flag));
@@ -4318,10 +4320,11 @@ export function createChatLineHandler(
         '/models needs an interactive terminal to switch the model live. From a pipe, set `[preferences].default_model` ' +
           'in your config, or run `relavium` (the Home) to change the default.',
       ),
-    // The hatches (ADR-0068 §e). Unlike `/models` these need no render-layer interception: they open no overlay, so
-    // BOTH interactive surfaces reach them right here, through the suspend port `runReplLoop`/`driveHome` attached.
+    // The local transcript report is handled before dispatch (ADR-0262).
+    // An explicit local request must not reach the external editor, even without a popup host.
     dumpScrollback: () => hatches.dumpScrollback(),
-    editTranscript: () => hatches.editTranscript(),
+    editTranscript: (localOnly) =>
+      localOnly ? emitOutput('/edit --here needs an interactive chat.') : hatches.editTranscript(),
     copyTranscript: () => hatches.copyTranscript(),
     copyLastAnswer: () => hatches.copyLastAnswer(),
   };
@@ -5662,6 +5665,13 @@ export function createChatLineHandler(
             ? {}
             : { create: authoring, author: authoring, library: authoring }),
           agent: boundAgent,
+          edit: {
+            external: resolveEditor(deps.hatchPorts?.editor.env ?? {}) !== undefined,
+            read: () => {
+              const { transcript, viewBoundary } = store.getSnapshot().state;
+              return { transcript, ...(viewBoundary === undefined ? {} : { viewBoundary }) };
+            },
+          },
           // A stand-alone chat has no hosted workflow run, so its `/activity` lists only the workers this chat
           // started plus the bounded history the session journal restored. The same popup serves both surfaces.
           get activity() {
@@ -6734,7 +6744,8 @@ async function buildReseatWiring(
         isActive,
         ...(flushNotice === undefined ? {} : { flushNotice }),
         deliverNotice: (text) => {
-          if (chatIsInteractive(deps.io, deps.global)) return seeded.store.notice(text);
+          if (chatIsInteractive(deps.io, deps.global))
+            return seeded.store.notice(text, undefined, false);
           else return deps.io.writeErrAcknowledged(`${text}\n`);
         },
       });
@@ -7091,7 +7102,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
           await flushNotice(() => {
             if (isCancelled()) return;
             if (!isActive()) throw new Error('The chat renderer is not ready.');
-            store.notice(text);
+            store.notice(text, undefined, false);
           });
           if (!isCancelled() && !isActive()) throw new Error('The chat renderer is not ready.');
         }
@@ -7119,7 +7130,7 @@ async function driveOneSession(wiring: ReplWiring, deps: ChatReplDeps): Promise<
         cwd: built.context.workingDir,
         selection: built.startingMode,
         currentMode: () => store.getSnapshot().mode,
-        notice: (text) => store.notice(text),
+        notice: (text) => store.notice(text, undefined, false),
         flushNotice,
         isActive,
         assertAdmitting: () => {

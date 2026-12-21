@@ -127,6 +127,13 @@ export function confinementDetail(state: ConfinementState): string {
     case 'off':
       return `off, turned off in your settings${restriction}`;
     case 'unavailable':
+      if (state.reason === 'current-project-grant-required')
+        return (
+          'Project access is off. Auto needs permission to run eligible Node tests on a private copy of this project' +
+          restriction +
+          '. Open /settings safeguards, choose Confinement, then Current project confinement.' +
+          (command ? ' Supported command ' + command + '. Tests share one process.' : '')
+        );
       return `unavailable, ${unavailableDetail(state)}${restriction}${command === undefined ? '' : `. Once enabled, Auto can confine ${command}. Tests share one process`}`;
     case 'active': {
       if (state.currentProject === true)

@@ -1,4 +1,7 @@
-import { homeFitsTerminal } from './home-floor.js';
+import { chatGrid } from './chat-grid.js';
+import { displayWidth } from './viewport.js';
+import { screenText } from './screen-text.js';
+import { HOME_MIN_COLS, homeFitsTerminal } from './home-floor.js';
 import { parseSessionToolCallId } from '@relavium/shared';
 import type { TranscriptEntry, ToolCallView, TurnSummary } from './session-view-model.js';
 import type { ToolDisplay } from './tool-display.js';
@@ -21,17 +24,21 @@ const makeProjectionCache = () =>
 // Keyboard-only readers need the original text when Details cannot open.
 // Use the terminal dimensions here, before subtracting the chat chrome.
 export function noteMode(mouse: boolean, cols: number, rows: number) {
-  if (mouse) return 'mouse';
+  if (mouse) return cols < HOME_MIN_COLS ? 'narrowMouse' : 'mouse';
   return homeFitsTerminal(cols, rows) ? 'keyboard' : 'static';
 }
 const projectionCaches = {
   mouse: makeProjectionCache(),
+  narrowMouse: makeProjectionCache(),
   keyboard: makeProjectionCache(),
   static: makeProjectionCache(),
 };
 type NoteEntry = Extract<TranscriptEntry, { role: 'notice' }>;
+const shortNotes = new WeakSet<NoteEntry>();
+const minimumWidth = chatGrid(HOME_MIN_COLS).content;
 const noteCaches = {
   mouse: new WeakMap<NoteEntry, NoteEntry>(),
+  narrowMouse: new WeakMap<NoteEntry, NoteEntry>(),
   keyboard: new WeakMap<NoteEntry, NoteEntry>(),
 };
 
@@ -41,15 +48,39 @@ function projectNote(
   entry: NoteEntry,
   mode: keyof typeof projectionCaches,
   expanded: ReadonlySet<string>,
+  index: number,
 ) {
-  if (!entry.disclosure || mode === 'static') return entry;
-  const open = expanded.has(entry.disclosure.id);
+  if (
+    mode === 'static' ||
+    entry.hostLead ||
+    entry.turn ||
+    entry.launches ||
+    entry.retainedBoundary ||
+    entry.requireVisible ||
+    (mode !== 'narrowMouse' && shortNotes.has(entry))
+  )
+    return entry;
+  const id = entry.disclosure?.id ?? 'note:' + String(index);
+  const open = expanded.has(id);
   const cache = noteCaches[mode];
   const previous = cache.get(entry);
-  if (previous?.disclosure?.expanded === open) return previous;
+  if (previous?.disclosure?.expanded === open && previous.disclosure.id === id) return previous;
+  if (
+    mode !== 'narrowMouse' &&
+    !entry.disclosure &&
+    !entry.text.includes('\n') &&
+    displayWidth(screenText(entry.text)) <= minimumWidth
+  ) {
+    shortNotes.add(entry);
+    return entry;
+  }
+  const disclosure = entry.disclosure ?? {
+    id,
+    summary: entry.text.split('\n', 1)[0]?.trim() || 'Details',
+  };
   const next = {
     ...entry,
-    disclosure: { ...entry.disclosure, expanded: open, mouse: mode === 'mouse' },
+    disclosure: { ...disclosure, expanded: open, mouse: mode !== 'keyboard' },
   };
   cache.set(entry, next);
   return next;
@@ -174,17 +205,16 @@ export function groupToolCalls(
     pending = [];
     first = undefined;
   };
-  for (const entry of transcript) {
+  for (const [index, entry] of transcript.entries()) {
     if (entry.role !== 'tools') {
       flush();
-      if (entry.role === 'notice' && entry.disclosure) {
-        output.push(projectNote(entry, mode, expanded));
-      } else if (entry.role === 'notice' && entry.retainedBoundary && output.length === 1) {
+      if (entry.role === 'notice' && entry.retainedBoundary && output.length === 1) {
         const firstRow = output[0];
         if (firstRow?.role === 'notice' && firstRow.disclosure?.id === 'resume:history')
           output[0] = { ...firstRow, text: firstRow.text + '\n' + entry.text };
         else output.push(entry);
-      } else output.push(entry);
+      } else
+        output.push(entry.role === 'notice' ? projectNote(entry, mode, expanded, index) : entry);
       continue;
     }
     for (const call of entry.calls) {

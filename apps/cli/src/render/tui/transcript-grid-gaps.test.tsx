@@ -478,7 +478,7 @@ describe('the per-reply usage line', () => {
 });
 
 describe('the content of a row keeps the style of its kind', () => {
-  it('a notice has normal contrast, a failed outcome red, a hint yellow, a reply and a turn have no colour; colour off writes none', async () => {
+  it('a notice is muted, a failed outcome red, a hint yellow, a reply and a turn have no colour; colour off writes none', async () => {
     const entries: TranscriptEntry[] = [
       { role: 'user', text: 'turn' },
       {
@@ -523,7 +523,8 @@ describe('the content of a row keeps the style of its kind', () => {
       expect(styleOf('reply')?.dim, where).toBe(false);
       expect(styleOf('turn')?.bold, where).toBe(true);
       if (color) {
-        expect(styleOf('notice')?.dim, where).toBe(false);
+        expect(styleOf('notice')?.dim, where).toBe(true);
+        expect(styleOf('notice')?.fg, where).toBe('90');
         expect(styleOf('provider_auth')?.fg, where).toBe('31');
         expect(styleOf('Provider authentication')?.fg, where).toBeDefined(); // the hint: yellow
         expect(styleOf('Provider authentication')?.fg, where).not.toBe(

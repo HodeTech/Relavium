@@ -225,6 +225,8 @@ export type TranscriptEntry =
         readonly mouse?: boolean;
       };
       readonly retainedBoundary?: true;
+      /** A visible publication must keep the exact entry and all its rows for acknowledgement. */
+      readonly requireVisible?: true;
       /**
        * Set only by a host that builds the notice's own sentence and knows which glyph of the speaker marker's set it leads its LOGICAL lines with: the
        * question record's `›` (the core refuses it in model text) and the model-switch notice's `⇄`. A row that begins a logical line of such a notice
@@ -654,9 +656,9 @@ export function appendNotice(
   state: SessionViewState,
   text: string,
   hostLead?: 'yourTurn' | 'modelSwitch',
-  heading?: NoticeHeading,
+  heading?: NoticeHeading | false,
 ): SessionViewState {
-  const label = typeof heading === 'string' ? { summary: heading } : heading;
+  const label = typeof heading === 'string' ? { summary: heading } : heading || undefined;
   // The full-screen transcript is append-only, including across model switches.
   // Inline scrollback cannot be expanded, so it always gets the original notice.
   const fold =
@@ -670,6 +672,7 @@ export function appendNotice(
       role: 'notice',
       text,
       ...(hostLead === undefined ? {} : { hostLead }),
+      ...(heading === false ? { requireVisible: true as const } : {}),
       ...(fold ? { disclosure: { id: `live:note:${state.transcript.length}`, ...label } } : {}),
     }),
   };

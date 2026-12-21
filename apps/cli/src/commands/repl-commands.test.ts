@@ -319,7 +319,7 @@ Copy or save
   /create  Interactive only · Create and review an agent or workflow.
   /author  Interactive only · Draft a workflow with the current model; review before saving.
   /library  Interactive only · Browse and review bundled or personal templates.
-  /edit  Interactive only · Open this view’s transcript in $EDITOR (read-only).
+  /edit  Interactive only · Read the transcript. Use /edit --here to search in chat.
   /scrollback  Interactive only · Print this view’s transcript to terminal scrollback.
 End or start over
   /clear  Interactive only · Starts fresh after review. Saved chats stay in history.

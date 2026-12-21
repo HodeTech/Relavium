@@ -871,6 +871,24 @@ function noteHeading(note: NoteDisclosure, cols: number): DisplayLine[] {
   const click = 'Click to ' + toggle;
   const primary = note.mouse ? click : '/details when idle';
   const fallback = separator + primary;
+  // Reserve the action before fitting a generic first line, even if it almost fills the row.
+  if (note.id.startsWith('note:')) {
+    const hint =
+      [fallback, separator + (note.mouse ? 'Click' : '/details')].find(
+        (candidate) => displayWidth(candidate) + 6 <= cols,
+      ) ?? '';
+    const text =
+      clipLine(summary, Math.max(0, cols - displayWidth(hint)), plain ? '...' : '…') + hint;
+    return [
+      {
+        text,
+        style: 'notice',
+        margin: 'notice',
+        muted: true,
+        action: { kind: 'tool-group', id: note.id },
+      },
+    ];
+  }
   const label =
     note.compact && displayWidth(summary + fallback) > cols ? safe(note.compact) : summary;
   const available = cols - displayWidth(label);
@@ -1103,6 +1121,10 @@ function entryRows(
           'notice',
           cols,
           line.margin ?? (index === 0 && header.length === 0 ? 'notice' : undefined),
+        ).map((row) =>
+          entry.hostLead || entry.turn || entry.launches || entry.requireVisible
+            ? row
+            : { ...row, muted: true as const },
         ),
       ),
     );

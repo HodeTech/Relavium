@@ -291,6 +291,8 @@ type PopupBodyContent =
     }
   | {
       readonly kind: 'report';
+      /** Only the host assigns emphasis by absolute line number, never by matching provider text. */
+      readonly emphasis?: ReadonlyMap<number, ReportEmphasis>;
       readonly lines: readonly string[];
       /**
        * The lines are a page of text to read (a help page, an agent's detail, a report), not a list and not a confirmation line: inline they may use
@@ -1036,16 +1038,39 @@ export function reportWindow(total: number, offset: number, height: number) {
   };
 }
 
+export type ReportEmphasis = 'heading' | 'total' | 'section' | 'warning' | 'hint';
+
 /** A report's lines from `offset`, `height` of them, with a marker row where lines are hidden (the line under it counted, as a list counts). */
+
 function reportLines(
   lines: readonly string[],
+  emphasis: ReadonlyMap<number, ReportEmphasis> | undefined,
   offset: number,
   height: number,
   width: number,
 ): SheetLine[] {
   const total = lines.length;
   if (total === 0) return [bodyLine('text', 'Nothing to show.', width)];
-  if (total <= height) return lines.map((line) => bodyLine('row', popupText(line), width));
+  const lineAt = (index: number): SheetLine => {
+    const text = popupText(lines[index] ?? '');
+    switch (emphasis?.get(index)) {
+      case 'section':
+        return titleRule(text, width);
+      case 'heading':
+        return bodyLine('heading', text, width);
+      case 'total': {
+        const line = bodyLine('heading', text, width);
+        return { ...line, spans: [{ from: 0, to: line.text.length, role: 'accent' }] };
+      }
+      case 'hint':
+        return bodyLine('marker', text, width);
+      case 'warning':
+        return bodyLine('notice', text, width);
+      default:
+        return bodyLine('row', text, width);
+    }
+  };
+  if (total <= height) return lines.map((_, index) => lineAt(index));
   const { start, end, visibleStart, visibleEnd } = reportWindow(total, offset, height);
   const out: SheetLine[] = [];
   for (let index = start; index < end; index += 1) {
@@ -1055,7 +1080,7 @@ function reportLines(
       out.push(
         bodyLine('marker', `  ${glyph('moreBelow')} ${String(total - end + 1)} more`, width),
       );
-    else out.push(bodyLine('row', popupText(lines[index] ?? ''), width));
+    else out.push(lineAt(index));
   }
   return out;
 }
@@ -1170,6 +1195,7 @@ export function popupBody(
       lines.push(
         ...reportLines(
           content.lines,
+          content.emphasis,
           state.offset,
           bodyPageRows(content, state.filter !== undefined, geometry),
           width,

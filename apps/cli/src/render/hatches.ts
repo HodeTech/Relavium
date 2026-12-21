@@ -127,16 +127,18 @@ export function inertHatchPorts(): Omit<HatchDeps, 'transcript' | 'note'> {
 /** The notice a hatch surfaces before a single turn has completed — nothing to dump or edit yet. */
 export const EMPTY_TRANSCRIPT_NOTICE = 'the transcript is empty.';
 
-/** Render an {@link EditorOutcome} as the one line the user sees. `closed` is silent: the user just came back from
+/** Render an {@link EditorOutcome} as the one line the user sees. A successful close is silent: the user just came back from
  *  their editor and does not need to be told that they did. */
 function editorNotice(outcome: EditorOutcome): string | undefined {
   switch (outcome.kind) {
     case 'closed':
-      return undefined;
+      return outcome.exitCode === 0
+        ? undefined
+        : `/edit: editor exited with code ${outcome.exitCode}. Read here with /edit --here.`;
     case 'unavailable':
       return '/edit: set $EDITOR (or $VISUAL) to open the transcript in your editor.';
     case 'failed':
-      return `/edit: ${outcome.message}`;
+      return `/edit: ${outcome.message}. Read here with /edit --here.`;
   }
 }
 

@@ -62,7 +62,7 @@ describe('recorded prompt cache usage in /cost', () => {
           presentation,
         },
         100,
-      ).slice(-3),
+      ).slice(-4, -1),
     ).toEqual(suffix);
   });
 
@@ -94,7 +94,7 @@ describe('recorded prompt cache usage in /cost', () => {
             governor: undefined,
           },
           100,
-        ).at(-1),
+        ).at(-2),
       ).toBe(message);
     }
     expect(costParts(0, [oversizedRow]).rows[0]?.tail).toContain('Token total out of range');

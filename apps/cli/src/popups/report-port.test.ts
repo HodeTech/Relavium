@@ -81,6 +81,7 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
       ['workflows', '/workflows', false],
       ['help', '/help', false],
       ['context', '/context', false],
+      ['edit', '/edit', false],
       ['notes', '/notes', false],
       ['skills', '/skills', false],
       ['undo', '/undo', false],
@@ -107,6 +108,7 @@ describe('REPORTS: one table for the line, the availability and the opener', () 
         workflows: { read: () => new Promise(() => undefined) },
         help: { keys: [] },
         context: contextSurfacePort,
+        edit: { external: false, read: () => ({ transcript: [] }) },
         skills: { read: () => undefined },
         undo: {
           session: new ChatUndo({

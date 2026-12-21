@@ -99,6 +99,41 @@ describe.each(HOSTS)('the reports in the %s host', (host) => {
   describe.each(RENDERERS)('%s', (renderer) => {
     const variant = variantOf(renderer);
 
+    it.each(['/edit', '/edit --here'])(
+      '%s opens a searchable read-only transcript and returns to the composer',
+      async (line) => {
+        const m = await mountWith(host, variant, {
+          surface: 'standalone-chat',
+          edit: {
+            external: line.endsWith('--here'),
+            read: () => ({ transcript: [{ role: 'user', text: 'Example question' }] }),
+          },
+        });
+        try {
+          const before = residue(m);
+          await m.typeLine(line);
+          await opens(m, 'edit');
+          expect(m.text()).toContain('Example question');
+          m.skip(800);
+          m.key(KEYS.enter);
+          await m.settle();
+          expect(popupStep(m)).toBe(1);
+          expect(m.text()).toContain('Example question');
+          m.skip(1000);
+          m.key(KEYS.escape);
+          await m.settle();
+          await vi.waitFor(() => expect(popupStep(m)).toBe(0), { timeout: WAIT_MS, interval: 15 });
+          m.skip(1000);
+          m.key(KEYS.escape);
+          await m.settle();
+          await closes(m);
+          expect(residue(m)).toEqual(before);
+          expect(m.submitted).toEqual([]);
+        } finally {
+          m.unmount();
+        }
+      },
+    );
     it.each(LINES)(
       '%s opens the popup from the host’s routing, and writes nothing into the transcript or the Home’s notice',
       async (line, id, state) => {

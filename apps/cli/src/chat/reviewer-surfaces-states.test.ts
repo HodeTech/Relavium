@@ -103,6 +103,8 @@ describe('/doctor for the states it did not tell apart', () => {
       id: 'reviewer-model',
       status: 'warn',
     });
+    expect(checks({ checked: false })[1]?.detail).toContain('No evaluation');
+    expect(checks({ checked: false })[1]?.detail).toContain('does not test connectivity');
     expect(checks({ checked: true })[1]).toMatchObject({ id: 'reviewer-model', status: 'ok' });
   });
 

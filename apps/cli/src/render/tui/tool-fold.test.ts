@@ -1,7 +1,7 @@
 import { callListView } from './tool-review-screen.js';
 import { wrapTranscript } from './chat-projection.js';
 import { expect, it } from 'vitest';
-import { detailRows, groupToolCalls as fold } from './tool-fold.js';
+import { noteMode, detailRows, groupToolCalls as fold } from './tool-fold.js';
 import type { ToolCallView, TranscriptEntry } from './session-view-model.js';
 const call = (turn: number, i: number, outcome: ToolCallView['outcome'] = 'success') => ({
   id: 'session-tool:' + turn + ':' + i,
@@ -151,7 +151,7 @@ it('keeps mixed workflow outcomes visible on a single actionable line and toggle
   }
 });
 
-it('expands only host-designated notes without interpreting text in ordinary notices', () => {
+it('keeps short ordinary notes out of Details and preserves authored summaries', () => {
   const text = 'Restored 4 entries. Full safe history details.';
   const disclosure = { id: 'restore:0', summary: 'Restored 4 entries' };
   const source: TranscriptEntry[] = [
@@ -163,7 +163,7 @@ it('expands only host-designated notes without interpreting text in ordinary not
   expect(wide.map((row) => row.text)).toEqual([text, text]);
   expect(wide.every((row) => row.action === undefined)).toBe(true);
   expect(wide[0]?.muted).toBe(true);
-  expect(wide[1]?.muted).toBeUndefined();
+  expect(wide[1]?.muted).toBe(true);
   const rows = wrapTranscript(closed, 32);
   expect(rows[0]?.text).not.toContain('Full safe history details');
   expect(rows[0]?.action).toEqual({ kind: 'tool-group', id: disclosure.id });
@@ -221,4 +221,36 @@ it('labels a skipped search in Details without changing the denial receipt', () 
     expect(view.rows[0]?.text).toContain('skipped');
     expect(view.rows[0]?.text).not.toContain('denied');
   }
+});
+
+it('keeps measured notices intact and folds other notes even on narrow mouse surfaces', () => {
+  const text = 'A short explanation that fits only on a wide terminal.';
+  const entries: TranscriptEntry[] = [
+    { role: 'notice', text },
+    { role: 'notice', text, requireVisible: true },
+  ];
+  const wide = fold(entries, new Set(), undefined, noteMode(true, 80, 24));
+  expect(wide[0]).toBe(entries[0]);
+  const narrow = fold(entries, new Set(), undefined, noteMode(true, 46, 24));
+  expect(wrapTranscript(narrow.slice(0, 1), 34)[0]?.text).toContain('Click to expand');
+  expect(narrow[1]).toBe(entries[1]);
+  expect(wrapTranscript(narrow.slice(1), 34)).toHaveLength(2);
+});
+it('gives ordinary notes the same tone and width-aware disclosure as summarized notes', () => {
+  const entries: TranscriptEntry[] = [
+    { role: 'notice', text: 'reasoning panel: shown' },
+    { role: 'notice', text: 'First line\nMore details' },
+  ];
+  const rows = wrapTranscript(fold(entries, new Set(), undefined, 'mouse'), 68);
+  expect(rows.map((line) => line.text)).toEqual([
+    'reasoning panel: shown',
+    'First line | Click to expand',
+  ]);
+  expect(rows.every((line) => line.muted)).toBe(true);
+  expect(rows[0]?.action).toBeUndefined();
+  const action = rows[1]?.action;
+  if (action?.kind !== 'tool-group') throw new Error('Missing action');
+  const expanded = wrapTranscript(fold(entries, new Set([action.id]), undefined, 'mouse'), 68);
+  expect(expanded.at(-1)?.text).toBe('More details');
+  expect(expanded.every((line) => line.muted)).toBe(true);
 });

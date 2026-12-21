@@ -62,6 +62,7 @@ function reportRoute(line: string, reports: ReportsPort | undefined): PopupRoute
   )
     return { kind: 'report', line: { kind: 'skills', skill } };
   const report = parseReportLine(line);
+  if (report?.kind === 'edit' && !report.localOnly && reports.edit?.external) return undefined;
   return report !== undefined && reportAvailable(reports, report.kind)
     ? { kind: 'report', line: report }
     : undefined;

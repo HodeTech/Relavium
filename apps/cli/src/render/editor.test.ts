@@ -602,3 +602,18 @@ it('a failed partial removal reports cleanup uncertainty, preserves the primary 
   }
   expect(pendingTempDirCount()).toBe(0);
 });
+
+it.each([
+  ['code', 'code --wait'],
+  ['"/Apps/Code/bin/code" --reuse-window --', '/Apps/Code/bin/code --wait --reuse-window --'],
+  ['code -w', 'code -w'],
+  ['vim', 'vim'],
+  ['other code', 'other code'],
+])(
+  'keeps the temporary transcript until a direct editor closes (%s)',
+  async (command, expected) => {
+    const { deps, trace } = harness({ env: { EDITOR: command } });
+    await openInEditor(deps, 'text');
+    expect(trace[1]).toBe('spawn:' + expected + ' /tmp/relavium-transcript-xyz/transcript.md');
+  },
+);

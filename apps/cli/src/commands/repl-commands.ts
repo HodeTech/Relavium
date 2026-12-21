@@ -119,7 +119,7 @@ export interface ReplCommandContext {
   readonly dumpScrollback: () => void | Promise<void>;
   /** `/edit` (2.6.F Step 5d, ADR-0068 §e) — open the transcript READ-ONLY in `$EDITOR` for search + copy, via ink's
    *  `suspendTerminal`. Edits are never read back. Same surface story as {@link dumpScrollback}. */
-  readonly editTranscript: () => void | Promise<void>;
+  readonly editTranscript: (localOnly?: true) => void | Promise<void>;
   /** `/copy` (2.6.F Step 6e) — request a copy of this view’s transcript over OSC 52. The UNWRAPPED document,
    *  unlike a mouse selection's visual rows. Suspends nothing; a single control write. */
   readonly copyTranscript: () => void | Promise<void>;
@@ -886,14 +886,15 @@ const COMMAND_TABLE: readonly CommandDefinition[] = [
   },
   {
     name: 'edit',
-    label: 'Edit',
+    label: 'Read transcript',
     // `read`: the editor gets a throwaway copy; edits are never read back into the session.
     effect: 'read',
-    run: (ctx) => ctx.editTranscript(),
+    args: [{ flag: '--here', description: 'Search and copy entries in this terminal.' }],
+    run: (ctx, args) => (args.length ? ctx.editTranscript(true) : ctx.editTranscript()),
     placements: inChats({
       group: 'takeaway',
       rank: 30,
-      description: 'Open this view’s transcript in $EDITOR (read-only).',
+      description: 'Read the transcript. Use /edit --here to search in chat.',
       surface: 'instant',
     }),
   },

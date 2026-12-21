@@ -12,6 +12,7 @@ import {
   contextDetailControls,
   contextEnvironmentDetails,
   contextList,
+  contextSectionDetail,
   contextSpec,
   managedContextControls,
   managedContextDetails,
@@ -80,15 +81,12 @@ export function openContextPopup(
           }
           if (context.signal.aborted) return;
           read = value;
+          const content = contextList(value);
           context.setContent(
             CONTEXT_STEP.list,
-            contextList(value),
+            content,
             value.memoryOff === true ? [] : CONTEXT_CONTROLS,
-            value.rows.length === 0 &&
-              value.environment === undefined &&
-              (value.managed?.length ?? 0) === 0
-              ? false
-              : 'details',
+            content.kind === 'list' ? 'details' : false,
           );
         } catch (cause) {
           if (cause !== context.signal.reason) throw cause;
@@ -122,6 +120,16 @@ export function openContextPopup(
           CONTEXT_STEP.detail,
           contextEnvironmentDetails(read.environment),
           contextDetailControls(),
+        );
+        context.goToStep(CONTEXT_STEP.detail);
+        return;
+      }
+      const extra = row && contextSectionDetail(read, row.id);
+      if (extra) {
+        context.setContent(
+          CONTEXT_STEP.detail,
+          extra,
+          read.memoryOff ? [] : contextDetailControls(),
         );
         context.goToStep(CONTEXT_STEP.detail);
         return;

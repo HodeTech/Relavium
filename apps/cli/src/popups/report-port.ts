@@ -177,6 +177,13 @@ export interface ReportsPort extends PopupPortBase {
   /** The agent this chat is bound to, made afresh on every call (the tier the session uses now). Absent ⇒ `/agent` is not a popup here. */
   readonly agent?: (() => BoundAgentView) | undefined;
   readonly cost?: CostPort | undefined;
+  readonly edit?: {
+    readonly external: boolean;
+    readonly read: () => Pick<
+      import('../render/tui/session-view-model.js').SessionViewState,
+      'transcript' | 'viewBoundary'
+    >;
+  };
   readonly workflows?: WorkflowsPort | undefined;
   readonly help?: HelpPort | undefined;
   readonly notes?: import('./notes-port.js').NotesPort | undefined;
@@ -210,6 +217,7 @@ export const REPORTS = [
   { kind: 'workflows', command: '/workflows', takesRelease: false },
   { kind: 'help', command: '/help', takesRelease: false },
   { kind: 'context', command: '/context', takesRelease: false },
+  { kind: 'edit', command: '/edit', takesRelease: false },
   { kind: 'notes', command: '/notes', takesRelease: false },
   { kind: 'skills', command: '/skills', takesRelease: false },
   { kind: 'undo', command: '/undo', takesRelease: false },
@@ -230,6 +238,7 @@ export type ReportMembers = Pick<ReportsPort, ReportKind>;
 
 export interface ParsedReportLine {
   readonly kind: ReportKind;
+  readonly localOnly?: true;
   /** `/cost --release`: the popup opens ON its confirmation step (ADR-0148 §6) and still needs the chord. Only a `/cost` line has it. */
   readonly release?: boolean;
   readonly receipts?: true;
@@ -250,6 +259,8 @@ export function parseReportLine(line: string): ParsedReportLine | undefined {
   const [name, ...tokens] = line.trim().split(/\s+/u);
   const report = REPORTS.find((candidate) => candidate.command === name);
   if (report === undefined) return undefined;
+  if (report.kind === 'edit' && tokens.length === 1 && tokens[0] === '--here')
+    return { kind: 'edit', localOnly: true };
   if (!report.takesRelease) return tokens.length === 0 ? { kind: report.kind } : undefined;
   if (tokens.length === 1 && tokens[0] === '--receipts') return { kind: 'cost', receipts: true };
   return tokens.every((token) => token === '--release')

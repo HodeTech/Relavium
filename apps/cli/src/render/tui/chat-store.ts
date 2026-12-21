@@ -358,7 +358,11 @@ export interface ChatStoreController extends ChatStore {
    *  stripped (newlines kept for multi-line output), flushes immediately. `hostLead` names the one glyph of the speaker marker's set that the
    *  host's own sentence leads its logical lines with (the model-switch notice's `⇄`); every other glyph of the set is blanked from the rows.
    *  Only a host-owned informational receipt may opt into a one-row disclosure with a summary. */
-  notice: (text: string, hostLead?: 'yourTurn' | 'modelSwitch', summary?: NoticeHeading) => void;
+  notice: (
+    text: string,
+    hostLead?: 'yourTurn' | 'modelSwitch',
+    summary?: NoticeHeading | false,
+  ) => void;
   /**
    * The frame loop: advance the spinner tick and repaint when there is coalesced (dirty) state, when a turn is in flight and not blocked on the
    * person, or while the confirmation of a wider grant is shown. A card that waits is not repainted by it (ADR-0147 §2).
@@ -717,7 +721,8 @@ export function createChatStore(
       (review && !(review.kind === 'details' && review.screen === 'list'))
     )
       return;
-    const groups = groupToolCalls(state.transcript, expandedGroups, toolDisplays);
+    // A narrow pointer view can collapse notes that always fit above the keyboard floor.
+    const groups = groupToolCalls(state.transcript, expandedGroups, toolDisplays, 'narrowMouse');
     const active = new Set<string>();
     for (const row of groups) {
       if (row.role === 'tools' && row.group) active.add(row.group.id);
@@ -2231,8 +2236,8 @@ export function createChatStore(
         state,
         stripTerminalControls(text),
         hostLead,
-        summary === undefined
-          ? undefined
+        summary === undefined || summary === false
+          ? summary
           : typeof summary === 'string'
             ? sanitizeInline(summary)
             : {

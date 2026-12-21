@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import {
   createNativeProcessController,
@@ -158,7 +158,15 @@ export async function openInEditor(
   }
 
   try {
-    const exit = await deps.spawnEditor(editor.command, editor.args, document.path);
+    // VS Code otherwise returns before opening the temporary document.
+    const directCode = /^(?:code|code-insiders)(?:\.exe)?$/iu.test(basename(editor.command));
+    const separator = editor.args.indexOf('--');
+    const flags = separator < 0 ? editor.args : editor.args.slice(0, separator);
+    const args =
+      directCode && !flags.includes('-w') && !flags.includes('--wait')
+        ? ['--wait', ...editor.args]
+        : editor.args;
+    const exit = await deps.spawnEditor(editor.command, args, document.path);
     if (exit.signal !== null) {
       return { kind: 'failed', message: `${editor.command} was terminated by ${exit.signal}` };
     }

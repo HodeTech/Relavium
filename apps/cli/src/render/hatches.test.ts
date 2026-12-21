@@ -219,6 +219,15 @@ describe('/edit', () => {
     expect(notes).toEqual([]);
   });
 
+  it('offers the local reader after a non-zero exit', async () => {
+    const { deps, notes } = harness();
+    await createHatches({
+      ...deps,
+      editor: { ...deps.editor, spawnEditor: () => Promise.resolve({ code: 2, signal: null }) },
+    }).editTranscript();
+    expect(notes).toEqual(['/edit: editor exited with code 2. Read here with /edit --here.']);
+  });
+
   it('a dead editor is a notice, not a crash — and the terminal is restored first', async () => {
     const { deps, trace, notes } = harness({
       editor: {
@@ -230,10 +239,10 @@ describe('/edit', () => {
     });
     await createHatches(deps).editTranscript();
     expect(trace).toContain(ENABLE_MOUSE);
-    expect(notes).toEqual(['/edit: could not start vim']);
-    expect(trace.indexOf('NOTE:/edit: could not start vim')).toBeGreaterThan(
-      trace.indexOf('ink:end'),
-    );
+    expect(notes).toEqual(['/edit: could not start vim. Read here with /edit --here.']);
+    expect(
+      trace.indexOf('NOTE:/edit: could not start vim. Read here with /edit --here.'),
+    ).toBeGreaterThan(trace.indexOf('ink:end'));
   });
 
   it('an EMPTY transcript notices without spawning anything', async () => {

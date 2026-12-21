@@ -35,6 +35,9 @@ export const SHORT_PROMPT_CACHE_LIFETIME_NOTICE =
  * transcript, the `/cost` popup scrubs it with the full floor of a surface that has a chord step). A line with no model has none.
  */
 export interface CostLine {
+  /** Semantic groups for the popup. Plain output retains the full wording and order. */
+  readonly group?: 'limit' | 'policy' | 'settings' | 'warning' | 'billing' | 'rates' | 'model';
+  readonly tokenPairs?: readonly [string, string];
   readonly head: string;
   readonly model?: string;
   readonly tail: string;
@@ -211,26 +214,24 @@ export function costParts(
   const usage = observedUsage(rows, opts.coverage);
   const count = (n: number) => n.toLocaleString('en-US');
   if (!usage.overflow && usage.calls > 0) {
-    notes.push({
-      head:
-        count(usage.input) +
-        ' net input · ' +
-        count(usage.output) +
-        ' output · ' +
-        count(usage.read) +
-        ' cache read · ' +
-        count(usage.written) +
-        ' cache write',
-      tail: '',
-    });
+    const tokenPairs: [string, string] = [
+      count(usage.input) + ' net input · ' + count(usage.output) + ' output',
+      count(usage.read) + ' cache read · ' + count(usage.written) + ' cache write',
+    ];
+    notes.push({ head: tokenPairs.join(' · '), tail: '', tokenPairs });
   }
   if (totalCostMicrocents > 0 || usage.calls > usage.unknown)
-    notes.push({ head: 'Your provider may apply different rates.', tail: '' });
-  notes.push({ head: 'Check your provider for remaining usage and billing.', tail: '' });
+    notes.push({ group: 'rates', head: 'Your provider may apply different rates.', tail: '' });
+  notes.push({
+    group: 'billing',
+    head: 'Check your provider for remaining usage and billing.',
+    tail: '',
+  });
   if (opts.budget) {
-    notes.push({ head: budgetStatusLine(opts.budget), tail: '' });
+    notes.push({ group: 'limit', head: budgetStatusLine(opts.budget), tail: '' });
     if (opts.budget.kind !== 'off')
       notes.push({
+        group: 'policy',
         head: 'Before each new user turn, check saved input and output. The turn may exceed the limit. Cached units and worker calls do not count toward this limit.',
         tail: '',
       });
@@ -299,6 +300,7 @@ export function costParts(
         });
         if (opts.budget.kind !== 'off')
           notes.push({
+            group: 'policy',
             head: !proven
               ? 'Title requests paused until usage can be verified.'
               : 'Before a title request, saved chat and title tokens must be below the chat limit. A request can exceed it.',
@@ -316,9 +318,10 @@ export function costParts(
           worker.tokens === undefined || worker.tokens === 0
             ? 'Off'
             : worker.tokens.toLocaleString('en-US') + ' per worker · before each follow-up';
-        notes.push({ head: 'Worker token budget · ' + tokens, tail: '' });
+        notes.push({ group: 'limit', head: 'Worker token budget · ' + tokens, tail: '' });
       }
       notes.push({
+        group: 'limit',
         head:
           'Chat cost budget · ' +
           dollars(chatCost) +
@@ -326,9 +329,15 @@ export function costParts(
           (strict ? ' · strict pricing' : ''),
         tail: '',
       });
-      if (worker) notes.push({ head: 'Worker cost budget · ' + dollars(worker.cost), tail: '' });
+      if (worker)
+        notes.push({
+          group: 'limit',
+          head: 'Worker cost budget · ' + dollars(worker.cost),
+          tail: '',
+        });
     }
     notes.push({
+      group: 'settings',
       head: 'Review /settings delegation. Run /cost to check again without sending a message.',
       tail: '',
     });
@@ -359,6 +368,7 @@ export function costParts(
     // Says only what is true: the cap IS still being enforced in this process; what is broken is the record's
     // survival. A user who reads "the cap is off" would behave very differently from one who reads this.
     notes.push({
+      group: 'warning',
       head:
         'warning: a conservative commitment could not be written durably — the cap still holds in this ' +
         'session, but a resume would not see it. Use /cost --release to clear it deliberately.',
@@ -369,6 +379,7 @@ export function costParts(
   for (const entry of opts.models ?? []) {
     if (!rows.some((row) => !row.isLegacy && row.model === entry.model))
       notes.push({
+        group: 'model',
         head: '  ',
         model: entry.model,
         tail: ` — ${usageHeadline([], 0, entry.coverage)}`,

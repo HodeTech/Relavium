@@ -141,7 +141,7 @@ export function reviewerDoctorChecks(
       : warnCheck(
           'reviewer-model',
           'reviewer model',
-          'not checked · nothing is recorded for this model and prompt',
+          'not checked · No evaluation is recorded for this model and reviewer prompt. This check does not test connectivity. See Reviewer in Settings for Auto approvals.',
         )
     : warnCheck(
         'reviewer-model',

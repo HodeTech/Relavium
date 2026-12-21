@@ -40,7 +40,20 @@ import {
   parseMacBuildFacts,
   type SessionConfinement,
 } from './provider.js';
-import { LinuxToolchainUnavailableError } from './state.js';
+import { confinementDetail, LinuxToolchainUnavailableError } from './state.js';
+
+it('distinguishes a missing project grant from failed platform checks', () => {
+  const detail = confinementDetail({
+    kind: 'unavailable',
+    reason: 'current-project-grant-required',
+    currentProjectRequired: true,
+    nodeTestMajor: '22',
+  });
+  expect(detail).toContain('private copy of this project.');
+  expect(detail).toContain('/settings safeguards');
+  expect(detail).toContain('Eligible Auto commands stop');
+  expect(detail).toContain('Tests share one process');
+});
 
 let root: string;
 let workspace: string;

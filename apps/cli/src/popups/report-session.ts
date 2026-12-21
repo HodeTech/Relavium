@@ -16,6 +16,7 @@ import { openHostedActivityPopup } from './activity-session.js';
  */
 
 import { agentContent, agentSpec, agentUnreadableContent } from './agent-popup.js';
+import { openTranscriptPopup } from './edit-session.js';
 import { openCostPopup } from './cost-session.js';
 import { openContextPopup } from './context-session.js';
 import { openExportPopup } from './export-session.js';
@@ -142,6 +143,8 @@ const OPENERS: Readonly<Record<ReportKind, (request: ReportOpenRequest) => Popup
   workflows: openWorkflows,
   help: openHelp,
   context: openContext,
+  edit: (request) =>
+    request.port.edit ? openTranscriptPopup(request, request.port.edit) : MISSING,
   notes: (request) =>
     request.port.notes === undefined
       ? MISSING

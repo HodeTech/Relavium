@@ -156,19 +156,137 @@ function statusSuffix(row: ContextRow): string {
   return `${sourceStatus(row)}${row.changed ? ' · changed on disk' : ''}` + pending;
 }
 
+interface ContextSection {
+  readonly id: 'notes' | 'skills' | 'undo';
+  readonly label: string;
+  readonly detail: string;
+  readonly tag?: string;
+  /** Metadata only. A copy must never contain notes, skill names or saved files. */
+  readonly lines: readonly string[];
+}
+
+function contextSections(reading: ContextReading): ContextSection[] {
+  const sections: ContextSection[] = [];
+  if (reading.notes) {
+    const { global, project, inbox, tokens, stale, omitted, form } = reading.notes;
+    const counts = project + ' project · ' + global + ' global · ' + inbox + ' waiting';
+    const alerts = [stale ? stale + ' stale' : '', omitted ? omitted + ' omitted' : ''].filter(
+      Boolean,
+    );
+    const sent = form === 'none' ? 'No text' : form === 'full' ? 'Full text' : 'Summaries';
+    sections.push({
+      id: 'notes',
+      label: 'Notes',
+      detail: [...alerts, counts].join(' · '),
+      tag: '~' + formatTokensCompact(tokens) + ' tokens',
+      lines: [
+        counts,
+        sent + ' · ' + NUMBER.format(tokens) + ' estimated tokens',
+        ...alerts,
+        'Open /notes to review saved notes and suggestions.',
+      ],
+    });
+  }
+  if (reading.skills) {
+    const {
+      catalog,
+      tokens,
+      shortened,
+      omitted,
+      active,
+      activeRules,
+      activeOmitted,
+      invalid,
+      limited,
+    } = reading.skills;
+    const alerts = [
+      limited ? 'Scan limit reached' : '',
+      invalid ? invalid + ' invalid' : '',
+      activeOmitted.size ? activeOmitted.size + ' active items omitted from request' : '',
+      omitted ? omitted + ' omitted' : '',
+    ].filter(Boolean);
+    const counts = catalog + ' listed · ' + active + ' active items';
+    sections.push({
+      id: 'skills',
+      label: 'Skills',
+      detail: [...alerts, counts].join(' · '),
+      tag: '~' + formatTokensCompact(tokens) + ' catalog tokens',
+      lines: [
+        counts,
+        NUMBER.format(tokens) + ' estimated catalog tokens',
+        activeRules + ' active ' + (activeRules === 1 ? 'rule' : 'rules'),
+        ...(shortened ? [shortened + ' descriptions shortened'] : []),
+        ...alerts,
+        'Open /skills to review skills and rules.',
+      ],
+    });
+  }
+  if (reading.undo) {
+    const {
+      status,
+      files,
+      turns,
+      bytes,
+      retentionDays,
+      maxSessionMb,
+      maxStoreMb,
+      cleanupIncomplete,
+      indexFull,
+    } = reading.undo;
+    const detail = [
+      status,
+      indexFull ? 'index full' : '',
+      cleanupIncomplete ? 'cleanup pending' : '',
+      turns + (turns === 1 ? ' turn' : ' turns'),
+      files + (files === 1 ? ' change' : ' changes'),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    sections.push({
+      id: 'undo',
+      label: 'Undo',
+      detail,
+      lines: [
+        detail,
+        NUMBER.format(bytes) + ' saved bytes',
+        'Copies kept up to ' +
+          retentionDays +
+          ' days · ' +
+          maxSessionMb +
+          ' MiB per chat · ' +
+          maxStoreMb +
+          ' MiB total',
+        ...(cleanupIncomplete ? ['Undo cleanup will continue on a later start.'] : []),
+        UNDO_SCOPE,
+      ],
+    });
+  }
+  return sections;
+}
+
+export function contextSectionDetail(
+  reading: ContextReading,
+  id: string,
+): PopupContent | undefined {
+  const section = contextSections(reading).find((item) => item.id === id);
+  if (!section) return undefined;
+  return {
+    kind: 'report',
+    page: true,
+    lines: [section.label, ...section.lines.flatMap((line) => wrapPopupText(line))],
+    emphasis: new Map([[0, 'section']]),
+  };
+}
+
+function divider(id: string, label: string): PopupListRow {
+  return { id, label, section: true, enabled: false, sectionStyle: 'divider' };
+}
+
 export function contextList(reading: ContextReading): PopupContent {
   const header = contextHeading(reading);
   const location =
     reading.snapshot?.root?.via === 'none' ? 'This is not a project folder.' : undefined;
-  if (
-    reading.rows.length === 0 &&
-    reading.environment === undefined &&
-    reading.notes === undefined &&
-    reading.undo === undefined &&
-    reading.skills === undefined
-  )
-    return { kind: 'report', lines: location === undefined ? [header] : [header, location] };
-  const rows: PopupListRow[] = [{ id: 'header', label: header, section: true, enabled: false }];
+  const rows: PopupListRow[] = [divider('header', header)];
   if (reading.ledgerUnreadable)
     rows.push({ id: 'ledger', label: LEDGER_UNREADABLE, section: true, enabled: false });
   if (location !== undefined)
@@ -186,47 +304,12 @@ export function contextList(reading: ContextReading): PopupContent {
     rows.push({
       id: String(index),
       label: instructionDisplayPath(source.path),
-      detail:
-        row.modelTokens === undefined
-          ? statusSuffix(row)
-          : `${statusSuffix(row)} · ~${formatTokensCompact(row.modelTokens)} tokens`,
+      detail: statusSuffix(row),
+      ...(row.modelTokens === undefined
+        ? {}
+        : { tag: '~' + formatTokensCompact(row.modelTokens) + ' tokens' }),
       enterVerb: 'details',
       controls,
-    });
-  }
-  if (reading.notes !== undefined) {
-    const { global, project, inbox, tokens, stale, omitted, form } = reading.notes;
-    rows.push({
-      id: 'notes',
-      label: `Notes · ${project} project · ${global} global · ${inbox} waiting`,
-      detail: [
-        `~${formatTokensCompact(tokens)} tokens`,
-        ...(form === 'none' ? [] : [form === 'full' ? 'full text' : 'summaries']),
-        ...(stale === 0 ? [] : [`${stale} stale`]),
-        ...(omitted === 0 ? [] : [`${omitted} omitted`]),
-        '/notes',
-      ].join(' · '),
-      enabled: false,
-    });
-  }
-  if (reading.skills !== undefined) {
-    const { catalog, shortened, omitted, active, activeRules, activeOmitted, invalid, limited } =
-      reading.skills;
-    rows.push({
-      id: 'skills',
-      label: `Skills · ${catalog} listed · ${active} active items`,
-      detail: [
-        ...(shortened > 0 ? [`${shortened} descriptions shortened`] : []),
-        ...(omitted > 0 ? [`${omitted} omitted`] : []),
-        ...(activeRules > 0 ? [`${activeRules} active rules`] : []),
-        ...(activeOmitted.size > 0
-          ? [`${activeOmitted.size} active items omitted from request`]
-          : []),
-        ...(invalid > 0 ? [`${invalid} invalid`] : []),
-        ...(limited ? ['scan limit reached'] : []),
-        '/skills',
-      ].join(' · '),
-      enabled: false,
     });
   }
   if ((reading.snapshot?.includeIssues ?? 0) > 0)
@@ -236,6 +319,7 @@ export function contextList(reading: ContextReading): PopupContent {
       section: true,
       enabled: false,
     });
+  if (reading.managed?.length) rows.push(divider('guidance', 'Skills and rules'));
   for (const [index, item] of (reading.managed ?? []).entries()) {
     rows.push({
       id: 'managed-' + index,
@@ -245,38 +329,30 @@ export function contextList(reading: ContextReading): PopupContent {
       controls: [RELOAD, ...managedContextControls(item)],
     });
   }
-  if (reading.undo !== undefined) {
-    const { status, files, turns, bytes, retentionDays, maxSessionMb } = reading.undo;
-    rows.push({
-      id: 'undo',
-      label: `Undo ${status} · ${turns} turn(s) · ${files} change(s) · ${NUMBER.format(bytes)} saved bytes`,
-      section: true,
-      enabled: false,
-    });
-    for (const [index, line] of wrapPopupText(UNDO_SCOPE).entries())
-      rows.push({ id: `undo-scope-${index}`, label: line, section: true, enabled: false });
-    rows.push({
-      id: 'undo-retention',
-      label: `Copies kept up to ${retentionDays} days · ${maxSessionMb} MiB per chat`,
-      section: true,
-      enabled: false,
-    });
-    if (reading.undo.cleanupIncomplete)
-      rows.push({
-        id: 'undo-cleanup',
-        label: 'Undo cleanup will continue on a later start.',
-        section: true,
-        enabled: false,
-      });
-  }
-  if (reading.environment !== undefined)
+  if (reading.environment || reading.notes || reading.skills)
+    rows.push(divider('workspace', 'Workspace'));
+  if (reading.environment)
     rows.push({
       id: CONTEXT_ENVIRONMENT,
       label: 'Environment',
-      detail: `~${formatTokensCompact(reading.environment.tokens)} tokens`,
+      detail: 'Host details shared with the model',
+      tag: '~' + formatTokensCompact(reading.environment.tokens) + ' tokens',
       enterVerb: 'details',
       controls: [RELOAD, COPY],
     });
+  for (const { id, label, detail, tag } of contextSections(reading)) {
+    if (id === 'undo') rows.push(divider('history', 'Local history'));
+    rows.push({
+      id,
+      label,
+      detail,
+      ...(tag ? { tag } : {}),
+      enterVerb: 'details',
+      controls: reading.memoryOff ? [] : [RELOAD, COPY],
+    });
+  }
+  if (rows.every((row) => row.section))
+    return { kind: 'report', lines: rows.map((row) => row.label) };
   return { kind: 'list', rows };
 }
 
@@ -307,6 +383,7 @@ export function contextCopy(reading: ContextReading): readonly string[] {
     ...(reading.managed ?? []).map(
       (item) => `${instructionDisplayPath(item.source.path)} · ${managedStatus(item)}`,
     ),
+    ...contextSections(reading).flatMap((section) => [section.label, ...section.lines]),
     ...(reading.environment === undefined
       ? []
       : [`Environment · ${NUMBER.format(reading.environment.tokens)} estimated tokens`]),
@@ -316,6 +393,8 @@ export function contextCopy(reading: ContextReading): readonly string[] {
 export function contextEnvironmentDetails(environment: NonNullable<ContextReading['environment']>) {
   return {
     kind: 'report',
+    page: true,
+    emphasis: new Map<number, 'heading'>([[0, 'heading']]),
     lines: [
       `Environment · ${NUMBER.format(environment.tokens)} estimated tokens`,
       'These host facts travel with the request to your model provider.',
@@ -329,6 +408,11 @@ export function contextEnvironmentDetails(environment: NonNullable<ContextReadin
 export function contextDetail(row: ContextRow, reading: ContextReading): PopupContent {
   const { source } = row.entry;
   const lines = [instructionDisplayPath(source.path), statusSuffix(row)];
+  const sections = new Set<number>();
+  const section = (title: string) => {
+    sections.add(lines.length);
+    lines.push(title);
+  };
   if (source.kind === 'source') {
     if (source.linkTarget !== undefined)
       lines.push(`Resolves to ${instructionDisplayPath(source.linkTarget)}`);
@@ -354,8 +438,10 @@ export function contextDetail(row: ContextRow, reading: ContextReading): PopupCo
       lines.push(
         `Drift ${instructionDiffCount(row.diff)} lines · limit ${NUMBER.format(reading.driftLimit ?? 0)}`,
       );
-      if (row.diff.changed !== 0)
-        lines.push('Loaded text since approval', ...instructionDiffRows(row.diff));
+      if (row.diff.changed !== 0) {
+        section('Loaded text since approval');
+        lines.push(...instructionDiffRows(row.diff));
+      }
     } else if (
       !row.exact &&
       row.baseline &&
@@ -365,22 +451,27 @@ export function contextDetail(row: ContextRow, reading: ContextReading): PopupCo
       lines.push('The approved copy is unavailable for comparison.');
     }
     const diskDiff = row.diskDiff?.();
-    if (diskDiff?.kind === 'known' && diskDiff.changed !== 0)
-      lines.push('Disk text since approval', ...instructionDiffRows(diskDiff));
-    else if (row.changed && diskDiff?.kind === 'unknown')
+    if (diskDiff?.kind === 'known' && diskDiff.changed !== 0) {
+      section('Disk text since approval');
+      lines.push(...instructionDiffRows(diskDiff));
+    } else if (row.changed && diskDiff?.kind === 'unknown')
       lines.push('Disk edits exceed the bounded comparison.');
     if (row.modelText !== undefined && row.modelBodyLength !== undefined) {
       const body = instructionModelPreview(source, row.modelBodyLength);
       const marker = row.modelText.slice(row.modelBodyLength);
-      lines.push('', 'Model-bound text', ...(body + marker).split('\n'));
+      section('Model-bound text');
+      lines.push(...(body + marker).split('\n'));
     } else if (row.entry.status === 'loaded') {
       lines.push('This file’s text is outside the current request budget.');
     }
   }
-  return {
-    kind: 'report',
-    lines: lines.flatMap((line) => wrapPopupText(instructionDisplayText(line))),
-  };
+  const emphasis = new Map<number, 'section' | 'heading'>([[0, 'heading']]);
+  const wrapped: string[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (sections.has(index)) emphasis.set(wrapped.length, 'section');
+    wrapped.push(...wrapPopupText(instructionDisplayText(line)));
+  }
+  return { kind: 'report', page: true, lines: wrapped, emphasis };
 }
 
 export function contextApprovalSpec(

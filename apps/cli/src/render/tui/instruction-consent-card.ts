@@ -545,13 +545,13 @@ export function projectInstructionCard(
         : 'Read this instruction file from this project?';
   const rows = [
     ...wrapWords(title, width),
-    'Files give advice to this chat. They grant no permissions.',
+    'Files give advice to your model. They grant no permissions.',
     ...(previouslyApproved
       ? ['Approving replaces the approved text and resets the change count.']
       : []),
     card.request.ledgerUnreadable
       ? 'Local approval history unavailable. You may be asked again.'
-      : 'Approving saves a fingerprint locally. Risky changes can prompt again.',
+      : 'Approving saves a fingerprint locally. Small edits may load silently.',
     `Withdraw later${separator}/context then [t]${separator}[r] revisits skipped files`,
   ];
   const available = card.request.available;

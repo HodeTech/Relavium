@@ -148,6 +148,78 @@ describe('/context over the session’s real instruction and consent state', () 
     };
   }
 
+  it('opens notes, skill coverage and undo from a compact report without enabling consent actions', async () => {
+    unlinkSync(file);
+    const rig = reportRig();
+    const app = start(rig, () => Promise.resolve('approve'));
+    const context = {
+      ...app.port,
+      read: async () => ({
+        ...(await app.port.read()),
+        environment: undefined,
+        notes: {
+          project: 3,
+          global: 2,
+          inbox: 4,
+          tokens: 157,
+          stale: 1,
+          omitted: 2,
+          form: 'full' as const,
+        },
+        skills: {
+          catalog: 5,
+          active: 2,
+          activeRules: 1,
+          tokens: 450,
+          shortened: 1,
+          omitted: 0,
+          activeOmitted: new Set(['private-name']),
+          invalid: 1,
+          limited: true,
+        },
+        undo: {
+          status: 'on',
+          available: true,
+          files: 3,
+          turns: 2,
+          bytes: 4321,
+          maxSessionMb: 80,
+          maxStoreMb: 320,
+          retentionDays: 30,
+          indexFull: false,
+          cleanupIncomplete: true,
+        },
+      }),
+    };
+    rig.open({ context, clipboard: app.clipboard }, { kind: 'context' });
+    await vi.waitFor(() => expect(rig.words()).toContain('Notes'));
+    expect(rig.words()).not.toContain('Copies kept');
+    expect(rig.words()).toContain('cleanup pending');
+    for (const [i, label] of ['3 project', '1 active rule', '4,321 saved bytes'].entries()) {
+      rig.show();
+      rig.clock.advance(650);
+      if (i > 0) {
+        rig.press('', { downArrow: true });
+        rig.show();
+        rig.clock.advance(650);
+      }
+      rig.press('', { return: true });
+      expect(rig.step()).toBe(CONTEXT_STEP.detail);
+      expect(rig.words()).toContain(label);
+      expect(rig.controls()).toEqual(['c']);
+      rig.press('', { escape: true });
+    }
+    rig.show();
+    rig.clock.advance(650);
+    rig.press('c');
+    await settleWork();
+    const copy = app.clipboard.mock.lastCall?.[0];
+    expect(copy).toContain('157');
+    expect(copy).toContain('1 invalid');
+    expect(copy).not.toContain('private-name');
+    expect(copy).toContain('4,321 saved bytes');
+  });
+
   it('checks the log afresh for both instructions and managed guidance without reloading either', async () => {
     const folder = join(cwd, '.agents', 'skills', 'release');
     mkdirSync(folder, { recursive: true });
