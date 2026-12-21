@@ -1,10 +1,6 @@
 import { z } from 'zod/v4';
 
-import {
-  CatalogWireError,
-  integerMembers,
-  parseWireJson,
-} from '../engine/signed-catalog/wire-json.js';
+import { CatalogWireError, parseWireJson } from '../engine/signed-catalog/wire-json.js';
 
 const MAX_BYTES = 8192;
 const reference = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/u);
@@ -32,6 +28,7 @@ const shortWindow = z.discriminatedUnion('state', [
   }),
 ]);
 const validity = { asOf: instant, expires: instant };
+const validLifetime = ({ asOf, expires }: { asOf: string; expires: string }) => asOf < expires;
 const snapshot = z
   .strictObject({
     version: z.enum(['pilot-1', 'pilot-2']),
@@ -45,10 +42,11 @@ const snapshot = z
       short: shortWindow,
     }),
   })
+  .refine(validLifetime)
   .refine(({ version, body, asOf, expires }) => {
     const { short, plan } = body;
     const uncapped = plan === 'ultra' || plan === 'max';
-    if (expires <= asOf || uncapped !== (short.state === 'absent')) return false;
+    if (uncapped !== (short.state === 'absent')) return false;
     if (short.state === 'uncertain') {
       return short.candidate <= asOf && (version === 'pilot-2') === (short.attempt !== undefined);
     }
@@ -79,7 +77,7 @@ const errorReply = z.strictObject({
     ]),
   }),
 });
-const reply = z.union([snapshot, errorReply]);
+const reply = z.union([snapshot, errorReply.refine(validLifetime)]);
 
 type Snapshot = z.infer<typeof snapshot>;
 interface AccountContext {
@@ -121,17 +119,9 @@ export function readManagedAccount(bytes: Uint8Array, context: AccountContext): 
   const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
   let input: unknown;
   try {
-    input = parseWireJson(bom ? bytes.subarray(3) : bytes, MAX_BYTES, {
-      kind: '{',
-      members: {
-        body: {
-          members: {
-            ...integerMembers('revision'),
-            short: { members: integerMembers('pausedSeconds') },
-          },
-        },
-      },
-    });
+    // Validate integer values in the account schema. The catalog's token spelling
+    // constraint would reject equivalent JSON numbers such as 2.0 and 2e0.
+    input = parseWireJson(bom ? bytes.subarray(3) : bytes, MAX_BYTES, { kind: '{' });
   } catch (error) {
     if (error instanceof CatalogWireError) return unsupported;
     throw error;

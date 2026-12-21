@@ -73,6 +73,31 @@ describe('isolated Managed account observations', () => {
     expect(readManagedAccount(encode(previous), { ...legacy, previous: snapshot })).toEqual(stale);
   });
 
+  it('compares integer values independently of their JSON spelling', () => {
+    const snapshot = message({ ...active, pausedSeconds: 3600, reset: '2026-06-07T17:00:00Z' });
+    const wire = JSON.stringify(snapshot)
+      .replace('"revision":8', '"revision":8.0')
+      .replace('"pausedSeconds":3600', '"pausedSeconds":36e2');
+    expect(readManagedAccount(Buffer.from(wire), { ...context, previous: snapshot })).toEqual({
+      kind: 'observed',
+      snapshot,
+    });
+    expect(readManagedAccount(Buffer.from(wire.replace('36e2', '36e-2')), context)).toEqual(
+      unsupported,
+    );
+  });
+
+  it('rejects an impossible error lifetime before classifying a stale reply', () => {
+    const error = {
+      version: 'pilot-1',
+      asOf,
+      body: { kind: 'error', correlation: 'id', reason: 'denied' },
+    };
+    for (const end of [asOf, active.start]) {
+      expect(readManagedAccount(encode({ ...error, expires: end }), context)).toEqual(unsupported);
+    }
+  });
+
   it('honors the server pause without changing the original start or silently downgrading', () => {
     const snapshot = message({ ...active, pausedSeconds: 3600, reset: '2026-06-07T17:00:00Z' });
     expect(readManagedAccount(encode(snapshot), context)).toEqual({ kind: 'observed', snapshot });
