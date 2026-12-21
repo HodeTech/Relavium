@@ -70,6 +70,8 @@ function reason(issue: NodeScan['issue']): string {
       return 'Review the private copy for this project first.';
     case 'withdrawn':
       return 'This Node release was withdrawn. Choose another copy.';
+    case 'architecture':
+      return 'This Node build doesn’t match the processor type used by Relavium.';
     case 'signature':
       return 'This copy didn’t pass the official Node.js signature check.';
     case 'version':
@@ -100,7 +102,9 @@ function shortPath(path: string, width = SETTINGS_REPORT_WIDTH): string {
 }
 
 function architecture(offer: NodeDownload): string {
-  return offer.architecture === 'arm64' ? 'Apple silicon (arm64)' : offer.architecture;
+  if (offer.architecture === 'arm64') return 'Apple silicon (arm64)';
+  if (offer.architecture === 'x64') return 'Intel (x64)';
+  return offer.architecture;
 }
 
 function choices(scan: NodeScan, message?: string): PopupContent {

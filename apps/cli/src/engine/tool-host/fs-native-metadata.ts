@@ -73,6 +73,7 @@ interface NativeMetadataProtocol {
   linuxOverlayBookkeepingAttributesSupported?: (fd: number, role: number) => unknown;
   macosManagedAdmissionVersion?: () => unknown;
   applyMacosManagedWorkloadProfile?: (profile: string, parameters: readonly string[]) => unknown;
+  macosTestRuntimeArchitecture?: () => unknown;
   moveMacosTestRuntime?: (
     parent: string,
     temporary: string,

@@ -30,6 +30,7 @@ import {
   nodeInstallRoot,
   nodeRelease,
   privateNodePath,
+  releaseOffer,
   withdrawnNodeDigests,
   type NodeTransfer,
 } from './node-artifact.js';
@@ -83,7 +84,7 @@ function prepareDirectory(home: string, create: boolean) {
     'Application Support',
     'Relavium',
     'Test Runtimes',
-    nodeRelease.version,
+    nodeRelease().version,
   ]) {
     path = join(path, part);
     if (create && !lstatSync(path, { throwIfNoEntry: false })) {
@@ -93,7 +94,7 @@ function prepareDirectory(home: string, create: boolean) {
         if (!hasCode(e, 'EEXIST')) throw e;
       }
     }
-    const privateMode = part === 'Test Runtimes' || part === nodeRelease.version;
+    const privateMode = part === 'Test Runtimes' || part === nodeRelease().version;
     if (inspect(path, privateMode ? 0o700 : 0, true).dev !== device)
       throw new NodeSetupError('storage');
   }
@@ -136,8 +137,8 @@ function receipt(home: string, path: string) {
   const node = inspect(path, 0o500);
   const license = inspect(join(dirname(path), 'LICENSE'), 0o400);
   const record = JSON.stringify({
-    version: nodeRelease.version,
-    archive: nodeRelease.archive,
+    version: nodeRelease().version,
+    archive: nodeRelease().archive,
     path: privateNodePath(home),
     directory,
     node: fileStamp(node),
@@ -184,7 +185,7 @@ export async function checkRuntimeReceipt(home: string, executable: string): Pro
     return;
   }
   await checkOwnership(home, executable);
-  if (withdrawnNodeDigests.has(nodeRelease.members[1].sha256))
+  if (withdrawnNodeDigests.has(nodeRelease().members[1].sha256))
     throw new NodeSetupError('withdrawn');
 }
 
@@ -193,7 +194,7 @@ async function checkOwnership(home: string, executable: string) {
   const { record, key } = receiptProof(home, executable);
   if (proofs.get(executable) === key) return;
   const entries = [
-    ...nodeRelease.members,
+    ...nodeRelease().members,
     {
       name: 'receipt.json',
       bytes: Buffer.byteLength(record),
@@ -216,7 +217,7 @@ function assertOwnership(home: string, path: string) {
 
 export function assertRuntimeProof(home: string, path: string) {
   if (!isPrivateRuntime(home, path)) return;
-  if (withdrawnNodeDigests.has(nodeRelease.members[1].sha256))
+  if (withdrawnNodeDigests.has(nodeRelease().members[1].sha256))
     throw new NodeSetupError('withdrawn');
   assertOwnership(home, path);
 }
@@ -272,9 +273,11 @@ function verifyContents(directory: string) {
   }
 }
 
-async function directoryTransition() {
-  const transition = (await loadNativeMetadataProtocol()).moveMacosTestRuntime;
-  if (!transition) throw new NodeSetupError('unavailable');
+export async function directoryTransition() {
+  const addon = await loadNativeMetadataProtocol();
+  const transition = addon.moveMacosTestRuntime;
+  if (!transition || addon.macosTestRuntimeArchitecture?.() !== nodeRelease().architecture)
+    throw new NodeSetupError('unavailable');
   return transition;
 }
 
@@ -371,7 +374,16 @@ export async function installRuntime(
   const check = () => {
     signal.throwIfAborted();
     lifetime.assertAdmitting?.();
-    if (!eligible() || offer.path !== privateNodePath(home))
+    const current = releaseOffer(home, [offer.version]);
+    if (
+      !eligible() ||
+      !current ||
+      current.path !== offer.path ||
+      current.architecture !== offer.architecture ||
+      current.url !== offer.url ||
+      current.bytes !== offer.bytes ||
+      current.diskBytes !== offer.diskBytes
+    )
       throw new NodeSetupError('unavailable');
     if (!destinationAvailable(home, project)) throw new NodeSetupError('retained');
   };

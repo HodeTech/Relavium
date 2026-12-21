@@ -10,6 +10,7 @@ const failureText = {
   selection: 'Review this private copy for the current project first.',
   withdrawn: 'This Node release was withdrawn. Choose another copy.',
   file: 'Choose a local executable named node outside the project. Use its full path without links.',
+  architecture: 'This Node build doesn’t match this session. Choose a compatible copy.',
   signature: 'This copy did not pass the Node publisher check. Choose another copy.',
   version: 'This version cannot run isolated tests here. Choose a listed version.',
   unknown: 'Couldn’t finish checking Node. Check again.',

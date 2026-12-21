@@ -936,9 +936,12 @@ The journal retains confirmed writes. Publication also stops when the
 live input or target versions have changed. An uncertain result is never
 automatically replayed.
 
-The first [current-project profile](../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
-is available for opt-in on the verified macOS build and the two
-[qualified Node releases](../../decisions/0264-qualify-node-22-24-for-guided-current-project-setup.md).
+For [current-project tests](../../decisions/0265-check-node-setup-by-host-capability.md)
+on macOS 15 or later, Relavium checks the current installation on
+Apple silicon and Intel. A verified Node 22.24.0 build must match the
+running CLI architecture. A routine macOS update triggers local checks
+without requiring a new build entry. The original [22.23.1 exception](../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
+remains local to its existing host profile.
 The grant and global Node test setting both apply. The private copy
 requires explicit selection even when it started the CLI. An intact,
 withdrawn release can be removed after all references and active uses
@@ -1185,9 +1188,9 @@ before tests start. Operators can opt in under **Auto & safeguards** in
 `/settings` on the [supported profiles](../../decisions/0184-enable-the-first-managed-node-confinement-profiles.md).
 Existing Verify-kind grants keep their scope.
 
-A normal Git checkout can opt into the [current-project profile](../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
-on ARM64, Darwin `27.0.0`, macOS build `26A434`, with signed Node `22.23.1`
-or [`22.24.0`](../../decisions/0264-qualify-node-22-24-for-guided-current-project-setup.md).
+A normal Git checkout can opt into [current-project confinement](#current-project-confinement)
+on compatible Macs. The [guided setup](settings.md#node-for-confined-tests)
+checks installed copies and can offer a private download.
 Turn on **Confinement for Node tests** and grant access under **Current project confinement**.
 An eligible `node --test --experimental-test-isolation=none` call runs on a
 private project snapshot. Its checked outputs are published back to the project.

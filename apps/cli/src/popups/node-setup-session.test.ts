@@ -27,7 +27,7 @@ const local: NodeChoice = {
 };
 const offer: NodeDownload = {
   version,
-  architecture: 'Apple silicon',
+  architecture: 'arm64',
   bytes: 28001234,
   diskBytes: 160000000,
   url: 'https://nodejs.org/dist/v22.23.1/node-v22.23.1-darwin-arm64.tar.gz',
@@ -415,6 +415,19 @@ describe('Node for confined tests', () => {
     await tick();
     expect(test.text()).toContain('Unchanged');
     expect(test.refresh).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['arm64', 'Apple silicon (arm64)'],
+    ['x64', 'Intel (x64)'],
+  ])('explains the selected %s package before connecting', async (architecture, label) => {
+    const download = { ...offer, architecture, url: offer.url.replace('arm64', architecture) };
+    const test = rig({ ...none, download });
+    await tick();
+    test.key(ENTER);
+    expect(test.text()).toContain(label);
+    expect(test.text().replace(/ /gu, '')).toContain(download.url);
+    expect(test.acquire).not.toHaveBeenCalled();
   });
 
   it('requires independent download, project and removal decisions', async () => {

@@ -10,7 +10,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { release, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadNativeMetadataProtocol } from '../fs-native-metadata.js';
@@ -21,9 +21,11 @@ import { confinementDetail } from './state.js';
 
 const qualified =
   process.platform === 'darwin' &&
-  process.arch === 'arm64' &&
-  release() === '27.0.0' &&
-  execFileSync('/usr/bin/sw_vers', ['-buildVersion'], { encoding: 'utf8' }).trim() === '26A434';
+  (process.arch === 'arm64' || process.arch === 'x64') &&
+  Number.parseInt(
+    execFileSync('/usr/bin/sw_vers', ['-productVersion'], { encoding: 'utf8' }),
+    10,
+  ) >= 15;
 
 it('keeps both confinement switches on tool or model changes within the same chat only', () => {
   const opened = observeChatProject('/checkout', 'one', {
@@ -71,7 +73,8 @@ describe.skipIf(!qualified)('Node setup on the qualified current project profile
     const setup = service.nodeSetup;
     expect(setup?.profile()).toBeUndefined();
     await service.detect();
-    expect(setup?.profile()).toEqual({ home, versions: ['22.24.0', '22.23.1'] });
+    expect(setup?.profile()?.home).toBe(home);
+    expect(setup?.profile()?.versions[0]).toBe('22.24.0');
     const initial = service.currentProject?.status();
     expect(initial).toMatchObject({ kind: 'off' });
     await writeFile(path, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
@@ -290,7 +293,8 @@ describe.skipIf(!qualified)('Node setup on the qualified current project profile
         expect(service.refresh?.()).toBe(retry);
         release?.();
         expect(await retry).not.toMatchObject({ reason: 'probe-failed' });
-        expect(service.nodeSetup?.profile()).toEqual({ home, versions: ['22.24.0', '22.23.1'] });
+        expect(service.nodeSetup?.profile()?.home).toBe(home);
+        expect(service.nodeSetup?.profile()?.versions[0]).toBe('22.24.0');
         expect(route).toHaveBeenCalledTimes(2);
       } finally {
         release?.();
@@ -298,6 +302,20 @@ describe.skipIf(!qualified)('Node setup on the qualified current project profile
       }
     },
     12_000,
+  );
+
+  const incompatible = process.env['RELAVIUM_OTHER_MAC_NODE'];
+  it.skipIf(process.env['RELAVIUM_CURRENT_PROJECT_EVIDENCE'] !== '1' || !incompatible)(
+    'recognizes a signed build for the other architecture without trying to launch it',
+    async () => {
+      if (!incompatible) throw new Error('Expected a signed fixture');
+      await service.detect();
+      await copyFile(incompatible, path);
+      await chmod(path, 0o500);
+      expect(await service.nodeSetup?.check(path, new AbortController().signal)).toEqual({
+        kind: 'architecture',
+      });
+    },
   );
 
   const signed = process.env['RELAVIUM_CURRENT_PROJECT_NODE'];

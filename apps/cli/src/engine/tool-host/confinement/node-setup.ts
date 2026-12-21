@@ -6,6 +6,7 @@ import { nodeRelease, privateNodePath, releaseOffer, type NodeTransfer } from '.
 import {
   assertRuntimeProof,
   destinationAvailable,
+  directoryTransition,
   checkRuntimeReceipt,
   installRuntime,
   isPrivateRuntime,
@@ -222,7 +223,7 @@ export function createNodeSetup(
           choice: Object.freeze({
             path: canonical,
             source: 'Private download',
-            version: nodeRelease.version,
+            version: nodeRelease().version,
             current: false,
             privateCopy: true,
             withdrawn: true,
@@ -351,12 +352,15 @@ export function createNodeSetup(
         try {
           if (seen.runtime === offer.path)
             unavailable = 'Reset the missing project choice before downloading another copy.';
-          else if (destinationAvailable(profile.home, root)) r.offer = offer;
-          else unavailable = 'The private copy couldn’t be verified. Choose another file.';
+          else if (destinationAvailable(profile.home, root)) {
+            await directoryTransition();
+            r.offer = offer;
+          } else unavailable = 'The private copy couldn’t be verified. Choose another file.';
         } catch {
           unavailable = 'Private storage unavailable. Choose an existing file.';
         }
       }
+      requireReview(signal, r);
       return {
         project: root,
         granted: seen.kind === 'granted',

@@ -15,7 +15,7 @@ import { checkRuntimeReceipt, claimRuntimeUse } from './node-install.js';
 import { createNodeSetup } from './node-setup.js';
 import { createSessionConfinement } from './provider.js';
 
-// Explicit acceptance only. Requires the qualified Mac, release window, and consent for nodejs.org.
+// Explicit acceptance only. Requires a supported Mac and consent for nodejs.org.
 it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_NODE_DOWNLOAD_EVIDENCE'] !== '1')(
   'installs an approved private Node, reuses it offline, dispatches one isolated test, resets and removes it',
   async () => {
@@ -65,11 +65,13 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_NODE_DOWNLOAD_E
       expect(initial.kind).toBe('off');
       const setup = createNodeSetup(service);
       const scan = await setup.scan(signal);
-      expect(scan.issue).toEqual({ kind: 'signature' });
+      expect(['signature', 'architecture', 'version', 'file']).toContain(scan.issue?.kind);
       expect(scan.incomplete).toBe(false);
       const offer = scan.download;
       if (!offer)
         throw new Error('Requires the reported configuration with no suitable local copy.');
+      expect(offer.architecture).toBe(process.arch);
+      expect(offer.url).toContain('-darwin-' + process.arch + '.tar.gz');
       const progress = vi.fn();
       const choice = await setup.acquire(offer, signal, progress);
       expect(choice.privateCopy).toBe(true);
@@ -142,7 +144,7 @@ it.skipIf(process.platform !== 'darwin' || process.env['RELAVIUM_NODE_DOWNLOAD_E
       const check = vi.spyOn(probe, 'check');
       const withdrawal = vi
         .spyOn(withdrawnNodeDigests, 'has')
-        .mockImplementation((digest) => digest === nodeRelease.members[1].sha256);
+        .mockImplementation((digest) => digest === nodeRelease().members[1].sha256);
       try {
         await expect(checkRuntimeReceipt(home, choice.path)).rejects.toMatchObject({
           reason: 'withdrawn',

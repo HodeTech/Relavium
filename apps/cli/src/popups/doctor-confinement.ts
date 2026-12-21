@@ -1,3 +1,4 @@
+import { nodePlatformLimit } from './node-platform.js';
 import { confinementCheck, okCheck, warnCheck, type DoctorCheck } from '../chat/doctor.js';
 import {
   HOME_ACCESS_WITHDRAWN,
@@ -72,6 +73,9 @@ function nodeProblem(
     case 'withdrawn':
       reason = 'This Node release was withdrawn. Choose a different copy.';
       break;
+    case 'architecture':
+      reason = 'This Node build doesn’t match the processor type used by Relavium.';
+      break;
     case 'signature':
       reason = 'This copy didn’t pass the official Node.js signature check.';
       break;
@@ -133,6 +137,13 @@ function describe(
     const scope = surface === 'home' ? 'New chats are' : 'This chat is';
     return { check: { ...check, detail: scope + ' ' + check.detail } };
   }
+  const platformLimit = nodePlatformLimit(state.reason);
+  if (platformLimit)
+    return explanation(
+      'Isolated Node tests are unavailable',
+      platformLimit + stop,
+      'You can keep chatting. Changing Node won’t enable isolation.',
+    );
   if (
     state.reason === 'current-project-runtime-required' ||
     state.reason === 'current-project-unverified' ||

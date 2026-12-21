@@ -1,3 +1,4 @@
+import { nodePlatformLimit } from './node-platform.js';
 import { configurationFailure } from '../config/publication-observer.js';
 import { classified } from '../diagnostics/source.js';
 import { openDiagnostics } from './diagnostics-session.js';
@@ -734,7 +735,12 @@ export function openOperatorSettings(
   const nodeTestConfinementBlocker = (state: ConfinementState | undefined): string => {
     if (state?.kind === 'off')
       return 'Confinement is off here. Check [preferences].confinement in the operator config.';
-    if (state?.kind === 'unavailable') return `${unavailableDetail(state)}. See /doctor.`;
+    if (state?.kind === 'unavailable') {
+      const limit = nodePlatformLimit(state.reason);
+      return limit
+        ? limit + ' You can keep your current Node installation.'
+        : `${unavailableDetail(state)}. See /doctor.`;
+    }
     if (confinement !== undefined && state === undefined)
       return 'Checking this checkout for confinement.';
     return 'Requires a qualified macOS profile. See /doctor.';
@@ -905,6 +911,10 @@ export function openOperatorSettings(
         enterVerb: project.kind === 'granted' ? 'review withdrawal' : 'review access',
       });
       const profile = refreshingSetup ? undefined : confinement?.nodeSetup?.profile();
+      const platformLimit =
+        confinementState?.kind === 'unavailable'
+          ? nodePlatformLimit(confinementState.reason)
+          : undefined;
       if (project.kind !== 'unavailable') {
         rows.push({
           id: 'project-confinement-node',
@@ -920,7 +930,8 @@ export function openOperatorSettings(
                 ? 'Checking this checkout for confinement.'
                 : project.replaced === true
                   ? 'Review Current project confinement for this checkout first.'
-                  : 'Node setup is unavailable for this Mac or checkout. See /doctor.'
+                  : (platformLimit ??
+                    'Node setup is unavailable for this Mac or checkout. See /doctor.')
               : undefined,
           effect:
             profile === undefined

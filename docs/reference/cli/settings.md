@@ -304,11 +304,15 @@ and [model preferences](provider-and-model-management.md#model-picker-and-prefer
 
 ### Node for confined tests
 
-On a [qualified Mac](command-permissions.md#current-project-confinement),
+On [macOS 15 or later](command-permissions.md#current-project-confinement),
 open **Confinement** in `/settings safeguards`. Choose **Node for confined
 tests**. The same setup opens with **Enter** on an actionable Node check
 in `/doctor` on Home or in an idle chat. Esc returns to the original
 view. Neither opening Doctor nor starting a chat searches for candidates.
+Relavium selects the package matching the running process (Apple silicon
+or Intel). A different build of macOS can pass the same local checks.
+On Linux or Windows the current-project isolation path is unavailable.
+Doctor explains why changing Node cannot enable it. Chat remains available.
 
 - **Choose.** Relavium checks the selected file, its own Node, a private
   copy and a short list of known local installations. Only a verified
@@ -327,8 +331,9 @@ view. Neither opening Doctor nor starting a chat searches for candidates.
   its own versioned folder under
   `~/Library/Application Support/Relavium/Test Runtimes/`. It leaves
   global Node, your package manager and PATH alone. The [release record](../../roadmap/phases/mvp-12/node-test-setup.md#release-record)
-  governs eligibility, expiry and withdrawal. If a download is unavailable,
-  use an existing verified file.
+  governs eligibility and withdrawal. No calendar renewal is required.
+  A CLI update can withdraw a release or supply a newly reviewed version.
+  If a download is unavailable, use an existing verified file.
 - **Review use.** Confirm the exact project, executable and test command.
   Read to the end and press **Enter**, then **Ctrl+Y** again. A completed
   download remains available if you back out before choosing it. Another

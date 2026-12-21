@@ -51,6 +51,7 @@ import { isProtectedPath, type NodeFsCapability } from '../fs.js';
 import {
   loadLinuxOverlayInspection,
   loadNativeMetadataProtocol,
+  macosImageBackingObserver,
   loadNativeMetadataWriteAdapter,
   preparePermissionState,
   nativeMetadataRuntimeRoot,
@@ -89,6 +90,7 @@ import {
   prepareLinuxLowerTree,
   sameLinuxFileVersion,
 } from './linux-worktree.js';
+import { currentProjectNodeVersions, hostNodeRelease } from './node-distribution.js';
 import { nodeSignatureFailure, mismatchedNodeVersion } from './macos-node-diagnostic.js';
 import {
   assertRuntimeProof,
@@ -489,9 +491,12 @@ function unavailable(reason: Unavailable): ConfinementState {
 
 function unavailablePlatform(
   qualified: ReadonlySet<Mechanism> | undefined,
+  currentProject: boolean,
 ): Unavailable | undefined {
   switch (process.platform) {
     case 'darwin':
+      if (currentProject && qualified === undefined)
+        return hostNodeRelease() ? undefined : 'current-project-qualification-pending';
       return (qualified?.has('seatbelt') ??
         qualifications.some(
           ({ mechanism, arch, kernel }) =>
@@ -1120,14 +1125,13 @@ async function runManagedNodeProbe(
       const addon = await loadNativeMetadataProtocol();
       const remaining = Math.floor(work.deadline - performance.now());
       recheck();
-      if (
-        remaining < 1 ||
-        work.signal?.aborted ||
-        (await addon.checkMacosNodeRuntime?.(executable, image, remaining)) !== true
-      )
-        return { kind: 'unknown' };
+      if (remaining < 1 || work.signal?.aborted) return { kind: 'unknown' };
+      const result = await addon.checkMacosNodeRuntime?.(executable, image, remaining);
       recheck();
       verifyImage();
+      if (result === false && addon.macosTestRuntimeArchitecture?.() === process.arch)
+        return { kind: 'architecture' };
+      if (result !== true) return { kind: 'unknown' };
     }
     await mkdir(view, { mode: 0o700 });
     await Promise.all(
@@ -1717,24 +1721,15 @@ const qualifications: readonly Qualification[] = [
   },
 ];
 
-// ADR-0189 and ADR-0264. Each release is admitted separately for the same
-// opt-in checkout profile. The installed release and managed profiles are independent.
-const currentProjectQualifications: readonly Qualification[] = [
-  {
-    mechanism: 'seatbelt',
-    arch: 'arm64',
-    kernel: '27.0.0',
-    version: '26A434',
-    nodeVersion: '22.24.0',
-  },
-  {
-    mechanism: 'seatbelt',
-    arch: 'arm64',
-    kernel: '27.0.0',
-    version: '26A434',
-    nodeVersion: '22.23.1',
-  },
-];
+// ADR-0265 applies only to the opt-in current-project route. Managed
+// checkouts and the evidence harness keep their exact qualification list.
+function qualifiedMacProfiles(build: string) {
+  return qualifications.filter(
+    ({ arch, kernel, version }) =>
+      arch === process.arch && kernel === release() && version === build,
+  );
+}
+
 const liveExcludedComponents: ReadonlySet<string> = new Set([
   'node_modules',
   '.pnpm-store',
@@ -1872,13 +1867,9 @@ export function createSessionConfinement(
         if (found === 'macos-version') return unavailable('qualification-pending');
         return unavailable(found);
       }
-      const profiles = live === undefined ? qualifications : currentProjectQualifications;
       if (
         candidateMechanisms?.has('seatbelt') !== true &&
-        !profiles.some(
-          ({ arch, kernel, version }) =>
-            arch === process.arch && kernel === release() && version === found.version,
-        )
+        (live ? !hostNodeRelease() : qualifiedMacProfiles(found.version).length === 0)
       )
         return unavailable('qualification-pending');
       if (
@@ -2776,20 +2767,23 @@ export function createSessionConfinement(
     const current = live.status();
     inspectedProjectSettings = projectSettingsStamp(current);
     if (current.kind === 'unavailable') return unavailable('current-project-unverified');
-    const records =
-      candidateMechanisms?.has('seatbelt') === true ? qualifications : currentProjectQualifications;
-    const matches = records.filter(
-      ({ arch, kernel, version }) =>
-        arch === process.arch && kernel === release() && version === found.version,
-    );
-    if (matches.length === 0) return unavailable('current-project-qualification-pending');
+    const eligible =
+      candidateMechanisms?.has('seatbelt') === true
+        ? qualifiedMacProfiles(found.version).flatMap(({ nodeVersion }) =>
+            nodeVersion ? [nodeVersion] : [],
+          )
+        : currentProjectNodeVersions(process.platform, process.arch, release(), found.version);
+    if (eligible.length === 0) return unavailable('current-project-qualification-pending');
     if (failedBackends.has(found.mechanism)) return unavailable('start-failed');
     if (options.hasExtraFilesystemRoots?.()) return unavailable('workspace-extra-roots');
-    const eligible = matches.flatMap(({ nodeVersion }) =>
-      nodeVersion === undefined ? [] : [nodeVersion],
-    );
-    if (eligible.length > 0)
-      setup = { identity: current.identity, found, workspace, versions: eligible };
+    const adapter = await loadNativeMetadataProtocol();
+    if (
+      !adapter.checkMacosNodeRuntime ||
+      !adapter.applyMacosManagedWorkloadProfile ||
+      !(await macosImageBackingObserver())
+    )
+      return unavailable('probe-failed');
+    setup = { identity: current.identity, found, workspace, versions: eligible };
     const selected = await localNodePath(
       workspace.home,
       root,
@@ -2814,10 +2808,9 @@ export function createSessionConfinement(
         nodeIssue: { kind: 'file' },
       };
     const versions: (readonly ['22' | '24', string])[] = [];
-    for (const { nodeVersion } of matches) {
-      const major = nodeVersion?.split('.')[0];
+    for (const nodeVersion of eligible) {
+      const major = nodeVersion.split('.')[0];
       if (
-        nodeVersion !== undefined &&
         (major === '22' || major === '24') &&
         (current.runtime !== undefined || nodeVersion === process.versions.node)
       ) {
@@ -2825,7 +2818,7 @@ export function createSessionConfinement(
       }
     }
     const major = versions[0]?.[0];
-    if (major === undefined && current.runtime === undefined && eligible.length > 0)
+    if (major === undefined && current.runtime === undefined)
       return {
         kind: 'unavailable',
         reason: 'current-project-runtime-required',
@@ -3097,7 +3090,7 @@ export function createSessionConfinement(
     const previous = peek();
     if (previous !== undefined) return Promise.resolve(previous);
     if (detection !== undefined) return detection;
-    const platform = unavailablePlatform(candidateMechanisms);
+    const platform = unavailablePlatform(candidateMechanisms, live !== undefined);
     if (platform !== undefined) {
       state = unavailable(platform);
       return Promise.resolve(peek() ?? state);

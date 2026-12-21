@@ -6,6 +6,7 @@ import type {
 import { readDoctorConfinement } from './doctor-confinement.js';
 import type { DoctorSurface } from './doctor-port.js';
 import { doctorRig, DOWN, ENTER, ESC, settleWork, stubProbes } from './doctor.test-support.js';
+import { nodePlatformLimit } from './node-platform.js';
 import { currentStep } from './popup-reducer.js';
 
 const scan = vi.hoisted(() =>
@@ -136,6 +137,32 @@ describe('Doctor local Node setup (ADR-0263)', () => {
       expect(deepProviders).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    'qualification-pending',
+    'windows-platform',
+    'platform',
+    'macos-version',
+    'seatbelt-missing',
+    'current-project-qualification-pending',
+  ] as const)('explains %s without a dead-end setup action', async (reason) => {
+    const result = await readDoctorConfinement(
+      fixture({ kind: 'unavailable', reason, currentProjectRequired: true }),
+      'home',
+      false,
+      new AbortController().signal,
+    );
+    expect(result.find).toBeUndefined();
+    expect(result.check.detail).toContain('Changing Node won’t enable isolation');
+    expect(result.check.detail).toContain('Eligible Auto commands stop');
+    expect(result.check.detail).not.toContain('find Node');
+  });
+  it('distinguishes unavailable Linux publication from a missing Node installation', () => {
+    expect(nodePlatformLimit('qualification-pending', 'linux')).toContain(
+      'apply isolated test changes on Linux',
+    );
+    expect(nodePlatformLimit('windows-platform', 'win32')).toContain('Windows');
+  });
 
   it('offers a local recheck for an inconclusive result, coalesces retries and never starts a deep check', async () => {
     const confinement = fixture({ ...rejected, nodeIssue: { kind: 'unknown' } });

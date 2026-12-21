@@ -24,6 +24,8 @@ Home’da veya sohbette iki mesaj arasında `/settings` yazın. Pencere değerin
 
 Sohbete devam edebilir ve kullandığınız Node kurulumunu koruyabilirsiniz. Desteklenen bir Mac’te Auto ile yalıtılmış Node testleri çalıştırmak için `/doctor` ekranında **Confinement** satırını açın. **Find Node** göründüğünde **Enter** tuşuna basın. Aynı ekrana `/settings safeguards` içinden **Confinement** → **Node for confined tests** yoluyla da ulaşabilirsiniz. Kontrol tamamlanamadıysa **Checks** listesine dönüp `r` tuşuyla yeniden deneyin.
 
+Relavium, macOS 15 ve üzeri sürümlerde bu özelliği denetler ve Apple Silicon ya da Intel paketini otomatik seçer. Doğrulanmış kopyayı çevrimdışı da kullanabilirsiniz. Linux ve Windows’ta bu yalıtım seçeneği henüz kullanılamıyor. Node kurulumunuzu değiştirmeniz gerekmez.
+
 1. Doğrulanan yerel kopyayı seçin. Başka bir kurulumunuz varsa **Choose an existing file** seçeneğini kullanın. Bu kontrol çevrimdışı çalışır. Tarama yarım kalırsa **Continue checking this Mac** ile devam edin.
 2. **Review download** sunuluyorsa özel bir kopya indirebilirsiniz. Kaynağı, gereken alanı ve konumu inceleyin. Önce **Enter**, ardından **Ctrl+Y** tuşlarına basın. Yalnızca bu adım nodejs.org’a bağlanır. Homebrew ve terminal ayarlarınız korunur.
 3. Projeyi, Node kopyasını ve komutu kontrol edin. Bu projede kullanmak için önce **Enter**, ardından **Ctrl+Y** ile onaylayın. **Esc** ile dönerseniz indirdiğiniz kopya saklanır. Başka bir proje için ayrıca onay vererek aynı kopyayı kullanabilirsiniz.

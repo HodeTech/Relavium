@@ -1,3 +1,4 @@
+import * as distribution from './node-distribution.js';
 import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -26,6 +27,9 @@ describe.skipIf(process.platform === 'win32')('private install failures stay loc
     installRuntime(home, project, offer, signal.signal, progress, () => true, probe);
   const entries = () => readdir(dirname(dirname(offer.path)));
   beforeEach(async () => {
+    vi.spyOn(distribution, 'hostNodeRelease').mockReturnValue(
+      distribution.nodeDistribution('darwin', 'arm64'),
+    );
     vi.clearAllMocks();
     await preparePermissionState();
     signal = new AbortController();
@@ -33,7 +37,7 @@ describe.skipIf(process.platform === 'win32')('private install failures stay loc
     home = join(base, 'home');
     project = join(base, 'project');
     await mkdir(home, { mode: 0o700 });
-    const current = artifacts.releaseOffer(home, ['22.24.0'], Date.UTC(2026, 11, 22));
+    const current = artifacts.releaseOffer(home, ['22.24.0']);
     if (!current) throw new Error('Fixture release missing');
     offer = current;
     vi.spyOn(artifacts, 'downloadNodeArchive').mockResolvedValue(Buffer.of(0));
@@ -111,7 +115,28 @@ describe.skipIf(process.platform === 'win32')('private install failures stay loc
     await expect(transfer()).rejects.toMatchObject({ reason: 'referenced' });
     expect(artifacts.downloadNodeArchive).not.toHaveBeenCalled();
   });
-  it('rechecks expiry on connection admission', async () => {
+  it('rejects a different architecture or changed size before transfer', async () => {
+    for (const change of [
+      { architecture: 'x64' },
+      { bytes: 1 },
+      { diskBytes: 2 },
+      { url: 'https://example.org' },
+    ]) {
+      await expect(
+        installRuntime(
+          home,
+          project,
+          { ...offer, ...change },
+          signal.signal,
+          progress,
+          () => true,
+          probe,
+        ),
+      ).rejects.toMatchObject({ reason: 'unavailable' });
+    }
+    expect(artifacts.downloadNodeArchive).not.toHaveBeenCalled();
+  });
+  it('rechecks eligibility on connection admission', async () => {
     let current = true;
     vi.mocked(artifacts.downloadNodeArchive).mockImplementation(
       (_signal, _progress, _deps, lifetime) => {
@@ -125,7 +150,7 @@ describe.skipIf(process.platform === 'win32')('private install failures stay loc
     ).rejects.toMatchObject({ reason: 'unavailable' });
     expect(progress).not.toHaveBeenCalled();
   });
-  it('stops a withdrawn or expired offer before any connection', async () => {
+  it('stops an ineligible offer before any connection', async () => {
     await expect(
       installRuntime(home, project, offer, signal.signal, progress, () => false, probe),
     ).rejects.toMatchObject({ reason: 'unavailable' });

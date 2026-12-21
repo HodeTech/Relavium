@@ -24,6 +24,8 @@ Under **Colours**, choose **Terminal**, **Pastel dark** or **Pastel light** to s
 
 You can keep chatting and using your usual Node installation. If you want Auto to run isolated Node tests on a supported Mac, open `/doctor`, choose **Confinement** and press **Enter** on **Find Node**. You can also go to **Confinement** → **Node for confined tests** in `/settings safeguards`. If the check didn’t finish, go back to Checks and press `r`.
 
+Relavium checks this feature on macOS 15 or later and selects the matching Apple silicon or Intel download for you. You can keep using a verified copy offline. Linux and Windows currently lack this isolation option. Changing Node won’t enable it.
+
 1. Choose a verified local copy. If you already have another installation, use **Choose an existing file**. The local check works offline. If it pauses, choose **Continue checking this Mac**.
 2. If offered, **Review download** lets you keep a private copy. Review the source, space and destination, press **Enter**, then **Ctrl+Y**. Only this step contacts nodejs.org. Your shell and Homebrew stay unchanged.
 3. Review the project, Node and command. Press **Enter**, then **Ctrl+Y** to use it here. Esc keeps a finished download for later. You can reuse it in another project after a separate review.

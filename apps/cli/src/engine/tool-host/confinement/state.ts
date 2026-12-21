@@ -65,7 +65,14 @@ const UNAVAILABLE = {
 export type NodeCheck =
   | { readonly kind: 'verified'; readonly version: string }
   | {
-      readonly kind: 'signature' | 'version' | 'file' | 'unknown' | 'selection' | 'withdrawn';
+      readonly kind:
+        | 'signature'
+        | 'architecture'
+        | 'version'
+        | 'file'
+        | 'unknown'
+        | 'selection'
+        | 'withdrawn';
       readonly version?: string;
     };
 

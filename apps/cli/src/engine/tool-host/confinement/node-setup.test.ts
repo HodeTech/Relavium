@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   chmod,
   link,
@@ -15,6 +16,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nodeEgressDeps } from '@relavium/db';
 import { preparePermissionState } from '../fs-native-metadata.js';
 import { createCurrentProjectConfinement, withRuntimeBarrier } from './macos-current-project.js';
+import { withdrawnNodeDigests } from './node-artifact.js';
+import * as distribution from './node-distribution.js';
 import * as paths from './node-local.js';
 import { localNodePath, NodeSetupError } from './node-local.js';
 import { createNodeSetup, nodeSetupFailure } from './node-setup.js';
@@ -31,6 +34,9 @@ describe.skipIf(process.platform === 'win32')('local Node choice and project rev
   let probe: NodeRuntimeProbe;
   let setup: ReturnType<typeof createNodeSetup>;
   beforeEach(async () => {
+    vi.spyOn(distribution, 'hostNodeRelease').mockReturnValue(
+      distribution.nodeDistribution('darwin', 'arm64'),
+    );
     await preparePermissionState();
     tmp = await realpath(await mkdtemp(join(tmpdir(), 'relavium-choice-')));
     home = join(tmp, 'user');
@@ -131,6 +137,17 @@ describe.skipIf(process.platform === 'win32')('local Node choice and project rev
     expect(result.choices).toEqual([
       expect.objectContaining({ path: process.execPath, current: false, version: changed }),
     ]);
+  });
+
+  it('refuses manual selection of a withdrawn executable outside private storage before probing it', async () => {
+    await setup.scan(signal);
+    vi.mocked(probe.check).mockClear();
+    const digest = createHash('sha256').update('fixture').digest('hex');
+    vi.spyOn(withdrawnNodeDigests, 'size', 'get').mockReturnValue(1);
+    vi.spyOn(withdrawnNodeDigests, 'has').mockImplementation((value) => value === digest);
+    await expect(setup.check(candidate, signal)).rejects.toMatchObject({ reason: 'withdrawn' });
+    expect(probe.check).not.toHaveBeenCalled();
+    expect(project.status()).not.toHaveProperty('runtime');
   });
 
   it('does not preserve an answer across scans, a replacement or a change of project access', async () => {

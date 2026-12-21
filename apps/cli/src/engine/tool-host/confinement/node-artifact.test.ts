@@ -1,11 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import * as distribution from './node-distribution.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EgressDeps, HopResponse } from '@relavium/db';
-import {
-  downloadNodeArchive,
-  nodeRelease,
-  releaseOffer,
-  withdrawnNodeDigests,
-} from './node-artifact.js';
+import { downloadNodeArchive, nodeRelease } from './node-artifact.js';
 
 function network(status: number, body: AsyncIterable<Uint8Array>, size?: number) {
   const dispose = vi.fn();
@@ -28,23 +24,13 @@ async function* truncated() {
 }
 
 describe('private runtime distribution', () => {
-  it('binds the current offer to the qualified version, dated review and withdrawal status', () => {
-    const versions = [nodeRelease.version];
-    const now = Date.UTC(2026, 11, 22);
-    expect(releaseOffer('/home', [], now)).toBeUndefined();
-    expect(releaseOffer('/home', versions, Date.UTC(2026, 11, 20))).toBeUndefined();
-    expect(releaseOffer('/home', versions, Date.UTC(2027, 0, 20))).toBeUndefined();
-    expect(releaseOffer('/home', versions, now)).toMatchObject({
-      version: '22.24.0',
-      architecture: 'arm64',
-      bytes: 50034294,
-    });
-    const withdrawn = vi.spyOn(withdrawnNodeDigests, 'has').mockReturnValue(true);
-    try {
-      expect(releaseOffer('/home', versions, now)).toBeUndefined();
-    } finally {
-      withdrawn.mockRestore();
-    }
+  beforeEach(() => {
+    vi.spyOn(distribution, 'hostNodeRelease').mockReturnValue(
+      distribution.nodeDistribution('darwin', 'arm64'),
+    );
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
   it('retains transfer work and rechecks admission after DNS before connecting', async () => {
     const { deps } = network(200, truncated());
@@ -99,7 +85,7 @@ describe('private runtime distribution', () => {
   });
   it('disposes of short, over-limit and untrusted bytes without declaring a verified download', async () => {
     const signal = new AbortController().signal;
-    const wrongLength = network(200, truncated(), nodeRelease.bytes + 1);
+    const wrongLength = network(200, truncated(), nodeRelease().bytes + 1);
     await expect(downloadNodeArchive(signal, vi.fn(), wrongLength.deps)).rejects.toMatchObject({
       reason: 'network',
     });
@@ -110,7 +96,7 @@ describe('private runtime distribution', () => {
     expect(short.dispose).toHaveBeenCalledOnce();
     async function* invalid() {
       const chunk = Buffer.alloc(1024 * 1024);
-      for (let remaining = nodeRelease.bytes; remaining > 0; remaining -= chunk.length)
+      for (let remaining = nodeRelease().bytes; remaining > 0; remaining -= chunk.length)
         yield Promise.resolve(chunk.subarray(0, Math.min(chunk.length, remaining)));
     }
     const invalidArchive = network(200, invalid());
