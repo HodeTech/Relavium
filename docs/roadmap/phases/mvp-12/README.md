@@ -30,3 +30,7 @@ Check [readiness and the accepted decisions](../mvp-12.md#readiness-on-2026-12-1
 | 11 | [Integrated acceptance](verification.md) | Replay all five journeys, record failures and verify rollback. |
 
 The first implementation pass protects decisions and unsent work. The second brings the worker, recovery and first-use journeys together. The third finishes access, management and shell parity after the corresponding service and model handovers. Each pass uses the same fixtures and keeps the [existing review rules](../../current.md#next-work--the-cli-mvp).
+
+## Design follow-up
+
+[Node setup for isolated Auto tests](node-test-setup.md) extends units 7 and 10. Open the [interactive drawings](node-test-setup.html) locally to compare recovery paths. They simulate the proposed interface and use example data. They do not capture or operate the CLI.

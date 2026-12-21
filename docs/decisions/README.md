@@ -302,6 +302,7 @@ to reflect ADR-0220 of 2026-12-14.
 | 0260 | [Finish chat after a failed search](0260-finish-chat-after-a-failed-search.md) | Accepted | 2026-12-21 |
 | 0261 | [Review a new search account after a store change](0261-review-a-new-search-account-after-a-store-change.md) | Accepted | 2026-12-21 |
 | 0262 | [Browse the current chat without an external editor](0262-browse-the-current-chat-without-an-external-editor.md) | Accepted | 2026-12-21 |
+| 0263 | [Guide Node setup for confined tests](0263-guide-node-setup-for-confined-tests.md) | Proposed | 2026-12-21 |
 
 ## Creating a new ADR
 
