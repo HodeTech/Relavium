@@ -158,7 +158,7 @@ export interface TurnSummary {
   readonly memoryPolicy?: Readonly<Memory>;
   /** Observed tool-call events; absent legacy summaries use a cautious remedy. */
   readonly toolsRan?: boolean;
-  /** Total denied calls when live rows do not account for every denial. */
+  /** Denied calls excluding known skips when live rows do not account for every denial. */
   readonly deniedCalls?: number;
   // The SESSION stop-reason superset — the five LLM `StopReason`s plus `'aborted'` (the EA7 mid-turn abort,
   // ADR-0057); a `session:turn_completed` can carry `'aborted'`, so this mirrors the event field exactly.
@@ -1070,6 +1070,12 @@ function reduceTurnCompleted(
   const visibleDenied = denied
     ? base.liveToolCalls.reduce((count, call) => count + Number(call.outcome === 'denied'), 0)
     : 0;
+  const skipped =
+    denied > visibleDenied
+      ? base.liveToolCalls.filter(
+          (call) => call.outcome === 'denied' && (call.searchSkipped || call.webLimit),
+        ).length
+      : 0;
   const lastCall = base.liveToolCalls.at(-1);
   const exhaustedWeb =
     event.error?.code === 'tool_failed' &&
@@ -1086,7 +1092,7 @@ function reduceTurnCompleted(
       : {}),
     ...(event.incomplete ? { incomplete: event.incomplete } : {}),
     ...(base.memoryPolicy === undefined ? {} : { memoryPolicy: base.memoryPolicy }),
-    ...(denied > visibleDenied ? { deniedCalls: denied } : {}),
+    ...(denied > visibleDenied ? { deniedCalls: denied - skipped } : {}),
     toolsRan: base.liveToolCalls.length > 0 || (event.toolHistory?.length ?? 0) > 0,
     ...(failedTools.length === 0 ? {} : { failedTools }),
     ...(exhaustedWeb ? { exhaustedWeb } : {}),

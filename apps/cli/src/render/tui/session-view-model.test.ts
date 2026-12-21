@@ -409,6 +409,38 @@ describe('session-view-model', () => {
       expect(formatTurnSummary(last.summary)).toContain('1 tool call denied');
     },
   );
+  it('keeps a locally skipped search out of the count for a separate command denial', () => {
+    const e = events();
+    const call = { callId: 'session-tool:1:0', toolId: 'web_search' };
+    const started = reduceToolLiveEvent(reduceAll([e.started(), e.turnStarted()]), {
+      ...call,
+      phase: 'started',
+    });
+    const live = reduceToolLiveEvent(started, {
+      ...call,
+      phase: 'completed',
+      outcome: 'denied',
+      networkNotSent: true,
+      searchSkipped: true,
+    });
+    const state = reduceSessionEvent(
+      reduceSessionEvent(live, e.token('Partial answer.')),
+      e.turnCompleted({
+        toolHistory: ['web_search', 'run_command'].map((name, i) => ({
+          call: { type: 'tool_call', id: 'session-tool:1:' + String(i), name, argsBytes: 0 },
+          result: {
+            type: 'tool_result',
+            toolCallId: 'session-tool:1:' + String(i),
+            resultBytes: 0,
+            outcome: 'denied',
+          },
+        })),
+      }),
+    );
+    const last = state.transcript.at(-1);
+    if (last?.role !== 'assistant' || !last.summary) throw new Error('Missing turn summary');
+    expect(formatTurnSummary(last.summary)).toContain('1 tool call denied');
+  });
   it('points to a smaller batch after an initiating workflow call limit', () => {
     const e = events(),
       call = { callId: 'run', toolId: 'run_workflow' };
