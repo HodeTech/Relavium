@@ -369,8 +369,10 @@ weight. The cases above support only the stated conclusions.
 The [guided Node setup record](implementation-log.md#guided-node-setup)
 covers the two independent reviews, local terminal checks, opt-in Mac
 runs and the refusal to copy unsupported metadata. The
-[release record](node-test-setup.md#release-record) limits acquisition
-independently of the local profile.
+[follow-up verification](implementation-log.md#node-setup-across-compatible-macs)
+distinguishes actual arm64 execution from Intel archive checks and
+cross-compilation. The [release record](node-test-setup.md#release-record)
+describes eligibility, offline use and withdrawal without calendar renewal.
 
 ## Qualification and rollback
 

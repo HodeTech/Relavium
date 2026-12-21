@@ -8215,7 +8215,7 @@ On 2026-12-21, `93758758e` implemented [ADR-0263](../../../decisions/0263-guide-
 and [ADR-0264](../../../decisions/0264-qualify-node-22-24-for-guided-current-project-setup.md)
 on `development`. The [Settings reference](../../../reference/cli/settings.md#node-for-confined-tests)
 owns the controls. The [release record](node-test-setup.md#release-record)
-owns the distribution scope, evidence and expiration. The official
+now reflects the [revised distribution scope](#node-setup-across-compatible-macs). The official
 22.24.0 archive was checked separately from the local 22.23.1 option.
 The CLI never changes the machine’s Node installation.
 
@@ -8308,4 +8308,89 @@ review or failed identity check blocks changes. Check that a withdrawn
 release cannot run and that removal needs valid ownership, no project
 references and no active use. Check the release dates and offline
 behavior. Keep machine-readable output stable.
+```
+
+### Node setup across compatible Macs
+
+On 2026-12-21 the maintainer requested that setup survive calendar and OS
+updates and work across processors wherever isolation is available.
+[ADR-0265](../../../decisions/0265-check-node-setup-by-host-capability.md)
+superseded ADR-0264 in `d0b4da64a`. The [release record](node-test-setup.md#release-record)
+owns verification and withdrawal. The [user guide](../../../reference/cli/settings.md#node-for-confined-tests)
+covers the two approvals and offline reuse.
+
+One step in `5b9041ec3` changed both discovery and the optional download
+for the current project. Local checks replace the exact Apple build and
+the download deadline for the reviewed release. The separate D64 review
+covered the executable, native backend, network and withdrawal boundaries.
+Two rounds of three independent reviewers followed.
+
+- In the first round, `38c9f5a92` checked isolated Git before offering a
+  download, distinguished a private copy for another architecture and
+  clarified the controls on unsupported hosts. An existing preference
+  can still be turned off there. Managed checkout qualification is separate.
+- In the second round, `ab45c8d93` aligned the required Darwin test list
+  with three missing cases and enabled the isolated Git cases in the
+  optional Mac workflow. `665568676` included Git in the scan budget,
+  added a continuation and specific recovery guidance, checked Git again
+  before transfer and publication, and preserved an uncertain launch stop
+  across replacements within the same chat.
+
+#### Verification and limits
+
+- Both official Mac archives passed the [release checks](node-test-setup.md#release-record)
+  and the [archive extraction tests](../../../../apps/cli/src/engine/tool-host/confinement/node-distribution.evidence.test.ts).
+  The [selection tests](../../../../apps/cli/src/engine/tool-host/confinement/node-distribution.test.ts)
+  cover different builds, 2027-01-20, a later clock in 2035, withdrawal and
+  unsupported targets. The x64 adapter and its Rust test executable
+  cross-compiled. This arm64 host rejected the x64 Node before launch.
+  It could not run Intel code. The optional [Mac workflow](../../../../.github/workflows/confinement-evidence.yml)
+  was not dispatched. Intel execution, translation and other macOS versions
+  remain unmeasured here.
+- The compiled CLI ran in a temporary home and Git project without colour
+  at 80×24. After the real HTTPS download, backing out and reopening at
+  92×26 reused the copy. Saving that choice left project access off.
+  Starting on the compatible Node showed the verified current installation
+  without offering a download. With Git absent, the screen gave installation
+  guidance, a retry and an offline choice, including after resizing.
+- On Apple silicon the final 19 opt-in checks used the signed archive
+  as a local stream and exercised isolated tests, checked publication,
+  access withdrawal, reset and removal. Four launches used a clean copy
+  of the Git-visible tree due to the [existing metadata refusal](#local-verification).
+  No metadata was cleared on the original checkout. A separate HTTPS run
+  also completed installation, isolated execution and removal.
+- An offline Linux arm64 container reported the unavailable publication
+  step and offered no download. Windows coverage used controlled cases.
+  No Linux or Windows isolated execution is claimed.
+
+The Darwin profile check passed against the real native library with
+89 Rust tests passing and five ignored. The native tooling suite passed
+72 cases. Workspace build, lint, strict type checks, code formatting for
+the changed sources, workflow syntax, test isolation, dependency and
+bundle checks passed. The compiled CLI smoke and bootstrap passed.
+One bootstrap run returned 9 instead of 2 for an invalid workflow import.
+The same build returned 2 on ten separate imports. Both the diagnostic
+suite and the complete bootstrap rerun passed without changes. The cause
+of that one exit remains unconfirmed. The generated manual, seven
+installer cases and website smoke across six languages passed.
+
+An intermediate workspace run overlapped edits to the provider and
+popup. Five new assertions failed against the earlier behavior. A fresh
+run on the completed implementation passed all 14 Turbo tasks with no
+cache hits. Across seven workspaces 52,719 tests passed and 105 were
+skipped. The CLI accounted for 38,478 passes and 92 skips. The separate
+focused run with both archive fixtures passed 257 tests. These counts
+overlap and must not be added together.
+
+#### Review of capability-based Node setup
+
+```text
+Review f97455862..development against ADR-0265 and the release record.
+Compare the Mac archive and executable digests with the signed manifest
+and extracted files. Check a matching and mismatched architecture, clock
+changes and withdrawal. Exercise a Git failure before and after approval,
+a slow scan, offline reuse, two projects, changed settings, cancellation
+and cleanup. Confirm isolation still requires separate project access
+and a valid snapshot. Verify the Linux and Windows guidance. Distinguish
+native dispatch evidence from cross-compilation and controlled tests.
 ```
