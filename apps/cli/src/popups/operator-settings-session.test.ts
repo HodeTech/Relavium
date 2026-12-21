@@ -715,6 +715,7 @@ describe('operator Settings', () => {
     status: CurrentProjectConfinementStatus,
     eligible: boolean,
     projectRoot = cwd,
+    offline?: import('../engine/tool-host/confinement/offline-profile.js').OfflineProfile,
   ) {
     const state = { kind: 'unavailable', reason: 'current-project-runtime-required' } as const;
     const save = vi.fn(() => Promise.resolve());
@@ -732,6 +733,7 @@ describe('operator Settings', () => {
           peek: () => state,
           detect: () => Promise.resolve(state),
           refresh,
+          ...(offline ? { offline } : {}),
           nodeSetup: {
             profile: () => (eligible ? { home, versions: ['22.23.1'] } : undefined),
             check,
@@ -757,6 +759,41 @@ describe('operator Settings', () => {
     };
     return { ...test, save, check, refresh, select };
   }
+
+  it('reviews offline enrollment without sending files or accepting a stale chord', async () => {
+    const confirm = vi.fn(() => Promise.resolve('Access saved.'));
+    const review = vi.fn(() =>
+      Promise.resolve({
+        lines: ['Allow offline tools?', 'Linux image and project files'],
+        confirm,
+      }),
+    );
+    const service: import('../engine/tool-host/confinement/offline-profile.js').OfflineProfile = {
+      state: () => 'off',
+      review,
+      binding: () => '',
+      pending: () => [],
+      close: () => undefined,
+      change: () => {
+        throw new Error('unexpected change');
+      },
+      run: () => Promise.reject(new Error('unexpected launch')),
+    };
+    const test = projectSettings({ kind: 'off', identity: 'fixture' }, false, cwd, service);
+    test.select('offline-setup');
+    await vi.waitFor(() => expect(test.step().state.content.kind).toBe('report'));
+    test.settle();
+    test.answer();
+    expect(confirm).not.toHaveBeenCalled();
+    test.key('', ESC);
+    test.select('offline-setup');
+    await vi.waitFor(() => expect(test.step().state.content.kind).toBe('report'));
+    test.settle();
+    test.key('', ENTER);
+    expect(test.step().state.chordArmed).toBe(true);
+    test.answer();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+  });
 
   it('keeps setup reachable without access and restores the same tab and row on cancellation', async () => {
     const test = projectSettings({ kind: 'off', identity: 'fixture' }, true);

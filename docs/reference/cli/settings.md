@@ -278,6 +278,10 @@ release has no recorded evaluation for that model and reviewer prompt.
 The check uses a local list. It does not contact your provider. Review
 the selected model and approval mode under **Reviewer**.
 
+[Offline tools](offline-tools.md) reviews a separate Linux environment for
+project tests, lint and builds. Select the image and file scope explicitly.
+Use the same section in chat to review proposed changes or withdraw access.
+
 **Command isolation** selects the [command boundary](command-permissions.md#command-isolation)
 for new or reopened chats and new run hosts. **Check a command** previews
 the saved choice without executing or authorizing the command. Check

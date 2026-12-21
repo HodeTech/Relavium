@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { OfflineUncertain } from './confinement/offline-engine.js';
+import { offlineCommand } from './confinement/offline-command.js';
 import { isolationRoute } from './confinement/isolation.js';
 import { type ChildProcess, spawn } from 'node:child_process';
 import type { BigIntStats } from 'node:fs';
@@ -118,6 +120,7 @@ const WINDOWS_ENV_KEYS = [
 
 export interface NodeProcessCapabilityConfig {
   readonly nativeProcesses?: NativeProcessController;
+  readonly offline?: import('./confinement/offline-profile.js').OfflineProfile | undefined;
   readonly commandIsolation?: import('./confinement/isolation.js').CommandIsolation | undefined;
   readonly confinement?: SessionConfinement;
   readonly fsPolicy?: FsPathPolicy;
@@ -236,6 +239,54 @@ export function createNodeProcessCapability(
   const maxTimeoutMs = config.maxTimeoutMs ?? DEFAULT_MAX_TIMEOUT_MS;
   const maxBufferBytes = config.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
   const nativeProcesses = config.nativeProcesses ?? createNativeProcessController();
+  const offline = config.offline;
+  const routeFor = (argv: readonly string[]) =>
+    isolationRoute(
+      config.commandIsolation ?? 'standard',
+      argv,
+      config.commandIsolation && config.commandIsolation !== 'standard' && offlineCommand(argv)
+        ? offline?.state()
+        : undefined,
+    );
+  const access = () => {
+    try {
+      return offline?.binding();
+    } catch {
+      return undefined;
+    }
+  };
+  async function runTools(
+    argv: readonly string[],
+    binding: string,
+    timeout: number,
+    signal?: AbortSignalLike,
+  ) {
+    if (!offline) throw new IsolationDeniedError('Offline tools unavailable.');
+    try {
+      nativeProcesses.assertAdmitting?.();
+      const { exitCode, ...receipt } = await offline.run(
+        argv,
+        binding,
+        timeout,
+        signal,
+        nativeProcesses.assertAdmitting,
+      );
+      const durationMs = receipt.setupMs + receipt.workMs + receipt.cleanupMs;
+      const stdout =
+        'Isolated offline command finished with exit ' +
+        String(exitCode) +
+        '. No files applied.' +
+        (receipt.review ? ' Changes await user review.' : '') +
+        (receipt.omitted ? ' Some outputs were not retained.' : '');
+      return { receipt, result: { exitCode, durationMs, stdout, stderr: '' } };
+    } catch (error) {
+      if (error instanceof OfflineUncertain)
+        throw new ToolCommandStoppedError(undefined, 'unverified', { output: '' }, error);
+      throw new IsolationDeniedError(
+        'Offline command did not start. Review Offline tools in /settings safeguards.',
+      );
+    }
+  }
   return {
     prepareCommand: async (command, args, declaredEnv, opts, signal) => {
       throwIfAborted(signal);
@@ -253,7 +304,7 @@ export function createNodeProcessCapability(
       const roots = scopeRoots();
       const cwd = await jailCwd(config.workspaceDir, opts.cwd);
       const workspace = await realpath(config.workspaceDir);
-      const route = isolationRoute(config.commandIsolation ?? 'standard', [command, ...args]);
+      const route = routeFor([command, ...args]);
       const unavailable = (reason: string): PreparedCommand => ({
         facts: Object.freeze({
           cwd,
@@ -274,6 +325,36 @@ export function createNodeProcessCapability(
         },
       });
       if (route === 'blocked') return unavailable('Command isolation is required.');
+      if (route === 'offline') {
+        const binding = access();
+        if (!binding || cwd !== workspace || Object.keys(declaredEnv).length)
+          return unavailable('Offline tools require the project root and no custom environment.');
+        const owned = [command, ...args];
+        const timeout = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);
+        let execution: PreparedCommand['execution'];
+        return {
+          facts: {
+            cwd,
+            executableTrusted: true,
+            operands: 'admitted',
+            isolation: { route: 'offline', binding },
+          },
+          get execution() {
+            return execution;
+          },
+          dispatch: async (signal, disposition) => {
+            if (
+              disposition?.kind !== 'require' ||
+              disposition.offerRelease ||
+              disposition.offerToolchainRelease
+            )
+              throw new IsolationDeniedError('Offline access must be required.');
+            const { receipt, result } = await runTools(owned, binding, timeout, signal);
+            execution = { route: 'isolated', exitCode: result.exitCode, offline: receipt };
+            return result;
+          },
+        };
+      }
       let selected: string;
       try {
         selected = await resolveExecutable(command);
@@ -522,10 +603,28 @@ export function createNodeProcessCapability(
     },
     spawn: async (command, args, declaredEnv, opts, signal) => {
       throwIfAborted(signal);
-      if (config.commandIsolation && config.commandIsolation !== 'standard')
+      if (config.commandIsolation && config.commandIsolation !== 'standard') {
+        const argv = [command, ...args];
+        if (
+          routeFor(argv) === 'offline' &&
+          (opts.cwd === undefined || opts.cwd === '.') &&
+          !Object.keys(declaredEnv).length
+        ) {
+          const binding = access();
+          if (binding)
+            return (
+              await runTools(
+                argv,
+                binding,
+                Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs),
+                signal,
+              )
+            ).result;
+        }
         throw new IsolationDeniedError(
           'This command needs isolation or explicit local approval. Review /settings safeguards.',
         );
+      }
       assertSafeDeclaredEnv(declaredEnv);
       const executable = await resolveExecutable(command);
       const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);

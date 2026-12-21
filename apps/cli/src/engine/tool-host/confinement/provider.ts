@@ -47,7 +47,8 @@ import {
 } from '../../../process/native-process-owner.js';
 import { throwIfAborted } from '../errors.js';
 import { trustedExecutableRoute } from '../executable-route.js';
-import { isProtectedPath, type NodeFsCapability } from '../fs.js';
+import { offlineProfile } from './offline-profile.js';
+import { createNodeFsCapability, isProtectedPath, type NodeFsCapability } from '../fs.js';
 import {
   loadLinuxOverlayInspection,
   loadNativeMetadataProtocol,
@@ -1768,6 +1769,7 @@ export function createSessionConfinement(
     readonly hasExtraFilesystemRoots?: () => boolean;
     readonly managedMacos?: OwnedMacosAttachment;
     readonly currentProject?: boolean;
+    readonly offlineFs?: () => FsCapability;
     readonly currentProjectObservation?: ProjectConfinementObservation;
     readonly observeManagedCandidateRefusal?: (phase: ManagedProbePhase, cause: unknown) => void;
   },
@@ -3248,6 +3250,27 @@ export function createSessionConfinement(
     }
   }
 
+  const offline =
+    options.currentProject && options.home && options.commandIsolation
+      ? offlineProfile({
+          workspace: options.workspace,
+          home: options.home,
+          interactive: options.offlineFs !== undefined,
+          fs:
+            options.offlineFs ??
+            (() =>
+              createNodeFsCapability({
+                workspaceDir: options.workspace,
+                tier: 'sandboxed',
+                operatorHomeDir: configuredHome,
+                readOnly: true,
+              })),
+          extraInstructions: () => [
+            ...(options.extraInstructionPaths ?? []),
+            ...(options.discoveredInstructionPaths?.() ?? []),
+          ],
+        })
+      : undefined;
   const present = (value: ConfinementState): ConfinementState =>
     options.commandIsolation === undefined
       ? value
@@ -3255,8 +3278,12 @@ export function createSessionConfinement(
           ...value,
           commandIsolation: options.commandIsolation,
           nodeRequested: options.nodeTestOptIn === true,
+          ...(offline && options.commandIsolation !== 'standard'
+            ? { offlineTools: offline.state() }
+            : {}),
         };
   return {
+    ...(offline ? { offline } : {}),
     detect: (signal) => detect(signal).then(present),
     ...(gitRead === undefined ? {} : { gitRead }),
     ...(live === undefined
@@ -3567,6 +3594,7 @@ export function createSessionConfinement(
     close: async () => {
       closed = true;
       stopSetup.abort();
+      offline?.close();
       await Promise.all([inspection, gitInspection, setupTail]);
       await Promise.allSettled([
         ...macChecks,

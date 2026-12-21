@@ -1174,6 +1174,14 @@ commands. Stored results never prove a new launch.
 | Protected | Require the verified [Node profile](#current-project-confinement). A missing grant, opt-in, runtime or supported host stops the command. | Require explicit local review. A person can approve once or grant the exact eligible command for this chat. |
 | Isolated | Same required profile. | Stop without starting the command. |
 
+[Offline tools](offline-tools.md) is a separate opt-in for selected
+multi-process commands. In Protected and Isolated those commands require the
+enrolled image, project grant and an unchanged list of inputs. Their scripts
+and workers share one disposable copy per invocation. An unavailable or
+withdrawn profile stops its commands. No reviewer or allowlist can release
+them locally. Approval for local commands under Protected is committed only
+after successful dispatch.
+
 An eligible Node command uses bare `node`, then `--test`, then the explicit
 in-process flag for the runtime and optional admitted file operands.
 Support is determined before checking readiness. There is no local retry

@@ -994,6 +994,10 @@ function buildSessionRuntime(
       ? undefined
       : createSessionConfinement({
           workspace: context.workingDir,
+          offlineFs: () => {
+            if (!offlineFiles) throw new Error('Project access unavailable.');
+            return offlineFiles;
+          },
           home: opts.operatorHomeDir,
           operatorConfigPath: opts.operatorConfigPath,
           commandIsolation: launch.commandIsolation ?? 'standard',
@@ -1055,6 +1059,7 @@ function buildSessionRuntime(
     ...(opts.nativeProcesses === undefined ? {} : { nativeProcesses: opts.nativeProcesses }),
     ...(opts.fsPolicy === undefined ? {} : { fsPolicy: opts.fsPolicy }),
   });
+  const offlineFiles: ToolHost['fs'] = factoryEnv.host.fs;
   let releaseUndo: (() => Promise<void>) | undefined;
   const activateUndo = () => {
     releaseUndo ??= undo?.bind(factoryEnv.undoWorkspace);

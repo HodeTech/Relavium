@@ -2115,10 +2115,14 @@ export function describeCall(
       'attention',
     );
   if (call.commandExecution) {
-    const { route, exitCode } = call.commandExecution;
+    const { route, exitCode, offline } = call.commandExecution;
     const suffix =
       gap +
-      (route === 'local' ? 'local' : 'isolated' + gap + 'network off') +
+      (route === 'local'
+        ? 'local'
+        : 'isolated' + gap + (offline ? 'private network only' : 'network off')) +
+      (offline?.review ? gap + String(offline.review) + ' to review' : '') +
+      (offline?.omitted ? gap + 'outputs skipped' : '') +
       (call.reviewed || display?.reviewed ? gap + 'reviewed' : '') +
       toolTarget(call, display, outcome);
     if ((outcome === 'success' || outcome === 'failure') && exitCode !== 0)

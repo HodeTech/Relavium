@@ -17,6 +17,7 @@ import type { FsPathPolicy, HostScratchRoot } from './fs-policy.js';
 import { createNodeGitReadCapability } from './git-read.js';
 import type { SessionConfinement } from './confinement/provider.js';
 import { createNodeOsCapability } from './os.js';
+import { offlineProfile } from './confinement/offline-profile.js';
 import { createNodeProcessCapability } from './process.js';
 
 // Re-export the host-arm error vocabulary from the factory so a consumer narrowing on a denial/transient failure
@@ -161,6 +162,16 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
     // no model-controlled command. Loosening the chat `allowedCommands` in a future profile is a security-review trigger.
     process: createNodeProcessCapability({
       commandIsolation: opts.commandIsolation,
+      offline:
+        opts.confinement?.offline ??
+        (opts.operatorHomeDir && !readOnly
+          ? offlineProfile({
+              workspace: opts.workspaceDir,
+              home: opts.operatorHomeDir,
+              fs: () => fs,
+              interactive: false,
+            })
+          : undefined),
       workspaceDir: opts.workspaceDir,
       ...(opts.commandTimeoutMs === undefined
         ? {}

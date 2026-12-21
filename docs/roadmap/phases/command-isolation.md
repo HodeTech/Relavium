@@ -68,3 +68,57 @@ launch decision. Plan refused every case. Isolated started none. Protected
 ran only after explicit approval. The 24 combinations are distinct from
 the 24 acceptance scenarios above. No live model, account or production
 project was used.
+
+## Step 1 reviews
+
+- The first review found premature grant caching, a pre-launch denial
+  that left an ambiguous workflow claim and incomplete descriptions on
+  approval, withdrawal and result surfaces. Save consent after successful
+  dispatch. Recognize the host's positive pre-launch refusal only. Preserve
+  the real process exit in folded groups and details.
+- The second review repeated the workflow test with a replaced working
+  directory. It also identified stale mode copy, missing command details
+  and an ambiguous program lookup failure. The fixes have registry,
+  settings, mode, doctor, model-feedback and live chat regressions.
+- Both rounds used fresh reviewers. A separate security sitting examined
+  the command boundary. The initial full corrected run passed all 28 tasks
+  and all seven builds. After the second review 414 focused CLI tests,
+  changed-file lint and type checking passed.
+
+## Step 2 pilot
+
+[ADR-0267](../../decisions/0267-run-project-tools-in-a-disposable-offline-linux-environment.md)
+keeps the [offline tools](../../reference/cli/offline-tools.md) profile
+separate from the native grant. The design review required a checked
+project and socket identity, independent cleanup, explicit approval of each
+file and a separate admission decision for direct workflow launches.
+
+The 2026-12-22 host was macOS arm64 build 26A434. A local Linux arm64 image
+used Node 22.23.2, TypeScript 5.9.3, Vitest 3.2.6, pnpm 9.12.3 and Turbo
+2.11.17. A five-file 420-byte synthetic checkout exercised the process
+host with an enrolled immutable image, no host mounts and network mode
+none. All 110 prepared launches completed with exit 0. The order rotated
+between TypeScript no-emit, Vitest, pnpm test, pnpm run build and Turbo
+lint plus typecheck. After ten initial launches, the next 100 had these
+nearest-rank timings in milliseconds.
+
+| Phase | p50 | p95 |
+| --- | ---: | ---: |
+| Preparation and input | 125 | 681 |
+| Command and workers | 586 | 1,837 |
+| Exit verification and cleanup | 53 | 227 |
+
+The last samples overlapped workspace tests. The image was already
+provisioned. These measurements cover the process capability, not a model
+turn or a cold installation. They do not establish task success parity
+or fewer prompts. The in-memory review limit was reached in the repeat
+run. Subsequent build outputs were explicitly reported as skipped.
+
+Separate real checks ran a private loopback service and child, verified
+a private temporary write, observed exit 7, applied a new reviewed file,
+rejected the second of two parallel proposals for the same target and
+withdrew access from a separate host before dispatch. Cancellation during
+execution reported uncertainty. The engine listed zero remaining labeled
+jobs. A separate Linux namespace check in the local VM could not establish
+a new user namespace. Native Linux, Intel macOS, Windows and WSL qualification
+cannot be inferred from this environment.

@@ -2788,7 +2788,9 @@ function updateToolDisplay(
                   ? 'Not started. Check the program installation and working directory.'
                   : 'Not started. Review Command isolation in /settings safeguards.'
                 : (event.commandExecution.route === 'isolated'
-                    ? 'Isolated · network off.'
+                    ? event.commandExecution.offline
+                      ? offlineSummary(event.commandExecution.offline)
+                      : 'Isolated · network off.'
                     : 'Local · files and network may be accessible.') +
                   ' Exit ' +
                   String(event.commandExecution.exitCode) +
@@ -2804,6 +2806,27 @@ function updateToolDisplay(
       ...(event.undoUncovered === undefined ? {} : { undoUncovered: event.undoUncovered }),
     };
   return next;
+}
+function offlineSummary(receipt: {
+  review: number;
+  omitted: boolean;
+  setupMs: number;
+  workMs: number;
+  cleanupMs: number;
+}) {
+  return (
+    'Isolated Linux · private loopback only · temporary files removed. Setup ' +
+    String(receipt.setupMs) +
+    ' ms · execution ' +
+    String(receipt.workMs) +
+    ' ms · cleanup ' +
+    String(receipt.cleanupMs) +
+    ' ms.' +
+    (receipt.review
+      ? ' Review ' + String(receipt.review) + ' files in /settings safeguards.'
+      : '') +
+    (receipt.omitted ? ' Some outputs were skipped.' : '')
+  );
 }
 function detailsDocument(selected: ToolDisplay, sources?: LiveSources) {
   const retained = sources?.details(selected.callId) ?? [];

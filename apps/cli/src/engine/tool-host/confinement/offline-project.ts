@@ -1,0 +1,246 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, realpathSync } from 'node:fs';
+import { opendir } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { redactSecretShapedText, type FsCapability } from '@relavium/core';
+import { z } from 'zod';
+import {
+  appendStateFile,
+  instructionStateDirectory,
+  instructionStateChild,
+  readStateFile,
+  withStateFile,
+} from '../../../instructions/owned-state.js';
+import { withOwnedStateClaim } from '../../../instructions/owned-state-claim.js';
+import { namesInstructionPath } from '../../../instructions/write-floor.js';
+import { isProtectedPath, isSensitiveReadPath } from '../fs.js';
+import { namesProjectCredentialPath } from './operator-protected-paths.js';
+import type { OfflineInput } from './offline-engine.js';
+
+const hex = z.string().regex(/^[0-9a-f]{64}$/u);
+const grant = z
+  .object({
+    revision: z.string().uuid(),
+    version: z.literal(1),
+    enabled: z.boolean(),
+    root: hex,
+    endpoint: hex,
+    image: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
+    names: hex,
+  })
+  .strict();
+export type OfflineGrant = z.infer<typeof grant>;
+export const refused = () => new Error('Review Offline tools in /settings safeguards.');
+export const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+export const room = (path: string) => {
+  const dir = lstatSync(path, { bigint: true });
+  if (!dir.isDirectory() || realpathSync.native(path) !== path) throw refused();
+  return digest([path, dir.dev, dir.ino, dir.birthtimeNs].join(':'));
+};
+
+export function projectRecord(home: string, root: string) {
+  const project = resolve(root);
+  const name = digest(project);
+  function directory(create: boolean) {
+    const folder = instructionStateDirectory(home, create);
+    if (!folder) return undefined;
+    if (folder.path === project || folder.path.startsWith(project + '/')) throw refused();
+    return instructionStateChild(folder, 'offline-tools', create);
+  }
+  const read = () => {
+    const dir = directory(false);
+    if (!dir) return undefined;
+    return withStateFile(dir, name, 'read', (file) => {
+      const text = Buffer.from(readStateFile(file, 512 * 1024).bytes).toString('utf8');
+      const lines = text.split('\n');
+      if (lines.pop() !== '' || !lines.length) throw refused();
+      return grant.parse(JSON.parse(lines.at(-1) ?? ''));
+    });
+  };
+  return {
+    read,
+    save: (seen: OfflineGrant | undefined, next: Omit<OfflineGrant, 'revision' | 'version'>) => {
+      const folder = directory(true);
+      if (!folder) throw refused();
+      withOwnedStateClaim(folder, name + '.lock', () => {
+        if (read()?.revision !== seen?.revision) throw refused();
+        const value = grant.parse({ ...next, revision: randomUUID(), version: 1 });
+        const bytes = Buffer.from(JSON.stringify(value) + '\n');
+        withStateFile(folder, name, 'append', (file) => {
+          if (file.stat.size + BigInt(bytes.length) > 512n * 1024n) throw refused();
+          appendStateFile(file, file.stat, [bytes]);
+        });
+        if (read()?.revision !== value.revision) throw refused();
+      });
+    },
+  };
+}
+
+const SOURCE = /\.[cm]?[jt]sx?$/u;
+const ARTIFACT = /^dist\/[a-zA-Z0-9_-]+\.(?:js|cjs|mjs|json|txt|css)$/u;
+export function allowedInput(name: string, root: string, extras: readonly string[]) {
+  const path = join(root, name);
+  return (
+    name.length <= 180 &&
+    name
+      .split('/')
+      .every(
+        (part) =>
+          /^[A-Za-z0-9_@-][A-Za-z0-9_.@-]*$/u.test(part) &&
+          !/^(?:node_modules|dist|coverage|vendor|build|secrets?|credentials?)$/iu.test(part),
+      ) &&
+    (SOURCE.test(name) ||
+      /(?:^|\/)(?:package\.json|tsconfig(?:\.[a-z-]+)?\.json|turbo\.json|pnpm-(?:lock|workspace)\.yaml)$/u.test(
+        name,
+      )) &&
+    !isProtectedPath(path) &&
+    !isSensitiveReadPath(path) &&
+    !namesProjectCredentialPath(name) &&
+    !namesInstructionPath(path, root, extras)
+  );
+}
+
+function version(path: string) {
+  const s = lstatSync(path, { bigint: true });
+  if (!s.isFile() || s.nlink !== 1n || s.size > 1024n * 1024n || realpathSync.native(path) !== path)
+    throw refused();
+  return [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':');
+}
+export interface ProjectFiles {
+  readonly root: string;
+  readonly fs: FsCapability;
+  readonly extras: readonly string[];
+}
+export async function snapshot(project: ProjectFiles, signal: AbortSignal) {
+  const { root, fs, extras } = project;
+  const identity = room(root);
+  const found = await fs.findFiles?.('.', { glob: '**/*' }, signal);
+  if (!found || found.stats.limit || found.stats.unreadable) throw refused();
+  const names = found.files
+    .map((file) => file.path)
+    .filter((name) => allowedInput(name, root, extras))
+    .sort();
+  if (!names.length || names.length > 512 || new Set(names).size !== names.length) throw refused();
+  let bytes = 0;
+  const files: OfflineInput[] = [];
+  const versions = new Map<string, string>();
+  for (const name of names) {
+    signal.throwIfAborted();
+    const path = join(root, name);
+    const current = version(path);
+    const file = await fs.readFile(name, {}, signal);
+    bytes += file.sizeBytes;
+    if (
+      bytes > 4 * 1024 * 1024 ||
+      file.media ||
+      file.range ||
+      file.content.includes('\0') ||
+      file.sizeBytes !== Buffer.byteLength(file.content) ||
+      current !== version(path)
+    )
+      throw refused();
+    versions.set(name, current);
+    files.push({ name, text: file.content });
+  }
+  const verify = () => {
+    if (identity !== room(root)) throw refused();
+    for (const [name, stamp] of versions) if (version(join(root, name)) !== stamp) throw refused();
+  };
+  verify();
+  return { files, names: digest(JSON.stringify(names)), identity, versions, verify, bytes };
+}
+export type Snapshot = Awaited<ReturnType<typeof snapshot>>;
+
+function outputParent(root: string) {
+  const path = join(root, 'dist');
+  return lstatSync(path, { throwIfNoEntry: false }) ? room(path) : undefined;
+}
+/** Only new direct children of dist are publishable. Existing files never get replaced. */
+export async function buildTargets(root: string) {
+  const parent = outputParent(root);
+  const existing = new Set<string>();
+  if (parent) {
+    const dir = await opendir(join(root, 'dist'));
+    for await (const entry of dir) {
+      if (existing.size >= 4096) throw refused();
+      existing.add('dist/' + entry.name);
+    }
+  }
+  return (name: string) => {
+    if (
+      !ARTIFACT.test(name) ||
+      existing.has(name) ||
+      parent !== outputParent(root) ||
+      lstatSync(join(root, name), { throwIfNoEntry: false })
+    )
+      throw refused();
+  };
+}
+
+export interface OfflineReview {
+  readonly lines: readonly string[];
+  readonly confirm: (signal: AbortSignal, admit: () => void) => Promise<string>;
+}
+function show(text: string) {
+  if (
+    Buffer.byteLength(text) > 16384 ||
+    redactSecretShapedText(text) !== text ||
+    /[\p{Cf}\p{Cc}]/u.test(text.replace(/[\n\r\t]/gu, ''))
+  )
+    throw refused();
+  return text.split('\n').map((line) => JSON.stringify(line));
+}
+
+export function proposal(
+  project: ProjectFiles,
+  original: Snapshot,
+  change: OfflineInput,
+  format: boolean,
+  output: ((name: string) => void) | undefined,
+  admitGrant: () => void,
+): OfflineReview {
+  const { name, text } = change;
+  const source = original.files.find((file) => file.name === name);
+  const before = format && SOURCE.test(name) && source ? source.text : null;
+  if (before === null && !output) throw refused();
+  const parent = room(dirname(join(project.root, before === null ? 'dist' : name)));
+  const verify = () => {
+    admitGrant();
+    original.verify();
+    if (before === null) output?.(name);
+    else if (
+      !allowedInput(name, project.root, project.extras) ||
+      room(dirname(join(project.root, name))) !== parent
+    )
+      throw refused();
+  };
+  verify();
+  const lines = [
+    'Review one file · ' + name,
+    'Only this change will be applied. Review every line. Text is quoted.',
+    ...(before === null ? ['New file'] : show(before).map((line) => '- ' + line)),
+    ...show(text).map((line) => '+ ' + line),
+  ];
+  if (lines.length > 300) throw refused();
+  return {
+    lines,
+    confirm: async (signal, admit) => {
+      admit();
+      verify();
+      const write = await project.fs.prepareWrite?.(
+        { kind: 'write', path: name, content: text, createDirs: before === null },
+        signal,
+      );
+      if (!write) throw refused();
+      try {
+        if (write.before !== before || write.after !== text) throw refused();
+        verify();
+        admit();
+        await write.execute(signal);
+        return 'Applied one reviewed file. Other files are unchanged.';
+      } finally {
+        await write.release();
+      }
+    },
+  };
+}

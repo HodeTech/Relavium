@@ -457,7 +457,7 @@ export interface PreparedCommandFacts {
   readonly localCandidate?: true;
   /** Host-required access for this invocation. Binding is session-local and opaque. */
   readonly isolation?: {
-    readonly route: 'blocked' | 'node' | 'local';
+    readonly route: 'blocked' | 'node' | 'offline' | 'local';
     readonly inspection?: true;
     readonly binding?: string;
   };
@@ -491,7 +491,17 @@ export type CommandDisposition =
 export interface PreparedCommand {
   /** A positive live observation, never part of the model or journal result. */
   readonly execution?:
-    | { readonly route: 'local' | 'isolated'; readonly exitCode: number }
+    | {
+        readonly route: 'local' | 'isolated';
+        readonly exitCode: number;
+        readonly offline?: {
+          readonly review: number;
+          readonly omitted: boolean;
+          readonly setupMs: number;
+          readonly workMs: number;
+          readonly cleanupMs: number;
+        };
+      }
     | undefined;
   readonly facts: PreparedCommandFacts;
   /** Execute the same command and resolved executable that were inspected. */

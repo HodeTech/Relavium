@@ -254,6 +254,8 @@ export function commandFactRows(
   const combineAccess = dense && !compact && facts.access === 'local' && columns >= 70;
   if (facts.access === 'local' && !combineAccess)
     rows.push('Local access · may change files and use your network.');
+  if (facts.access === 'offline')
+    rows.push('Linux · private copy and workers · loopback only · no automatic writes.');
   if (facts.access === 'node')
     rows.push('Private copy · network off · checked changes may reach the project.');
   // While the reason box is open the card has no room to spare: the warnings stay, the plain rows go (the box is for typing).

@@ -1,3 +1,4 @@
+import { offlineCommand } from './offline-command.js';
 import { tokenizeCommandLine, type GlobalConfig } from '@relavium/shared';
 import { inProcessNodeTestMajor } from '../../../chat/command-classifier.js';
 import { supportsNodeTestMajor, unavailableDetail, type ConfinementState } from './state.js';
@@ -12,9 +13,15 @@ export const ISOLATION_LABEL = {
 };
 
 /** Syntax selects the required boundary even if preparation later fails. */
-export function isolationRoute(mode: CommandIsolation, argv: readonly string[]) {
+export function isolationRoute(
+  mode: CommandIsolation,
+  argv: readonly string[],
+  offline?: ConfinementState['offlineTools'],
+) {
   if (mode === 'standard') return 'standard';
   if (argv[0] === 'node' && inProcessNodeTestMajor(argv.slice(1))) return 'node';
+  if (offline && offline !== 'off' && offlineCommand(argv))
+    return offline === 'selected' ? 'offline' : 'blocked';
   return mode === 'isolated' ? 'blocked' : 'local';
 }
 
@@ -49,7 +56,13 @@ export function isolationSummary(state: ConfinementState): string {
       : mode === 'protected'
         ? 'Other commands need local approval.'
         : 'Local commands follow normal permissions.';
-  return ISOLATION_LABEL[mode] + ' · ' + scope + '. ' + rest;
+  const tools =
+    state.offlineTools && state.offlineTools !== 'off'
+      ? state.offlineTools === 'selected'
+        ? ' Offline tools selected.'
+        : ' Offline tools stopped. Review Safeguards.'
+      : '';
+  return ISOLATION_LABEL[mode] + ' · ' + scope + '.' + tools + ' ' + rest;
 }
 
 /** No access to a launcher, grant writer, config loader or model. */
@@ -61,15 +74,24 @@ export function previewIsolation(
   const { tokens, unterminatedQuote } = tokenizeCommandLine(input);
   if (!tokens[0] || unterminatedQuote || /[\p{Cc}\p{Cf}]/u.test(input))
     return ['Enter a single command with complete quotes.'];
-  const route = isolationRoute(mode, tokens);
+  const route = isolationRoute(mode, tokens, state?.offlineTools);
   const major = tokens[0] === 'node' ? inProcessNodeTestMajor(tokens.slice(1)) : undefined;
   const heading = ISOLATION_LABEL[mode] + ' · Preview only';
   const recheck = 'Nothing ran. Permissions and readiness are checked again at launch.';
+  if (route === 'offline')
+    return [
+      heading,
+      'Linux · private files and subprocesses · private loopback only.',
+      'Requires current project access and the selected offline image. Review outputs separately.',
+      recheck,
+    ];
   if (route === 'blocked')
     return [
       heading,
       'Isolation required. This command cannot start.',
-      'Only explicit in-process Node tests are supported.',
+      offlineCommand(tokens)
+        ? 'Review Offline tools in Safeguards.'
+        : 'Use a supported Node test or an enrolled offline tool.',
       recheck,
     ];
   if (

@@ -110,6 +110,7 @@ export type ConfinementState = (
 ) & {
   readonly commandIsolation?: import('./isolation.js').CommandIsolation | undefined;
   readonly nodeRequested?: boolean;
+  readonly offlineTools?: import('./offline-profile.js').OfflineState;
   readonly currentProjectRequired?: true;
   readonly homeAccessWithdrawn?: true;
 };
@@ -118,6 +119,7 @@ export const HOME_ACCESS_WITHDRAWN =
   'New chats may run Auto commands without isolation in Standard. Protected and Isolated still require isolation for direct tests. Chats that saw the grant still stop eligible commands.';
 
 export interface ConfinementAvailability {
+  readonly offline?: import('./offline-profile.js').OfflineProfile | undefined;
   readonly detect: (signal?: AbortSignalLike) => Promise<ConfinementState>;
   readonly peek: () => ConfinementState | undefined;
   readonly commandAvailable?: (executable: string, cwd: string) => Promise<boolean>;

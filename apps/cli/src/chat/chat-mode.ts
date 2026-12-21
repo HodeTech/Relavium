@@ -997,6 +997,40 @@ async function askAboutCommand(
       return stop('Isolation required. This command is unsupported.');
     const sensitive =
       instructionPath || classification.protectedPath || classification.stop !== undefined;
+    if (isolation.route === 'offline') {
+      if (sensitive || !isolation.binding) return stop('Cannot admit this offline command.');
+      const required: ToolApprovalDecision = {
+        outcome: 'approve',
+        commandDisposition: { kind: 'require' },
+      };
+      if (actsOnItsOwn) {
+        trace.scope = 'auto_pass';
+        return required;
+      }
+      if (deps.canAsk === false || deps.automaticDelivery === true)
+        return stop('Approval required.');
+      const facts = commandCardFacts({
+        argv,
+        classification,
+        cwd,
+        commandAdmitted: request.commandAdmitted === true,
+        paths: deps.commandPaths,
+        sessionOffered: false,
+      });
+      const answer = await promptDecision(
+        deps,
+        trace,
+        commandWhy(trace, classification, deps.cache, false),
+        request,
+        false,
+        signal,
+        live,
+        { ...facts, access: 'offline', offers: { session: false } },
+      );
+      return answer.outcome === 'approve'
+        ? required
+        : toDecision(answer, request, deps.cache, false);
+    }
     if (isolation.route === 'node') {
       if (!projectNode || sensitive) return stop('This command cannot use the isolated view.');
       const priorScope = trace.scope;

@@ -418,6 +418,22 @@ export function openOperatorSettings(
       enter: 'edit',
     },
   );
+  const offlineStep = specs.length;
+  specs.push({
+    name: 'Offline tools',
+    back: projectReturn,
+    content: report([]),
+    waitForResult: true,
+    holds: 'chord',
+    chordOnDemand: true,
+    deliberateEnter: true,
+    chord: { verb: 'confirm', disarmOnResize: true },
+  });
+  let offlinePending:
+    | import('../engine/tool-host/confinement/offline-project.js').OfflineReview
+    | undefined;
+  let offlineArmed = false;
+  let offlineAttempt = 0;
   type ProjectSetting = {
     readonly seen: Exclude<CurrentProjectConfinementStatus, { kind: 'unavailable' }>;
     readonly granted: boolean;
@@ -927,6 +943,33 @@ export function openOperatorSettings(
         rowView(row),
       ),
     );
+    const offline = confinement?.offline;
+    if (offline) {
+      const status = offline.state();
+      rows.push({
+        id: 'offline-setup',
+        label: 'Offline tools',
+        detail: status === 'selected' ? 'Selected' : status === 'off' ? 'Optional' : status,
+        enterVerb: 'review',
+        effect:
+          'Check local Docker and review project access for TypeScript, Vitest, pnpm and Turbo. No download or command.',
+      });
+      if (status === 'selected' || status === 'uncertain' || status === 'unavailable')
+        rows.push({
+          id: 'offline-withdraw',
+          label: 'Withdraw offline access',
+          enterVerb: 'review',
+          effect: 'Stop future jobs and pending file transfers for this folder.',
+        });
+      for (const item of offline.pending())
+        rows.push({
+          id: 'offline-file-' + item.key,
+          label: scrubPopupText(item.title),
+          enterVerb: 'review',
+          effect:
+            'Compare one proposed file before applying it. Closing the chat discards pending changes.',
+        });
+    }
     const project = projectConfinement?.status();
     if (project !== undefined) {
       const grantReady = project.kind !== 'unavailable' && canReviewProject(project);
@@ -1983,6 +2026,67 @@ export function openOperatorSettings(
         context.setContent(step, sectionView('safeguards'), [SEARCH, PATH]);
       },
       enter: (context, selected, entry) => {
+        if (selected?.id.startsWith('offline-') && confinement?.offline) {
+          const service = confinement.offline;
+          const id = selected.id;
+          const ticket = ++offlineAttempt;
+          offlineArmed = false;
+          offlinePending = undefined;
+          context.setContent(offlineStep, { kind: 'loading', what: 'Checking offline access' });
+          context.goToStep(offlineStep);
+          const relevant = () =>
+            !context.signal.aborted &&
+            ticket === offlineAttempt &&
+            context.stepIndex() === offlineStep;
+          startPopupWork(
+            request.port.workOwner,
+            async () => {
+              const pending = id.startsWith('offline-file-')
+                ? service.change(id.slice('offline-file-'.length))
+                : await service.review(id === 'offline-withdraw', context.signal);
+              if (!relevant()) return;
+              offlinePending = pending;
+              context.setContent(
+                offlineStep,
+                { ...report(pending.lines.map((line) => scrubPopupText(line))), page: true },
+                [],
+                'confirm details',
+              );
+            },
+            () => {
+              if (relevant())
+                context.setContent(
+                  offlineStep,
+                  report([
+                    'Offline tools unavailable.',
+                    'Start your local Docker Engine with a trusted relavium-tools:local Linux image. Check project file access and try again.',
+                    'No image downloaded or project files sent.',
+                  ]),
+                  [],
+                  false,
+                );
+            },
+          );
+          return;
+        }
+        if (context.stepIndex() === offlineStep) {
+          if (!offlinePending || offlineArmed) return;
+          if (!context.reportRead()) {
+            context.notify('Read the full scope before confirming.');
+            return;
+          }
+          context.setContent(
+            offlineStep,
+            report([
+              scrubPopupText(offlinePending.lines[0] ?? 'Confirm offline access.'),
+              'Confirm this review only.',
+            ]),
+            [],
+            false,
+          );
+          offlineArmed = context.armReviewedChord();
+          return;
+        }
         if (selected?.id === 'check-command') {
           context.goToStep(checkCommand);
           return;
@@ -2358,6 +2462,36 @@ export function openOperatorSettings(
           if (titleReview && titleArmed) finishTitleSetting(context, true, titleReview);
           return;
         }
+        if (context.stepIndex() === offlineStep) {
+          if (!offlineArmed || !offlinePending) return;
+          const pending = offlinePending;
+          offlineArmed = false;
+          offlinePending = undefined;
+          const ticket = offlineAttempt;
+          const admit = () => {
+            assertAdmitting(context);
+            if (offlineAttempt !== ticket || context.stepIndex() !== offlineStep)
+              throw new Error('Review closed.');
+          };
+          context.setContent(offlineStep, { kind: 'loading', what: 'Checking reviewed access' });
+          const done = (message: string) => {
+            if (context.signal.aborted || offlineAttempt !== ticket) return;
+            read(context, message);
+            context.goToStep(projectReturn);
+          };
+          startPopupWork(
+            request.port.workOwner,
+            async () => {
+              admit();
+              done(await pending.confirm(context.signal, admit));
+            },
+            () =>
+              done(
+                'Could not confirm the change. Check access and file conflicts before trying again.',
+              ),
+          );
+          return;
+        }
         if (context.stepIndex() === projectConfirm) {
           const setting = pendingProject;
           pendingProject = undefined;
@@ -2383,6 +2517,11 @@ export function openOperatorSettings(
           context.close();
           request.returnToSettings();
           return;
+        }
+        if (from === offlineStep) {
+          offlineAttempt++;
+          offlinePending = undefined;
+          offlineArmed = false;
         }
         if (from === projectConfirm) {
           if (projectArmed && pendingProject !== undefined) {

@@ -120,6 +120,13 @@ export function homeConfinementReadiness(
       return state && forNewChats(state);
     },
     ...(currentProject === undefined ? {} : { currentProject }),
+    ...(probe.offline
+      ? {
+          get offline() {
+            return probe.offline;
+          },
+        }
+      : {}),
     ...(nodeSetup === undefined
       ? {}
       : {
