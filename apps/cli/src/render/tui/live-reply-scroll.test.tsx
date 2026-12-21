@@ -43,6 +43,11 @@ const lines = (count: number) =>
     { length: count },
     (_, i) => '- Line-' + String(i + 1).padStart(3, '0') + ' text that fills the buffer',
   ).join('\n');
+const tallList = () =>
+  Array.from(
+    { length: 64 },
+    (_, i) => '- Line-' + String(i + 1).padStart(3, '0') + ' ' + 'line '.repeat(13),
+  ).join('\n');
 const numbers = (m: ChatMount) => m.text().match(/Line-\d+/gu) ?? [];
 
 describe.each(['home', 'standalone'])('streaming in %s', (host) => {
@@ -187,10 +192,7 @@ describe.each(['home', 'standalone'])('streaming in %s', (host) => {
   it.each([true, false])('can reach every row in a tall terminal (color %s)', async (color) => {
     const m = await start(host, color, undefined, { cols: 120, rows: 80 });
     try {
-      const source = Array.from(
-        { length: 64 },
-        (_, i) => '- Line-' + String(i + 1).padStart(3, '0') + ' ' + 'line '.repeat(13),
-      ).join('\n');
+      const source = tallList();
       await append(m, source);
       expect(m.text()).toContain('Earlier text available with Page Up');
       m.key('\x1b[1;5H');
@@ -436,4 +438,30 @@ describe.each(['home', 'standalone'])('streaming in %s', (host) => {
       m.unmount();
     }
   });
+
+  it.each([true, false])(
+    'copies the painted row in a short clipped preview (color %s)',
+    async (color) => {
+      const copied: string[] = [];
+      const m = await start(host, color, copied, { cols: 120, rows: 80 });
+      try {
+        await append(m, tallList());
+        const previous = m.frame()[22] ?? '';
+        const target = previous.indexOf('Line-');
+        expect(target).toBeGreaterThan(0);
+        m.key('\x1b[<0;' + String(target + 1) + ';23M');
+        await m.settle();
+        expect(m.frame()[22]).toBe(previous);
+        m.key('\x1b[<32;' + String(target + 8) + ';23M');
+        m.key('\x1b[<0;' + String(target + 8) + ';23m');
+        await m.settle();
+        expect(copied).toEqual([previous.slice(target, target + 8)]);
+        m.key('\x1b[1;5H');
+        await m.settle();
+        expect(numbers(m)[0]).toBe('Line-001');
+      } finally {
+        m.unmount();
+      }
+    },
+  );
 });

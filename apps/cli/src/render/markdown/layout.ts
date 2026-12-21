@@ -4,6 +4,8 @@ import { highlightCode } from './highlight/index.js';
 import { parseInline } from './inline.js';
 import type { MarkdownBlock, MarkdownDisplayLine, MarkdownSpan } from './types.js';
 
+export const CODE_GUTTER = '│ ';
+
 function appendRows(target: MarkdownDisplayLine[], rows: readonly MarkdownDisplayLine[]): void {
   for (const row of rows) target.push(row);
 }
@@ -633,7 +635,8 @@ export function layoutMarkdown(
     }
     const depth = block.kind === 'heading' ? (block.heading ?? 1) : 0;
     const prefix =
-      containerPrefix + (block.kind === 'code' ? '│ ' : depth >= 3 ? '#'.repeat(depth) + ' ' : '');
+      containerPrefix +
+      (block.kind === 'code' ? CODE_GUTTER : depth >= 3 ? '#'.repeat(depth) + ' ' : '');
     if (prefix && displayWidth(prefix) >= columns) {
       appendRows(
         result,
@@ -652,8 +655,8 @@ export function layoutMarkdown(
         wrap(
           codeSpans(block),
           columns,
-          block.info && block.continuation ? block.continuation + '│ ' : prefix,
-          block.continuation ? block.continuation + '│ ' : prefix,
+          block.info && block.continuation ? block.continuation + CODE_GUTTER : prefix,
+          block.continuation ? block.continuation + CODE_GUTTER : prefix,
           block.tabOffset,
           false,
           markLine,

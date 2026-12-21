@@ -20,6 +20,7 @@ export interface ReadingReply {
   readonly started: number | undefined;
   readonly turn: number;
   readonly length: number;
+  readonly previewOnly: boolean;
   readonly entry: TranscriptEntry;
 }
 
@@ -44,6 +45,7 @@ function current(reply: ReadingReply | undefined, state: SessionViewState): repl
 export function readReply(
   snapshot: ChatStoreSnapshot | undefined,
   prior?: ReadingReply,
+  navigation = false,
 ): ReadingReply | undefined {
   if (!snapshot || snapshot.displaySuspended) return undefined;
   const { state } = snapshot;
@@ -55,16 +57,22 @@ export function readReply(
     state.approvalSinceMs !== undefined
   )
     return undefined;
-  if (current(prior, state)) return prior;
+  if (current(prior, state) && !(navigation && prior.previewOnly)) return prior;
+  // Selection uses exactly the visible preview. The first paging gesture
+  // instead includes all the earlier rows available in the live segment.
+  const frame = frames.get(state);
+  const painted = navigation && frame?.previewOnly ? undefined : frame;
+  const previewOnly = painted?.previewOnly === true;
   const existing = replies.get(state);
-  if (existing) return existing;
+  if (existing?.previewOnly === previewOnly) return existing;
   const { text, blocks } = snapshot.readStream(snapshot.color);
   const reply: ReadingReply = {
     segment: state.liveToolCalls,
     turn: state.turnCount,
     started: state.turnStartedAtMs,
     length: state.turnText.length,
-    entry: readingEntry(text, blocks, frames.get(state)),
+    previewOnly,
+    entry: readingEntry(text, blocks, painted),
   };
   replies.set(state, reply);
   return reply;
@@ -108,7 +116,7 @@ export function moveTranscript(
 ): ScrollState {
   if (motion === 'bottom') return { following: true, offset: 0 };
   if (scroll.following && (motion === 'line-down' || motion === 'page-down')) return scroll;
-  let reading = readReply(snapshot, scroll.reading);
+  let reading = readReply(snapshot, scroll.reading, true);
   let geom = geometry(reading);
   let next = scroll;
   for (let i = 0; i < count; i++) {
@@ -120,7 +128,7 @@ export function moveTranscript(
       snapshot &&
       snapshot.state.turnText.length > reading.length
     ) {
-      reading = readReply(snapshot);
+      reading = readReply(snapshot, undefined, true);
       geom = geometry(reading);
       step = reduceScroll(next, motion, geom);
     }

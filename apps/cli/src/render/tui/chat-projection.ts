@@ -26,7 +26,7 @@ import {
 
 import { sanitizeInline, sanitizeUntrustedInline, stripTerminalControls } from '../sanitize.js';
 import { parseMarkdown, layoutMarkdown, type MarkdownBlock } from '../markdown/index.js';
-import type { MarkMarkdownRow } from '../markdown/layout.js';
+import { CODE_GUTTER, type MarkMarkdownRow } from '../markdown/layout.js';
 import type { MarkdownSpan } from '../markdown/types.js';
 import { formatCacheShare, formatTokens } from './format.js';
 import {
@@ -727,6 +727,7 @@ function hangingRows(
 export const CHAT_PROSE_COLUMNS = 84;
 
 export interface PaintedReply {
+  readonly previewOnly: boolean;
   readonly columns: number;
   readonly color: boolean;
   readonly rows: readonly DisplayLine[];
@@ -745,9 +746,9 @@ function pinPaintedRows(rows: DisplayLine[], frame: PaintedReply): DisplayLine[]
     tail.every((row, i) => row.text === rows[rows.length - tail.length + i]?.text)
   )
     return rows;
-  const code = tail.every((row) => row.text.startsWith('│ '));
+  const code = tail.every((row) => row.text.startsWith(CODE_GUTTER));
   const suffix = tail
-    .map((row) => (code ? row.text.slice(2) : row.text))
+    .map((row) => (code ? row.text.slice(CODE_GUTTER.length) : row.text))
     .join('')
     .replace(/ /gu, '');
   let left = suffix.length;
@@ -756,7 +757,7 @@ function pinPaintedRows(rows: DisplayLine[], frame: PaintedReply): DisplayLine[]
     const row = rows[index];
     if (!row) return rows;
     let at = row.text.length;
-    const start = code && row.text.startsWith('│ ') ? 2 : 0;
+    const start = code && row.text.startsWith(CODE_GUTTER) ? CODE_GUTTER.length : 0;
     while (at > start && left > 0) {
       const c = row.text.charAt(--at);
       if (c !== ' ' && c !== suffix.charAt(--left)) return rows;
@@ -1188,6 +1189,12 @@ function wrapEntry(
   displays: ReadonlyMap<string, ToolDisplay> | undefined,
   plain: boolean,
 ): DisplayLine[] {
+  const frame = readingFrames.get(entry);
+  const sameGrid =
+    frame && frame.columns === Math.min(cols, CHAT_PROSE_COLUMNS) && frame.color === color;
+  // A short, clipped preview has history above it. Inserting the hidden head here
+  // would move both that history and the selected row under the pointer.
+  if (sameGrid && frame.previewOnly) return frame.rows.slice();
   const marks: SourceGroup[] = [];
   const rows = withGlyphForm(plain, () =>
     entryRows(entry, cols, color, displays, (start, block, row, first, rest) => {
@@ -1200,8 +1207,7 @@ function wrapEntry(
     return speaker === undefined ? screened : speakerWord(screened, speaker);
   });
   // Blank Markdown bodies discarded above cannot own summary selections.
-  const frame = readingFrames.get(entry);
-  if (frame && frame.columns === Math.min(cols, CHAT_PROSE_COLUMNS) && frame.color === color) {
+  if (sameGrid) {
     const pinned = pinPaintedRows(result, frame);
     if (pinned !== result) return pinned;
   }

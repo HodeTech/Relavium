@@ -1992,12 +1992,18 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
               streamingRows &&
               state.liveTokensTruncated &&
               geometry.height > 0 &&
-              streamingRows.length >= geometry.height
+              streamingRows.length > 0
             ) {
+              const previewOnly = streamingRows.length < geometry.height;
+              const rows = streamingRows.slice(-geometry.height);
+              // With no previous entry the transcript supplies no gap for the clipping notice.
+              if (previewOnly && !presentedTranscript.length && props.markdown?.elided)
+                rows.unshift({ style: 'assistant', text: '' });
               pinReplyFrame(state, {
+                previewOnly,
                 columns: Math.min(CHAT_PROSE_COLUMNS, grid.content),
                 color,
-                rows: streamingRows.slice(-geometry.height),
+                rows,
               });
             }
             viewport.onMeasure(geometry);
