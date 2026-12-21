@@ -959,8 +959,8 @@ export function openOperatorSettings(
             : {}),
         effect:
           project.kind === 'granted'
-            ? 'Review withdrawing access across chats. Eligible Auto tests will lose access to a private copy of this checkout.'
-            : 'Give eligible Auto tests access to a private copy of this checkout. The grant applies to this project across chats.',
+            ? 'Review withdrawing access across chats. Eligible Node tests will lose access to a private copy of this checkout.'
+            : 'The grant applies to this project across chats. Protected and Isolated include approved Node tests outside Auto.',
         enterVerb: project.kind === 'granted' ? 'review withdrawal' : 'review access',
       });
       const profile = refreshingSetup ? undefined : confinement?.nodeSetup?.profile();
@@ -1468,14 +1468,14 @@ export function openOperatorSettings(
       ...(grantChanged
         ? setting.granted
           ? [
-              'Eligible Auto tests read a private copy of tracked edits and nonignored files. Future edits are included.',
+              'Eligible tests in Auto read a private copy of tracked edits and nonignored files. Future edits are included.',
               'Preparing the private copy adds time before each test. The first command also prepares the private volume.',
               'Protected paths and known secret files are excluded. Captured test output can reach the model provider, including anything sensitive the test prints.',
-              'Eligible commands stop if confinement cannot start. Other commands follow the Auto permissions policy.',
+              'In Protected or Isolated, Ask and Accept edits also use this grant after your approval. Eligible commands stop if confinement cannot start.',
             ]
           : [
               'New launches and pending writes under this grant stop. A running confined test or an entered checked write can finish.',
-              'Chats that saw this grant still stop covered commands without confinement. A new chat without a grant follows ordinary Auto policy and may run commands without isolation.',
+              'Chats that saw this grant still stop covered commands without confinement. A new chat without a grant in Standard may run commands without isolation. Protected and Isolated still stop covered tests.',
             ]
         : [
             'Clear this project’s choice across open and future chats. Each will follow the Node that started Relavium.',
@@ -1988,12 +1988,20 @@ export function openOperatorSettings(
           return;
         }
         if (context.stepIndex() === checkCommand) {
-          const mode = config().preferences?.command_isolation ?? 'standard';
+          const preferences = config().preferences;
+          const mode = preferences?.command_isolation ?? 'standard';
+          const observed = confinement?.peek();
+          const stale =
+            observed &&
+            ((observed.commandIsolation && observed.commandIsolation !== mode) ||
+              (observed.nodeRequested !== undefined &&
+                observed.nodeRequested !== (preferences?.node_test_confinement === true)));
           context.setContent(
             checkCommand + 1,
             report([
               'Saved settings · new sessions',
-              ...previewIsolation(entry ?? '', mode, confinement?.peek()),
+              ...previewIsolation(entry ?? '', mode, stale ? undefined : observed),
+              ...(stale ? ['Settings changed. Readiness will be checked in a new chat.'] : []),
             ]),
           );
           context.goToStep(checkCommand + 1);

@@ -507,6 +507,20 @@ describe('the command card chrome (ADR-0118 §1)', () => {
     expect(commandStandingRow(facts({ standing: 'allowlisted' })).length).toBeLessThanOrEqual(78);
   });
 
+  it('keeps direct access and the working directory together for dense approvals', () => {
+    const rows = commandFactRows(
+      facts({ access: 'local', commandClass: 'C3' }),
+      76,
+      false,
+      undefined,
+      true,
+    );
+    expect(rows[0]).toContain('Local files + network');
+    expect(rows[0]).toContain('Not pre-approved');
+    expect(rows[0]).toContain('Runs in: /work/project');
+    expect(rows).toHaveLength(2);
+  });
+
   it('shows the standing and the directory, and the two warnings only when they apply', () => {
     expect(commandFactRows(facts())).toEqual([
       'Standing: not pre-approved · Runs in: /work/project',

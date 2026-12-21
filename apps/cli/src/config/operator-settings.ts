@@ -560,7 +560,7 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
     name: 'node_test_confinement',
     label: 'Confinement for Node tests',
     detail:
-      'Allow OS isolation for supported in-process Node tests in Auto. A normal checkout also needs its own project grant.',
+      'Use a private copy for supported in-process Node tests. A normal checkout needs its own project grant.',
     kind: 'toggle',
     default: false,
     timing: 'chat',

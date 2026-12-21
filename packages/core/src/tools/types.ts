@@ -451,6 +451,8 @@ export interface FsListOpts {
 
 /** Host-owned input to command classification. It is process-local. */
 export interface PreparedCommandFacts {
+  /** A fresh Standard command can run directly after a human decision. */
+  readonly localCandidate?: true;
   /** Host-required access for this invocation. Binding is session-local and opaque. */
   readonly isolation?: { readonly route: 'blocked' | 'node' | 'local'; readonly binding?: string };
   readonly cwd: string;

@@ -115,7 +115,7 @@ export type ConfinementState = (
 };
 
 export const HOME_ACCESS_WITHDRAWN =
-  'New chats may run Auto commands without isolation. Chats that saw the grant still stop eligible commands.';
+  'New chats may run Auto commands without isolation in Standard. Protected and Isolated still require isolation for direct tests. Chats that saw the grant still stop eligible commands.';
 
 export interface ConfinementAvailability {
   readonly detect: (signal?: AbortSignalLike) => Promise<ConfinementState>;

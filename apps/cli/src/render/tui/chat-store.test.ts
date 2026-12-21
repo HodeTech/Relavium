@@ -546,6 +546,30 @@ describe('operator launch summary', () => {
     },
   );
 
+  it('keeps a nonzero exit visible in the transcript and details after successful dispatch', () => {
+    const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+    store.apply(started);
+    store.apply(turnStarted);
+    for (const exitCode of [0, 7]) {
+      const callId = 'run-' + String(exitCode);
+      const toolId = 'run_command';
+      store.applyToolLiveEvent({ phase: 'started', callId, toolId });
+      store.applyToolLiveEvent({
+        phase: 'completed',
+        callId,
+        toolId,
+        outcome: 'success',
+        commandExecution: { route: 'local', exitCode },
+      });
+    }
+    const { state, toolDisplays } = store.getSnapshot();
+    const calls = state.transcript.flatMap((row) => (row.role === 'tools' ? row.calls : []));
+    expect(calls.map((call) => call.outcome)).toEqual(['success', 'failure']);
+    expect(calls[1]?.success).toBe(false);
+    expect(toolDisplays.get('run-7')?.outcome).toBe('failure');
+    expect(toolDisplays.get('run-7')?.summary).toContain('Exit 7');
+  });
+
   it('preserves unlinked calls and an error after acceptance, and marks a successful refusal', () => {
     const store = createChatStore(false, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
     store.apply(started);

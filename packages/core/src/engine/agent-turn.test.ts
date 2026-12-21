@@ -1589,6 +1589,25 @@ describe('runAgentTurn — tool loop', () => {
       expect(text).toContain('Nothing was run or changed');
     });
 
+    it('explains isolation without asking for a different approval mode', async () => {
+      const registry = stubRegistry(() => {
+        throw new ToolDeniedByUserError('echo', 'user_rejected', 'untrusted', {
+          denialClass: 'mode',
+          isolationBlocked: true,
+        });
+      });
+      const provider = scriptedProvider('anthropic', [
+        toolUseTurn('c1'),
+        [{ type: 'text_delta', text: 'done' }, STOP()],
+      ]);
+      const params = baseParams(provider, { registry, limits: chatLimits });
+      await runAgentTurn(params);
+      const [text] = failedSummaries(params);
+      expect(text).toContain('Command isolation');
+      expect(text).toContain('/settings safeguards');
+      expect(text).not.toMatch(/switch modes|untrusted/u);
+    });
+
     it('shows a headless refusal as the fixed unavailable text', async () => {
       const registry = stubRegistry(() => {
         throw new ToolDeniedByUserError('echo', 'user_rejected', 'denied', {

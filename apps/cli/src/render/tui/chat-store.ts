@@ -127,6 +127,7 @@ import {
   checkpointStopped,
   initialSessionViewState,
   reduceSessionEvent,
+  commandOutcome,
   reduceToolLiveEvent,
   type SessionViewSeed,
   type SessionViewState,
@@ -2771,7 +2772,7 @@ function updateToolDisplay(
   if (event.phase === 'completed')
     return {
       ...next,
-      outcome: event.outcome,
+      outcome: commandOutcome(event),
       ...(event.networkNotSent ? { networkNotSent: true as const } : {}),
       ...(event.searchSkipped ? { searchSkipped: true as const } : {}),
       ...(observation?.hadSources ? { hadSources: true as const } : {}),

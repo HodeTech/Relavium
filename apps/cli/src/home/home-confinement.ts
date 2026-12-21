@@ -91,6 +91,8 @@ export function homeConfinementReadiness(
     if (rest.kind === 'active' && rest.currentProject)
       return {
         kind: 'unavailable',
+        ...(state.commandIsolation ? { commandIsolation: state.commandIsolation } : {}),
+        ...(state.nodeRequested !== undefined ? { nodeRequested: state.nodeRequested } : {}),
         reason: 'current-project-grant-required',
         homeAccessWithdrawn: true,
       };

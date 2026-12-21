@@ -61,6 +61,7 @@ export type ReviewerControlInput = {
       Pick<
         BuiltChatSession,
         | 'context'
+        | 'projectConfinementObservation'
         | 'reviewerConnectionCurrent'
         | 'reviewerPricingCurrent'
         | 'boundEffortTiers'
@@ -108,7 +109,11 @@ function reviewerModelOf(built: ReviewerBuilt): {
   readonly model: ReviewerModelResult;
   readonly localCheckOnly: boolean;
 } {
-  const settings = built.reviewer ?? resolveReviewerSettings(undefined);
+  const isolation = built.projectConfinementObservation?.preferences?.commandIsolation;
+  const settings =
+    isolation && isolation !== 'standard'
+      ? resolveReviewerSettings(undefined)
+      : (built.reviewer ?? resolveReviewerSettings(undefined));
   let endpointKind;
   try {
     endpointKind = built.providerEndpointKind?.(built.agent.provider);

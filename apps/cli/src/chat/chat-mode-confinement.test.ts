@@ -284,10 +284,16 @@ describe.skipIf(!posix)('stricter command preferences', () => {
     await expect(rig.confirm(local)).resolves.toMatchObject({
       commandDisposition: { kind: 'release', localReview: 'one' },
     });
-    await rig.confirm(local);
-    expect(rig.prompt).toHaveBeenCalledTimes(1);
-    await rig.confirm(scoped(VERIFY, { route: 'local', binding: 'two' }));
+    // A cancelled dispatch or a failed recheck never commits the proposed grant.
+    const approved = await rig.confirm(local);
     expect(rig.prompt).toHaveBeenCalledTimes(2);
+    expect(rig.prompt.mock.calls[0]?.[5]?.why).toBe('protected_local');
+    if (approved.outcome !== 'approve') throw new Error('Expected approval.');
+    approved.onDispatchSucceeded?.();
+    await rig.confirm(local);
+    expect(rig.prompt).toHaveBeenCalledTimes(2);
+    await rig.confirm(scoped(VERIFY, { route: 'local', binding: 'two' }));
+    expect(rig.prompt).toHaveBeenCalledTimes(3);
     await expect(rig.confirm(scoped(VERIFY, { route: 'blocked' }))).resolves.toMatchObject({
       outcome: 'reject',
       isolationBlocked: true,

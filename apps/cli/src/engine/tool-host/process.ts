@@ -205,6 +205,10 @@ function stoppedOutput(stdout: string, stderr: string, trailer?: string): string
  */
 export class ProcessDeniedError extends HostDeniedError {}
 
+class IsolationDeniedError extends ProcessDeniedError {
+  override readonly refusedBeforeLaunch = true;
+}
+
 const CONFINEMENT_UNKNOWN_OUTCOME =
   'the command outcome could not be verified under OS confinement';
 const CONFINEMENT_TRAILER =
@@ -346,7 +350,9 @@ export function createNodeProcessCapability(
               .digest('hex')
           : undefined;
       const facts = Object.freeze<PreparedCommandFacts>({
-        ...(route === 'standard' ? {} : { isolation: { route, ...(binding ? { binding } : {}) } }),
+        ...(route === 'standard'
+          ? { localCandidate: true }
+          : { isolation: { route, ...(binding ? { binding } : {}) } }),
         cwd,
         executableTrusted: trustedRoots !== undefined,
         operands: admitted ? 'admitted' : 'protected',
@@ -405,7 +411,7 @@ export function createNodeProcessCapability(
               route === 'local' &&
               (!binding || disposition?.kind !== 'release' || disposition.localReview !== binding)
             )
-              throw new ProcessDeniedError('Local access needs review.');
+              throw new IsolationDeniedError('Local access needs review.');
             if (
               route === 'node' &&
               (disposition?.kind !== 'require' ||
@@ -500,7 +506,7 @@ export function createNodeProcessCapability(
       throwIfAborted(signal);
       assertSafeDeclaredEnv(declaredEnv);
       if (config.commandIsolation && config.commandIsolation !== 'standard')
-        throw new ProcessDeniedError(
+        throw new IsolationDeniedError(
           'This command needs isolation or explicit local approval. Review /settings safeguards.',
         );
       const executable = await resolveExecutable(command);

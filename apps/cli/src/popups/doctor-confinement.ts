@@ -243,11 +243,18 @@ export async function readDoctorConfinement(
     const check = state.kind === 'active' ? okCheck : warnCheck;
     return {
       ...description,
-      check: check('confinement', 'Command isolation', prefix + ' ' + description.check.detail),
+      check: check(
+        'confinement',
+        'Command isolation',
+        description.check.detail.startsWith(prefix)
+          ? description.check.detail
+          : prefix + ' ' + description.check.detail,
+      ),
       ...(description.content?.kind === 'report'
         ? {
             content: {
               ...description.content,
+              emphasis: new Map([[0, state.kind === 'active' ? 'heading' : 'warning']]),
               lines: [...description.content.lines, '', ...wrapPopupText(prefix)],
             },
           }

@@ -348,7 +348,7 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
 /**
  * Whether a dispatch throw proves the call never reached a target.
  *
- * A trusted egress host can attest a pre-send refusal. For capability gaps, `requireFs`/`requireProcess`/`requireEgress` throw synchronously inside
+ * A trusted egress or process host can attest a pre-send or pre-launch refusal. For capability gaps, `requireFs`/`requireProcess`/`requireEgress` throw synchronously inside
  * the dispatch arm before the host is touched, so the effect demonstrably did not happen. Everything else —
  * a network error, a timeout, an abort — is genuinely ambiguous and must be recorded as such.
  */
@@ -357,7 +357,7 @@ function neverLeftTheProcess(cause: unknown): boolean {
     cause instanceof ToolUnavailableError ||
     (cause instanceof ToolDispatchError &&
       cause.code === 'tool_denied' &&
-      cause.refusedBeforeSend === true)
+      (cause.refusedBeforeSend === true || cause.refusedBeforeLaunch === true))
   );
 }
 

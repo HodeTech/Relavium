@@ -607,6 +607,8 @@ class BatchRefusal extends ToolDeniedByUserError {
 /** The fixed model-facing text for a refusal that returns to the model (ADR-0117 §2–§3). */
 function deniedResultText(err: ToolDeniedByUserError): string {
   if (err.repeated) return REPEATED_DENIAL_TEXT;
+  if (err.isolationBlocked)
+    return 'Command isolation prevented this launch. Do not retry or change approval modes. Continue without the command or let the user review /settings safeguards.';
   return denialResultText(err.denialClass, err.explanation, err.steer, err.unattendedStop);
 }
 

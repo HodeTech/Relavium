@@ -64,6 +64,7 @@ const live: ReviewerLive = {
 function control(
   settings: ReviewerSettings | undefined,
   options: {
+    readonly isolation?: 'protected' | 'isolated';
     readonly interactive?: boolean;
     readonly modelOrigin?: 'operator' | 'repository' | 'omitted';
     readonly hasKey?: boolean | 'omitted';
@@ -80,6 +81,20 @@ function control(
     session,
     agent,
     ...(settings === undefined ? {} : { reviewer: settings }),
+    ...(options.isolation
+      ? {
+          projectConfinementObservation: {
+            root: '/project',
+            sessionId: 's',
+            granted: false,
+            preferences: {
+              commandIsolation: options.isolation,
+              nodeTestConfinement: undefined,
+              confinement: undefined,
+            },
+          },
+        }
+      : {}),
     ...(options.current === 'omitted' ||
     (options.current === undefined && endpointKind !== 'official')
       ? {}
@@ -112,6 +127,17 @@ const shadow = resolveReviewerSettings({ mode: 'shadow' });
 const TYPED = { text: 'rebase onto main and force-push my branch' };
 
 describe('the port a chat holds', () => {
+  it.each(['protected', 'isolated'] as const)(
+    'keeps the reviewer idle when %s owns the command decision',
+    (isolation) => {
+      const { control: c, notices } = control(on, { isolation });
+      expect(c.port).toBeUndefined();
+      expect(c.facts()).toBeUndefined();
+      c.typedTurn([TYPED]);
+      expect(notices).toEqual([]);
+    },
+  );
+
   it('is there when the reviewer is on and a person can answer', () => {
     const { control: c } = control(on);
     expect(c.model.ok).toBe(true);

@@ -173,6 +173,16 @@ describe('Doctor local Node setup (ADR-0263)', () => {
     },
   );
 
+  it('explains a strict startup failure once', async () => {
+    const result = await readDoctorConfinement(
+      fixture({ kind: 'unavailable', reason: 'start-failed', commandIsolation: 'protected' }),
+      'home',
+      false,
+      new AbortController().signal,
+    );
+    expect(result.check.detail.match(/Protected ·/gu)).toHaveLength(1);
+  });
+
   it('distinguishes unavailable Linux publication from a missing Node installation', () => {
     expect(nodePlatformLimit('qualification-pending', 'linux')).toContain(
       'apply isolated test changes on Linux',

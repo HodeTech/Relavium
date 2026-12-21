@@ -1064,7 +1064,10 @@ async function askAboutCommand(
     if (answer.outcome !== 'approve') return toDecision(answer, request, deps.cache, false);
     if (sessionOffered && answer.scope === 'always') {
       trace.scope = 'session';
-      deps.cache.rememberAlwaysCommand(argv, binding);
+      return {
+        ...local,
+        onDispatchSucceeded: () => deps.cache.rememberAlwaysCommand(argv, binding),
+      };
     }
     return local;
   }
@@ -1153,7 +1156,9 @@ async function askAboutCommand(
       facts.offers.session || facts.offers.kind !== undefined,
       signal,
       live,
-      facts,
+      !savedResult && request.preparedCommand?.localCandidate
+        ? { ...facts, access: 'local' }
+        : facts,
     );
   } finally {
     // A shadow verdict that arrived before the person answered is recorded; the call is aborted and anything later is dropped.

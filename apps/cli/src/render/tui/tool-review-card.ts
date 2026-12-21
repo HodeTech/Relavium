@@ -251,12 +251,19 @@ export function commandFactRows(
 ): readonly string[] {
   const label = 'Runs in: ';
   const rows: string[] = [];
-  if (facts.access === 'local') rows.push('Local access · may change files and use your network.');
+  const combineAccess = dense && !compact && facts.access === 'local' && columns >= 70;
+  if (facts.access === 'local' && !combineAccess)
+    rows.push('Local access · may change files and use your network.');
   if (facts.access === 'node')
     rows.push('Private copy · network off · checked changes may reach the project.');
   // While the reason box is open the card has no room to spare: the warnings stay, the plain rows go (the box is for typing).
   if (!compact) {
-    const standing = commandStandingRow(facts);
+    const standing = combineAccess
+      ? [
+          'Local files + network',
+          facts.standing === 'allowlisted' ? 'Project allowlist' : 'Not pre-approved',
+        ].join(separator())
+      : commandStandingRow(facts);
     // Shortened, made safe, guarded and bounded by the one helper (keeping the END of the path); an empty directory is the workspace. The
     // project's own directory names its folder (`. (project root: app)`): a resumed chat's project is the session's directory, which is
     // not always the one the person launched from, so "the project root" alone would not say where the command runs.
@@ -272,7 +279,8 @@ export function commandFactRows(
     // One row when the directory still has room to say where it is, else two: a row saved is a row of the command.
     const joiner = separator();
     const room = columns - displayWidth(standing) - joiner.length - label.length;
-    if (room >= 24) rows.push(`${standing}${joiner}${label}${directory(room)}`);
+    if (room >= (combineAccess ? 12 : 24))
+      rows.push(`${standing}${joiner}${label}${directory(room)}`);
     else rows.push(standing, `${label}${directory(Math.max(8, columns - label.length))}`);
   }
   // One row each: the key that is not offered is already missing from the legend, so these say why in few words.
@@ -413,7 +421,18 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
     const plural = linesNotShown === 1 ? '' : 's';
     const verb = linesNotShown === 1 ? 'is' : 'are';
     const offers = input.commandFacts?.offers;
-    if (denseCommand && (offers?.session || offers?.kind)) {
+    if (
+      denseCommand &&
+      input.commandFacts?.access &&
+      !offers?.session &&
+      !offers?.kind &&
+      input.shortenedTarget &&
+      !input.inspected
+    ) {
+      const lock = document.required.length ? '' : ' Allow locked.';
+      warnings[factRows] =
+        `${glyph('warning')} Target shortened by ${input.targetHiddenBytes} bytes. ${linesNotShown} row${plural} not shown.${lock} ${keyToken('v')} inspect.`;
+    } else if (denseCommand && (offers?.session || offers?.kind)) {
       const grant = offers.kind ? 'Kind' : 'Session';
       warnings.push(
         `${glyph('warning')} ${linesNotShown} row${plural} not shown. ${keyToken('v')} inspect. ${grant} requires all rows on screen.`,

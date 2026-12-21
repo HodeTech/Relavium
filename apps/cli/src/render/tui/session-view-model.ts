@@ -1195,6 +1195,15 @@ function reduceTurnCompleted(
 }
 
 /** In-process lifecycle is the sole source of engine-call correlation; public events have no call id. */
+export function commandOutcome(event: Extract<ToolLiveEvent, { phase: 'completed' }>) {
+  const execution = event.commandExecution;
+  return event.outcome === 'success' &&
+    execution &&
+    execution.route !== 'blocked' &&
+    execution.exitCode !== 0
+    ? 'failure'
+    : event.outcome;
+}
 export function reduceToolLiveEvent(
   state: SessionViewState,
   event: ToolLiveEvent,
@@ -1235,10 +1244,10 @@ export function reduceToolLiveEvent(
   const completed = {
     ...call,
     resolved: true,
-    outcome: event.outcome,
+    outcome: commandOutcome(event),
     ...(event.commandExecution ? { commandExecution: event.commandExecution } : {}),
     ...(event.writeOutcome ? { writeOutcome: event.writeOutcome } : {}),
-    success: event.outcome === 'success',
+    success: commandOutcome(event) === 'success',
     ...(event.undoUncovered ? { undoUncovered: event.undoUncovered } : {}),
     ...(reviewed ? { reviewed: true as const } : {}),
     ...(event.workflowStatus ? { workflowStatus: event.workflowStatus } : {}),

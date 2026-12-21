@@ -2117,7 +2117,7 @@ export function describeCall(
       (route === 'local' ? 'local' : 'isolated' + gap + 'network off') +
       (call.reviewed || display?.reviewed ? gap + 'reviewed' : '') +
       toolTarget(call, display, outcome);
-    if (outcome === 'success' && exitCode !== 0)
+    if ((outcome === 'success' || outcome === 'failure') && exitCode !== 0)
       return label('exit ' + String(exitCode), suffix, 'failure');
     return label(marks[outcome], suffix);
   }
