@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { isolationRoute } from './confinement/isolation.js';
 import { type ChildProcess, spawn } from 'node:child_process';
 import type { BigIntStats } from 'node:fs';
 import { lstat, realpath, stat } from 'node:fs/promises';
@@ -116,6 +118,7 @@ const WINDOWS_ENV_KEYS = [
 
 export interface NodeProcessCapabilityConfig {
   readonly nativeProcesses?: NativeProcessController;
+  readonly commandIsolation?: import('./confinement/isolation.js').CommandIsolation | undefined;
   readonly confinement?: SessionConfinement;
   readonly fsPolicy?: FsPathPolicy;
   /** The session/run working directory (absolute) — the default spawn cwd when the tool pins none. */
@@ -246,13 +249,20 @@ export function createNodeProcessCapability(
       const roots = scopeRoots();
       const cwd = await jailCwd(config.workspaceDir, opts.cwd);
       const workspace = await realpath(config.workspaceDir);
+      const route = isolationRoute(config.commandIsolation ?? 'standard', [command, ...args]);
       const unavailable = (reason: string): PreparedCommand => ({
-        facts: Object.freeze({ cwd, executableTrusted: false, operands: 'unknown' }),
+        facts: Object.freeze({
+          cwd,
+          executableTrusted: false,
+          operands: 'unknown',
+          ...(route !== 'standard' ? { isolation: { route: 'blocked' as const } } : {}),
+        }),
         dispatch: (signal) => {
           throwIfAborted(signal);
           return Promise.reject(new ProcessDeniedError(reason));
         },
       });
+      if (route === 'blocked') return unavailable('Command isolation is required.');
       let selected: string;
       try {
         selected = await resolveExecutable(command);
@@ -312,7 +322,31 @@ export function createNodeProcessCapability(
         }
       }
       throwIfAborted(signal);
-      const facts: PreparedCommandFacts = Object.freeze({
+      const binding =
+        route === 'local'
+          ? createHash('sha256')
+              .update(
+                JSON.stringify([
+                  argv,
+                  cwd,
+                  String(cwdIdentity.dev),
+                  String(cwdIdentity.ino),
+                  invocationPath,
+                  executable,
+                  ...[
+                    identity.dev,
+                    identity.ino,
+                    identity.size,
+                    identity.mtimeNs,
+                    identity.ctimeNs,
+                  ].map(String),
+                  declaredEnv,
+                ]),
+              )
+              .digest('hex')
+          : undefined;
+      const facts = Object.freeze<PreparedCommandFacts>({
+        ...(route === 'standard' ? {} : { isolation: { route, ...(binding ? { binding } : {}) } }),
         cwd,
         executableTrusted: trustedRoots !== undefined,
         operands: admitted ? 'admitted' : 'protected',
@@ -354,10 +388,31 @@ export function createNodeProcessCapability(
         if (currentCwd.dev !== cwdIdentity.dev || currentCwd.ino !== cwdIdentity.ino)
           throw new ProcessDeniedError('the working directory changed after inspection');
       };
+      let execution: PreparedCommand['execution'];
+      const local = async (options: RunChildOptions) => {
+        const result = await runChild(options);
+        execution = { route: 'local', exitCode: result.exitCode };
+        return result;
+      };
       return {
         facts,
+        get execution() {
+          return execution;
+        },
         dispatch: (signal, disposition) =>
           asModelCommand(async () => {
+            if (
+              route === 'local' &&
+              (!binding || disposition?.kind !== 'release' || disposition.localReview !== binding)
+            )
+              throw new ProcessDeniedError('Local access needs review.');
+            if (
+              route === 'node' &&
+              (disposition?.kind !== 'require' ||
+                disposition.offerRelease ||
+                disposition.offerToolchainRelease)
+            )
+              throw new ToolPreparationError('confinement_start_failed');
             const opts: RunChildOptions = {
               // Preserve script interpreter spelling for explicitly approved invocations.
               executable: process.platform === 'win32' ? invocationPath : selected,
@@ -375,7 +430,7 @@ export function createNodeProcessCapability(
             if (disposition?.kind !== 'require') {
               if (disposition === undefined && confinement?.peek()?.kind === 'active')
                 throw new ToolPreparationError('confinement_start_failed');
-              return runChild({ ...opts, enterRelease: disposition?.enterRelease });
+              return local({ ...opts, enterRelease: disposition?.enterRelease });
             }
             if (confinement === undefined)
               throw new ToolPreparationError('confinement_start_failed');
@@ -413,13 +468,14 @@ export function createNodeProcessCapability(
                 throw new ToolPreparationError('confinement_release_declined');
               checkReleaseCancellation();
               if (answer !== 'approve') throw new ToolPreparationError('confinement_start_failed');
-              return runChild({
+              return local({
                 ...opts,
                 beforeSpawn: disposition.beforeRelease,
                 toolchainRelease: true,
               });
             }
             const { result } = capture;
+            execution = { route: 'isolated', exitCode: result.exitCode };
             disposition.onConfined?.();
             if (result.exitCode === 0) return result;
             if (
@@ -431,7 +487,7 @@ export function createNodeProcessCapability(
               }))
             ) {
               throwIfAborted(signal);
-              return runChild({ ...opts, beforeSpawn: disposition.beforeRelease });
+              return local({ ...opts, beforeSpawn: disposition.beforeRelease });
             }
             return {
               ...result,
@@ -443,6 +499,10 @@ export function createNodeProcessCapability(
     spawn: async (command, args, declaredEnv, opts, signal) => {
       throwIfAborted(signal);
       assertSafeDeclaredEnv(declaredEnv);
+      if (config.commandIsolation && config.commandIsolation !== 'standard')
+        throw new ProcessDeniedError(
+          'This command needs isolation or explicit local approval. Review /settings safeguards.',
+        );
       const executable = await resolveExecutable(command);
       const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);
       const cwd = await jailCwd(config.workspaceDir, opts.cwd);

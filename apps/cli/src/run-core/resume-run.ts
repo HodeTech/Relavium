@@ -902,6 +902,7 @@ async function buildResumeEngine(
     toolEnv: {
       operatorHomeDir: host.homeDir,
       workspaceDir: saveToRoot,
+      commandIsolation: host.config.chat.commandIsolation,
       fsScopeTier: host.config.fsScope ?? 'sandboxed',
       ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
     },

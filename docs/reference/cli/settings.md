@@ -278,6 +278,12 @@ release has no recorded evaluation for that model and reviewer prompt.
 The check uses a local list. It does not contact your provider. Review
 the selected model and approval mode under **Reviewer**.
 
+**Command isolation** selects the [command boundary](command-permissions.md#command-isolation)
+for new or reopened chats and new run hosts. **Check a command** previews
+the saved choice without executing or authorizing the command. Check
+`/permissions` for the current chat. Restoring defaults can reduce
+protection. Review the changes before confirming.
+
 **Confinement for Node tests** starts Off. Enable it for the next eligible
 macOS chat. Use `node --test --experimental-test-isolation=none`
 with Node 22 or `node --test --test-isolation=none` with Node 24. Test files share

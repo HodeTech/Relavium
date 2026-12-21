@@ -334,6 +334,7 @@ export const GlobalConfigSchema = z
       .object({
         prompt_cache: z.enum(['auto', 'off']).optional(),
         confinement: z.enum(['auto', 'off']).optional(),
+        command_isolation: z.enum(['standard', 'protected', 'isolated']).optional(),
         node_test_confinement: z.boolean().optional(),
         prompt_cache_ttl: z.enum(['5m', '1h']).optional(),
         auto_compact: z.boolean().optional(),

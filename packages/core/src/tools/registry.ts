@@ -260,6 +260,7 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
         const result = await dispatch(tools, host, toolCall, ctx, progress);
         observe(ctx, {
           phase: 'completed',
+          ...(progress.commandExecution ? { commandExecution: progress.commandExecution } : {}),
           callId,
           toolId: toolCall.name,
           outcome: result.events.result.success ? 'success' : 'failure',
@@ -303,6 +304,7 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
           : returnedRefusalSummary(error);
         observe(ctx, {
           phase: 'completed',
+          ...(progress.commandExecution ? { commandExecution: progress.commandExecution } : {}),
           callId,
           toolId: toolCall.name,
           outcome: failedLiveOutcome(error, networkNotSent),
@@ -666,6 +668,7 @@ function reportWrite(ctx: ToolDispatchContext, writeOutcome: FileWriteOutcome | 
 }
 
 interface DispatchProgress {
+  commandExecution?: PreparedCommand['execution'] | { readonly route: 'blocked' };
   fileWrite?: true;
   writeRefusal?: Exclude<FileWriteOutcome, 'written' | 'uncertain'>;
   readonly callId: string;
@@ -971,6 +974,7 @@ async function dispatch(
                 ? def.dispatch(args, host, ctx)
                 : prepared.dispatch(dispatchContext)),
           );
+          if (preparedCommand) progress.commandExecution = preparedCommand.execution;
           if (tier !== undefined && dispatched.media.length > 0)
             throw new ToolExecutionError(
               def.id,
@@ -1536,6 +1540,8 @@ async function confirmDispatch(
     );
   }
   if (decision.outcome !== 'approve') {
+    if (progress && decision.isolationBlocked && action === 'process')
+      progress.commandExecution = { route: 'blocked' };
     // The embedding host owns protection of optional diagnostic text; it may be a user explanation,
     // not a fixed label. A public denial code establishes neither origin nor privacy.
     const why =
@@ -1550,6 +1556,7 @@ async function confirmDispatch(
     }
     throw new ToolDeniedByUserError(def.id, 'user_rejected', `tool \`${def.id}\` denied${why}`, {
       denialClass: decision.denialClass ?? 'user',
+      ...(decision.isolationBlocked && action === 'process' ? { isolationBlocked: true } : {}),
       ...(decision.steer === 'file_ops_use_typed_tools' ? { steer: decision.steer } : {}),
       // Only an `unavailable` refusal can name a stop for a run with no person (ADR-0174 §3.5); any other class ignores the flag.
       ...(decision.unattendedStop === true && decision.denialClass === 'unavailable'

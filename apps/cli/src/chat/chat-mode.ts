@@ -256,7 +256,10 @@ export function nonInteractiveApprovalPrompt(context: string): ApprovalPrompt {
 export class ApprovalCache {
   readonly #always = new Map<string, object>();
   /** Commands approved for the rest of this session, keyed by their exact argv (see {@link isAlwaysCommand}). */
-  readonly #commands = new Map<string, object>();
+  readonly #commands = new Map<string, { readonly binding?: string }>();
+  hasLocalApproval(argv: readonly string[], binding: string): boolean {
+    return this.#commands.get(JSON.stringify(argv))?.binding === binding;
+  }
   #verifyStamp: object | undefined;
   /** A withdrawal must refer to the instance reviewed, including when
    * the same argv has since been approved again. Never persisted. */
@@ -341,8 +344,8 @@ export class ApprovalCache {
     return this.#commands.has(JSON.stringify(argv));
   }
   /** Allow one exact argv for the remainder of this session instance. */
-  rememberAlwaysCommand(argv: readonly string[]): void {
-    this.#commands.set(JSON.stringify(argv), {});
+  rememberAlwaysCommand(argv: readonly string[], binding?: string): void {
+    this.#commands.set(JSON.stringify(argv), binding ? { binding } : {});
   }
   /** The commands approved for this session, in the order they were approved (the `/permissions` popup lists them so). */
   commandApprovals(): readonly SessionCommandApproval[] {
@@ -979,6 +982,92 @@ async function askAboutCommand(
   const instructionPath = namesInstructionCommand(argv, cwd, deps, signal);
   let actsOnItsOwn = actsAlone(trace, deps);
   const projectNode = argv[0] === 'node' && inProcessNodeTestMajor(argv.slice(1)) !== undefined;
+  const isolation = savedResult ? undefined : request.preparedCommand?.isolation;
+  if (isolation) {
+    const stop = (reason: string): ToolApprovalDecision => {
+      deps.notify?.('Not started. ' + reason + ' See /settings safeguards.');
+      return { outcome: 'reject', denialClass: 'mode', reason, isolationBlocked: true };
+    };
+    if (isolation.route === 'blocked') return stop('Isolation required or executable unavailable.');
+    const sensitive =
+      instructionPath || classification.protectedPath || classification.stop !== undefined;
+    if (isolation.route === 'node') {
+      if (!projectNode || sensitive) return stop('This command cannot use the isolated view.');
+      const priorScope = trace.scope;
+      const proposal = await autoCommand(request, argv, classification, deps, trace, cwd, signal);
+      if (proposal.outcome !== 'approve' || proposal.commandDisposition?.kind !== 'require')
+        return stop('Isolation required. Check Node setup and project access.');
+      const required: ToolApprovalDecision = {
+        outcome: 'approve',
+        commandDisposition: { kind: 'require' },
+      };
+      if (actsOnItsOwn) return required;
+      trace.scope = priorScope;
+      if (deps.canAsk === false) return stop('This command requires review.');
+      const facts = commandCardFacts({
+        argv,
+        classification,
+        cwd,
+        commandAdmitted: request.commandAdmitted === true,
+        paths: deps.commandPaths,
+        sessionOffered: false,
+      });
+      const answer = await promptDecision(
+        deps,
+        trace,
+        commandWhy(trace, classification, deps.cache, false),
+        request,
+        false,
+        signal,
+        live,
+        { ...facts, access: 'node' },
+      );
+      return answer.outcome === 'approve'
+        ? required
+        : toDecision(answer, request, deps.cache, false);
+    }
+    const binding = isolation.binding;
+    if (!binding || deps.canAsk === false || deps.automaticDelivery === true)
+      return stop('Local access requires a person to review this command.');
+    const sessionOffered =
+      !sensitive &&
+      !forcesOnce(classification) &&
+      deps.ignoreStandingGrants !== true &&
+      deps.commandSessionGrants === true &&
+      !isBlankPreview(request.preview);
+    const local: ToolApprovalDecision = {
+      outcome: 'approve',
+      commandDisposition: { kind: 'release', localReview: binding },
+    };
+    if (sessionOffered && deps.cache.hasLocalApproval(argv, binding)) {
+      trace.scope = 'session';
+      return local;
+    }
+    const facts = commandCardFacts({
+      argv,
+      classification,
+      cwd,
+      commandAdmitted: request.commandAdmitted === true,
+      paths: deps.commandPaths,
+      sessionOffered,
+    });
+    const why = instructionPath
+      ? 'instruction_file'
+      : trace.mode === 'auto' && !sensitive && !forcesOnce(classification)
+        ? 'protected_local'
+        : commandWhy(trace, classification, deps.cache, false);
+    const answer = await promptDecision(deps, trace, why, request, sessionOffered, signal, live, {
+      ...facts,
+      access: 'local',
+      offers: { session: sessionOffered },
+    });
+    if (answer.outcome !== 'approve') return toDecision(answer, request, deps.cache, false);
+    if (sessionOffered && answer.scope === 'always') {
+      trace.scope = 'session';
+      deps.cache.rememberAlwaysCommand(argv, binding);
+    }
+    return local;
+  }
   if (
     actsOnItsOwn &&
     !savedResult &&

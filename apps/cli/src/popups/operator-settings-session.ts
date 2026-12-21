@@ -1,3 +1,4 @@
+import { previewIsolation, isolationSummary } from '../engine/tool-host/confinement/isolation.js';
 import { nodePlatformLimit } from './node-platform.js';
 import { configurationFailure } from '../config/publication-observer.js';
 import { classified } from '../diagnostics/source.js';
@@ -195,6 +196,8 @@ function valueLabel(row: OperatorSetting, value: SettingValue | undefined): stri
 }
 
 function timing(row: OperatorSetting): string {
+  if (row.name === 'command_isolation')
+    return 'Applies to new chats and the next workflow start or resume.';
   if (row.timing === 'user-turn') return 'Before each user turn, including queued messages.';
   if (isBudgetKey(row.name)) return 'On start, resume, model switch or Refresh tools.';
   if (row.kind === 'count' && row.webLimit)
@@ -391,6 +394,30 @@ export function openOperatorSettings(
     deliberateEnter: true,
     chord: { verb: 'confirm', disarmOnResize: true },
   });
+  const checkCommand = specs.length;
+  specs.push(
+    {
+      name: 'Check a command',
+      back: projectReturn,
+      content: report([
+        'Preview file and network access without running anything.',
+        'Use a command such as pnpm test. Avoid secrets.',
+      ]),
+      textEntry: true,
+      filter: true,
+      deliberateEnter: true,
+      exactPaste: true,
+      entryLabel: 'Command',
+      entryDisplay: scrubPopupText,
+      enter: 'preview',
+    },
+    {
+      name: 'Command access',
+      back: checkCommand,
+      content: report([]),
+      enter: 'edit',
+    },
+  );
   type ProjectSetting = {
     readonly seen: Exclude<CurrentProjectConfinementStatus, { kind: 'unavailable' }>;
     readonly granted: boolean;
@@ -878,8 +905,27 @@ export function openOperatorSettings(
     );
     if (tab === 3) return reviewer;
     const confinementState = confinement?.peek();
-    const rows = OPERATOR_SETTINGS.filter((row) => row.name === 'node_test_confinement').map(
-      (row) => rowView(row),
+    const rows = OPERATOR_SETTINGS.filter((row) => row.name === 'command_isolation').map((row) =>
+      rowView(row),
+    );
+    rows.push({
+      id: 'check-command',
+      label: 'Check a command',
+      detail: 'Preview only',
+      enterVerb: 'enter command',
+      effect: 'Check the saved preference without running a command or granting access.',
+      ...(confinementState
+        ? {
+            effectDetails: [
+              (atHome ? 'New chats · ' : 'This chat · ') + isolationSummary(confinementState),
+            ],
+          }
+        : {}),
+    });
+    rows.push(
+      ...OPERATOR_SETTINGS.filter((row) => row.name === 'node_test_confinement').map((row) =>
+        rowView(row),
+      ),
     );
     const project = projectConfinement?.status();
     if (project !== undefined) {
@@ -1687,7 +1733,11 @@ export function openOperatorSettings(
     }
     read(context, result);
     context.goToStep(current.steps.list);
-    if (atHome && current.row.name === 'node_test_confinement') checkConfinement(context, true);
+    if (
+      atHome &&
+      (current.row.name === 'node_test_confinement' || current.row.name === 'command_isolation')
+    )
+      checkConfinement(context, true);
   };
 
   const commit = (context: PopupContext, current: Draft, value: SettingValue | null): void => {
@@ -1933,6 +1983,26 @@ export function openOperatorSettings(
         context.setContent(step, sectionView('safeguards'), [SEARCH, PATH]);
       },
       enter: (context, selected, entry) => {
+        if (selected?.id === 'check-command') {
+          context.goToStep(checkCommand);
+          return;
+        }
+        if (context.stepIndex() === checkCommand) {
+          const mode = config().preferences?.command_isolation ?? 'standard';
+          context.setContent(
+            checkCommand + 1,
+            report([
+              'Saved settings · new sessions',
+              ...previewIsolation(entry ?? '', mode, confinement?.peek()),
+            ]),
+          );
+          context.goToStep(checkCommand + 1);
+          return;
+        }
+        if (context.stepIndex() === checkCommand + 1) {
+          context.goToStep(checkCommand);
+          return;
+        }
         const choices = request.port.workerChoices;
         if (selected?.id === 'worker-permissions' && choices)
           return workerPermissions(

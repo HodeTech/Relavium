@@ -109,6 +109,9 @@ interface BuildEngineBaseOptions {
    * `fs_scope`. The MCP arm is merged on top below.
    */
   readonly toolEnv?: {
+    readonly commandIsolation?:
+      | import('./tool-host/confinement/isolation.js').CommandIsolation
+      | undefined;
     /** Trusted operator home for private filesystem inventory; never workflow/model configuration. */
     readonly operatorHomeDir?: string;
     readonly workspaceDir: string;
@@ -192,6 +195,7 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
       : assembleToolEnv({
           ...(options.adaptive ? { projectRead: options.adaptive.projectRead } : {}),
           profile: options.toolProfile ?? RUN_TOOL_PROFILE,
+          commandIsolation: options.toolEnv.commandIsolation,
           fsScopeTier: options.toolEnv.fsScopeTier,
           workspaceDir: options.toolEnv.workspaceDir,
           ...(options.toolEnv.operatorHomeDir === undefined

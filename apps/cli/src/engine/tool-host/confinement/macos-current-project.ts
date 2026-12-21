@@ -82,6 +82,7 @@ export interface ProjectConfinementObservation {
   granted: boolean;
   readonly preferences?: {
     readonly confinement: 'auto' | 'off' | undefined;
+    readonly commandIsolation?: import('./isolation.js').CommandIsolation | undefined;
     readonly nodeTestConfinement: boolean | undefined;
   };
 }
@@ -92,6 +93,7 @@ export function observeChatProject(
   sessionId: string,
   chat: {
     readonly confinement?: 'auto' | 'off' | undefined;
+    readonly commandIsolation?: import('./isolation.js').CommandIsolation | undefined;
     readonly nodeTestConfinement?: boolean | undefined;
   },
   previous?: ProjectConfinementObservation,
@@ -99,6 +101,7 @@ export function observeChatProject(
   if (previous?.sessionId === sessionId && previous.root === root && previous.preferences)
     return { observation: previous, preferences: previous.preferences };
   const preferences = {
+    ...(chat.commandIsolation ? { commandIsolation: chat.commandIsolation } : {}),
     confinement: chat.confinement,
     nodeTestConfinement: chat.nodeTestConfinement,
   };

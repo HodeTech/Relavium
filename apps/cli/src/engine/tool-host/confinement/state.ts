@@ -107,7 +107,12 @@ export type ConfinementState = (
       readonly nodeTestMajor?: '22' | '24' | undefined;
     }
   | { readonly kind: 'off' }
-) & { readonly currentProjectRequired?: true; readonly homeAccessWithdrawn?: true };
+) & {
+  readonly commandIsolation?: import('./isolation.js').CommandIsolation | undefined;
+  readonly nodeRequested?: boolean;
+  readonly currentProjectRequired?: true;
+  readonly homeAccessWithdrawn?: true;
+};
 
 export const HOME_ACCESS_WITHDRAWN =
   'New chats may run Auto commands without isolation. Chats that saw the grant still stop eligible commands.';

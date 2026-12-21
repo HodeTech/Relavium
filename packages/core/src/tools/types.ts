@@ -396,6 +396,7 @@ export type ToolLiveEvent =
       readonly callId: string;
       readonly toolId: string;
       readonly outcome: 'success' | 'failure' | 'denied' | 'unknown';
+      readonly commandExecution?: PreparedCommand['execution'] | { readonly route: 'blocked' };
       readonly writeOutcome?: FileWriteOutcome;
       /** The host workflow result's status. A queued launch still awaits confirmation. */
       readonly workflowStatus?: RunWorkflowResult['status'];
@@ -450,6 +451,8 @@ export interface FsListOpts {
 
 /** Host-owned input to command classification. It is process-local. */
 export interface PreparedCommandFacts {
+  /** Host-required access for this invocation. Binding is session-local and opaque. */
+  readonly isolation?: { readonly route: 'blocked' | 'node' | 'local'; readonly binding?: string };
   readonly cwd: string;
   readonly executableTrusted: boolean;
   readonly operands: 'admitted' | 'unknown' | 'protected';
@@ -457,7 +460,11 @@ export interface PreparedCommandFacts {
 
 /** A host approval for the current prepared invocation. Never serialized or supplied by a tool argument. */
 export type CommandDisposition =
-  | { readonly kind: 'release'; readonly enterRelease?: <T>(enter: () => T) => T }
+  | {
+      readonly kind: 'release';
+      readonly localReview?: string;
+      readonly enterRelease?: <T>(enter: () => T) => T;
+    }
   | {
       readonly kind: 'require';
       readonly onConfined?: () => void;
@@ -474,6 +481,10 @@ export type CommandDisposition =
     };
 
 export interface PreparedCommand {
+  /** A positive live observation, never part of the model or journal result. */
+  readonly execution?:
+    | { readonly route: 'local' | 'isolated'; readonly exitCode: number }
+    | undefined;
   readonly facts: PreparedCommandFacts;
   /** Execute the same command and resolved executable that were inspected. */
   dispatch(signal?: AbortSignalLike, disposition?: CommandDisposition): Promise<ProcessResult>;
@@ -759,6 +770,7 @@ export type ToolApprovalDecision =
        * `unavailable` — no person can answer (headless). Each class has ONE fixed model-facing text, so the
        * result never depends on the target's state.
        */
+      readonly isolationBlocked?: true;
       readonly denialClass?: ToolDenialClass;
       readonly steer?: 'file_ops_use_typed_tools';
       /**

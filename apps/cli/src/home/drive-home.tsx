@@ -500,6 +500,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         workspace: here,
         home: homeDir,
         operatorConfigPath: deps.global.configPath === undefined ? undefined : globalConfigPath,
+        commandIsolation: chat.commandIsolation ?? 'standard',
         preference: chat.confinement,
         nodeTestOptIn: chat.nodeTestConfinement,
         currentProject: true,

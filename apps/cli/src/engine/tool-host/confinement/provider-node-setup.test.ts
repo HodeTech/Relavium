@@ -97,11 +97,22 @@ describe.skipIf(!qualified)('Node setup on the qualified current project profile
   });
 
   it('keeps unknown and failed checks out of launch authority and preserves sticky stops', async () => {
+    await service.close();
+    service = createSessionConfinement({
+      workspace,
+      home,
+      currentProject: true,
+      commandIsolation: 'isolated',
+    });
     await service.detect();
     const first = service.refresh?.();
     expect(service.refresh?.()).toBe(first);
     service.outcomeUnverified?.();
-    expect(await first).toMatchObject({ kind: 'unavailable', reason: 'start-failed' });
+    expect(await first).toMatchObject({
+      kind: 'unavailable',
+      reason: 'start-failed',
+      commandIsolation: 'isolated',
+    });
     expect(await service.refresh?.()).toMatchObject({
       kind: 'unavailable',
       reason: 'start-failed',

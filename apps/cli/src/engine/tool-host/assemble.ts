@@ -67,6 +67,7 @@ export function unwiredToolArms(profile: ToolEnvProfile): readonly ToolHostArm[]
 export interface AssembleToolEnvOptions {
   /** Invocation-owned native creation authority, inert until a capability actually spawns. */
   readonly nativeProcesses?: NativeProcessController;
+  readonly commandIsolation?: import('./confinement/isolation.js').CommandIsolation | undefined;
   readonly confinement?: SessionConfinement;
   /**
    * How long a command may run, in ms: the capability's default AND its ceiling, so a repository agent's own `timeout_ms` can
@@ -159,6 +160,7 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
     // the mode-aware approval hook, where a command outside the allowlist is a card or a refusal (ADR-0118 §1). `git_status` exposes
     // no model-controlled command. Loosening the chat `allowedCommands` in a future profile is a security-review trigger.
     process: createNodeProcessCapability({
+      commandIsolation: opts.commandIsolation,
       workspaceDir: opts.workspaceDir,
       ...(opts.commandTimeoutMs === undefined
         ? {}

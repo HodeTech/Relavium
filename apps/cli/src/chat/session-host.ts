@@ -996,6 +996,7 @@ function buildSessionRuntime(
           workspace: context.workingDir,
           home: opts.operatorHomeDir,
           operatorConfigPath: opts.operatorConfigPath,
+          commandIsolation: launch.commandIsolation ?? 'standard',
           preference: launch.confinement,
           nodeTestOptIn: launch.nodeTestConfinement,
           currentProject: true,
@@ -1028,6 +1029,7 @@ function buildSessionRuntime(
           },
         });
   const factoryEnv = assembleToolEnv({
+    commandIsolation: launch.commandIsolation,
     profile: 'chat-read-write',
     fsScopeTier: context.fsScopeTier,
     workspaceDir: context.workingDir,
@@ -2224,8 +2226,7 @@ function buildSessionRuntime(
       if (failure !== undefined) throw failure;
     },
     confinement,
-    projectConfinementObservation:
-      confinement?.currentProject === undefined ? undefined : projectObservation,
+    projectConfinementObservation: projectObservation,
     bus,
     deps,
     networkReview:

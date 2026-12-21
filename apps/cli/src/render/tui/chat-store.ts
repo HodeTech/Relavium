@@ -2779,10 +2779,22 @@ function updateToolDisplay(
       ...(observation?.target ? { target: observation.target } : {}),
       // The typed search observation already supplies a readable Outcome in /details.
       // Do not repeat the network journal's technical label above it.
-      ...(event.summary === undefined ||
-      (event.outcome === 'success' && observation?.guidedSearch === 'Server text')
-        ? {}
-        : { summary: boundedDisplayText(event.summary, 2048) }),
+      ...(event.commandExecution
+        ? {
+            summary:
+              event.commandExecution.route === 'blocked'
+                ? 'Not started. Review Command isolation in /settings safeguards.'
+                : (event.commandExecution.route === 'isolated'
+                    ? 'Isolated · network off.'
+                    : 'Local · files and network may be accessible.') +
+                  ' Exit ' +
+                  String(event.commandExecution.exitCode) +
+                  '.',
+          }
+        : event.summary === undefined ||
+            (event.outcome === 'success' && observation?.guidedSearch === 'Server text')
+          ? {}
+          : { summary: boundedDisplayText(event.summary, 2048) }),
       ...(event.undoUncovered === undefined ? {} : { undoUncovered: event.undoUncovered }),
     };
   return next;

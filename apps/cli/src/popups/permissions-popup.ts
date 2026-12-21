@@ -1,3 +1,4 @@
+import { isolationSummary } from '../engine/tool-host/confinement/isolation.js';
 import { scrubbedCommandDisplay } from '@relavium/core';
 /**
  * The `/permissions` popup in a chat ([ADR-0137](../../../../docs/decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md)
@@ -198,6 +199,16 @@ function sentence(prefix: string, text: string): PopupListRow[] {
 }
 
 function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
+  const rows = profileRows(state);
+  return state?.commandIsolation
+    ? [
+        section('command-isolation', 'Command isolation'),
+        ...sentence('isolation-summary', isolationSummary(state)),
+        ...rows,
+      ]
+    : rows;
+}
+function profileRows(state: ConfinementState | undefined): PopupListRow[] {
   if (state === undefined) return [];
   switch (state.kind) {
     case 'active': {
@@ -243,7 +254,9 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
             ? HOME_ACCESS_WITHDRAWN
             : state.currentProjectRequired === true
               ? 'Turned off in your settings. Eligible Auto commands stop under the project grant.'
-              : 'Turned off in your settings. Commands run unconfined.',
+              : state.commandIsolation && state.commandIsolation !== 'standard'
+                ? 'Node isolation is off. Required tests stop.'
+                : 'Turned off in your settings. Commands run unconfined.',
         ),
       ];
   }
@@ -403,7 +416,10 @@ export function permissionsContent(
     (snapshot.decisions?.rows.length ?? 0) === 0 &&
     (snapshot.decisions?.dropped ?? 0) === 0
   ) {
-    const next = emptyNextText(mode);
+    const next =
+      mode === 'auto' && confinement?.commandIsolation === 'protected'
+        ? 'Review local commands on their cards. Eligible exact approvals can last this chat.'
+        : emptyNextText(mode);
     if (protection.length === 0) return { kind: 'empty', what: EMPTY_SESSION_TEXT, next };
     return {
       kind: 'report',
@@ -411,7 +427,10 @@ export function permissionsContent(
     };
   }
   const rows = [
-    ...sentence('note', `${mode} mode · ${grantNote(mode)}`),
+    ...sentence(
+      'note',
+      `${mode} mode · ${mode === 'auto' && confinement?.commandIsolation === 'protected' ? 'Local commands require explicit approval.' : grantNote(mode)}`,
+    ),
     ...(autoAccepted === undefined ? [] : sentence('auto-risks', autoRisksLine(autoAccepted))),
     ...sentence('lifetime', 'Session approvals end on /clear, a model change or resume.'),
     ...protection,

@@ -1,3 +1,4 @@
+import { isolationSummary } from '../engine/tool-host/confinement/isolation.js';
 /**
  * The `/mode` popup, in a chat and on the bare Home ([ADR-0148](../../../../docs/decisions/0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md)
  * §1, §3, §6, with its dated note of 2026-11-27; [MVP-11 unit 8 §6](../../../../docs/roadmap/phases/mvp-11/unit-8-plan.md), OD-25 / D84): ONE step on
@@ -148,7 +149,9 @@ export function modeContent(facts: ModeListFacts): PopupContent {
                 ...(facts.reviewerOn === true ? [REVIEWER_RISK_ROW] : []),
                 ...(facts.confinement === undefined
                   ? []
-                  : [`Confinement is ${confinementDetail(facts.confinement)}. See /doctor.`]),
+                  : facts.confinement.commandIsolation
+                    ? [isolationSummary(facts.confinement)]
+                    : [`Confinement is ${confinementDetail(facts.confinement)}. See /doctor.`]),
               ],
             }
           : {}),

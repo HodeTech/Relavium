@@ -788,7 +788,12 @@ export type UserCommandOutcome =
       readonly stdout: string;
       readonly stderr: string;
     }
-  | { readonly kind: 'denied'; readonly allowlist: boolean; readonly message: string }
+  | {
+      readonly kind: 'denied';
+      readonly allowlist: boolean;
+      readonly isolationBlocked?: true;
+      readonly message: string;
+    }
   | { readonly kind: 'failed'; readonly message: string }
   | { readonly kind: 'cancelled' };
 
@@ -1956,7 +1961,12 @@ export class AgentSession {
         };
       }
       if (err instanceof ToolDeniedByUserError) {
-        return { kind: 'denied', allowlist: false, message: err.message };
+        return {
+          kind: 'denied',
+          allowlist: false,
+          ...(err.isolationBlocked ? { isolationBlocked: true } : {}),
+          message: err.message,
+        };
       }
       if (err instanceof ToolDispatchError) return { kind: 'failed', message: err.message };
       throw err; // an unexpected non-tool error (a wiring bug) — surface loudly, never swallow

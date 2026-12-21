@@ -479,6 +479,21 @@ describe('operator Settings', () => {
     expect(existsSync(join(home, '.relavium', 'history.db'))).toBe(false);
   });
 
+  it('checks a command under the saved isolation preference without a write or a launch', () => {
+    const test = rig('safeguards');
+    for (let index = 0; index < 10 && test.rows().highlighted !== 'check-command'; index += 1)
+      test.key('', DOWN);
+    test.key('', ENTER);
+    test.settle();
+    test.host.paste('pnpm test');
+    test.key('', ENTER);
+    expect(test.lines().join(' ')).toContain('normal command permissions');
+    expect(test.lines().join(' ')).toContain('Nothing ran');
+    test.key('', ESC);
+    test.key('', ESC);
+    expect(test.rows().highlighted).toBe('check-command');
+    expect(existsSync(globalConfigPath(home))).toBe(false);
+  });
   it('switches safeguard tabs and restores their selected setting', () => {
     const settings = rig('safeguards');
     const content = () => {

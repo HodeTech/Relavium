@@ -1,3 +1,4 @@
+import { optionalIsolation, isolationSummary } from '../engine/tool-host/confinement/isolation.js';
 import { ToolPreparationError, type ToolHost } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
 
@@ -107,6 +108,18 @@ export function checkTools(host: ToolHost): DoctorCheck {
 }
 
 export function confinementCheck(state: ConfinementState, elapsed = ''): DoctorCheck {
+  if (optionalIsolation(state))
+    return okCheck('confinement', 'Command isolation', isolationSummary(state) + elapsed);
+  if (
+    state.commandIsolation &&
+    state.kind !== 'active' &&
+    (state.commandIsolation !== 'standard' || state.currentProjectRequired)
+  )
+    return warnCheck(
+      'confinement',
+      'Command isolation',
+      isolationSummary(state) + ' ' + confinementDoctorDetail(state) + elapsed,
+    );
   const check =
     state.kind === 'unavailable' &&
     state.reason !== 'windows-platform' &&

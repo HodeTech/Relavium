@@ -2108,6 +2108,19 @@ export function describeCall(
       return label(glyph('failed') + ' refused');
   }
   const gap = legendSeparator(plainFormInForce());
+  if (call.commandExecution?.route === 'blocked')
+    return label('not started', gap + 'access required', 'attention');
+  if (call.commandExecution) {
+    const { route, exitCode } = call.commandExecution;
+    const suffix =
+      gap +
+      (route === 'local' ? 'local' : 'isolated' + gap + 'network off') +
+      (call.reviewed || display?.reviewed ? gap + 'reviewed' : '') +
+      toolTarget(call, display, outcome);
+    if (outcome === 'success' && exitCode !== 0)
+      return label('exit ' + String(exitCode), suffix, 'failure');
+    return label(marks[outcome], suffix);
+  }
   if (call.searchSkipped && outcome === 'denied')
     return label(
       glyph('cancelled') + ' skipped',

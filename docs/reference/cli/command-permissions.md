@@ -1160,7 +1160,39 @@ The `!` escape uses the same guard: in `auto` a typed command runs, and a hard s
 hard-stop command keeps the card and the answers its class allows; only its reason row changes ([below](#the-reason-row-after-unit-9)).
 Without the acceptance there is no `auto`: every route falls back to the current mode or to `ask` ([the acceptance](#the-acceptance)).
 
+### Command isolation
+
+[ADR-0266](../../decisions/0266-separate-command-isolation-from-approval.md)
+adds an operator ceiling independent of mode. Scope covers commands
+through the process arm, including `!`. Typed Git reads, file tools, Web,
+MCP and provider connections have independent policies. Plan still refuses
+commands. Stored results never prove a new launch.
+
+| Preference | Explicit in-process Node test | Other commands |
+| --- | --- | --- |
+| Standard (default) | Existing Auto rules below. Other modes keep ordinary approvals. | Existing approval and allowlist policy. |
+| Protected | Require the verified [Node profile](#current-project-confinement). A missing grant, opt-in, runtime or supported host stops the command. | Require explicit local review. A person can approve once or grant the exact eligible command for this chat. |
+| Isolated | Same required profile. | Stop without starting the command. |
+
+An eligible Node command uses bare `node`, then `--test`, then the explicit
+in-process flag for the runtime and optional admitted file operands.
+Support is determined before checking readiness. There is no local retry
+under either stronger preference. In Ask or Accept edits, review the
+private copy and possible checked publication before approving. The
+existing Auto project grant does not independently authorize this action.
+Unattended calls without a verified route or a required review stop,
+including workflow start and resume. No switch changes mode, opts into
+a new runtime or grants project access.
+
+Local session approval is bound to exact arguments, environment overrides,
+directory and inspected executable. Replacing the program or directory
+requires a fresh review. Withdraw session approvals in Permissions. No
+persistent local pattern is created. A live completion shows the actual
+route and exit status. History lacking that evidence makes no route claim.
+
 ### Confinement in `auto`
+
+The following table describes Standard.
 
 The maintainer's ruling of 2026-12-03 (OD-U9-39), recorded in [ADR-0174](../../decisions/0174-auto-acts-on-its-own-once-the-person-has-accepted-its-risks.md) §1. Unit 8's mechanism ([ADR-0156](../../decisions/0156-commands-run-confined-by-the-operating-system-where-it-can.md): no network, writes only in the workspace and a scratch folder, `.git`, `.relavium` and the instruction files read-only) stays; what `auto` asks of it changes.
 

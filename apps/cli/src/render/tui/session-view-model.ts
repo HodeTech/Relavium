@@ -39,6 +39,7 @@ export interface ToolCallView {
   readonly id: string;
   readonly toolId: string;
   readonly resolved: boolean;
+  readonly commandExecution?: Extract<ToolLiveEvent, { phase: 'completed' }>['commandExecution'];
   readonly writeOutcome?: Extract<ToolLiveEvent, { phase: 'completed' }>['writeOutcome'];
   readonly launch?: 'accepted' | 'refused';
   /** Actual result outcome; absent only on older view seeds without that fact. */
@@ -1235,6 +1236,7 @@ export function reduceToolLiveEvent(
     ...call,
     resolved: true,
     outcome: event.outcome,
+    ...(event.commandExecution ? { commandExecution: event.commandExecution } : {}),
     ...(event.writeOutcome ? { writeOutcome: event.writeOutcome } : {}),
     success: event.outcome === 'success',
     ...(event.undoUncovered ? { undoUncovered: event.undoUncovered } : {}),

@@ -120,6 +120,7 @@ type EditableFields = {
     | 'attention_bell'
     | 'auto_compact'
     | 'compact_threshold'
+    | 'command_isolation'
     | 'node_test_confinement'
     | 'prompt_cache'
     | 'chat_max_cost_microcents'
@@ -540,6 +541,22 @@ export const OPERATOR_SETTINGS: readonly OperatorSetting[] = [
   {
     section: 'safeguards',
     table: 'preferences',
+    name: 'command_isolation',
+    label: 'Command isolation',
+    detail:
+      'Standard uses normal permissions. Protected asks before local access. Isolated stops unsupported commands.',
+    kind: 'choice',
+    default: 'standard',
+    timing: 'chat',
+    options: [
+      { value: 'standard', label: 'Standard' },
+      { value: 'protected', label: 'Protected' },
+      { value: 'isolated', label: 'Isolated' },
+    ],
+  },
+  {
+    section: 'safeguards',
+    table: 'preferences',
     name: 'node_test_confinement',
     label: 'Confinement for Node tests',
     detail:
@@ -730,6 +747,12 @@ export function settingEffect(
       return after === 'auto'
         ? 'Supported model providers can retain a reusable prefix from your requests.'
         : undefined;
+    case 'preferences.command_isolation':
+      if (after === 'isolated')
+        return 'Only verified isolated commands can start. Other commands stop. Chat and separate tools remain available.';
+      if (after === 'protected')
+        return 'Supported commands require isolation. Other commands need local approval and can change files or use the network. Unattended local commands stop.';
+      return 'Commands may run locally without another question in Auto. Existing project obligations still apply.';
     case 'preferences.node_test_confinement':
       return after === true
         ? 'Supported test files share one Node process. The OS blocks subprocesses and network access. This setting applies to new eligible chats.'

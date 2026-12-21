@@ -212,6 +212,7 @@ export interface CommandOffers {
 
 /** Everything a command card needs besides the command itself. */
 export interface CommandCardFacts {
+  readonly access?: 'local' | 'node';
   readonly commandClass?: CommandClassification['class'];
   readonly standing: CommandStanding;
   /** The command is a code carrier: its card says it runs code. */

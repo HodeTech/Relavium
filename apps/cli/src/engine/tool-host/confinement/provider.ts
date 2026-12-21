@@ -1757,6 +1757,7 @@ export function createSessionConfinement(
     readonly home?: string | undefined;
     readonly operatorConfigPath?: string | undefined;
     readonly preference?: 'auto' | 'off' | undefined;
+    readonly commandIsolation?: import('./isolation.js').CommandIsolation | undefined;
     readonly nodeTestOptIn?: boolean | undefined;
     readonly onStopped?: (reason: StoppedReason) => void;
     readonly nativeProcesses?: NativeProcessController | undefined;
@@ -3203,7 +3204,7 @@ export function createSessionConfinement(
   }
   let refreshing: Promise<ConfinementState> | undefined;
   function refresh(): Promise<ConfinementState> {
-    if (refreshBlocked()) return detect();
+    if (refreshBlocked()) return detect().then(present);
     if (refreshing !== undefined) return refreshing;
     refreshing = (async () => {
       // After a timeout the inspection still owns its resources. Never allow
@@ -3227,9 +3228,11 @@ export function createSessionConfinement(
       currentProfile = undefined;
       inspectedProjectSettings = undefined;
       return detect();
-    })().finally(() => {
-      refreshing = undefined;
-    });
+    })()
+      .then(present)
+      .finally(() => {
+        refreshing = undefined;
+      });
     return refreshing;
   }
 
@@ -3245,8 +3248,16 @@ export function createSessionConfinement(
     }
   }
 
+  const present = (value: ConfinementState): ConfinementState =>
+    options.commandIsolation === undefined
+      ? value
+      : {
+          ...value,
+          commandIsolation: options.commandIsolation,
+          nodeRequested: options.nodeTestOptIn === true,
+        };
   return {
-    detect,
+    detect: (signal) => detect(signal).then(present),
     ...(gitRead === undefined ? {} : { gitRead }),
     ...(live === undefined
       ? {}
@@ -3288,7 +3299,10 @@ export function createSessionConfinement(
     },
     refresh,
     /* Cached reads never start a subprocess. */
-    peek,
+    peek: () => {
+      const value = peek();
+      return value && present(value);
+    },
     wrap: async (command, signal, deadline) => {
       const ready = peek();
       if (closed || ready?.kind !== 'active' || workspace === undefined || backend === undefined)

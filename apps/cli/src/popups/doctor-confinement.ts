@@ -1,3 +1,4 @@
+import { optionalIsolation, isolationSummary } from '../engine/tool-host/confinement/isolation.js';
 import { nodePlatformLimit } from './node-platform.js';
 import { confinementCheck, okCheck, warnCheck, type DoctorCheck } from '../chat/doctor.js';
 import {
@@ -118,6 +119,7 @@ function describe(
   confinement: ConfinementAvailability,
   surface: DoctorSurface,
 ): DoctorConfinement {
+  if (optionalIsolation(state)) return { check: confinementCheck(state) };
   const again = confinement.currentProject && confinement.refresh ? CHECK_AGAIN : RESTART;
   const stop = state.homeAccessWithdrawn
     ? ' ' + HOME_ACCESS_WITHDRAWN
@@ -235,7 +237,22 @@ export async function readDoctorConfinement(
       refresh && confinement.currentProject && confinement.refresh
         ? await confinement.refresh()
         : await confinement.detect(signal);
-    return describe(state, confinement, surface);
+    const description = describe(state, confinement, surface);
+    if (!state.commandIsolation || state.commandIsolation === 'standard') return description;
+    const prefix = isolationSummary(state);
+    const check = state.kind === 'active' ? okCheck : warnCheck;
+    return {
+      ...description,
+      check: check('confinement', 'Command isolation', prefix + ' ' + description.check.detail),
+      ...(description.content?.kind === 'report'
+        ? {
+            content: {
+              ...description.content,
+              lines: [...description.content.lines, '', ...wrapPopupText(prefix)],
+            },
+          }
+        : {}),
+    };
   } catch {
     return explanation(
       'Couldn’t finish checking confinement',

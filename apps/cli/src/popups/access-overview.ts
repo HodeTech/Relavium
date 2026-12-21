@@ -1,3 +1,4 @@
+import { ISOLATION_LABEL } from '../engine/tool-host/confinement/isolation.js';
 import { permissionsCommand } from './permissions-command.js';
 import { readPermissions, type PermissionsSnapshot } from '../permissions/chat-permissions.js';
 import { openAccess, toolRefresh } from './access-navigation.js';
@@ -190,7 +191,11 @@ export function openAccessOverview(
         port.workOwner,
         async () => {
           const state = await confinement.detect(context.signal).catch(() => undefined);
-          showIsolation(state?.kind ?? 'Unverified');
+          showIsolation(
+            state?.commandIsolation
+              ? ISOLATION_LABEL[state.commandIsolation]
+              : (state?.kind ?? 'Unverified'),
+          );
         },
         () => showIsolation('Unverified'),
       );

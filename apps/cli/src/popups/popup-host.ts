@@ -1540,7 +1540,11 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
             ? sanitizeInline(text)
             : sanitizeInline(text).replace(/\s+/gu, ' ').slice(0, PASTE_LIMIT);
       if (spec.exactPaste && line !== text) {
-        notify('Paste a single path without tabs or control characters.');
+        notify(
+          spec.entryLabel === 'Command'
+            ? 'Paste a single command without tabs or control characters.'
+            : 'Paste a single path without tabs or control characters.',
+        );
         return true;
       }
       const fold = foldPopupAction(record.frame, { kind: 'append', text: line }, 1);

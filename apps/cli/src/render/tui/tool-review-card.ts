@@ -251,6 +251,9 @@ export function commandFactRows(
 ): readonly string[] {
   const label = 'Runs in: ';
   const rows: string[] = [];
+  if (facts.access === 'local') rows.push('Local access · may change files and use your network.');
+  if (facts.access === 'node')
+    rows.push('Private copy · network off · checked changes may reach the project.');
   // While the reason box is open the card has no room to spare: the warnings stay, the plain rows go (the box is for typing).
   if (!compact) {
     const standing = commandStandingRow(facts);

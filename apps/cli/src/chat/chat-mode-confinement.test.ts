@@ -261,3 +261,48 @@ describe.skipIf(!posix)('confinement in auto', () => {
     expect(enqueue.mock.calls[1]?.[0]).toMatchObject({ scope: 'auto_pass' });
   });
 });
+
+describe.skipIf(!posix)('stricter command preferences', () => {
+  function scoped(
+    argv: readonly string[],
+    isolation: NonNullable<ToolApprovalRequest['preparedCommand']>['isolation'],
+  ): ToolApprovalRequest {
+    return {
+      ...request(argv),
+      preparedCommand: {
+        cwd: '/work',
+        executableTrusted: true,
+        operands: 'admitted',
+        ...(isolation ? { isolation } : {}),
+      },
+    };
+  }
+  it('does not accept Auto or verify family approval as local access', async () => {
+    const rig = setup();
+    rig.prompt.mockResolvedValue({ outcome: 'approve', scope: 'always' });
+    const local = scoped(VERIFY, { route: 'local', binding: 'one' });
+    await expect(rig.confirm(local)).resolves.toMatchObject({
+      commandDisposition: { kind: 'release', localReview: 'one' },
+    });
+    await rig.confirm(local);
+    expect(rig.prompt).toHaveBeenCalledTimes(1);
+    await rig.confirm(scoped(VERIFY, { route: 'local', binding: 'two' }));
+    expect(rig.prompt).toHaveBeenCalledTimes(2);
+    await expect(rig.confirm(scoped(VERIFY, { route: 'blocked' }))).resolves.toMatchObject({
+      outcome: 'reject',
+      isolationBlocked: true,
+    });
+  });
+  it('never offers a local retry on a profile failure', async () => {
+    const node = scoped(['node', '--test', '--experimental-test-isolation=none'], {
+      route: 'node',
+    });
+    const rig = setup({ kind: 'off' });
+    await expect(rig.confirm(node)).resolves.toMatchObject({
+      outcome: 'reject',
+      isolationBlocked: true,
+    });
+    const ready = setup({ ...ACTIVE, nodeTestsOnly: true, nodeTestExecution: '22' });
+    expect(required(await ready.confirm(node))).toEqual({ kind: 'require' });
+  });
+});

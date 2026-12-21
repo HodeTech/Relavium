@@ -471,3 +471,31 @@ describe('createNodeProcessCapability — cwd + streams + signal exit', () => {
     },
   );
 });
+
+describe('command isolation at dispatch', () => {
+  it.each(['protected', 'isolated'] as const)(
+    'blocks direct and unreviewed %s dispatch',
+    async (commandIsolation) => {
+      const host = proc({ commandIsolation });
+      await expect(host.spawn(NODE, ['--version'], {}, {})).rejects.toThrow(ProcessDeniedError);
+      const command = await host.prepareCommand?.(NODE, ['--version'], {}, {});
+      expect(command).toBeDefined();
+      await expect(command?.dispatch(undefined, { kind: 'release' })).rejects.toThrow(
+        ProcessDeniedError,
+      );
+      expect(command?.execution).toBeUndefined();
+    },
+  );
+  it('uses only the reviewed local binding and reports the real exit', async () => {
+    const host = proc({ commandIsolation: 'protected' });
+    const command = await host.prepareCommand?.(NODE, ['-e', 'process.exitCode=7'], {}, {});
+    const binding = command?.facts.isolation?.binding;
+    if (!binding || !command) throw new Error('Expected local binding');
+    const other = await host.prepareCommand?.(NODE, ['--version'], {}, {});
+    await expect(
+      other?.dispatch(undefined, { kind: 'release', localReview: binding }),
+    ).rejects.toThrow(ProcessDeniedError);
+    await command.dispatch(undefined, { kind: 'release', localReview: binding });
+    expect(command.execution).toEqual({ route: 'local', exitCode: 7 });
+  });
+});

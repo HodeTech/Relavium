@@ -6,7 +6,10 @@ import type {
   ConfinementState,
 } from '../engine/tool-host/confinement/state.js';
 
-type Preferences = Pick<ResolvedChatConfig, 'confinement' | 'nodeTestConfinement'>;
+type Preferences = Pick<
+  ResolvedChatConfig,
+  'confinement' | 'nodeTestConfinement' | 'commandIsolation'
+>;
 type Readiness = ConfinementAvailability & Pick<SessionConfinement, 'close'>;
 
 function stopped(state: ConfinementState | undefined): boolean {
@@ -58,7 +61,8 @@ export function homeConfinementReadiness(
     try {
       const next = read();
       if (
-        (next.confinement !== preferences.confinement ||
+        (next.commandIsolation !== preferences.commandIsolation ||
+          next.confinement !== preferences.confinement ||
           next.nodeTestConfinement !== preferences.nodeTestConfinement) &&
         !stopped(probe.peek())
       ) {

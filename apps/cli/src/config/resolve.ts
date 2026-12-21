@@ -68,6 +68,9 @@ export interface ResolvedChatConfig {
   readonly attentionBell?: boolean | undefined;
   readonly verifyScripts?: readonly string[] | undefined;
   readonly confinement?: 'auto' | 'off' | undefined;
+  readonly commandIsolation?:
+    | import('../engine/tool-host/confinement/isolation.js').CommandIsolation
+    | undefined;
   readonly nodeTestConfinement?: boolean | undefined;
   /** `[preferences].command_timeout_seconds` — how long a model's command may run in this session (ADR-0174 §3.6). Absent ⇒ 120. */
   readonly commandTimeoutSeconds?: number | undefined;
@@ -488,6 +491,7 @@ export function chatDriverPreferenceFields(chat: ResolvedChatConfig, selection =
     autoCompact: chat.autoCompact,
     compactThreshold: chat.compactThreshold,
     commandTimeoutSeconds: chat.commandTimeoutSeconds,
+    commandIsolation: chat.commandIsolation,
     confinement: chat.confinement,
     nodeTestConfinement: chat.nodeTestConfinement,
   };
@@ -567,6 +571,9 @@ function resolveChat(
     ...(global?.preferences?.verify_scripts === undefined
       ? {}
       : { verifyScripts: [...global.preferences.verify_scripts] }),
+    ...(global?.preferences?.command_isolation === undefined
+      ? {}
+      : { commandIsolation: global.preferences.command_isolation }),
     ...(global?.preferences?.confinement === undefined
       ? {}
       : { confinement: global.preferences.confinement }),
