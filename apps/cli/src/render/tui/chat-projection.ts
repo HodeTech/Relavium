@@ -838,6 +838,10 @@ function searchLabel(state: Exclude<ToolCallView['keyedSearch'], undefined | 'no
   }
 }
 
+function guidedSearchLabel(status: NonNullable<ToolCallView['guidedSearch']>): string {
+  return status === 'Server text' ? 'Response not verified' : status;
+}
+
 function webLimitLabel(kind: NonNullable<ToolCallView['webLimit']>): string {
   return (kind === 'search' ? 'Search' : 'Page') + ' limit reached for this turn';
 }
@@ -880,21 +884,29 @@ function noteHeading(note: NoteDisclosure, cols: number): DisplayLine[] {
   );
 }
 
+type ToolGroup = NonNullable<Extract<TranscriptEntry, { role: 'tools' }>['group']>;
+
 /** The disclosure is a read-only action on this measured row. Prefer one line.
  * Never clip an outcome or a warning to make the keyboard hint fit. */
 function disclosureRows(
   id: string,
   expanded: boolean,
-  summary: string,
+  workflows: NonNullable<ToolGroup['workflows']>,
   cols: number,
   toolOrigin: readonly ToolCallView[],
 ): DisplayLine[] {
+  const { summary, outcome, accepted } = workflows;
   const label =
     (expanded ? '[-] ' : '[+] ') +
     (plainFormInForce() ? summary.replaceAll(' · ', ' | ') : summary);
   const hint = legendSeparator(plainFormInForce()) + '/details';
   const text = label + (displayWidth(label + hint) <= cols ? hint : ' /details');
-  return hangingRows(text, 'notice', cols, 'toolCall').map((line) => ({
+  return hangingRows(
+    text,
+    outcome === 'success' && !accepted ? 'tool' : 'notice',
+    cols,
+    'toolCall',
+  ).map((line) => ({
     ...line,
     toolOrigin,
     action: { kind: 'tool-group', id },
@@ -910,9 +922,7 @@ function toolCallRows(
   const group = entry.group;
   const rows: DisplayLine[] = [];
   if (group?.workflows) {
-    rows.push(
-      ...disclosureRows(group.id, group.expanded, group.workflows.summary, cols, entry.calls),
-    );
+    rows.push(...disclosureRows(group.id, group.expanded, group.workflows, cols, entry.calls));
     if (!group.expanded) return rows;
   } else if (group !== undefined) {
     const failed = entry.calls.filter(
@@ -937,7 +947,7 @@ function toolCallRows(
     for (const call of entry.calls) {
       if (call.webLimit) limits.add(webLimitLabel(call.webLimit));
       if (group.expanded || (call.outcome === 'denied' && call.webLimit)) continue;
-      if (call.guidedSearch) guided.add(call.guidedSearch);
+      if (call.guidedSearch) guided.add(guidedSearchLabel(call.guidedSearch));
       if (call.pageExcerpt) excerpts++;
       if (call.networkNotSent) unsentRequests++;
       const state = call.keyedSearch;
@@ -977,7 +987,7 @@ function toolCallRows(
         group.expanded ? 'expanded' : 'collapsed',
         '/details',
       ].join(legendSeparator(plainFormInForce())),
-      'notice',
+      group.routine && !status.length ? 'tool' : 'notice',
       cols,
       'toolCall',
     );
@@ -1735,6 +1745,7 @@ export interface ReasoningPanel {
 
 /** A row of the in-flight turn drawn above a docked sheet, by its role: the view colours it as the prompt block colours the same row. */
 export interface DockedTurnRow {
+  readonly style?: 'tool' | 'notice';
   readonly outcome?: OutcomeSpan;
   readonly text: string;
   readonly tone: 'warning' | 'tool' | 'reasoning' | 'note';
@@ -1797,7 +1808,7 @@ export function dockedTurnRows(input: {
       : input.toolLines.slice(-toolRoom).map((line) => {
           if (typeof line === 'string') return row(line, 'tool');
           const source = screenText(line.text);
-          const clipped = row(source, 'tool');
+          const clipped = { ...row(source, 'tool'), style: line.style };
           return line.outcome.end <= clipped.text.length &&
             clipped.text.startsWith(source.slice(0, line.outcome.end))
             ? { ...clipped, outcome: line.outcome }
@@ -1951,8 +1962,8 @@ export function toolScreenRows(
   display: ToolDisplay | undefined,
   cols: number,
 ): DisplayLine[] {
-  const { text, outcome } = describeCall(call, display);
-  return markedRows(text, 'notice', cols, outcome, 'toolCall');
+  const { text, outcome, style } = describeCall(call, display);
+  return markedRows(text, style, cols, outcome, 'toolCall');
 }
 
 // Break spaces are dropped from continuation rows. Carry only the intersecting
@@ -1975,10 +1986,37 @@ function markedRows(
   });
 }
 
+// Preserve full contrast for unfinished decisions and warnings, including wrapped suffixes.
+function toolLineStyle(
+  call: ToolCallView,
+  display: ToolDisplay | undefined,
+  role: OutcomeSpan['role'],
+): 'tool' | 'notice' {
+  if (role === 'failure' || role === 'attention') return 'notice';
+  if (
+    call.reviewed ||
+    display?.reviewed ||
+    call.undoUncovered ||
+    display?.undoUncovered ||
+    (call.writeOutcome && call.writeOutcome !== 'written')
+  )
+    return 'notice';
+  if (
+    call.webLimit ||
+    call.pageExcerpt ||
+    call.keyedSearch ||
+    call.networkNotSent ||
+    (call.guidedSearch && call.guidedSearch !== 'Server text') ||
+    (call.toolId === 'web_search' && display?.target === 'Exa API')
+  )
+    return 'notice';
+  return 'tool';
+}
+
 export function describeCall(
   call: ToolCallView,
   display?: ToolDisplay,
-): { text: string; outcome: OutcomeSpan } {
+): { text: string; outcome: OutcomeSpan; style: 'tool' | 'notice' } {
   const outcome = toolOutcome(call, display);
   // A mark is never alone: the word stands beside the glyph (`denied` is the cancelled glyph with the call's own word).
   const marks = {
@@ -2006,6 +2044,7 @@ export function describeCall(
   ) => {
     const start = screenText(name).length + 1;
     return {
+      style: toolLineStyle(call, display, role),
       text: name + ' ' + status + suffix,
       outcome: { start, end: start + status.length, role },
     };
@@ -2067,33 +2106,22 @@ function toolTarget(
 ): string {
   const arrow = plainFormInForce() ? ' -> ' : ' → ';
   const gap = legendSeparator(plainFormInForce());
-  if (outcome === 'running' && display?.toolId === 'web_search' && display.target !== undefined) {
-    return (
-      arrow +
-      (display.target === 'Exa MCP'
-        ? 'Exa MCP' + gap + 'No account'
-        : 'Exa API' + gap + 'May use credits')
-    );
-  }
-  if (call.guidedSearch) return arrow + 'Exa MCP' + gap + call.guidedSearch;
-  if (call.networkNotSent) return arrow + 'Request not sent';
-  if (call.keyedSearch === 'not-sent') return arrow + 'Search not sent';
+  if (call.guidedSearch) return gap + guidedSearchLabel(call.guidedSearch);
+  if (call.networkNotSent) return gap + 'Request not sent';
+  if (call.keyedSearch === 'not-sent') return gap + 'Search not sent';
   if (call.keyedSearch) {
-    if (outcome === 'unknown' || ['timeout', 'cancelled', 'unavailable'].includes(call.keyedSearch))
-      return arrow + 'Exa API' + gap + 'Outcome unknown' + gap + 'May use credits';
-    return (
-      arrow +
-      'Exa API' +
-      gap +
-      'Sent' +
-      gap +
-      searchLabel(call.keyedSearch) +
-      gap +
-      'May use credits'
-    );
+    const cost = gap + 'May use credits';
+    if (outcome === 'unknown') return cost;
+    if (['timeout', 'cancelled', 'unavailable'].includes(call.keyedSearch))
+      return gap + 'Outcome unknown' + cost;
+    return gap + 'Sent' + gap + searchLabel(call.keyedSearch) + cost;
   }
+  // The preview names the service for review. Only show facts about the request here.
+  if (call.toolId === 'web_search')
+    return outcome === 'running' && display?.target === 'Exa API' ? gap + 'May use credits' : '';
   if (display?.target === undefined) return call.pageExcerpt ? arrow + 'Page excerpt' : '';
-  return arrow + blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)));
+  const target = blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)));
+  return displayWidth(screenText(target).replace(/\s/gu, '')) > 0 ? arrow + target : '';
 }
 
 /**

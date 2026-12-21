@@ -29,7 +29,7 @@ import type { MarginRole } from './chat-grid.js';
 
 /** The per-entry render style a display line inherits from its transcript entry (mirrors `TranscriptLine`'s styles:
  *  user = bold words, assistant = default, notice = dim, summary = gray, hint = yellow). */
-export type LineStyle = 'user' | 'assistant' | 'notice' | 'summary' | 'hint';
+export type LineStyle = 'user' | 'assistant' | 'notice' | 'summary' | 'hint' | 'tool';
 
 /**
  * One rendered display line of the transcript, on the chat's grid (`chat-grid.ts`, MVP-11 unit 9), tagged with its source entry's

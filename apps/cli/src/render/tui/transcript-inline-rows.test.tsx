@@ -1,3 +1,4 @@
+import './force-color.js';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { chatGrid, MARGIN_WORDS } from './chat-grid.js';
@@ -45,6 +46,10 @@ describe.each([true, false])('the inline transcript, colour %s', (color) => {
       const first = frame.findIndex((row) => row.endsWith('one'));
       expect(first, frame.join('\n')).toBeGreaterThanOrEqual(0);
       const margin = chatGrid(cols).margin;
+      const name = mount.cells()[first + 3]?.[margin];
+      expect(name?.char).toBe('r');
+      expect(name?.style.fg).toBe(color ? '90' : undefined);
+      expect(name?.style.dim).toBe(false);
       const word = (role: keyof typeof MARGIN_WORDS, content: string): string =>
         `${MARGIN_WORDS[role].padEnd(margin)}${content}`;
       const tool = color ? 'read_file ✓ completed' : 'read_file ok completed';

@@ -33,6 +33,7 @@ import { chatStatusLine } from './chat-status.js';
 import { INITIAL_SCROLL } from './scroll.js';
 import { mountHostedChat, mountStandaloneChat } from './surface-matrix/chat-host.js';
 import type { Variant } from './surface-matrix/variants.js';
+import { SurfacePalette } from './text.js';
 import { TranscriptRow } from './transcript-row.js';
 import { CHAT_HEADER_ROWS } from './chat-layout.js';
 import { TranscriptViewport } from './transcript-viewport.js';
@@ -1142,7 +1143,7 @@ describe('the in-flight turn above a docked sheet keeps what the live region kee
     return mount;
   }
 
-  it('a docked tool row has the display’s target and stats, and colours only its outcome', async () => {
+  it('a docked tool row keeps its target and stats secondary beside a distinct outcome', async () => {
     const displays = new Map<string, ToolDisplay>([
       [
         'tool_a',
@@ -1163,9 +1164,9 @@ describe('the in-flight turn above a docked sheet keeps what the live region kee
     const mark = row?.find((cell) => cell.char === TRIANGLE);
     const word = row?.find((cell) => cell.char === 't');
     expect(mark?.style.dim, mount.frame().join('\n')).toBe(true);
-    expect(word?.style.fg).toBeUndefined();
+    expect(word?.style.fg).toBe('90');
     expect(row?.find((cell) => cell.char === '✓')?.style.fg).toBe('32');
-    expect(row?.find((cell) => cell.char === '/')?.style.fg).toBeUndefined();
+    expect(row?.find((cell) => cell.char === '/')?.style.fg).toBe('90');
   });
 
   it('a row exactly as wide as the content column is drawn whole, not cut a column short', async () => {
@@ -1254,7 +1255,7 @@ describe('the chrome of a host whose width is not a width draws the header on th
 
 describe.each(['home', 'standalone'])('%s tool outcomes', (host) => {
   it.each([true, false])(
-    'keeps the target ordinary across an outcome change, colour %s',
+    'subdues routine calls and keeps exceptions at full contrast, colour %s',
     async (color) => {
       const variant: Variant = { color, renderer: 'alt', size: { cols: 80, rows: 24 } };
       const calls = (['success', 'failure', 'denied', 'unknown'] as const).map((outcome) => ({
@@ -1308,7 +1309,9 @@ describe.each(['home', 'standalone'])('%s tool outcomes', (host) => {
         expect(row[text.indexOf(word)]?.style.fg).toBe(color ? fg : undefined);
         expect(row[text.indexOf('read_file')]?.style.dim).toBe(false);
         expect(text).toContain('completed-failed.md');
-        expect(row[text.indexOf('completed-failed.md')]?.style.fg).toBeUndefined();
+        const secondary = color && i === 0 ? '90' : undefined;
+        expect(row[text.indexOf('read_file')]?.style.fg).toBe(secondary);
+        expect(row[text.indexOf('completed-failed.md')]?.style.fg).toBe(secondary);
       }
     },
   );
@@ -1345,5 +1348,106 @@ it('keeps the typed outcome independent of selection across wrapping', async () 
     .cells()
     .flat()
     .filter((cell) => cell.char === 'r' && cell.style.inverse);
-  expect(selected.map((cell) => cell.style.fg)).toEqual([undefined, '36', undefined]);
+  expect(selected.map((cell) => cell.style.fg)).toEqual(['90', '36', '90']);
+});
+
+it.each([
+  ['pastel-dark', '38;2;173;185;202', '38;2;168;222;188'],
+  ['pastel-light', '38;2;81;99;122', '38;2;50;102;77'],
+  ['terminal', '90', '32'],
+  ['off', undefined, undefined],
+] as const)(
+  'separates the note, routine search and chat text in %s',
+  async (palette, gray, success) => {
+    const grid = chatGrid(80);
+    const color = palette !== 'off';
+    const rows = transcriptRows(
+      [
+        {
+          role: 'notice',
+          text: 'Workspace context',
+          disclosure: { id: 'info', summary: 'Workspace context' },
+        },
+        {
+          role: 'tools',
+          text: '',
+          calls: [
+            {
+              id: 'a',
+              toolId: 'web_search',
+              resolved: true,
+              outcome: 'success',
+              guidedSearch: 'Server text',
+            },
+          ],
+        },
+        { role: 'assistant', text: 'The reply' },
+      ],
+      grid,
+      color,
+    );
+    const mount = mountInk(
+      <SurfacePalette.Provider value={palette}>
+        <Box flexDirection="column" height={rows.length}>
+          <TranscriptViewport lines={rows} grid={grid} color={color} scroll={INITIAL_SCROLL} />
+        </Box>
+      </SurfacePalette.Provider>,
+      { renderer: 'alt', color, size: { cols: 80, rows: rows.length } },
+    );
+    mounts.push(mount);
+    await mount.settle();
+    const cells = mount.cells();
+    const style = (line: number, phrase: string) => {
+      const row = cells[line] ?? [];
+      const start = row
+        .map((cell) => cell.char)
+        .join('')
+        .indexOf(phrase);
+      expect(start, mount.frame().join('\n')).toBeGreaterThanOrEqual(0);
+      return row[start]?.style;
+    };
+    expect(style(0, 'Workspace context')).toMatchObject({ fg: gray, dim: color });
+    expect(style(1, 'web_search')).toMatchObject({ fg: gray, dim: false });
+    expect(style(1, 'completed')).toMatchObject({ fg: success, dim: false });
+    expect(style(1, 'Response not verified')).toMatchObject({ fg: gray, dim: false });
+    expect(style(3, 'The reply')).toMatchObject({ fg: undefined, dim: false });
+  },
+);
+
+it('keeps exceptions and unresolved workflow groups at full contrast when wrapped', () => {
+  const call = { id: 'r', toolId: 'read_file', resolved: true, outcome: 'success' } as const;
+  for (const flag of [
+    { reviewed: true },
+    { webLimit: 'page' },
+    { pageExcerpt: true },
+    { keyedSearch: 'results' },
+    { toolId: 'run_workflow', workflowStatus: 'queued' },
+  ] as const) {
+    const rows = toolScreenRows({ ...call, ...flag }, undefined, 12);
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows.every((row) => row.style === 'notice')).toBe(true);
+  }
+  for (const accepted of [true, false]) {
+    const rows = transcriptRows(
+      [
+        {
+          role: 'tools',
+          text: '',
+          calls: [{ ...call, toolId: 'run_workflow' }],
+          group: {
+            id: 'work',
+            expanded: false,
+            workflows: {
+              outcome: 'success',
+              accepted,
+              summary: accepted ? 'Workflows · 1 accepted' : 'Workflows · 1 completed',
+            },
+          },
+        },
+      ],
+      chatGrid(80),
+      true,
+    );
+    expect(rows[0]?.style).toBe(accepted ? 'notice' : 'tool');
+  }
 });

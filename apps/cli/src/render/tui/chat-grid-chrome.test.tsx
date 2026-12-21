@@ -847,7 +847,7 @@ describe('the chrome of a host that has no usable width, or no height', () => {
     },
   );
 
-  it('keeps the tool mark muted and colours only the running status', async () => {
+  it('keeps a dim margin, secondary tool name and distinct running status', async () => {
     const variant: Variant = { renderer: 'alt', color: true, size: { cols: 100, rows: 30 } };
     const m = await mountIn('standalone-chat', variant, {
       prepare: (store) => store.notice('A notice.'),
@@ -862,7 +862,7 @@ describe('the chrome of a host that has no usable width, or no height', () => {
       const mark = row?.find((cell) => cell.char === TRIANGLE);
       const words = row?.find((cell) => cell.char === 'r');
       expect(mark?.style.dim).toBe(true);
-      expect(words?.style.fg).toBeUndefined();
+      expect(words?.style.fg).toBe('90');
       expect(words?.style.dim).toBe(false);
       const running =
         row

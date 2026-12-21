@@ -114,7 +114,8 @@ describe('host observations', () => {
     }
     const { rows, header } = webRows(store.getSnapshot(), ['failure', 'unknown', 'denied']);
     expect(rows[0]).toMatch(/web_search.*failed.*Search not sent/u);
-    expect(rows[1]).toMatch(/web_search.*outcome unknown.*Exa API.*May use credits/u);
+    expect(rows[1]).toMatch(/web_search.*outcome unknown.*May use credits/u);
+    expect(rows[1]).not.toMatch(/Exa API|unknown.*unknown/iu);
     expect(rows[1]).not.toMatch(/\bsent\b/iu);
     expect(rows[2]).toMatch(/web_search.*denied.*Search not sent/u);
     expect(rows.filter((row) => row.includes('Search not sent'))).toHaveLength(2);

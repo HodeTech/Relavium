@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { liveSources } from '../../web/live-sources.js';
+import { withGlyphForm } from './glyphs.js';
+import { guidedResponseSummary, liveSources } from '../../web/live-sources.js';
 import { createChatStore } from './chat-store.js';
 import { formatToolCall, wrapTranscript } from './chat-projection.js';
 import { INLINE_TRANSCRIPT_BOUND } from './session-view-model.js';
@@ -51,7 +52,7 @@ it.each(['Server text', 'No usable response'] as const)(
     sources.guided(
       call.callId,
       ok
-        ? 'Exa MCP · Unverified server text'
+        ? guidedResponseSummary(false, false)
         : 'Search sent. No usable response. Check the service before trying again.',
       ok ? 'PRIVATE EVIDENCE' : '',
       false,
@@ -62,6 +63,14 @@ it.each(['Server text', 'No usable response'] as const)(
     expect(sources.details(call.callId).find((item) => item.name === 'Observed')?.value).toMatch(
       / UTC · Publication date unknown$/u,
     );
+    if (ok) {
+      const details = JSON.stringify(sources.details(call.callId));
+      expect(details).toContain('Unverified search response');
+      expect(details).toContain('Exa MCP');
+      expect(details).toContain('This search did not open any pages.');
+      expect(details).toContain('PRIVATE EVIDENCE');
+      expect(details).not.toMatch(/Server text|Page read|Suggested URL/iu);
+    }
     sources.clear();
     const entries = store.getSnapshot().state.transcript;
     expect(JSON.stringify(entries)).not.toContain('PRIVATE EVIDENCE');
@@ -71,7 +80,8 @@ it.each(['Server text', 'No usable response'] as const)(
       const text = wrapTranscript([{ ...row, group: { id: 'a', expanded } }], 80)
         .map((line) => line.text)
         .join(' ');
-      expect(text).toContain(status);
+      expect(text).toContain(ok ? 'Response not verified' : status);
+      expect(text).not.toMatch(/Server text|Exa MCP|PRIVATE EVIDENCE/u);
     }
   },
 );
@@ -106,3 +116,45 @@ it('counts a limit skip separately from a failed unsent request in both batch vi
     expect(text).toContain('Search limit reached for this turn');
   }
 });
+
+it.each([false, true])(
+  'uses plain language for search progress and keeps credit warnings (plain %s)',
+  (plain) => {
+    const pending = { id: 'c', toolId: 'web_search', resolved: false };
+    const done = { ...pending, resolved: true, outcome: 'success' } as const;
+    const preview = { toolId: 'web_search', callId: 'c', outcome: 'running' } as const;
+    withGlyphForm(plain, () => {
+      const open = formatToolCall(pending, { ...preview, target: 'Exa MCP' });
+      expect(open).toContain('running');
+      expect(open).not.toMatch(/Exa|MCP|credits/u);
+      const paid = formatToolCall(pending, { ...preview, target: 'Exa API' });
+      expect(paid).toContain('May use credits');
+      expect(paid).not.toContain('Exa');
+      const response = formatToolCall({ ...done, guidedSearch: 'Server text' });
+      expect(response).toContain(
+        plain
+          ? 'web_search ok completed | Response not verified'
+          : 'web_search ✓ completed · Response not verified',
+      );
+      expect(response).not.toMatch(/Exa|Server text|Page read|Results returned/u);
+      const hits = formatToolCall({ ...done, keyedSearch: 'results' });
+      expect(hits).toMatch(/Sent.*Results returned.*May use credits/u);
+      expect(hits).not.toContain('Exa API');
+      const noObservation = formatToolCall(done, {
+        ...preview,
+        outcome: 'success',
+        target: 'Exa MCP',
+      });
+      expect(noObservation).not.toMatch(/Exa|verified|results/iu);
+    });
+  },
+);
+
+it.each(['', '  ', '\x1b[31m', '▸', '\u200b'])(
+  'omits the target separator when no visible target remains (%j)',
+  (target) => {
+    const call = { id: 'r', toolId: 'read_file', resolved: true, success: true };
+    const display = { callId: 'r', toolId: 'read_file', target, outcome: 'success' } as const;
+    expect(formatToolCall(call, display)).toBe(formatToolCall(call));
+  },
+);

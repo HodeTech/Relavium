@@ -6,7 +6,12 @@ import { Emph } from './emphasis-view.js';
 import { SELECTED_ROW } from './emphasis.js';
 import { MarginRow } from './margin-row.js';
 import { MarkdownText } from './markdown-text.js';
-import { colorProps, dimProps, transcriptStyleProps } from './projection.js';
+import {
+  colorProps,
+  dimProps,
+  transcriptContentProps,
+  transcriptStyleProps,
+} from './projection.js';
 import type { RowSegments } from './selection.js';
 import { Text } from './text.js';
 import type { DisplayLine } from './viewport.js';
@@ -137,7 +142,7 @@ export function TranscriptRowBody(
 /**
  * One row of the transcript on the grid: a {@link MarginRow} (the margin cell, absent when the grid has no margin, and the content cell exactly the
  * content column wide). The person's own turn draws its mark in the accent and bold; every other mark takes the row's style (a tool call's `▸`
- * and a notice's lead are dim, their words in normal foreground). `form` is the margin's form (`marginFormFor`): the glyph (or its ASCII form without
+ * and a notice's lead are dim). `form` is the margin's form (`marginFormFor`): the glyph (or its ASCII form without
  * colour) full-screen, the role word inline. `segments` is the row's text split by the mouse selection (the full-screen viewport's), so a
  * highlight covers the content and never the margin.
  *
@@ -175,10 +180,7 @@ export function TranscriptRow(
       markEmphasis={accent ? 'bold' : undefined}
     >
       <Text
-        {...(mutedStyle ??
-          (line.toolOrigin || line.style === 'summary' || line.style === 'notice'
-            ? {}
-            : transcriptStyleProps(line.style, color)))}
+        {...(mutedStyle ?? transcriptContentProps(line.style, color))}
         wrap={props.form === 'word' ? 'wrap' : 'truncate-end'}
       >
         {disclosure && !line.muted ? (

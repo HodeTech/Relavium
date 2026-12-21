@@ -68,7 +68,7 @@ import { isSlashCommandLine, renameArgument } from '../../commands/slash-line.js
 import { EXIT_CODES } from '../../process/exit-codes.js';
 import { detectOutputMode, isCiEnv } from '../../process/output-mode.js';
 import { resolveRenderMode } from '../render-mode.js';
-import { colorProps, dimProps } from './projection.js';
+import { colorProps, dimProps, transcriptContentProps } from './projection.js';
 import { COPIED_TOAST_MS, FORCE_TEARDOWN_MS, FRAME_MS } from './tui-constants.js';
 import {
   applyEditorAction,
@@ -2184,7 +2184,7 @@ function LiveTurn(
         form={props.marginForm}
         mark={dimProps(color)}
       >
-        <Text wrap="truncate-end">
+        <Text wrap="truncate-end" {...transcriptContentProps(row.style, color)}>
           <TranscriptRowBody line={row} color={color} />
         </Text>
       </MarginRow>
@@ -2388,9 +2388,13 @@ function DockedRow(
   }>,
 ): ReactElement {
   const tone = dockedTone(props.row.tone, props.color);
+  const style = props.row.style ?? 'notice';
   const text = (
-    <Text wrap="truncate-end" {...(props.row.tone === 'tool' ? {} : tone)}>
-      <TranscriptRowBody line={{ ...props.row, style: 'notice' }} color={props.color} />
+    <Text
+      wrap="truncate-end"
+      {...(props.row.tone === 'tool' ? transcriptContentProps(style, props.color) : tone)}
+    >
+      <TranscriptRowBody line={{ ...props.row, style }} color={props.color} />
     </Text>
   );
   if (props.row.tone === 'tool')

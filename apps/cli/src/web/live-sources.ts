@@ -11,11 +11,21 @@ export type GuidedSearchStatus =
   | 'No usable response'
   | 'Rate limited'
   | 'Query may have been sent';
+
+/** Human-readable receipt only. The caller retains the original evidence for the model. */
+export function guidedResponseSummary(shortened: boolean, atLimit: boolean): string {
+  return (
+    'Exa MCP · Response not verified. This search did not open any pages.' +
+    (shortened ? ' Response shortened.' : '') +
+    (atLimit ? ' Search limit reached.' : '')
+  );
+}
+
 interface Observation {
   readonly guidedSearch?: GuidedSearchStatus;
   readonly keyedSearch?: KeyedSearchStatus;
   readonly id: string;
-  readonly kind: 'Search hit' | 'Server text' | 'Page read' | 'Page attempt' | 'Search attempt';
+  readonly kind: 'Search hit' | 'Search response' | 'Page read' | 'Page attempt' | 'Search attempt';
   readonly title: string;
   readonly url?: string;
   readonly text: string;
@@ -194,7 +204,7 @@ export function liveSources() {
         {
           id: identifier(),
           ...(guidedSearch ? { guidedSearch } : {}),
-          kind: text ? 'Server text' : 'Search attempt',
+          kind: text ? 'Search response' : 'Search attempt',
           title: 'Exa MCP',
           text,
           retrieved: new Date().toISOString(),
@@ -310,8 +320,8 @@ export function liveSources() {
             name:
               item.kind === 'Page read'
                 ? 'Page text'
-                : item.kind === 'Server text'
-                  ? 'Unverified server text'
+                : item.kind === 'Search response'
+                  ? 'Unverified search response'
                   : 'Search snippet',
             value: item.text,
           });

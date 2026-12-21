@@ -57,6 +57,7 @@ export function transcriptStyleProps(
     case 'user':
       return {};
     case 'notice':
+    case 'tool':
       return dimProps(color);
     case 'summary':
       return colorProps(color, ROLE_COLOUR.secondary);
@@ -65,4 +66,11 @@ export function transcriptStyleProps(
     case 'assistant':
       return {};
   }
+}
+
+/** Body ink is independent of the margin and the nested, typed outcome. */
+export function transcriptContentProps(style: DisplayLine['style'], color: boolean) {
+  if (style === 'tool') return colorProps(color, ROLE_COLOUR.secondary);
+  if (style === 'summary' || style === 'notice') return {};
+  return transcriptStyleProps(style, color);
 }
