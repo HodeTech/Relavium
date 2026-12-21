@@ -12,20 +12,11 @@ export type GuidedSearchStatus =
   | 'Rate limited'
   | 'Query may have been sent';
 
-/** Human-readable receipt only. The caller retains the original evidence for the model. */
-export function guidedResponseSummary(shortened: boolean, atLimit: boolean): string {
-  return (
-    'Exa MCP · Response not verified. This search did not open any pages.' +
-    (shortened ? ' Response shortened.' : '') +
-    (atLimit ? ' Search limit reached.' : '')
-  );
-}
-
 interface Observation {
   readonly guidedSearch?: GuidedSearchStatus;
   readonly keyedSearch?: KeyedSearchStatus;
   readonly id: string;
-  readonly kind: 'Search hit' | 'Search response' | 'Page read' | 'Page attempt' | 'Search attempt';
+  readonly kind: 'Search hit' | 'Server text' | 'Page read' | 'Page attempt' | 'Search attempt';
   readonly title: string;
   readonly url?: string;
   readonly text: string;
@@ -38,6 +29,20 @@ interface Entry extends Observation {
   readonly call: string;
   readonly turn: number;
   readonly outcome: string;
+}
+
+// Translate only the view. Keep recorded outcomes and the live source byte budget intact.
+function sourceLabel(item: Entry): string {
+  return item.kind === 'Server text' ? 'Search response' : item.kind;
+}
+
+function outcomeLabel(item: Entry): string {
+  if (item.guidedSearch !== 'Server text') return item.outcome;
+  return (
+    'Exa MCP returned text. This search did not open any pages.' +
+    (item.excerpt ? ' Response shortened.' : '') +
+    (item.webLimit === 'search' ? ' Search limit reached.' : '')
+  );
 }
 
 function destination(source: Observation) {
@@ -204,7 +209,7 @@ export function liveSources() {
         {
           id: identifier(),
           ...(guidedSearch ? { guidedSearch } : {}),
-          kind: text ? 'Search response' : 'Search attempt',
+          kind: text ? 'Server text' : 'Search attempt',
           title: 'Exa MCP',
           text,
           retrieved: new Date().toISOString(),
@@ -266,20 +271,20 @@ export function liveSources() {
       const label = (item: Entry) =>
         item.id +
         ' · ' +
-        item.kind +
+        sourceLabel(item) +
         (item.excerpt ? ' · Excerpt' : '') +
         (item.title ? ' · ' + item.title : '');
       const fields = [
         {
           name: 'Sources for this turn',
           value: inTurn
-            .map((item) => item.id + ' · ' + item.kind + (item.excerpt ? ' · Excerpt' : ''))
+            .map((item) => item.id + ' · ' + sourceLabel(item) + (item.excerpt ? ' · Excerpt' : ''))
             .join('\n'),
         },
       ];
       const first = own[0];
       if (first) {
-        fields.push({ name: 'Outcome', value: first.outcome });
+        fields.push({ name: 'Outcome', value: outcomeLabel(first) });
         if (
           first.guidedSearch === 'Rate limited' ||
           first.keyedSearch === 'throttle' ||
@@ -300,7 +305,7 @@ export function liveSources() {
             ((item.kind === 'Search hit' && other.kind === 'Page read') ||
               (item.kind === 'Page read' && other.kind === 'Search hit')),
         );
-        fields.push({ name: item.kind, value: label(item) });
+        fields.push({ name: sourceLabel(item), value: label(item) });
         if (item.url)
           fields.push({
             name: item.kind === 'Search hit' ? 'Suggested URL' : 'Requested URL',
@@ -320,7 +325,7 @@ export function liveSources() {
             name:
               item.kind === 'Page read'
                 ? 'Page text'
-                : item.kind === 'Search response'
+                : item.kind === 'Server text'
                   ? 'Unverified search response'
                   : 'Search snippet',
             value: item.text,

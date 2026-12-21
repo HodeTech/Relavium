@@ -12,7 +12,7 @@ import { networkSelection, type ChatModeSelection } from '../chat/starting-mode.
 import { mcpToolNotSent } from '../engine/mcp-fetch.js';
 import type { WebRecipients } from '../web/project-search.js';
 import { currentWebRecipients } from '../web/recipient-plan.js';
-import { guidedResponseSummary, liveSources } from '../web/live-sources.js';
+import { liveSources } from '../web/live-sources.js';
 import { createWebTurns, webGuidance } from '../web/web-turn.js';
 import type { NetworkMcpProfiles, NetworkAttachmentTarget } from './attachment-target.js';
 import { prepareGuidedQuery } from '../web/search-request.js';
@@ -396,7 +396,10 @@ export function createNetworkSession(
             failed = true;
             summary = 'Search sent. No usable response. Check the service before trying again.';
           } else
-            summary = guidedResponseSummary(evidence.truncated, reservation?.exhausted() === true);
+            summary =
+              'Exa MCP · Unverified server text' +
+              (evidence.truncated ? ' · shortened' : '') +
+              (reservation?.exhausted() ? ' · Search limit reached' : '');
           sources.guided(
             ctx.effectAttempt?.toolCallId,
             summary,

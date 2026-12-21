@@ -8,7 +8,6 @@ import {
 import { z } from 'zod';
 import { GUIDED_SEARCH_ENDPOINT } from '../mcp/attachment-target.js';
 import { researchDefinition, searchPreview } from './page-identity.js';
-import { guidedResponseSummary } from './live-sources.js';
 import { sendPublicSearch } from './public-search.js';
 import type { NetworkSession } from '../mcp/network-session.js';
 import { checkedNetworkPreview } from '../mcp/network-disclosure.js';
@@ -278,10 +277,9 @@ export function keyedSession(
                 : evidence
                   ? 'Exa MCP · No usable response. Check before trying again.'
                   : 'Could not confirm a response. Your query may have been sent to Exa MCP.'
-            : guidedResponseSummary(
-                !!evidence && 'truncated' in evidence && evidence.truncated,
-                reservation?.exhausted() === true,
-              );
+            : 'Exa MCP · Unverified server text' +
+              (evidence && 'truncated' in evidence && evidence.truncated ? ' · shortened' : '') +
+              (reservation?.exhausted() ? ' · Search limit reached' : '');
           if (failed) network.stopSearch(turn);
           if (!sent) throw new ToolUnavailableError(id, 'search');
           network.sources.guided(

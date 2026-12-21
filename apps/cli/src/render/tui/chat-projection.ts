@@ -54,6 +54,7 @@ import { exitKey, keyToken, legend, legendSeparator, type LegendExit } from './l
 import type { ScrollGeometry } from './scroll.js';
 import {
   displayWidth,
+  spaceBlankCells,
   expandTabs,
   wrapText,
   type DisplayLine,
@@ -833,13 +834,23 @@ function searchLabel(state: Exclude<ToolCallView['keyedSearch'], undefined | 'no
     case 'cancelled':
     case 'unavailable':
       return 'Outcome unknown';
-    default:
-      return 'Search failed';
+    case 'key':
+      return 'Check search key';
+    case 'access':
+      return 'Account access denied';
+    case 'service':
+      return 'Service unavailable';
+    case 'invalid':
+      return 'No usable response';
+    case 'oversize':
+      return 'Response too large';
+    case 'locked':
+      return 'Unlock keychain';
+    case 'lost':
+      return 'Review search account';
+    case 'changed':
+      return 'Search access changed';
   }
-}
-
-function guidedSearchLabel(status: NonNullable<ToolCallView['guidedSearch']>): string {
-  return status === 'Server text' ? 'Response not verified' : status;
 }
 
 function webLimitLabel(kind: NonNullable<ToolCallView['webLimit']>): string {
@@ -947,7 +958,7 @@ function toolCallRows(
     for (const call of entry.calls) {
       if (call.webLimit) limits.add(webLimitLabel(call.webLimit));
       if (group.expanded || (call.outcome === 'denied' && call.webLimit)) continue;
-      if (call.guidedSearch) guided.add(guidedSearchLabel(call.guidedSearch));
+      if (call.guidedSearch && call.guidedSearch !== 'Server text') guided.add(call.guidedSearch);
       if (call.pageExcerpt) excerpts++;
       if (call.networkNotSent) unsentRequests++;
       const state = call.keyedSearch;
@@ -2106,7 +2117,7 @@ function toolTarget(
 ): string {
   const arrow = plainFormInForce() ? ' -> ' : ' → ';
   const gap = legendSeparator(plainFormInForce());
-  if (call.guidedSearch) return gap + guidedSearchLabel(call.guidedSearch);
+  if (call.guidedSearch) return call.guidedSearch === 'Server text' ? '' : gap + call.guidedSearch;
   if (call.networkNotSent) return gap + 'Request not sent';
   if (call.keyedSearch === 'not-sent') return gap + 'Search not sent';
   if (call.keyedSearch) {
@@ -2121,7 +2132,13 @@ function toolTarget(
     return outcome === 'running' && display?.target === 'Exa API' ? gap + 'May use credits' : '';
   if (display?.target === undefined) return call.pageExcerpt ? arrow + 'Page excerpt' : '';
   const target = blankMarkerGlyphs(sanitizeInline(stripTerminalControls(display.target)));
-  return displayWidth(screenText(target).replace(/\s/gu, '')) > 0 ? arrow + target : '';
+  // Blank glyphs and isolated Hangul vowels or tails have no visible target.
+  // Measure a copy so real file names keep their original characters.
+  const visible = spaceBlankCells(screenText(target)).replace(
+    /[\s\u1160-\u11ff\ud7b0-\ud7ff]/gu,
+    '',
+  );
+  return displayWidth(visible) > 0 ? arrow + target : '';
 }
 
 /**

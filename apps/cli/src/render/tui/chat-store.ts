@@ -49,6 +49,7 @@ import { detailRows, groupToolCalls, NO_EXPANDED_GROUPS, type DetailRow } from '
 import { attemptClipboardWrite, maskedCopyNotice, type ClipboardWriter } from '../clipboard.js';
 import { addReceipt, seedMeter, type Meter, type UsageRow } from '../usage-summary.js';
 import { TurnUsage } from './turn-usage.js';
+import type { LiveSources } from '../../web/live-sources.js';
 import type { ToolDisplay } from './tool-display.js';
 import {
   initialQuestionCard,
@@ -282,7 +283,7 @@ export interface ChatStoreController extends ChatStore {
   ) => () => void;
   invalidateQueueFrame: () => void;
   approvalConfirmationUntil: () => number | undefined;
-  bindSources?: (sources: import('../../web/live-sources.js').LiveSources) => void;
+  bindSources?: (sources: LiveSources) => void;
   setAttentionBell: (enabled: boolean) => void;
   attentionBellEnabled: () => boolean;
   observeLaunch: (callId: string, launch: LaunchObservation) => boolean;
@@ -740,7 +741,7 @@ export function createChatStore(
     }
     flush();
   };
-  let sources: import('../../web/live-sources.js').LiveSources | undefined;
+  let sources: LiveSources | undefined;
   let unbindSources: (() => void) | undefined;
   let sealed = false;
   let titleIdle: (() => boolean) | undefined;
@@ -2738,7 +2739,7 @@ function updateToolDisplay(
   previous: ToolDisplay | undefined,
   event: ToolLiveEvent,
   withDocument: boolean,
-  observation: Pick<ToolDisplay, 'hadSources' | 'target'> | undefined,
+  observation: ReturnType<LiveSources['display']>,
 ): ToolDisplay {
   let next: ToolDisplay = previous ?? {
     callId: event.callId,
@@ -2773,15 +2774,17 @@ function updateToolDisplay(
       ...(event.networkNotSent ? { networkNotSent: true as const } : {}),
       ...(observation?.hadSources ? { hadSources: true as const } : {}),
       ...(observation?.target ? { target: observation.target } : {}),
-      ...(event.summary === undefined ? {} : { summary: boundedDisplayText(event.summary, 2048) }),
+      // The typed search observation already supplies a readable Outcome in /details.
+      // Do not repeat the network journal's technical label above it.
+      ...(event.summary === undefined ||
+      (event.outcome === 'success' && observation?.guidedSearch === 'Server text')
+        ? {}
+        : { summary: boundedDisplayText(event.summary, 2048) }),
       ...(event.undoUncovered === undefined ? {} : { undoUncovered: event.undoUncovered }),
     };
   return next;
 }
-function detailsDocument(
-  selected: ToolDisplay,
-  sources?: import('../../web/live-sources.js').LiveSources,
-) {
+function detailsDocument(selected: ToolDisplay, sources?: LiveSources) {
   const retained = sources?.details(selected.callId) ?? [];
   const unavailable = selected.networkNotSent
     ? 'Request not sent.'

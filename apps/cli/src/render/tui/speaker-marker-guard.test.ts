@@ -556,7 +556,7 @@ describe('tool rows: the host’s `▸` is the margin’s, and the words that ar
     expect(row).toEqual({
       text: 'read file ... running',
       outcome: { start: 10, end: 21, role: 'accent' },
-      style: 'notice',
+      style: 'tool',
       margin: 'toolCall',
       toolOrigin: [{ id: 'c', toolId: 'read▸file', resolved: false }],
     });

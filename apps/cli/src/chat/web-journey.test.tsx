@@ -1229,7 +1229,7 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
         }, wait);
         expect(displays[2]?.target).toContain('Page excerpt');
         expect(frameText(screen)).toContain('Page excerpt');
-        if (guided) expect(frameText(screen)).toContain('Response not verified');
+        if (guided) expect(frameText(screen)).not.toMatch(/Server text|Response not verified/u);
         if (!guided) {
           expect(frameText(screen)).toContain('Results returned');
           expect(frameText(screen)).toContain('May use credits');
@@ -1693,7 +1693,7 @@ describe.skipIf(process.platform === 'win32')('operator Web counts', () => {
       );
       expect(f.sends.slice(4)).toEqual([second, first, second, first, second, first]);
       expect(toolRows.join(' ')).not.toMatch(/limit reached|skipped/iu);
-      if (route === 'fresh') expect(toolRows[0]).toContain('Response not verified');
+      if (route === 'fresh') expect(toolRows[0]).toMatch(/web_search .*completed$/u);
       const final = f.requests.at(-1)?.tools;
       expect(final?.map((t) => t.name)).toEqual(expect.arrayContaining([search, 'http_request']));
       expect(final?.find((t) => t.name === search)?.description).not.toContain('3 searches');

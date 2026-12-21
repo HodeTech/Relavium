@@ -1409,7 +1409,7 @@ it.each([
     expect(style(0, 'Workspace context')).toMatchObject({ fg: gray, dim: color });
     expect(style(1, 'web_search')).toMatchObject({ fg: gray, dim: false });
     expect(style(1, 'completed')).toMatchObject({ fg: success, dim: false });
-    expect(style(1, 'Response not verified')).toMatchObject({ fg: gray, dim: false });
+    expect(mount.frame()[1]?.trimEnd()).toMatch(/completed$/u);
     expect(style(3, 'The reply')).toMatchObject({ fg: undefined, dim: false });
   },
 );
