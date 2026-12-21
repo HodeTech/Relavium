@@ -442,7 +442,9 @@ describe.each(['alt', 'inline'] as const)('editor actions in %s', (renderer) => 
         live.store.flush();
         await live.settle();
         expectHint(live, /Esc stops the turn$/u);
-        expect(live.text()).toContain('earlier text omitted');
+        expect(live.text()).toContain(
+          renderer === 'inline' ? 'earlier text omitted' : 'PgUp to read',
+        );
         expect(live.text()).not.toMatch(/earlier text omitted \| (?!Esc stops the turn)/u);
         if (cols === 80) expect(live.text()).toContain('Enter queue | [Ctrl+C] stop & arm exit');
         live.key('draft');

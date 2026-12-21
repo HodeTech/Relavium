@@ -33,6 +33,8 @@ import { marginFormFor } from './margin-row.js';
 export interface TranscriptViewportProps {
   /** The full transcript already flattened to the grid's rows (`transcriptRows`, at {@link ChatGrid.content}). */
   readonly lines: readonly DisplayLine[];
+  /** Bounded, already screened tail while following. Keep the completed layout cached. */
+  readonly live?: readonly DisplayLine[] | undefined;
   /**
    * The chat's grid the rows were laid for (MVP-11 unit 9): each row is drawn as its margin cell and its content cell. The viewport's box stays
    * the terminal's full width (the measured-frame acknowledgement compares it with the columns), and the geometry it lifts reports the left edge
@@ -103,11 +105,11 @@ export function TranscriptViewport(props: Readonly<TranscriptViewportProps>): Re
       props.terminalRows === undefined ? measured.height : Math.max(0, props.terminalRows - top);
     props.onDisplay?.(
       offset,
-      offset + Math.max(0, Math.min(visible.length, measured.height, terminalHeight)),
+      offset + Math.max(0, Math.min(history.length, measured.height, terminalHeight)),
       measured.width,
     );
     props.onMeasure?.({
-      totalLines: props.lines.length,
+      totalLines: props.lines.length + tail.length,
       height: measured.height,
       width: measured.width,
       top,
@@ -119,8 +121,17 @@ export function TranscriptViewport(props: Readonly<TranscriptViewportProps>): Re
   });
   // The effective top-line offset from the scroll state: the tail (maxOffset) while following, else the clamped
   // frozen offset (Step 4b-2). `windowLines` re-clamps too (belt-and-suspenders against a stale offset).
-  const offset = effectiveOffset(props.scroll, { totalLines: props.lines.length, height });
-  const visible = windowLines(props.lines, offset, height);
+  // A blank separator matches entryGap on completion. Slice only visible rows, even in very long chats.
+  const tail = props.live?.length && height > 0 ? props.live.slice(-height) : [];
+  if (tail.length && tail.length < height && props.lines.length)
+    tail.unshift({ style: 'assistant', text: '' });
+  const historyHeight = height - tail.length;
+  const offset = effectiveOffset(props.scroll, {
+    totalLines: props.lines.length,
+    height: historyHeight,
+  });
+  const history = windowLines(props.lines, offset, historyHeight);
+  const visible = tail.length ? history.concat(tail) : history;
   return (
     <Box ref={ref} flexGrow={1} flexShrink={1} flexDirection="column" overflowY="hidden">
       {/* The array index IS the row identity: `visible` is a positional `slice` of the wrapped transcript (a fixed

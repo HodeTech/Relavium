@@ -153,6 +153,13 @@ import {
   type ViewportGeometry,
   type ScrollState,
 } from './scroll.js';
+import {
+  readReply,
+  readingTranscript,
+  moveTranscript,
+  withReading,
+  type ReadingReply,
+} from './live-reply.js';
 
 export type { HomeChatSession } from './home-controller.js';
 
@@ -840,7 +847,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       noteMode(groups.mouse, size.cols, size.rows),
     );
     const lines = transcriptRows(
-      transcript,
+      readingTranscript(transcript, snapshot.state, readReply(snapshot, scrollRef.current.reading)),
       chatGrid(size.cols),
       snapshot.color,
       snapshot.toolDisplays,
@@ -886,8 +893,9 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     setSelection(next);
   };
   const applyScroll = (next: ScrollState): void => {
-    scrollRef.current = next;
-    setScroll(next);
+    const updated = withReading(next, scrollRef.current, state.session?.store.getSnapshot());
+    scrollRef.current = updated;
+    setScroll(updated);
   };
 
   // Tell the controller the size, so a sheet or a popup knows whether it can show its question (ADR-0147 §1, ADR-0148 §2).
@@ -946,23 +954,26 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   // `settle` resume-follow against a stale bottom (Step-4b-2 Sonnet review). `getSnapshot()` reads the store fresh
   // regardless of closure staleness; no session (bare Home) ⇒ the lifted geometry, nothing to move. Hoisted out of
   // `useInput` at Step 6 so the scroll keymap and the selection reducer share ONE definition.
-  const liveGeom = (): ScrollGeometry => {
-    const store = state.session?.store;
-    return store === undefined
-      ? scrollGeomRef.current
-      : transcriptScrollGeometry(
-          groupToolCalls(
-            store.getSnapshot().state.transcript,
-            groups.currentExpanded(),
-            store.getSnapshot().toolDisplays,
-            noteMode(groups.mouse, size.cols, size.rows),
-          ),
-          chatGrid(size.cols), // the grid the hosted `ChatView` draws with: its viewport's columns are these
-          scrollGeomRef.current.height,
-          store.getSnapshot().color,
-          store.getSnapshot().toolDisplays,
-          plain,
-        );
+  const liveGeom = (reading?: ReadingReply): ScrollGeometry => {
+    const snapshot = state.session?.store.getSnapshot();
+    if (!snapshot) return scrollGeomRef.current;
+    return transcriptScrollGeometry(
+      readingTranscript(
+        groupToolCalls(
+          snapshot.state.transcript,
+          groups.currentExpanded(),
+          snapshot.toolDisplays,
+          noteMode(groups.mouse, size.cols, size.rows),
+        ),
+        snapshot.state,
+        reading ?? readReply(snapshot, scrollRef.current.reading),
+      ),
+      chatGrid(size.cols), // the grid the hosted `ChatView` draws with: its viewport's columns are these
+      scrollGeomRef.current.height,
+      snapshot.color,
+      snapshot.toolDisplays,
+      plain,
+    );
   };
 
   /** Reduce one non-wheel mouse report into the in-Home chat's selection (2.6.F Step 6) — the same reducer, the same
@@ -1072,7 +1083,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     );
     const grid = chatGrid(size.cols);
     const rows = transcriptRows(
-      transcript,
+      readingTranscript(transcript, snapshot.state, readReply(snapshot, scrollRef.current.reading)),
       grid,
       snapshot.color,
       snapshot.toolDisplays,
@@ -1136,10 +1147,14 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
 
   /** One wheel notch. Kept beside `routeSelection` so the two mouse verbs read alike. */
   const routeWheel = (direction: 'up' | 'down'): void => {
-    const geom = liveGeom();
     const motion = direction === 'up' ? 'line-up' : 'line-down';
-    let next = scrollRef.current;
-    for (let i = 0; i < WHEEL_LINES; i += 1) next = reduceScroll(next, motion, geom);
+    const next = moveTranscript(
+      scrollRef.current,
+      motion,
+      WHEEL_LINES,
+      state.session?.store.getSnapshot(),
+      liveGeom,
+    );
     applyScroll(gestureActiveRef.current ? { ...next, following: false } : next);
     dragAutoScroll.wheel();
   };
@@ -1456,7 +1471,15 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       }
       const motion = scrollMotionForKey(key);
       if (motion !== undefined) {
-        applyScroll(reduceScroll(scrollRef.current, motion, liveGeom()));
+        applyScroll(
+          moveTranscript(
+            scrollRef.current,
+            motion,
+            1,
+            state.session?.store.getSnapshot(),
+            liveGeom,
+          ),
+        );
         return;
       }
     }

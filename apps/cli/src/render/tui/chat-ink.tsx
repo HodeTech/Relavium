@@ -302,7 +302,7 @@ import { DecisionLegend } from './decision-legend.js';
 import { exitRow as renderExit, noticeWithExit, sentenceRow } from './legend-row.js';
 import { TranscriptViewport } from './transcript-viewport.js';
 import { clipLine } from './sheet-frame.js';
-import { displayWidth, wrapText, wrapWords } from './viewport.js';
+import { displayWidth, wrapText, wrapWords, type DisplayLine } from './viewport.js';
 import {
   groupToolCalls,
   noteMode,
@@ -328,6 +328,13 @@ import {
   type ViewportGeometry,
   type ScrollState,
 } from './scroll.js';
+import {
+  readReply,
+  readingTranscript,
+  moveTranscript,
+  withReading,
+  type ReadingReply,
+} from './live-reply.js';
 import type { DelegationSnapshot, ReasoningEffort } from '@relavium/shared';
 import {
   AgentsPanel,
@@ -1590,10 +1597,53 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // The element AND the rows it takes: the live region is bounded as a whole (`liveRegionRows`), and what the busy line takes is what the tool calls
   // and the reasoning panel above it have left.
   const waitingForApproval = awaitingApprovalMs !== undefined;
+  const streamInViewport =
+    running &&
+    props.viewport !== undefined &&
+    props.markdown !== undefined &&
+    !props.displaySuspended &&
+    !props.busyCommand &&
+    !state.compacting &&
+    !waitingForApproval &&
+    state.liveTokens.length > 0;
+  const following = props.viewport?.scroll.following;
+  const streamingRows = useMemo((): readonly DisplayLine[] | undefined => {
+    if (!streamInViewport || !following || !props.markdown || !viewportRows) return undefined;
+    const columns = Math.max(1, Math.min(CHAT_PROSE_COLUMNS, grid.content));
+    const tail = color
+      ? props.markdown.tail(columns, viewportRows)
+      : props.markdown.plainTail(columns, viewportRows);
+    return tail.map((row) => ({ ...screenStreamRow(row), style: 'assistant' }));
+  }, [
+    streamInViewport,
+    following,
+    props.markdown,
+    state.liveTokens,
+    state.turnText.length,
+    viewportRows,
+    color,
+    grid.content,
+  ]);
   const busy = useMemo((): { readonly node: ReactElement; readonly rows: number } | undefined => {
     if (!running || (marginForm === 'word' && grid.columns < INLINE_ROLE_COLUMNS)) return undefined;
     const spinner = plain ? glyphOf('running', true) : spinnerFrame(tick);
     const dots = plain ? '...' : '…';
+    if (streamInViewport) {
+      const guidance = following ? 'PgUp to read' : 'Ctrl+End to follow';
+      const footer = hideLiveStopHint
+        ? guidance
+        : legend([{ text: guidance }], STOP_THE_TURN, plain);
+      return {
+        rows: 1,
+        node: (
+          <ContentColumn grid={chromeGrid} budget="content">
+            <Text {...dimProps(color)} wrap="truncate-end">
+              {spinner} {footer}
+            </Text>
+          </ContentColumn>
+        ),
+      };
+    }
     if (
       answerSpace === 1 &&
       !props.displaySuspended &&
@@ -1743,6 +1793,8 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     };
   }, [
     running,
+    streamInViewport,
+    following,
     grid.columns,
     plain,
     props.displaySuspended,
@@ -1788,13 +1840,18 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           props.toolDisplays,
           noteMode(mouse, viewport.cols, props.terminalRows ?? viewport.rows),
         );
+  const displayedTranscript = readingTranscript(
+    presentedTranscript,
+    state,
+    streamInViewport && !following ? props.viewport?.scroll.reading : undefined,
+  );
   const wrappedTranscript = useMemo(
     () =>
       fullScreen
-        ? transcriptRows(presentedTranscript, grid, color, props.toolDisplays, undefined, plain)
+        ? transcriptRows(displayedTranscript, grid, color, props.toolDisplays, undefined, plain)
         : undefined,
     // `grid` is rebuilt every render; its content width is what the rows depend on.
-    [fullScreen, grid.content, presentedTranscript, color, props.toolDisplays, plain],
+    [fullScreen, grid.content, displayedTranscript, color, props.toolDisplays, plain],
   );
   // A durable host always supplies its own verified label. A transcript
   // preview without a host has no editable or persisted name.
@@ -1811,7 +1868,9 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // row of the turn is the content column's, and the margin beside it is blank, so nothing the model wrote can stand where a mark does.
   // Full-screen the live region is ONE budget (`liveRegionRows`): the busy line or the answer and the interrupt note keep their rows, and the tool calls
   // and the reasoning panel above them are cut to what is left (`maxTopRows`), so the rule, the status line and the hint stay on the frame.
-  const maxTopRows = busy === undefined ? undefined : Math.max(0, frameBudget - busy.rows);
+  // A large tool batch must leave the actual answer readable. LiveTurn keeps a count and /details on overflow.
+  const liveBudget = streamInViewport ? Math.min(4, frameBudget) : frameBudget;
+  const maxTopRows = busy === undefined ? undefined : Math.max(0, liveBudget - busy.rows);
   const liveTurn = useMemo(
     () =>
       busy === undefined ? undefined : (
@@ -1885,6 +1944,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
       ) : (
         <TranscriptViewport
           lines={wrappedTranscript}
+          live={streamingRows}
           grid={grid}
           color={color}
           scroll={viewport.scroll}
@@ -1892,9 +1952,23 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           onMeasure={viewport.onMeasure}
           terminalRows={viewport.rows}
           onDisplay={(firstRow, endRow, measuredWidth) => {
+            // Only completed entries participate in host actions and delivery acknowledgements.
+            const history =
+              displayedTranscript === presentedTranscript
+                ? wrappedTranscript
+                : transcriptRows(
+                    presentedTranscript,
+                    grid,
+                    color,
+                    props.toolDisplays,
+                    undefined,
+                    plain,
+                  );
+            firstRow = Math.min(firstRow, history.length);
+            endRow = Math.min(endRow, history.length);
             viewport.onToolFrame?.({
               source: state.transcript,
-              lines: wrappedTranscript,
+              lines: history,
               firstRow,
               endRow,
               measuredWidth,
@@ -2628,8 +2702,9 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     setSelection(next);
   };
   const applyScroll = (next: ScrollState): void => {
-    scrollRef.current = next;
-    setScroll(next);
+    const updated = withReading(next, scrollRef.current, props.store.getSnapshot());
+    scrollRef.current = updated;
+    setScroll(updated);
   };
   // NOTE (ADR-0068 §c force-scroll override): a per-tool approval prompt / human gate must never be HIDDEN by a
   // paused scroll. In this layout it inherently cannot be — the Ctrl+Y/Ctrl+G/Ctrl+N prompt renders in the FIXED live region
@@ -3513,20 +3588,26 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
    * geometry (`top`/`left` — where the box sits in ink's frame) plus the LIVE wrap (`totalLines`/`height`), so a
    * drag during a streaming turn reduces against the transcript as it is now, not as it was at the last commit.
    */
-  const chatLiveGeom = (): ScrollGeometry =>
-    transcriptScrollGeometry(
-      groupToolCalls(
-        props.store.getSnapshot().state.transcript,
-        groups.currentExpanded(),
-        props.store.getSnapshot().toolDisplays,
-        noteMode(groups.mouse, windowSize.columns, windowSize.rows),
+  const chatLiveGeom = (reading?: ReadingReply): ScrollGeometry => {
+    const snapshot = props.store.getSnapshot();
+    return transcriptScrollGeometry(
+      readingTranscript(
+        groupToolCalls(
+          snapshot.state.transcript,
+          groups.currentExpanded(),
+          snapshot.toolDisplays,
+          noteMode(groups.mouse, windowSize.columns, windowSize.rows),
+        ),
+        snapshot.state,
+        reading ?? readReply(snapshot, scrollRef.current.reading),
       ),
       chatGrid(windowSize.columns), // the grid `ChatView` draws with: its viewport's columns are these
       scrollGeomRef.current.height,
-      props.store.getSnapshot().color,
-      props.store.getSnapshot().toolDisplays,
+      snapshot.color,
+      snapshot.toolDisplays,
       plain,
     );
+  };
 
   const selectionGeometry = () => {
     const measured = scrollGeomRef.current;
@@ -3627,7 +3708,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     );
     const grid = chatGrid(windowSize.columns);
     const rows = transcriptRows(
-      transcript,
+      readingTranscript(transcript, snapshot.state, readReply(snapshot, scrollRef.current.reading)),
       grid,
       snapshot.color,
       snapshot.toolDisplays,
@@ -3897,10 +3978,14 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         if (mouse !== undefined && !pointerBlocked(liveOverlays())) {
           if (mouse.kind === 'wheel') {
             groups.cancelClick();
-            const geom = chatLiveGeom();
             const motion = mouse.direction === 'up' ? 'line-up' : 'line-down';
-            let next = scrollRef.current;
-            for (let i = 0; i < WHEEL_LINES; i += 1) next = reduceScroll(next, motion, geom);
+            const next = moveTranscript(
+              scrollRef.current,
+              motion,
+              WHEEL_LINES,
+              props.store.getSnapshot(),
+              chatLiveGeom,
+            );
             applyScroll(gestureActiveRef.current ? { ...next, following: false } : next);
             dragAutoScroll.wheel();
           } else {
@@ -4201,7 +4286,9 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       // which lags by up to a commit (Step-4b-2 Sonnet review).
       const motion = scrollMotionForKey(key);
       if (motion !== undefined) {
-        applyScroll(reduceScroll(scrollRef.current, motion, chatLiveGeom()));
+        applyScroll(
+          moveTranscript(scrollRef.current, motion, 1, props.store.getSnapshot(), chatLiveGeom),
+        );
         return;
       }
     }
@@ -4463,7 +4550,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       noteMode(groups.mouse, windowSize.columns, windowSize.rows),
     );
     const lines = transcriptRows(
-      transcript,
+      readingTranscript(transcript, snapshot.state, readReply(snapshot, scrollRef.current.reading)),
       chatGrid(windowSize.columns),
       snapshot.color,
       snapshot.toolDisplays,

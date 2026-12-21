@@ -12,6 +12,8 @@ import { clampOffset, maxOffset } from './viewport.js';
  * ScrollState} like they hold the editor / palette state and feed the live geometry.
  */
 export interface ScrollState {
+  /** Only held while reading a running reply. */
+  readonly reading?: import('./live-reply.js').ReadingReply;
   /** The top display-line index shown when NOT following. Ignored while `following` (the view is pinned to the tail,
    *  whose offset is derived from the live geometry — see {@link effectiveOffset}). */
   readonly offset: number;
