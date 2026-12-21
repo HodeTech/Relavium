@@ -18,7 +18,11 @@ Node executable that started Relavium matched the [current-project profile](../.
 Its ad hoc signature failed the specific publisher check in the
 [confinement provider](../../../../apps/cli/src/engine/tool-host/confinement/provider.ts).
 The CLI and ordinary chat still worked. Never infer this diagnosis from
-the package manager, directory name or version alone.
+the package manager, directory name or version alone. The current
+`node-launch-unverified` reason covers multiple checks. A single nonzero
+exit from combined integrity and publisher verification cannot establish
+a missing signature. Distinguish a definitive signature rejection from
+a failed checking tool. Reserve any issuer claim for positive evidence.
 
 Use the normal two-step Doctor popup. At 80×24, keep the consequence,
 reason and action visible together. Here and below, examples use English
@@ -29,7 +33,7 @@ product copy.
 ✓ Checks   › Detail
 
 ! Auto can’t run isolated Node tests in this project
-  This copy doesn’t carry the official Node.js signature.
+  This copy didn’t pass the official Node.js signature check.
   Chat still works. You can keep your current Node setup.
 
   Check this Mac first. Nothing will be downloaded.
@@ -107,7 +111,8 @@ flowchart TD
    guarded save requires reading the full report, Enter to arm and a
    fresh `Ctrl+Y` to save. Keep the reviewed choice identifiable on the
    confirmation line. A previous key, paste, repeat or resize cannot
-   confirm this review. Preserve the existing grant and check its revision. Changing a selection can stop pending launches or
+   confirm this review. Preserve the existing grant and check its revision.
+   Changing a selection can stop pending launches or
    writes under the previous revision. Disclose this before committing.
 7. **Verify the result.** Show the saved choice and effective state
    separately. Refresh the project, global preference and host readiness.
@@ -131,7 +136,7 @@ Offer the settings route in text if the host cannot transfer focus.
 | Checkout identity changed | **Review access for this checkout**. Reopen the existing project review. Transfer neither the old grant nor its runtime selection. |
 | Grant missing or global switch off | **Review project access** or **Enable for new chats**. Reuse each existing disclosure and confirmation separately. State when a new chat is required. |
 | Missing file, stale path or incompatible Node running the CLI | **Find Node**. An explicit project choice can repair the runtime even if the CLI uses another version. Never disable this route just because the grant editor is blocked. |
-| Publisher requirement conclusively failed | Use the opening frame. Keep certificate identifiers out of the main view. |
+| Official signature check conclusively failed | Use the opening frame. Keep certificate identifiers out of the main view. |
 | Signed executable with a proven version mismatch | Show both versions and **Find Node**. A directory name alone proves neither. |
 | Probe, helper or signature tool unavailable, timed out or inconclusive | **Couldn’t finish checking Node**. Offer **Check again** and local details. Never claim a bad signature or recommend a download solely from an inconclusive check. |
 | Git, other file roots, isolation policy or project preparation blocked | Name the actual blocker and its remedy. Replacing Node cannot correct it. |
@@ -149,9 +154,20 @@ earlier prerequisite. An explicit check before a grant uses synthetic
 inputs only.
 
 Keep **Use Relavium’s Node** and withdrawal independently reachable.
-A reset to an unusable default must explain which calls will stop. The
-existing default can be restored without running it or requiring a
-successful probe. Withdrawal must work even if the selected path vanished.
+Before a reset or withdrawal, explain its effect on open and future
+chats. A session that observed the grant stops covered calls when the
+requirement cannot be met, including after withdrawal. A fresh chat with
+no grant follows the ordinary Auto policy and can run commands without
+isolation. Explain this distinction before withdrawal. Restore the
+default without requiring it to pass a probe. Withdrawal must work even
+if the selected path vanished.
+
+**No change.** After checking identity and revision, compare the actual
+setting, including whether it follows Relavium or pins a file. Rechecking
+an unchanged setting never writes, rotates the revision or interrupts
+pending work. If the operator pins the path currently used by the default,
+explain that future launches will keep the chosen path. This is a change
+and needs review.
 
 ## Constraints for implementation
 
@@ -160,9 +176,9 @@ successful probe. Withdrawal must work even if the selected path vanished.
 [project storage](../../../../apps/cli/src/engine/tool-host/confinement/macos-current-project.ts)
 and the confinement provider. No core, model, workflow, agent, package
 dependency, shell configuration or machine-output contract change. Keep
-the existing public reason codes and severity in shell and JSON output. Carry typed local evidence for the
-interactive explanation. Share it with Permissions and Mode without
-repeating the setup page there. Preserve the [current approval and execution rules](../../../decisions/0185-confine-eligible-commands-from-the-current-project.md).
+the existing public reason codes and severity in shell and JSON output.
+Carry typed local evidence for the interactive explanation. Share it with
+Permissions and Mode without repeating the setup page there. Preserve the [current approval and execution rules](../../../decisions/0185-confine-eligible-commands-from-the-current-project.md).
 
 **Refresh and scope.** The [quick check](../../../../apps/cli/src/chat/doctor-host.ts)
 currently reuses cached state. On explicit `r` at Checks for a retryable
@@ -237,7 +253,8 @@ before shipping download support.
 - Keep a verified copy reusable across projects. Cancel before publication
   removes only the owned partial data. After publication, say **Downloaded
   · No project change** until separately saved. A concurrent publication
-  needs fresh verification. Keep a reviewed **Remove downloaded copy**
+  needs fresh verification. On returning from Doctor, check the retained
+  copy before offering another download. Keep a reviewed **Remove downloaded copy**
   action for owned, unused installations. Show affected scope. Refuse
   removal if any references, active users or ownership are uncertain.
   Never remove an externally selected file. Require cross-process use and
@@ -269,8 +286,9 @@ output out of Doctor copies, diagnostics, saved chat, logs and model input.
 ## Acceptance before implementation can ship
 
 - [ ] Reproduce matching version plus failed publisher check, correct publisher
-  plus wrong version, unknown failure and a healthy control. Only the first
-  gets the signature explanation. A normal startup performs zero additional
+  plus wrong version, damaged signed file, inconclusive helper failure
+  and a healthy control. Only a proven signature failure gets the signature
+  explanation. A normal startup performs zero additional
   scans or downloads. Setup shows feedback within 150 ms on the reference Mac.
   Demonstrate that retry after a timeout with the same selection and grant
   runs a new local check. Toggle the global switch both ways without
@@ -283,15 +301,21 @@ output out of Doctor copies, diagnostics, saved chat, logs and model input.
   selection, duplicate paths and a changed candidate. No verified local
   path needs a download. Check mismatched launching Node with access off,
   a revoked grant in another terminal, two projects and a stale review.
+  Repeat the same selection and reset with concurrent work. Assert the
+  same revision. Separately review switching from default to a pinned path.
 - [ ] Exercise download eligibility, two separate confirmations, network
   refusal, interruption, invalid content, disk exhaustion, concurrent copies,
   stale metadata, withdrawal after download, cleanup failure, reset and
-  removal while in use. Verify
-  the destination, existing Node and previous selection after every failure.
+  removal while in use. Cancel selection after a successful download,
+  reopen setup from Doctor and reuse the verified copy with no second
+  transfer. Verify the destination, existing Node and previous selection
+  after every failure.
 - [ ] In an isolated fixture on a qualified Mac, save, reopen and check an
   eligible explicit test on user request. Observe private preparation and
-  enforced stop after withdrawal. No automatic replay. Unsupported profiles
-  offer no ineffective setup. No project tests run during the walkthrough.
+  enforced stop after withdrawal in the session that observed the grant.
+  Check ordinary Auto policy separately in a fresh session without a
+  grant. No automatic replay. Unsupported profiles offer no ineffective
+  setup. No project tests run during the walkthrough.
 - [ ] Run workspace lint, strict type checks, tests, build, compiled CLI
   smoke and popup fixtures. Require two review rounds and separate D64
   security review for the executable and network boundaries. Update the

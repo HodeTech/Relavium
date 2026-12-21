@@ -124,7 +124,7 @@
           <h2>/doctor <i></i><span>from Home · step 2 of 2</span></h2>
           <div class="rail">✓ Checks &nbsp; <strong>› Detail</strong></div>
           <h3 class="warn">! Auto can’t run isolated Node tests in this project</h3>
-          <p>This copy doesn’t carry the official Node.js signature.<br>
+          <p>This copy didn’t pass the official Node.js signature check.<br>
           Chat still works. You can keep your current Node setup.</p>
           <p>Check this Mac first. Nothing will be downloaded.</p>
           <div class="legend">
@@ -146,7 +146,7 @@
           <h2>Node for confined tests <i></i><span>from Home · step 1 of 3</span></h2>
           <div class="rail"><strong>› Choose</strong> &nbsp; Review &nbsp; Result</div>
           <p>No verified copy found in the locations checked.</p>
-          <div class="sub">Current · Relavium’s Node · Official signature missing</div>
+          <div class="sub">Current · Relavium’s Node · Signature check failed</div>
           <p class="sub">These tests require the official Node 22.23.1 on this Mac.<br>
           Your terminal will keep using its current Node.</p>
           <a class="item chosen" href="#download">› Review download <span>nodejs.org · Apple silicon</span></a>
@@ -200,7 +200,7 @@
         <section id="downloaded" tabindex="-1" aria-label="Review downloaded Node">
           <h2>Node for confined tests <i></i><span>from Home · step 2 of 3</span></h2>
           <div class="rail">✓ Choose &nbsp; <strong>› Review</strong> &nbsp; Result</div>
-          <h3 class="ok">✓ Downloaded and verified · Node 22.23.1</h3>
+          <h3 class="ok">✓ Verified private copy · Node 22.23.1</h3>
           <p>Use this copy for isolated tests across this project’s chats?</p>
           <div class="facts">
             <span>Project</span>/Users/demo/Projects/Atlas
@@ -252,10 +252,32 @@
         <section id="options" tabindex="-1" aria-label="Choose a local copy">
           <h2>Node for confined tests <i></i><span>from Home · step 1 of 3</span></h2>
           <div class="rail"><strong>› Choose</strong> &nbsp; Review &nbsp; Result</div>
-          <p class="warn">Current · Required publisher signature missing</p>
+          <p class="warn">Current · Signature check failed</p>
           <a class="item chosen" href="#local">› Node 22.23.1 · nvm <span>Verified</span></a>
-          <a class="item" href="#doctor">Keep current choice <span>Tests unavailable</span></a>
-          <div class="legend"><a href="#local">Enter review</a><a href="#closed">[Ctrl+C] close</a><a href="#doctor">Esc back</a></div>
+          <a class="item" href="#doctor-found">Keep current choice <span>Tests unavailable</span></a>
+          <div class="legend"><a href="#local">Enter review</a><a href="#closed">[Ctrl+C] close</a><a href="#doctor-found">Esc back</a></div>
+        </section>
+
+        <section id="doctor-found" tabindex="-1" aria-label="Doctor warning">
+          <h2>/doctor <i></i><span>from Home · step 2 of 2</span></h2>
+          <div class="rail">✓ Checks &nbsp; <strong>› Detail</strong></div>
+          <h3 class="warn">! Auto can’t run isolated Node tests in this project</h3>
+          <p>This copy didn’t pass the official Node.js signature check.<br>
+          Chat still works. You can keep your current Node setup.</p>
+          <p>Review the compatible copy found on this Mac.</p>
+          <div class="legend">
+            <a href="#local"><kbd>Enter</kbd> review copy</a>
+            <a href="#closed"><kbd>[Ctrl+C]</kbd> close</a>
+            <a href="#checks-found"><kbd>Esc</kbd> back</a>
+          </div>
+        </section>
+
+        <section id="checks-found" tabindex="-1" aria-label="Doctor checks">
+          <h2>/doctor <i></i><span>from Home · step 1 of 2</span></h2>
+          <div class="rail"><strong>› Checks</strong> &nbsp; Detail</div>
+          <div class="ok">✓ Project access granted</div>
+          <a class="item chosen" href="#doctor-found">› Confinement <span class="warn">Node needs attention</span></a>
+          <div class="legend"><a href="#doctor-found">Enter details</a><a href="#closed">Esc close</a></div>
         </section>
 
         <section id="offline" tabindex="-1" aria-label="Download failed offline">
@@ -319,7 +341,29 @@
           <h3>Downloaded · No project change</h3>
           <p>Relavium kept a verified copy for later. Auto still can’t run isolated Node tests in Atlas.</p>
           <a class="item chosen" href="#downloaded">› Review downloaded copy <span>Node 22.23.1</span></a>
-          <div class="legend"><a href="#downloaded">Enter review</a><a href="#closed">[Ctrl+C] close</a><a href="#doctor">Esc back</a></div>
+          <div class="legend"><a href="#downloaded">Enter review</a><a href="#closed-kept">[Ctrl+C] close</a><a href="#doctor-saved">Esc back</a></div>
+        </section>
+
+        <section id="doctor-saved" tabindex="-1" aria-label="Doctor warning">
+          <h2>/doctor <i></i><span>from Home · step 2 of 2</span></h2>
+          <div class="rail">✓ Checks &nbsp; <strong>› Detail</strong></div>
+          <h3 class="warn">! Auto can’t run isolated Node tests in this project</h3>
+          <p>This copy didn’t pass the official Node.js signature check.<br>
+          Chat still works. You can keep your current Node setup.</p>
+          <p>Recheck your downloaded copy and review it for Atlas.</p>
+          <div class="legend">
+            <a href="#downloaded"><kbd>Enter</kbd> review copy</a>
+            <a href="#closed-kept"><kbd>[Ctrl+C]</kbd> close</a>
+            <a href="#checks-saved"><kbd>Esc</kbd> back</a>
+          </div>
+        </section>
+
+        <section id="checks-saved" tabindex="-1" aria-label="Doctor checks">
+          <h2>/doctor <i></i><span>from Home · step 1 of 2</span></h2>
+          <div class="rail"><strong>› Checks</strong> &nbsp; Detail</div>
+          <div class="ok">✓ Project access granted</div>
+          <a class="item chosen" href="#doctor-saved">› Confinement <span class="warn">Node needs attention</span></a>
+          <div class="legend"><a href="#doctor-saved">Enter details</a><a href="#closed-kept">Esc close</a></div>
         </section>
 
         <section id="ready" tabindex="-1" aria-label="Successful project selection">
@@ -421,7 +465,7 @@
       </div>
     </main>
     <footer>
-      <span>Click an action or use Tab and Enter. Key labels show the intended terminal controls.</span>
+      <span>Click an action or focus a link and press Enter. Key labels show the proposed terminal controls.</span>
       <a href="#doctor">Restart preview</a>
       <span>Illustrative paths, versions and sizes. This page runs offline and changes nothing.</span>
     </footer>
