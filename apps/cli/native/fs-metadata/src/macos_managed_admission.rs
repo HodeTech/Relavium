@@ -1874,3 +1874,41 @@ pub fn release_macos_managed_admission(handle: External<ManagedAdmissionHandle>)
         Err(_) => false,
     }
 }
+
+#[cfg(test)]
+mod node_setup_tests {
+    use super::*;
+
+    #[test]
+    fn diagnostic_is_async_and_rejects_expired_or_noncanonical_inputs() {
+        // The JS host awaits a worker. Keeping the export asynchronous lets the
+        // popup handle cancellation while the native task checks its deadline.
+        let _: fn(String, String, u32) -> AsyncTask<CheckNodeRuntime> = check_macos_node_runtime;
+        for (executable, deadline) in [
+            ("/usr/bin/true", Instant::now()),
+            ("relative/node", Instant::now() + MAX_WORK_TIME),
+            ("/tmp/../node", Instant::now() + MAX_WORK_TIME),
+        ] {
+            let mut check = CheckNodeRuntime {
+                executable: executable.into(),
+                image: "/unread/node".into(),
+                deadline,
+            };
+            assert!(check.compute().is_err());
+        }
+    }
+
+    #[test]
+    fn private_copy_transition_requires_the_right_directory_and_direction() {
+        let root = "/Users/example/Library/Application Support/Relavium/Test Runtimes/22.24.0";
+        let id = "01234567-89ab-cdef-0123-456789abcdef";
+        for (parent, name, publish) in [
+            ("/Users/example", format!(".stage-{id}"), true),
+            (root, format!(".removing-{id}"), true),
+            (root, format!(".stage-{id}"), false),
+            (root, ".stage-subdir/other".into(), true),
+        ] {
+            assert!(move_macos_test_runtime(parent.into(), name, String::new(), publish).is_err());
+        }
+    }
+}
