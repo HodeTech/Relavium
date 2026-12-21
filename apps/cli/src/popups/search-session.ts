@@ -111,7 +111,7 @@ function routes(
                 : 'Limited free access';
   const readiness = state.route === 'exa-api' ? state.keyed?.readiness : state.readiness;
   const status =
-    state.recovery && !state.publicSearch?.active
+    state.recovery && state.offReview && state.publicSearch?.enable
       ? 'Permission store changed · Review account-free Search'
       : state.publicSearch?.active
         ? state.readiness === 'model'
@@ -190,7 +190,15 @@ function routes(
               : 'Saved · inactive',
       })) ?? []),
       ...(state.autoUnknown
-        ? [{ id: 'check-auto', label: 'Cannot read Auto permissions', detail: 'Check access' }]
+        ? [
+            {
+              id: 'check-auto',
+              label: state.recovery
+                ? 'Cannot read MCP Auto permissions'
+                : 'Cannot read Auto permissions',
+              detail: 'Check access',
+            },
+          ]
         : []),
       ...(state.offReview ? [{ id: 'off', label: 'Turn off search', detail: 'This project' }] : []),
       ...(readiness === 'plan' && actions?.ask
@@ -458,7 +466,7 @@ export function openSearchSession(
           ? [
               'The identity of the local permission store changed.',
               'Previous permissions stay blocked. Only account-free Search can be enabled here.',
-              'Saved keys, page access and MCP connections are unchanged.',
+              'Saved search keys, page reads and attached MCP tools remain unavailable.',
             ]
           : []),
         'Exa MCP · No account. The service receives your phrase as query and objective for five results.',

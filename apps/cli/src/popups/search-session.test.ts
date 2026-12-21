@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { McpDiscovery } from '@relavium/mcp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createNetworkSession } from '../mcp/network-session.js';
+import { keyedSession } from '../web/keyed-session.js';
 import { createStartingModeRuntime } from '../chat/starting-mode.js';
 import { McpRegistrationRestrictedError } from '../config/write.js';
 import * as registration from '../mcp/registration-review.js';
@@ -327,6 +329,45 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
       ui.host.dispose();
     }
   });
+
+  it.each([true, false])(
+    'can refuse or withdraw recovery while offline (previously enabled %s)',
+    (enabled) => {
+      changeStore();
+      const runtime = createStartingModeRuntime(loadChatConfig(context), true);
+      const profiles = { ...policy.profiles, publicWeb: true as const };
+      const network = createNetworkSession(
+        profiles,
+        policy.recipients(),
+        runtime.authority.explicit('ask'),
+      );
+      const tool = keyedSession(
+        context,
+        {
+          current: () => true,
+          noninteractive: () => false,
+          egress: undefined,
+        },
+        network,
+        true,
+      );
+      expect(tool.available()).toBe(false);
+      if (enabled) {
+        readGuidedSetup(
+          context,
+          { assertAdmitting: accept },
+          { ...policy, profiles },
+        ).publicSearch?.enable?.();
+        expect(tool.available()).toBe(true);
+      }
+      const offline = readGuidedSetup(context, { assertAdmitting: accept });
+      expect(offline.offReview).toBeDefined();
+      offline.offReview?.publish();
+      expect(projectSearch(context).value?.route).toBe('disabled');
+      expect(tool.available()).toBe(false);
+      expect(connect).not.toHaveBeenCalled();
+    },
+  );
 
   it('refuses a stale recovery after the original store returns', () => {
     const file = changeStore();

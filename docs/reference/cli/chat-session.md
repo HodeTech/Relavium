@@ -1315,6 +1315,17 @@ Send another message only if you need more research. Changing
 permissions or switching to Auto does not increase these
 [allowances](command-permissions.md#interactive-network-actions).
 
+**Permission store changed** means the previous local permissions
+cannot be verified against this file. No search has been sent.
+Open `/settings web`, press `s` and select **Without an account** to
+review a fresh project choice. Confirm with Ctrl+Y after reading the
+review. Or choose **Turn off search**. The previous journal and saved
+keys remain intact. This [recovery](../shared-core/database-schema.md#mcp-authority-store--mvp-9)
+covers account-free Search only. Page reads, saved accounts and attached
+MCP tools remain unavailable while that mismatch persists. If a chat
+needs a refresh, use **Refresh tools** or open a new built-in chat and
+ask again. The CLI never replays the previous message.
+
 If a configured tool cannot send, check your connection and
 `/permissions`. The chat stays open. Review any uncertain outcome
 before repeating the request.

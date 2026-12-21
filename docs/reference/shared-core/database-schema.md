@@ -2429,6 +2429,16 @@ and project origins under distinct subjects. Bind unattended network
 tools to the approved attachment and current model recipients. A missing
 marker or a stale version cannot authorize a send.
 
+[ADR-0259](../../decisions/0259-review-account-free-search-after-a-store-identity-change.md)
+covers a changed physical store identity. The original store stays closed.
+A fresh account-free Search or Off decision uses a separate private
+`mcp-search-<scope>.db` journal. The scope binds the verified current
+store identity and the recorded identity. The journal has its own file
+identity and the same custody and revision checks. Both journals use the
+same independent project Search marker. A missing or mismatched recovery
+decision requires review. No account, attachment or page permission
+transfers. A different store or project invalidates that choice.
+
 A confirmed account test receives its own attempt identity. Prepare
 before admission, settle only that attempt and retain unresolved work
 on restart. Keep request text, responses, key material and model identity

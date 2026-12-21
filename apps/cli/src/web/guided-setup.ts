@@ -117,11 +117,12 @@ export function readGuidedSetup(
   const stored = choice?.value?.route;
   const route = stored === 'exa-mcp' || stored === 'exa-api' ? stored : undefined;
   const off =
-    choice &&
-    stored !== 'disabled' &&
-    (!recovery || anonymous) &&
-    (anonymous || choice.state !== 'off')
-      ? prepareSearchChoice(context, choice.version, anonymous ? 'disabled' : null)
+    choice && stored !== 'disabled' && (anonymous || choice.state !== 'off')
+      ? prepareSearchChoice(
+          context,
+          choice.version,
+          recovery || anonymous || stored === 'exa-public' ? 'disabled' : null,
+        )
       : undefined;
   const previous =
     route === 'exa-api'
@@ -303,6 +304,14 @@ export function readGuidedSetup(
       },
     };
   }
+  if (recovery)
+    return {
+      ...base,
+      saved: false,
+      selected: false,
+      reason:
+        'Permission store changed. Open Web access in a supported built-in chat to review account-free Search.',
+    };
   return attachment();
 }
 
