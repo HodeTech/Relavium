@@ -1318,8 +1318,8 @@ permissions or switching to Auto does not increase these
 **Permission store changed** means the previous local permissions
 cannot be verified against this file. No search has been sent.
 Open `/settings web`, press `s` and select **Without an account** to
-review a fresh project choice. Confirm with Ctrl+Y after reading the
-review. Or choose **Turn off search**. The previous journal and saved
+review a fresh project choice. Read the full report, press Enter, then
+confirm with Ctrl+Y. Or choose **Turn off search**. The previous journal and saved
 keys remain intact. This [recovery](../shared-core/database-schema.md#mcp-authority-store--mvp-9)
 covers account-free Search only. Page reads, saved accounts and attached
 MCP tools remain unavailable while that mismatch persists. If a chat

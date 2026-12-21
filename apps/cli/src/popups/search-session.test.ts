@@ -369,6 +369,20 @@ describe.skipIf(process.platform === 'win32')('project Search setup', () => {
     },
   );
 
+  it('directs a keyed-only chat to the built-in agent while saved keys are unavailable', () => {
+    changeStore();
+    const view = readGuidedSetup(
+      context,
+      { assertAdmitting: accept },
+      { ...policy, keyedOnly: true, profiles: { ...policy.profiles, publicWeb: true } },
+    );
+    expect(view.reason).toContain('Start a built-in chat');
+    expect(view.reason).not.toContain('Use your search key');
+    expect(view.keyed).toBeUndefined();
+    expect(view.publicSearch).toBeUndefined();
+    expect(view.offReview).toBeDefined();
+  });
+
   it('refuses a stale recovery after the original store returns', () => {
     const file = changeStore();
     const setup = readGuidedSetup(

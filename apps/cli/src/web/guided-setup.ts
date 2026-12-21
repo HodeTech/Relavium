@@ -244,8 +244,9 @@ export function readGuidedSetup(
       ...base,
       saved: false,
       selected: false,
-      reason:
-        'Account-free search needs the built-in chat agent. Use your search key or start a built-in chat.',
+      reason: recovery
+        ? 'Permission store changed. Saved search keys are unavailable. Start a built-in chat to review account-free search.'
+        : 'Account-free search needs the built-in chat agent. Use your search key or start a built-in chat.',
     };
   // A saved MCP attachment and public Search have independent lifetimes.
   // A broken connection must not hide a restrictive project edit.

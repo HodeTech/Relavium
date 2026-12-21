@@ -795,31 +795,48 @@ describe.skipIf(process.platform === 'win32')('selected personal search in Plan'
 });
 
 describe.skipIf(process.platform === 'win32')('public research in a fresh project', () => {
-  it('offers only reviewed account-free Search after the permission journal changes', async () => {
-    const { home, cwd, deps, f, prompts } = await fixture(
-      false,
-      true,
-      [call('recovered', 'web_search', { query }), textTurn(answer)],
-      'fresh',
-    );
-    const context = { home, cwd };
-    prepareSearchChoice(context, projectSearch(context).version, 'disabled').publish(accept);
-    const file = join(home, '.relavium', 'mcp-authority.db');
-    renameSync(file, file + '.original');
-    copyFileSync(file + '.original', file);
-    const setup = readGuidedSetup(context, { assertAdmitting: accept }, f.networkReview);
-    expect(setup.publicSearch?.active).toBe(false);
-    setup.publicSearch?.enable?.();
-    expect(f.sends).toEqual([]);
-    await research(deps, f, 'auto');
-    expect(f.requests[0]?.tools?.find((t) => t.name === 'web_search')?.description).toContain(
-      'account-free',
-    );
-    expect(f.requests[0]?.tools?.some((t) => t.name === 'http_request')).toBe(false);
-    expect(f.sends).toEqual(['web_search_exa']);
-    expect(f.argumentsSent).toEqual([{ query, objective: query, numResults: 5 }]);
-    expect(prompts).not.toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    'rechecks the recovered route at dispatch (original store restored during approval %s)',
+    async (restore) => {
+      let restored = false;
+      const { home, cwd, deps, f, prompts } = await fixture(
+        false,
+        true,
+        [call('recovered', 'web_search', { query }), textTurn(answer)],
+        'fresh',
+        () => {
+          if (restore) {
+            renameSync(file + '.original', file);
+            restored = true;
+          }
+          return Promise.resolve({ outcome: 'approve', scope: 'once' } as const);
+        },
+      );
+      const context = { home, cwd };
+      prepareSearchChoice(context, projectSearch(context).version, 'disabled').publish(accept);
+      const file = join(home, '.relavium', 'mcp-authority.db');
+      renameSync(file, file + '.original');
+      copyFileSync(file + '.original', file);
+      const setup = readGuidedSetup(context, { assertAdmitting: accept }, f.networkReview);
+      expect(setup.publicSearch?.active).toBe(false);
+      setup.publicSearch?.enable?.();
+      expect(f.sends).toEqual([]);
+      await research(deps, f, restore ? 'ask' : 'auto');
+      expect(f.requests[0]?.tools?.find((t) => t.name === 'web_search')?.description).toContain(
+        'account-free',
+      );
+      expect(f.requests[0]?.tools?.some((t) => t.name === 'http_request')).toBe(false);
+      if (restore) {
+        expect(restored).toBe(true);
+        expect(f.mcp.methods).toEqual([]);
+        expect(f.sends).toEqual([]);
+        return;
+      }
+      expect(f.sends).toEqual(['web_search_exa']);
+      expect(f.argumentsSent).toEqual([{ query, objective: query, numResults: 5 }]);
+      expect(prompts).not.toHaveBeenCalled();
+    },
+  );
   it.each(['auto', 'ask', 'accept-edits', 'plan'] as const)(
     'discovers only after admission and reads new sites in %s',
     async (mode) => {
