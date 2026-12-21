@@ -134,6 +134,28 @@ describe.skipIf(!qualified)('Node setup on the qualified current project profile
     });
     expect(await service.detect()).not.toMatchObject({ reason: 'start-failed' });
   });
+  it('keeps an uncertain Git launch stopped only in the affected chat', async () => {
+    await service.close();
+    const open = observeChatProject(workspace, 'one', {}).observation;
+    const build = (id: string) =>
+      createSessionConfinement({
+        workspace,
+        home,
+        currentProject: true,
+        currentProjectObservation: observeChatProject(workspace, id, {}, open).observation,
+      });
+    service = build('one');
+    service.gitRead?.outcomeUnverified?.();
+    await service.close();
+    service = build('one');
+    expect(service.gitRead?.peek()).toMatchObject({ reason: 'start-failed' });
+    await service.detect();
+    expect(service.nodeSetup?.profile()).toBeDefined();
+    await service.close();
+    service = build('two');
+    expect(service.gitRead?.peek()).toBeUndefined();
+  });
+
   it('does not publish an outdated refusal when a selection changes mid-check', async () => {
     await service.detect();
     const other = createCurrentProjectConfinement(home, workspace);
@@ -229,7 +251,7 @@ describe.skipIf(!qualified)('Node setup on the qualified current project profile
       if (!probe?.prepareDownload || !git) throw new Error('Expected Git preflight');
       vi.stubEnv('PATH', workspace);
       try {
-        expect(await probe.prepareDownload(signal)).toBeUndefined();
+        expect(await probe.prepareDownload(signal)).toBe('git-missing');
       } finally {
         vi.unstubAllEnvs();
       }
@@ -240,11 +262,29 @@ describe.skipIf(!qualified)('Node setup on the qualified current project profile
       try {
         expect(await git.detect()).toMatchObject({ reason: 'probe-failed' });
         expect(await git.detect()).toMatchObject({ kind: 'active' });
+        vi.stubEnv('TMPDIR', join(root, 'missing-scratch'));
+        try {
+          expect(await probe.prepareDownload(signal)).toBeUndefined();
+        } finally {
+          vi.unstubAllEnvs();
+        }
+        const first = await probe.prepareDownload(signal);
+        if (typeof first !== 'function') throw new Error('Expected a fresh check');
+        expect(first()).toBe(true);
+        vi.stubEnv('PATH', workspace);
+        try {
+          expect(first()).toBe(false);
+          expect(await probe.prepareDownload(signal)).toBe('git-missing');
+        } finally {
+          vi.unstubAllEnvs();
+        }
+        expect(first()).toBe(false);
         const ready = await probe.prepareDownload(signal);
-        expect(ready?.()).toBe(true);
+        if (typeof ready !== 'function') throw new Error('Expected available Git');
+        expect(ready()).toBe(true);
         git.startFailed();
-        expect(ready?.()).toBe(false);
-        expect(await probe.prepareDownload(signal)).toBeUndefined();
+        expect(ready()).toBe(false);
+        expect(await probe.prepareDownload(signal)).toBe('git-stopped');
         expect(await git.detect()).toMatchObject({ reason: 'start-failed' });
       } finally {
         reserve.mockRestore();

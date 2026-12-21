@@ -190,6 +190,7 @@ type StoppedReason = Extract<
 
 // A host can be replaced inside a single chat. Its stop must survive the
 // replacement without becoming a global failure for unrelated conversations.
+const stoppedProjectGit = new WeakSet<ProjectConfinementObservation>();
 const projectStops = new WeakMap<ProjectConfinementObservation, StoppedReason>();
 
 interface Backend {
@@ -974,7 +975,10 @@ function probeBackend(
     // A completed, inconclusive self-check may be retried. Session-level
     // launch failures and uncertain outcomes remain sticky in stopGit.
     void result.then((reason) => {
-      if (reason === 'probe-failed' && verifiedBackends.get(key) === result)
+      if (
+        (reason === 'probe-failed' || reason === 'start-failed') &&
+        verifiedBackends.get(key) === result
+      )
         verifiedBackends.delete(key);
     });
   }
@@ -1658,7 +1662,7 @@ async function probe(
       wrapped,
     );
     retired = result.retired;
-    if (!retired) return 'probe-failed';
+    if (!retired) return workspaceWrites ? 'probe-failed' : 'start-failed';
     if (
       result.code === 0 &&
       result.verified &&
@@ -1863,7 +1867,11 @@ export function createSessionConfinement(
     let gitState: ConfinementState | undefined =
       options.preference === 'off' ? { kind: 'off' } : undefined;
     let checked: { workspace: Workspace; backend: Backend } | undefined;
-    const peekGit = () => (closed ? unavailable('start-failed') : gitState);
+    const observation = live ? options.currentProjectObservation : undefined;
+    const peekGit = () =>
+      closed || (observation && stoppedProjectGit.has(observation))
+        ? unavailable('start-failed')
+        : gitState;
     const inspectGit = async (): Promise<ConfinementState> => {
       const work = { native, deadline: performance.now() + 3_000 };
       const [root, home] = await Promise.all([
@@ -1894,6 +1902,7 @@ export function createSessionConfinement(
       return { kind: 'active', mechanism: 'seatbelt', version: found.version };
     };
     const stopGit = () => {
+      if (observation) stoppedProjectGit.add(observation);
       gitState = unavailable('start-failed');
     };
     return {
@@ -1908,6 +1917,7 @@ export function createSessionConfinement(
           gitInspection ??= inspectGit()
             .catch(() => unavailable('probe-failed'))
             .then((result) => {
+              if (result.kind === 'unavailable' && result.reason === 'start-failed') stopGit();
               gitState ??= result;
               return peekGit() ?? result;
             });
@@ -1920,8 +1930,11 @@ export function createSessionConfinement(
           basename(command.executable) !== 'git'
         )
           throw new Error('Git read confinement is unavailable.');
-        scratch ??= createScratch(checked.workspace);
-        const ownedScratch = await scratch;
+        const allocation = (scratch ??= createScratch(checked.workspace));
+        const ownedScratch = await allocation.catch((cause: unknown) => {
+          if (scratch === allocation) scratch = undefined;
+          throw cause;
+        });
         const scratchPath = await verifyScratch(ownedScratch);
         return prepareSeatbeltLaunch(
           checked.backend,
@@ -2737,8 +2750,11 @@ export function createSessionConfinement(
     return check;
   }
 
+  let downloadCheck: object | undefined;
   const nodeSetup: NodeRuntimeProbe = {
     async prepareDownload(signal) {
+      const generation = {};
+      downloadCheck = generation;
       const context = currentSetup();
       if (!context || !gitRead) return undefined;
       const cancel = AbortSignal.any([signal, stopSetup.signal, AbortSignal.timeout(3000)]);
@@ -2746,12 +2762,25 @@ export function createSessionConfinement(
       // read-only Git launcher used for inventory, without reading project data.
       const inspect = async () => {
         cancel.throwIfAborted();
+        const path = process.env['PATH'] ?? process.env['Path'];
         const ready = await currentProjectGit(context.workspace.root).availability?.(cancel);
-        const guard = () => currentSetup() === context && gitRead.peek()?.kind === 'active';
+        if (ready === 'missing') return 'git-missing' as const;
+        if (ready === 'unsupported') return 'git-unsupported' as const;
+        const guard = () =>
+          downloadCheck === generation &&
+          currentSetup() === context &&
+          (process.env['PATH'] ?? process.env['Path']) === path &&
+          gitRead.peek()?.kind === 'active';
         return !cancel.aborted && ready === 'ready' && guard() ? guard : undefined;
       };
       const check = queueSetupCheck(() => inspect().catch(() => undefined));
-      return awaitConfinementCheck(() => check, cancel).catch(() => undefined);
+      const result = await awaitConfinementCheck(() => check, cancel).catch(() => undefined);
+      const git = gitRead.peek();
+      if (git?.kind === 'unavailable') {
+        if (git.reason === 'start-failed') return 'git-stopped';
+        if (git.reason === 'nested-sandbox') return 'git-nested';
+      }
+      return result;
     },
     profile() {
       const context = currentSetup();
@@ -3097,6 +3126,8 @@ export function createSessionConfinement(
       const current = live?.status();
       if (current?.kind !== 'granted' || current.revision !== currentProfile?.revision)
         result = unavailable('current-project-grant-changed');
+      else if (gitRead?.peek()?.kind !== 'active')
+        result = unavailable('current-project-git-unverified');
     }
     if (
       result.kind === 'unavailable' &&

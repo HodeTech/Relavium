@@ -94,6 +94,37 @@ describe('Home confinement readiness for new chats', () => {
     await home.close();
   });
 
+  it('forwards Git guidance and invalidates an open download when Home replaces the probe', async () => {
+    const prefs = { nodeTestConfinement: false };
+    const home = homeConfinementReadiness(
+      '/project',
+      prefs,
+      () => ({ nodeTestConfinement: true }),
+      (current) => {
+        const result = probe(active);
+        return {
+          ...result,
+          nodeSetup: {
+            ...result.nodeSetup,
+            prepareDownload: () =>
+              Promise.resolve(current.nodeTestConfinement ? ('git-missing' as const) : () => true),
+          },
+        };
+      },
+    );
+    const signal = new AbortController().signal;
+    const ready = await home.nodeSetup?.prepareDownload?.(signal);
+    if (typeof ready !== 'function') throw new Error('Expected a ready probe');
+    expect(ready()).toBe(true);
+    const pending = home.nodeSetup?.prepareDownload?.(signal);
+    await home.refresh();
+    expect(await pending).toBeUndefined();
+    expect(ready()).toBe(false);
+    expect(await home.nodeSetup?.prepareDownload?.(signal)).toBe('git-missing');
+    await home.close();
+    expect(await home.nodeSetup?.prepareDownload?.(signal)).toBeUndefined();
+  });
+
   it('withholds an old green result and the setup profile after a failed read', async () => {
     const read = vi.fn(() => ({}));
     const home = homeConfinementReadiness('/project', {}, read, () => probe(active));

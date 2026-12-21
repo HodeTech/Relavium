@@ -292,9 +292,13 @@ Hardware model, release date and Apple build number do not select a
 download. A saved private path for the other target
 leads to a new selection. Only its matching process can use or remove it.
 Before offering a download, verify the same confined Git launcher used
-for the inventory with a bounded version check. Hold no snapshot or grant.
-A pending transfer checks its local eligibility again. Retry inconclusive
-prelaunch checks and preserve stops after launch failures.
+for inventory with a version check inside the scan's three-second budget.
+If time runs out after checking candidates, offer to continue with Git.
+Explain a missing or unsupported Git installation, nested sandbox or
+session stop directly in setup. Hold no snapshot or grant. Resolve Git
+and check its version again before connecting and before publishing.
+Retry inconclusive prelaunch checks. If a launch fails or its outcome is
+unknown, preserve the stop across host changes within that chat.
 The [original profile](../../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
 retains only its earlier local compatibility exception for 22.23.1.
 Managed checkouts retain separate qualification.

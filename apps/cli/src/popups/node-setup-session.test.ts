@@ -160,6 +160,24 @@ function rig(
 }
 
 describe('Node for confined tests', () => {
+  it('shows the isolation remedy first and lets the user retry without leaving setup', async () => {
+    const test = rig({
+      ...found,
+      choices: [],
+      gitIssue: new NodeSetupError('git-missing').message,
+      unavailable: 'No approved download is available.',
+    });
+    await tick();
+    expect(test.text()).toContain('Git isolation');
+    expect(test.text()).toContain('Install Git');
+    expect(test.text()).not.toMatch(/doctor|No approved download|Review download/);
+    test.scan.mockResolvedValueOnce(none);
+    test.key(ENTER);
+    await tick();
+    expect(test.text()).toContain('Review download');
+    expect(test.acquire).not.toHaveBeenCalled();
+  });
+
   it.each(['home', 'chat'] as const)(
     'reviews a single local copy and reports the right scope at %s',
     async (origin) => {

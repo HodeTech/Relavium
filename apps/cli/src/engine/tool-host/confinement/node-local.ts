@@ -7,6 +7,14 @@ import { isProtectedPath } from '../fs.js';
 
 import { namesProjectCredentialPath } from './operator-protected-paths.js';
 const failureText = {
+  'git-missing': 'Isolated tests need Git. Install Git 2.32 or newer and restart Relavium.',
+  'git-unsupported':
+    'Git can’t run isolated tests here. Check that Git 2.32 or newer is available, then try again.',
+  'git-stopped': 'Git isolation stopped in this session. Restart Relavium before trying again.',
+  'git-nested':
+    'Git isolation can’t start inside another sandbox. Reopen Relavium in a local terminal.',
+  'git-check':
+    'Couldn’t run Git in isolation. Choose Check again. If this persists, restart Relavium.',
   selection: 'Review this private copy for the current project first.',
   withdrawn: 'This Node release was withdrawn. Choose another copy.',
   file: 'Choose a local executable named node outside the project. Use its full path without links.',

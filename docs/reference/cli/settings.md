@@ -325,9 +325,11 @@ Doctor explains why changing Node cannot enable it. Chat remains available.
   Use the actual executable path. Linked and protected paths are refused.
 - **Review download.** With no suitable local result, an eligible release
   can offer a private copy. Relavium first checks that it can run a
-  read-only Git version check under isolation. If that fails, check Git
-  in `/doctor`, then retry. Read the version, architecture, exact source,
-  size and location. Press **Enter**, then **Ctrl+Y**. Only this step
+  read-only Git version check under isolation. Follow the message here
+  if it fails. Install Git 2.32 or later if needed. For an incomplete
+  check, choose **Continue checking this Mac** or **Check again**.
+  Restart Relavium if isolation stopped in this session. Read the version,
+  architecture, exact source, size and location. Press **Enter**, then **Ctrl+Y**. Only this step
   connects to `nodejs.org`, which sees the request and IP address. No
   project files, conversation or provider credentials accompany it.
   Relavium checks the archive and installs only Node and its license in

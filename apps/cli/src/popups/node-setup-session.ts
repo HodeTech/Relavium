@@ -110,7 +110,8 @@ function architecture(offer: NodeDownload): string {
 function choices(scan: NodeScan, message?: string): PopupContent {
   const rows: PopupListRow[] = [];
   const current = scan.choices.find((item) => item.current);
-  const retryFirst = scan.incomplete || scan.issue?.kind === 'unknown';
+  const retryFirst =
+    scan.gitIssue !== undefined || scan.incomplete || scan.issue?.kind === 'unknown';
   if (retryFirst)
     rows.push(
       scan.more ? { ...RETRY, label: 'Continue checking this Mac', enterVerb: 'continue' } : RETRY,
@@ -148,15 +149,18 @@ function choices(scan: NodeScan, message?: string): PopupContent {
       enterVerb: 'review',
     });
   rows.push(BACK);
-  const heading = retryFirst
-    ? 'Check incomplete · ' + flowLine(scan.incompleteSource ?? 'Check again')
-    : current
-      ? 'Current Node verified'
-      : scan.choices.length === 0
-        ? 'No verified copy found in the locations checked.'
-        : 'Choose a verified copy';
+  const heading = scan.gitIssue
+    ? 'Download unavailable · Git isolation'
+    : retryFirst
+      ? 'Check incomplete · ' + flowLine(scan.incompleteSource ?? 'Check again')
+      : current
+        ? 'Current Node verified'
+        : scan.choices.length === 0
+          ? 'No verified copy found in the locations checked.'
+          : 'Choose a verified copy';
   const lead = [
     message,
+    scan.gitIssue,
     'Current · ' + (scan.currentSource ? flowLine(scan.currentSource) : shortPath(scan.current)),
     current ? undefined : reason(scan.issue),
     current ? undefined : 'Required here · Node ' + scan.versions.join(' or '),

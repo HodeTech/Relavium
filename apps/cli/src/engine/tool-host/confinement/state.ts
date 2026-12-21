@@ -78,7 +78,11 @@ export type NodeCheck =
 
 export interface NodeRuntimeProbe {
   /** Only for a proposed download. Recheck the returned guard through publication. */
-  readonly prepareDownload?: (signal: AbortSignal) => Promise<(() => boolean) | undefined>;
+  readonly prepareDownload?: (
+    signal: AbortSignal,
+  ) => Promise<
+    (() => boolean) | 'git-missing' | 'git-unsupported' | 'git-stopped' | 'git-nested' | undefined
+  >;
   readonly profile: () =>
     | { readonly versions: readonly string[]; readonly home: string }
     | undefined;

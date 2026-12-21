@@ -62,6 +62,7 @@ export interface NodeScan {
   readonly versions: readonly string[];
   readonly download?: NodeDownload;
   readonly unavailable?: string;
+  readonly gitIssue?: string;
   readonly removable?: NodeChoice;
 }
 
@@ -153,6 +154,14 @@ export function createNodeSetup(
       }
     | undefined;
   let retiring: Promise<void> | undefined;
+  async function isolatedGit(signal: AbortSignal) {
+    const result = await probe?.prepareDownload?.(signal);
+    signal.throwIfAborted();
+    if (typeof result !== 'function') throw new NodeSetupError(result ?? 'git-check');
+    if (!result()) throw new NodeSetupError('unavailable');
+    return result;
+  }
+
   function carryForward(r: Review) {
     const batch = continuation;
     continuation = undefined;
@@ -350,22 +359,38 @@ export function createNodeSetup(
         }
       }
       requireReview(signal, r);
-      const incomplete = incompleteSource !== undefined;
+      let gitIssue: string | undefined;
       const removable =
         r.retired?.choice ?? choices.find((choice) => choice.privateCopy && !choice.current);
       let unavailable = 'No approved download is available. Choose an existing file.';
       const offer = releaseOffer(profile.home, profile.versions);
-      if (offer && !incomplete && choices.length === 0) {
+      if (offer && !incompleteSource && choices.length === 0) {
         try {
           if (seen.runtime === offer.path)
             unavailable = 'Reset the missing project choice before downloading another copy.';
           else if (destinationAvailable(profile.home, root)) {
             await directoryTransition();
-            const ready = await probe.prepareDownload?.(signal);
-            if (ready?.()) r.offer = { value: offer, ready };
-            else
-              unavailable =
-                'Couldn’t verify Git for isolated tests. Check /doctor, then try again.';
+            try {
+              const ready = await awaitConfinementCheck(() => isolatedGit(cancel), cancel);
+              r.offer = { value: offer, ready };
+            } catch (error) {
+              signal.throwIfAborted();
+              if (timer.aborted && start < entries.length) {
+                continuation = {
+                  review: r,
+                  next: entries.length,
+                  choices,
+                  issue,
+                  incompleteSource,
+                };
+                incompleteSource = 'Git isolation';
+              } else {
+                gitIssue =
+                  error instanceof NodeSetupError
+                    ? error.message
+                    : new NodeSetupError('git-check').message;
+              }
+            }
           } else unavailable = 'The private copy couldn’t be verified. Choose another file.';
         } catch {
           unavailable = 'Private storage unavailable. Choose an existing file.';
@@ -380,7 +405,8 @@ export function createNodeSetup(
         ...(incompleteSource ? { incompleteSource } : {}),
         versions: profile.versions,
         choices,
-        incomplete,
+        incomplete: incompleteSource !== undefined,
+        ...(gitIssue ? { gitIssue } : {}),
         ...(continuation ? { more: true } : {}),
         ...(issue ? { issue } : {}),
         ...(removable && removable.path !== process.execPath ? { removable } : {}),
@@ -430,6 +456,12 @@ export function createNodeSetup(
       if (!review || offer !== review.value) throw new NodeSetupError('stale');
       delete r.offer;
       const { home, versions } = r.profile;
+      if (!review.ready()) throw new NodeSetupError('unavailable');
+      // Re-resolve the executable and verify its version after the user's
+      // review and after the transfer. Neither a cached sandbox result nor a
+      // successful earlier check establishes that Git is still available.
+      let ready = await isolatedGit(signal);
+      requireReview(signal, r);
       await installRuntime(
         home,
         root,
@@ -438,12 +470,14 @@ export function createNodeSetup(
         progress,
         () => {
           requireReview(signal, r);
-          return review.ready() && releaseOffer(home, versions)?.url === offer.url;
+          return ready() && releaseOffer(home, versions)?.url === offer.url;
         },
         async (path) => {
           const result = await probe.check(path, signal);
           if (result.kind !== 'verified' || result.version !== offer.version)
             throw new NodeSetupError('integrity');
+          if (!ready()) throw new NodeSetupError('unavailable');
+          ready = await isolatedGit(signal);
         },
         lifetime,
         onPublished,

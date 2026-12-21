@@ -163,8 +163,7 @@ describe.skipIf(process.platform === 'win32')('local Node choice and project rev
     },
   );
 
-  it('preflights Git only for a potential download and refuses a stale preflight before connecting', async () => {
-    const network = vi.spyOn(nodeEgressDeps, 'openConnection');
+  function setupWithoutLocalNode() {
     vi.spyOn(install, 'directoryTransition').mockResolvedValue(() => true);
     vi.spyOn(probe, 'profile').mockReturnValue({ home, versions: ['22.24.0'] });
     vi.mocked(probe.check).mockResolvedValue({ kind: 'architecture' });
@@ -177,9 +176,79 @@ describe.skipIf(process.platform === 'win32')('local Node choice and project rev
       peek: () => undefined,
       detect: () => Promise.resolve({ kind: 'off' }),
     });
+    return prepareDownload;
+  }
+
+  it('resumes a Git check interrupted by the shared scan budget without repeating the local scan', async () => {
+    const prepareDownload = setupWithoutLocalNode();
+    const deadline = new AbortController();
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal);
+    prepareDownload.mockImplementationOnce(() => {
+      deadline.abort();
+      return Promise.resolve(undefined);
+    });
+    const partial = await setup.scan(signal);
+    expect(partial).toMatchObject({
+      incomplete: true,
+      more: true,
+      incompleteSource: 'Git isolation',
+    });
+    expect(partial.download).toBeUndefined();
+    expect(partial.gitIssue).toBeUndefined();
+    vi.mocked(probe.check).mockClear();
+    prepareDownload.mockResolvedValue(() => true);
+    const resumed = await setup.scan(signal);
+    expect(resumed.incomplete).toBe(false);
+    expect(resumed.download).toBeDefined();
+    expect(probe.check).not.toHaveBeenCalled();
+  });
+
+  it('explains a missing Git installation and checks again after review before connecting', async () => {
+    const network = vi.spyOn(nodeEgressDeps, 'openConnection');
+    const prepareDownload = setupWithoutLocalNode();
+    prepareDownload.mockResolvedValueOnce('git-missing');
+    const blocked = await setup.scan(signal);
+    expect(blocked.gitIssue).toContain('Install Git');
+    expect(blocked.download).toBeUndefined();
+    prepareDownload.mockResolvedValueOnce(() => true);
+    const { download } = await setup.scan(signal);
+    if (!download) throw new Error('Expected a reviewed offer');
+    prepareDownload.mockResolvedValueOnce('git-missing');
+    await expect(setup.acquire(download, signal, vi.fn())).rejects.toMatchObject({
+      reason: 'git-missing',
+    });
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  it('requires a fresh isolated Git check before publishing a verified download', async () => {
+    const prepareDownload = setupWithoutLocalNode();
+    prepareDownload
+      .mockResolvedValueOnce(() => true)
+      .mockResolvedValueOnce(() => true)
+      .mockResolvedValueOnce('git-stopped');
+    const { download } = await setup.scan(signal);
+    if (!download) throw new Error('Expected a reviewed offer');
+    vi.mocked(probe.check).mockResolvedValueOnce({ kind: 'verified', version: download.version });
+    const publish = vi.fn();
+    vi.spyOn(install, 'installRuntime').mockImplementationOnce(
+      async (_home, _root, _offer, _signal, _progress, eligible, verify) => {
+        expect(eligible()).toBe(true);
+        await verify(candidate);
+        publish();
+      },
+    );
+    await expect(setup.acquire(download, signal, vi.fn())).rejects.toMatchObject({
+      reason: 'git-stopped',
+    });
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it('refuses a stale preflight before connecting', async () => {
+    const network = vi.spyOn(nodeEgressDeps, 'openConnection');
+    const prepareDownload = setupWithoutLocalNode();
     const blocked = await setup.scan(signal);
     expect(blocked.download).toBeUndefined();
-    expect(blocked.unavailable).toContain('Git');
+    expect(blocked.gitIssue).toContain('Git');
     let ready = true;
     prepareDownload.mockResolvedValue(() => ready);
     const { download } = await setup.scan(signal);

@@ -122,9 +122,10 @@ export function homeConfinementReadiness(
               if (unavailable || closed) return undefined;
               const owner = probe;
               const guard = await owner.nodeSetup?.prepareDownload?.(signal);
-              return guard
+              if (unavailable || closed || owner !== probe) return undefined;
+              return typeof guard === 'function'
                 ? () => !unavailable && !closed && owner === probe && guard()
-                : undefined;
+                : guard;
             },
             profile: () => (unavailable || closed ? undefined : probe.nodeSetup?.profile()),
             check: async (path, signal) =>
