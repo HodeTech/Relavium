@@ -1357,7 +1357,7 @@ it.each([
   ['terminal', '90', '32'],
   ['off', undefined, undefined],
 ] as const)(
-  'separates the note, routine search and chat text in %s',
+  'separates notes, free and paid searches, and chat text in %s',
   async (palette, gray, success) => {
     const grid = chatGrid(80);
     const color = palette !== 'off';
@@ -1379,12 +1379,22 @@ it.each([
               outcome: 'success',
               guidedSearch: 'Server text',
             },
+            {
+              id: 'paid',
+              toolId: 'web_search',
+              resolved: true,
+              outcome: 'success',
+              keyedSearch: 'results',
+            },
           ],
         },
         { role: 'assistant', text: 'The reply' },
       ],
       grid,
       color,
+      new Map<string, ToolDisplay>([
+        ['paid', { callId: 'paid', toolId: 'web_search', target: 'Exa API', outcome: 'success' }],
+      ]),
     );
     const mount = mountInk(
       <SurfacePalette.Provider value={palette}>
@@ -1410,9 +1420,31 @@ it.each([
     expect(style(1, 'web_search')).toMatchObject({ fg: gray, dim: false });
     expect(style(1, 'completed')).toMatchObject({ fg: success, dim: false });
     expect(mount.frame()[1]?.trimEnd()).toMatch(/completed$/u);
-    expect(style(3, 'The reply')).toMatchObject({ fg: undefined, dim: false });
+    for (const phrase of ['web_search', 'Sent', 'Results returned', 'May use credits'])
+      expect(style(2, phrase)).toMatchObject({ fg: gray, dim: false });
+    expect(style(2, 'completed')).toMatchObject({ fg: success, dim: false });
+    expect(style(4, 'The reply')).toMatchObject({ fg: undefined, dim: false });
   },
 );
+
+it('keeps paid search progress and retained receipts in tool grey across wraps', () => {
+  const call = { id: 's', toolId: 'web_search', resolved: false };
+  const preview = {
+    callId: call.id,
+    toolId: call.toolId,
+    target: 'Exa API',
+    outcome: 'running',
+  } as const;
+  const done = { ...call, resolved: true, outcome: 'success' } as const;
+  for (const rows of [
+    toolScreenRows(call, preview, 12),
+    toolScreenRows({ ...done, keyedSearch: 'results' }, undefined, 12),
+    toolScreenRows({ ...done, keyedSearch: 'empty' }, undefined, 12),
+  ]) {
+    expect(rows.map((row) => row.text.trim()).join(' ')).toContain('May use credits');
+    expect(rows.every((row) => row.style === 'tool')).toBe(true);
+  }
+});
 
 it('keeps exceptions and unresolved workflow groups at full contrast when wrapped', () => {
   const call = { id: 'r', toolId: 'read_file', resolved: true, outcome: 'success' } as const;
@@ -1420,7 +1452,10 @@ it('keeps exceptions and unresolved workflow groups at full contrast when wrappe
     { reviewed: true },
     { webLimit: 'page' },
     { pageExcerpt: true },
-    { keyedSearch: 'results' },
+    { toolId: 'web_search', keyedSearch: 'results', webLimit: 'search' },
+    { toolId: 'web_search', keyedSearch: 'throttle', outcome: 'failure' },
+    { toolId: 'web_search', keyedSearch: 'timeout', outcome: 'unknown' },
+    { toolId: 'web_search', keyedSearch: 'not-sent', outcome: 'denied' },
     { toolId: 'run_workflow', workflowStatus: 'queued' },
   ] as const) {
     const rows = toolScreenRows({ ...call, ...flag }, undefined, 12);

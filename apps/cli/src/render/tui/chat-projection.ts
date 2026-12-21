@@ -2021,10 +2021,9 @@ function toolLineStyle(
   if (
     call.webLimit ||
     call.pageExcerpt ||
-    call.keyedSearch ||
+    (call.keyedSearch && call.keyedSearch !== 'results' && call.keyedSearch !== 'empty') ||
     call.networkNotSent ||
-    (call.guidedSearch && call.guidedSearch !== 'Server text') ||
-    (call.toolId === 'web_search' && display?.target === 'Exa API')
+    (call.guidedSearch && call.guidedSearch !== 'Server text')
   )
     return 'notice';
   return 'tool';
