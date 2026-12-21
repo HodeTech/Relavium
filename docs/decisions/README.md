@@ -306,6 +306,7 @@ to reflect ADR-0220 of 2026-12-14.
 | 0264 | [Qualify Node 22.24.0 for guided current-project setup](0264-qualify-node-22-24-for-guided-current-project-setup.md) | Superseded by 0265 | 2026-12-21 |
 | 0265 | [Check Node setup by host capability](0265-check-node-setup-by-host-capability.md) | Accepted | 2026-12-21 |
 | 0266 | [Separate command isolation from approval](0266-separate-command-isolation-from-approval.md) | Accepted | 2026-12-22 |
+| 0267 | [Run project tools in a disposable offline Linux environment](0267-run-project-tools-in-a-disposable-offline-linux-environment.md) | Accepted | 2026-12-22 |
 
 ## Creating a new ADR
 
