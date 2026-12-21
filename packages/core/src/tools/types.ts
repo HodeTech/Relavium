@@ -459,6 +459,7 @@ export interface PreparedCommandFacts {
   readonly isolation?: {
     readonly route: 'blocked' | 'node' | 'offline' | 'local';
     readonly inspection?: true;
+    readonly offlineIssue?: 'withdrawn' | 'uncertain' | 'unavailable' | 'scope';
     readonly binding?: string;
   };
   readonly cwd: string;

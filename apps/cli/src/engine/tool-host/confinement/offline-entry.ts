@@ -33,9 +33,9 @@ process.stdin.on('data',chunk=>{
  child.on('exit',code=>{
   if(code===null)fail();
   const changes=[];
-  let omitted=false;
+  let omitted=false,encoded=0;
   function candidate(name,before){
-   if(changes.length>=8){omitted=true;return}
+   if(name.length>240||changes.length>=8){omitted=true;return}
    try{
     if(fs.realpathSync(name)!=='/work/'+name)throw Error();
     const fd=fs.openSync(name,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
@@ -46,7 +46,12 @@ process.stdin.on('data',chunk=>{
      const size=fs.readSync(fd,bytes);
      if(size!==st.size)throw Error();
      const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes.subarray(0,size));
-     if(text!==before)changes.push({name,text});
+     if(text!==before){
+      const change={name,text};
+      encoded+=Buffer.byteLength(JSON.stringify(change));
+      if(encoded>192*1024)omitted=true;
+      else changes.push(change);
+     }
     }finally{fs.closeSync(fd)}
    }catch{omitted=true}
   }

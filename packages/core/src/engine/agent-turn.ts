@@ -578,6 +578,7 @@ function isRecoverableToolError(err: ToolDispatchError, limits: AgentTurnLimits)
  * one host line that names the limit and why a command that never exits cannot run here.
  */
 function commandStoppedText(err: ToolCommandStoppedError): string {
+  if (err.offline) return '[host: ' + err.message + ']';
   const note =
     err.code === 'timed_out'
       ? `[host: the command did not finish within ${String(err.limitSeconds ?? 0)} s and was stopped. A command that never exits (a server, a watch mode) cannot run here.]`
@@ -1744,7 +1745,10 @@ function toolFailureMessage(
   });
   const managedCommandAttention =
     err instanceof ToolCommandStoppedError && err.needsManagedAttention
-      ? { ...(err.managedProgress === undefined ? {} : { progress: err.managedProgress }) }
+      ? {
+          ...(err.offline ? { offline: err.offline } : {}),
+          ...(err.managedProgress === undefined ? {} : { progress: err.managedProgress }),
+        }
       : err instanceof ToolCancelledError
         ? err.managedCommandAttention
         : undefined;

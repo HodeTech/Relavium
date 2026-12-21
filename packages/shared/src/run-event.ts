@@ -387,7 +387,10 @@ export const AgentToolResultEventSchema = z.object({
   outputSummary: z.string(),
   /** Only on a managed command the operator needs to inspect, including a late cancellation. */
   managedCommandAttention: z
-    .object({ progress: ManagedCommandProgressSchema.optional() })
+    .object({
+      progress: ManagedCommandProgressSchema.optional(),
+      offline: z.enum(['not-sent', 'unconfirmed', 'retired']).optional(),
+    })
     .optional(),
   // How long the registry's dispatch of THIS call took, in whole milliseconds (ADR-0140 §4): the engine reads its
   // clock before and after `registry.dispatch` and the node's `toolActivity` records the difference. ADDITIVE and

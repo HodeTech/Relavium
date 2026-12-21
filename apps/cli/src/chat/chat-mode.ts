@@ -988,6 +988,15 @@ async function askAboutCommand(
       deps.notify?.('Not started. ' + reason + ' See /settings safeguards.');
       return { outcome: 'reject', denialClass: 'mode', reason, isolationBlocked: true };
     };
+    if (isolation.route === 'blocked' && isolation.offlineIssue)
+      return stop(
+        {
+          uncertain: 'Check the local engine for unfinished jobs before retrying.',
+          withdrawn: 'Offline project access was withdrawn.',
+          unavailable: 'Offline tools unavailable. Check the local engine and project access.',
+          scope: 'Offline tools require the project root and no custom environment.',
+        }[isolation.offlineIssue],
+      );
     if (isolation.route === 'blocked' && isolation.inspection) {
       const reason = 'Check the program installation and working directory.';
       deps.notify?.('Not started. ' + reason);

@@ -727,6 +727,7 @@ export async function prepareRun(
     operatorHomeDir: homeDir,
     workspaceDir: deps.global.cwd,
     commandIsolation: config.chat.commandIsolation,
+    extraInstructionPaths: config.instructions.extraFiles,
     fsScopeTier: config.fsScope ?? 'sandboxed',
   };
   // ADR-0071 §6: an authored `reasoning_effort` the bound model does not accept is WITHHELD — and reported. To

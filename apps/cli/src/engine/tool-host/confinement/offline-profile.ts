@@ -1,5 +1,5 @@
 import { offlineCommand } from './offline-command.js';
-import { resolve } from 'node:path';
+import { isAbsolute, relative, resolve } from 'node:path';
 import type { FsCapability } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
 import { localEngine, OfflineUncertain, runOfflineEngine, toolsImage } from './offline-engine.js';
@@ -15,6 +15,7 @@ import {
   type OfflineGrant,
 } from './offline-project.js';
 
+export class OfflineSetupError extends Error {}
 export type OfflineState = 'off' | 'selected' | 'withdrawn' | 'unavailable' | 'uncertain';
 export interface OfflineOptions {
   readonly workspace: string;
@@ -42,7 +43,13 @@ export function offlineProfile(options: OfflineOptions) {
   const owner = new AbortController();
   const queue = new Map<string, OfflineReview>();
   let serial = 0;
-  const project = () => ({ root, fs: options.fs(), extras: options.extraInstructions?.() ?? [] });
+  const project = () => ({
+    root,
+    fs: options.fs(),
+    extras: (options.extraInstructions?.() ?? []).map((name) =>
+      isAbsolute(name) ? relative(root, name) : name,
+    ),
+  });
   function state(): OfflineState {
     if (uncertain) return 'uncertain';
     if (closed) return 'unavailable';
@@ -95,29 +102,37 @@ export function offlineProfile(options: OfflineOptions) {
     }
     const engine = localEngine(home, root);
     if (!engine)
-      throw new Error('No compatible local Linux engine. Start Docker and check its local socket.');
+      throw new OfflineSetupError(
+        process.platform === 'darwin' || process.platform === 'linux'
+          ? 'No compatible local Linux engine. Start Docker and check its local socket.'
+          : 'This profile requires a local Linux engine on a macOS or Linux host.',
+      );
     const image = await toolsImage(
       engine.socketPath,
       AbortSignal.any([signal, AbortSignal.timeout(4000)]),
     ).catch(() => {
-      throw new Error(
+      throw new OfflineSetupError(
         'Prepare a trusted relavium-tools:local Linux image with Node and your offline dependencies. No image was pulled.',
       );
     });
-    const original = await snapshot(project(), signal);
+    const original = await snapshot(project(), signal).catch(() => {
+      throw new OfflineSetupError(
+        'Check project access. Select 1 to 512 readable source or configuration files, up to 1 MiB each and 4 MiB total.',
+      );
+    });
     const endpoint = digest(engine.identity);
     return {
       lines: [
         'Allow offline tools for this project?',
         root,
-        'Local Docker Engine · Linux · ' + engine.socketPath,
-        'Image · ' + image,
+        'Local Docker Engine - Linux - ' + engine.socketPath,
+        'Image - ' + image,
         'Trust this engine and image only if they contain no credentials. The image supplies tools and dependencies.',
         'Protected and Isolated can run TypeScript, Vitest, pnpm scripts and Turbo here, including workflows. Auto can run eligible commands without another prompt.',
-        'Private copy · subprocesses allowed · private loopback only. No host mounts. Scripts can read every listed file, including future edits.',
+        'Private copy - subprocesses allowed - private loopback only. No host mounts. Scripts can read every listed file, including future edits.',
         'Up to 768 MiB and 128 processes. Setup takes extra time. Only the result status goes to the model. Review file changes separately in this chat. Other changes expire.',
         'Withdraw access here at any time. Review the list again if files change.',
-        String(original.files.length) + ' files · ' + String(original.bytes) + ' bytes',
+        String(original.files.length) + ' files - ' + String(original.bytes) + ' bytes',
         ...original.files.map((file) => file.name),
       ],
       confirm: async (cancel, admit) => {
@@ -131,7 +146,7 @@ export function offlineProfile(options: OfflineOptions) {
             ))
         )
           throw refused();
-        original.verify();
+        await original.revalidate(cancel, project());
         if (localEngine(home, root)?.identity !== engine.identity) throw refused();
         admit();
         record.save(seen, {
@@ -183,6 +198,7 @@ export function offlineProfile(options: OfflineOptions) {
         image: value.image,
         argv,
         files: original.files,
+        revalidate: () => original.revalidate(signal, project()),
         signal,
         timeout,
         admit,
@@ -191,8 +207,14 @@ export function offlineProfile(options: OfflineOptions) {
       for (const change of result.changes) {
         if (!options.interactive || result.exit !== 0 || signal.aborted || queue.size >= 8) break;
         try {
-          const candidate = proposal(scope, original, change, argv.includes('format'), output, () =>
-            check(value),
+          const candidate = proposal(
+            scope,
+            original,
+            change,
+            argv.includes('format'),
+            output,
+            () => check(value),
+            project,
           );
           queue.set(String(++serial), candidate);
           count++;
@@ -221,6 +243,21 @@ export function offlineProfile(options: OfflineOptions) {
     review,
     run,
     binding: () => current().value.revision,
+    discard: () => {
+      const keys = [...queue.keys()];
+      if (!keys.length) throw refused();
+      return {
+        lines: [
+          'Discard ' + String(keys.length) + ' pending files?',
+          'Only the private proposals will be removed. Project files are unchanged.',
+        ],
+        confirm: async (_signal: AbortSignal, admit: () => void) => {
+          admit();
+          for (const key of keys) queue.delete(key);
+          return Promise.resolve('Discarded pending files. No project files changed.');
+        },
+      };
+    },
     pending: () =>
       Array.from(queue, ([key, item]) => ({ key, title: item.lines[0] ?? 'Review output' })),
     change: (key: string): OfflineReview => {

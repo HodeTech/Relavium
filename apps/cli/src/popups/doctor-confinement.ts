@@ -240,7 +240,12 @@ export async function readDoctorConfinement(
     const description = describe(state, confinement, surface);
     if (!state.commandIsolation || state.commandIsolation === 'standard') return description;
     const prefix = isolationSummary(state);
-    const check = state.kind === 'active' ? okCheck : warnCheck;
+    const check =
+      state.kind === 'active' &&
+      state.offlineTools !== 'uncertain' &&
+      state.offlineTools !== 'unavailable'
+        ? okCheck
+        : warnCheck;
     return {
       ...description,
       check: check(

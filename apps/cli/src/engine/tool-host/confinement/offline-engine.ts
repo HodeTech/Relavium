@@ -20,7 +20,10 @@ const TMPFS = {
 const IMAGE_TAG = 'relavium-tools:local';
 const error = () => new Error('Offline environment could not be verified.');
 export class OfflineUncertain extends Error {
-  constructor() {
+  constructor(
+    readonly stage: 'not-sent' | 'unconfirmed' | 'retired' = 'unconfirmed',
+    readonly exit?: number,
+  ) {
     super('Could not confirm offline execution or cleanup. Check the local container engine.');
   }
 }
@@ -226,6 +229,13 @@ const hostConfig = {
   IpcMode: 'private',
 };
 
+function assertOwner(details: unknown, id: string, label: string) {
+  z.object({
+    Id: z.literal(id),
+    Config: z.object({ Labels: z.object({ [LABEL]: z.literal(label) }) }),
+  }).parse(details);
+}
+
 function verify(value: unknown, id: string, image: string, label: string) {
   const empty = z.array(z.unknown()).max(0).nullish();
   const checked = z
@@ -288,13 +298,15 @@ export async function runOfflineEngine(opts: {
   signal: AbortSignal;
   timeout: number;
   admit: () => void;
+  revalidate: () => Promise<void>;
 }) {
   const { signal, socket, image } = opts;
   const label = randomUUID();
   const call = (method: string, path: string, body?: unknown) =>
     exchange(socket, signal, method, path, body);
   const startedAt = performance.now();
-  let prefix: string | undefined;
+  let containerId: string | undefined;
+  let owned = false;
   let stream: Duplex | undefined;
   let created = false;
   let attempted = false;
@@ -306,42 +318,41 @@ export async function runOfflineEngine(opts: {
     opts.admit();
     signal.throwIfAborted();
     created = true;
-    const { Id } = z.object({ Id: z.string().regex(ID) }).parse(
-      await call('POST', '/containers/create', {
-        Image: image,
-        OpenStdin: true,
-        StdinOnce: true,
-        AttachStdin: true,
-        AttachStdout: true,
-        AttachStderr: true,
-        Entrypoint: ['/usr/local/bin/node'],
-        Cmd: ['-e', OFFLINE_ENTRY],
-        WorkingDir: '/work',
-        User: '65534:65534',
-        HostConfig: hostConfig,
-        Labels: { [LABEL]: label },
-        Env: [
-          'NODE_OPTIONS=',
-          'NODE_PATH=',
-          'LD_PRELOAD=',
-          'LD_LIBRARY_PATH=',
-          'HOME=' + SCRATCH,
-          'PATH=/node_modules/.bin:/usr/local/bin:/usr/bin:/bin',
-        ],
-      }),
-    );
-    const candidate = '/containers/' + Id;
-    const details = await call('GET', candidate + '/json');
+    const creation = await call('POST', '/containers/create', {
+      Image: image,
+      OpenStdin: true,
+      StdinOnce: true,
+      AttachStdin: true,
+      AttachStdout: true,
+      AttachStderr: true,
+      Entrypoint: ['/usr/local/bin/node'],
+      Cmd: ['-e', OFFLINE_ENTRY],
+      WorkingDir: '/work',
+      User: '65534:65534',
+      HostConfig: hostConfig,
+      Labels: { [LABEL]: label },
+      Env: [
+        'NODE_OPTIONS=',
+        'NODE_PATH=',
+        'LD_PRELOAD=',
+        'LD_LIBRARY_PATH=',
+        'HOME=' + SCRATCH,
+        'PATH=/node_modules/.bin:/usr/local/bin:/usr/bin:/bin',
+      ],
+    });
+    const { Id } = z.object({ Id: z.string().regex(ID) }).parse(creation);
+    containerId = Id;
+    z.object({ Warnings: z.array(z.unknown()).max(0).nullish() }).parse(creation);
+    const prefix = '/containers/' + Id;
+    const details = await call('GET', prefix + '/json');
     // A failed inspection cannot give us permission to remove an unrelated job.
-    z.object({
-      Id: z.literal(Id),
-      Config: z.object({ Labels: z.object({ [LABEL]: z.literal(label) }) }),
-    }).parse(details);
-    prefix = candidate;
+    assertOwner(details, Id, label);
+    owned = true;
     const state = verify(details, Id, image, label);
     if (state.Status !== 'created' || state.Running || state.Pid) throw error();
     stream = await attach(socket, prefix, signal);
     const received = receive(stream, signal).catch(() => undefined);
+    await opts.revalidate();
     opts.admit();
     await call('POST', prefix + '/start');
     const payload =
@@ -360,22 +371,31 @@ export async function runOfflineEngine(opts: {
       exit.Running ||
       exit.Pid !== 0 ||
       exit.OOMKilled ||
-      z.object({ StatusCode: z.number() }).parse(exited).StatusCode !== exit.ExitCode
+      z.object({ StatusCode: z.number(), Error: z.null().optional() }).parse(exited).StatusCode !==
+        exit.ExitCode
     )
       throw error();
-    result = outputFrames(bytes);
-    if (exit.ExitCode !== result.exit) throw error();
+    const parsed = outputFrames(bytes);
+    if (exit.ExitCode !== parsed.exit) throw error();
+    result = parsed;
   } catch {
-    failure = attempted || (created && !prefix) ? new OfflineUncertain() : error();
+    failure = attempted
+      ? new OfflineUncertain('retired')
+      : created && !containerId
+        ? new OfflineUncertain('not-sent')
+        : error();
   } finally {
     stream?.destroy();
-    if (prefix) {
+    if (containerId) {
       const cleanup = AbortSignal.timeout(5000);
+      const prefix = '/containers/' + containerId;
       try {
+        if (!owned)
+          assertOwner(await exchange(socket, cleanup, 'GET', prefix + '/json'), containerId, label);
         await exchange(socket, cleanup, 'DELETE', prefix + '?force=1&v=1');
         await exchange(socket, cleanup, 'GET', prefix + '/json', undefined, true);
       } catch {
-        failure = new OfflineUncertain();
+        failure = new OfflineUncertain(attempted ? 'unconfirmed' : 'not-sent', result?.exit);
       }
     }
   }

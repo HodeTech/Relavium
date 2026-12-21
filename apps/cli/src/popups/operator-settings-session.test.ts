@@ -773,6 +773,9 @@ describe('operator Settings', () => {
       review,
       binding: () => '',
       pending: () => [],
+      discard: () => {
+        throw new Error('unknown');
+      },
       close: () => undefined,
       change: () => {
         throw new Error('unexpected change');
@@ -793,6 +796,7 @@ describe('operator Settings', () => {
     expect(test.step().state.chordArmed).toBe(true);
     test.answer();
     await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    expect(JSON.stringify(test.step().state.content)).toContain('Access saved.');
   });
 
   it('keeps setup reachable without access and restores the same tab and row on cancellation', async () => {

@@ -1237,6 +1237,7 @@ async function dispatch(
         isModelCommand(def)
       )
         throw new ToolCancelledError(def.id, undefined, {
+          ...(cause.offline ? { offline: cause.offline } : {}),
           ...(cause.managedProgress === undefined ? {} : { progress: cause.managedProgress }),
         });
       throw new ToolCancelledError(def.id, cause);

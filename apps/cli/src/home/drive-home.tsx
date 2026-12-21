@@ -501,6 +501,9 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
         home: homeDir,
         operatorConfigPath: deps.global.configPath === undefined ? undefined : globalConfigPath,
         commandIsolation: chat.commandIsolation ?? 'standard',
+        discoveredInstructionPaths: () =>
+          startingModes.read(checkedPolicyDirectory(fsPolicy, deps.global.cwd)).config.instructions
+            .extraFiles,
         preference: chat.confinement,
         nodeTestOptIn: chat.nodeTestConfinement,
         currentProject: true,

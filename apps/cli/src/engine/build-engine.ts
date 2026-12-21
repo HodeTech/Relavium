@@ -109,6 +109,7 @@ interface BuildEngineBaseOptions {
    * `fs_scope`. The MCP arm is merged on top below.
    */
   readonly toolEnv?: {
+    readonly extraInstructionPaths?: readonly string[] | undefined;
     readonly commandIsolation?:
       | import('./tool-host/confinement/isolation.js').CommandIsolation
       | undefined;
@@ -195,6 +196,7 @@ export async function buildEngine(options: BuildEngineOptions = {}): Promise<Wor
       : assembleToolEnv({
           ...(options.adaptive ? { projectRead: options.adaptive.projectRead } : {}),
           profile: options.toolProfile ?? RUN_TOOL_PROFILE,
+          extraInstructionPaths: options.toolEnv.extraInstructionPaths,
           commandIsolation: options.toolEnv.commandIsolation,
           fsScopeTier: options.toolEnv.fsScopeTier,
           workspaceDir: options.toolEnv.workspaceDir,

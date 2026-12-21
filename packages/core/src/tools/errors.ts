@@ -333,6 +333,7 @@ export class ToolCommandStoppedError extends ToolDispatchError {
   readonly limitSeconds: number | undefined;
   readonly managedProgress: ManagedCommandProgress | undefined;
   readonly managed: boolean;
+  readonly offline: 'not-sent' | 'unconfirmed' | 'retired' | undefined;
 
   constructor(
     toolId: ToolId | undefined,
@@ -342,6 +343,7 @@ export class ToolCommandStoppedError extends ToolDispatchError {
       readonly limitSeconds?: number;
       readonly managedProgress?: ManagedCommandProgress;
       readonly managed?: boolean;
+      readonly offline?: 'not-sent' | 'unconfirmed' | 'retired';
     } = {},
     cause?: unknown,
   ) {
@@ -349,21 +351,27 @@ export class ToolCommandStoppedError extends ToolDispatchError {
       kind === 'timed_out'
         ? `the command did not finish within ${String(detail.limitSeconds ?? 0)} s and was stopped`
         : kind === 'unverified'
-          ? detail.managedProgress === undefined
-            ? 'the command ran under OS confinement and its outcome could not be verified'
-            : [
-                `The confined command exited with code ${String(detail.managedProgress.exitCode)}.`,
-                `Confirmed file writes ${String(detail.managedProgress.confirmedWrites)}.`,
-                ...(detail.managedProgress.publication === 'complete'
-                  ? []
-                  : ['Workspace publication needs verification.']),
-                ...(detail.managedProgress.cleanup === 'released'
-                  ? []
-                  : ['Workspace cleanup needs verification.']),
-                ...(detail.managedProgress.pendingWrite
-                  ? ['One later write needs verification.']
-                  : []),
-              ].join(' ')
+          ? detail.offline && !detail.managedProgress
+            ? detail.offline === 'not-sent'
+              ? 'Offline command not sent. Check the local engine for unfinished cleanup.'
+              : detail.offline === 'retired'
+                ? 'Offline environment removed. Command outcome unverified.'
+                : 'Offline execution and cleanup need verification. Check the local engine.'
+            : detail.managedProgress === undefined
+              ? 'the command ran under OS confinement and its outcome could not be verified'
+              : [
+                  `The confined command exited with code ${String(detail.managedProgress.exitCode)}.`,
+                  `Confirmed file writes ${String(detail.managedProgress.confirmedWrites)}.`,
+                  ...(detail.managedProgress.publication === 'complete'
+                    ? []
+                    : ['Workspace publication needs verification.']),
+                  ...(detail.managedProgress.cleanup === 'released'
+                    ? []
+                    : ['Workspace cleanup needs verification.']),
+                  ...(detail.managedProgress.pendingWrite
+                    ? ['One later write needs verification.']
+                    : []),
+                ].join(' ')
           : 'the command could not be started',
       toolId,
       cause,
@@ -372,6 +380,7 @@ export class ToolCommandStoppedError extends ToolDispatchError {
     this.code = kind;
     this.output = detail.output ?? '';
     this.limitSeconds = detail.limitSeconds;
+    this.offline = detail.offline;
     this.managedProgress = detail.managedProgress;
     this.managed = detail.managed === true || detail.managedProgress !== undefined;
     this.runErrorCode = this.needsManagedAttention ? 'effect_needs_attention' : 'tool_failed';
@@ -392,6 +401,7 @@ export class ToolCommandStoppedError extends ToolDispatchError {
       ...(this.limitSeconds === undefined ? {} : { limitSeconds: this.limitSeconds }),
       ...(this.managedProgress === undefined ? {} : { managedProgress: this.managedProgress }),
       ...(this.managed ? { managed: true } : {}),
+      ...(this.offline ? { offline: this.offline } : {}),
     });
   }
 }
@@ -408,7 +418,10 @@ export class ToolCancelledError extends ToolDispatchError {
   constructor(
     toolId: ToolId | undefined,
     cause?: unknown,
-    readonly managedCommandAttention?: { readonly progress?: ManagedCommandProgress },
+    readonly managedCommandAttention?: {
+      readonly progress?: ManagedCommandProgress;
+      readonly offline?: 'not-sent' | 'unconfirmed' | 'retired';
+    },
   ) {
     super(
       toolId === undefined ? 'tool dispatch cancelled' : `tool \`${toolId}\` cancelled`,

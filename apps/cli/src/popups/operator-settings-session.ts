@@ -1,3 +1,4 @@
+import { OfflineSetupError } from '../engine/tool-host/confinement/offline-profile.js';
 import { previewIsolation, isolationSummary } from '../engine/tool-host/confinement/isolation.js';
 import { nodePlatformLimit } from './node-platform.js';
 import { configurationFailure } from '../config/publication-observer.js';
@@ -960,6 +961,13 @@ export function openOperatorSettings(
           label: 'Withdraw offline access',
           enterVerb: 'review',
           effect: 'Stop future jobs and pending file transfers for this folder.',
+        });
+      if (offline.pending().length)
+        rows.push({
+          id: 'offline-discard',
+          label: 'Discard pending files',
+          enterVerb: 'review',
+          effect: 'Drop pending proposals without changing the project.',
         });
       for (const item of offline.pending())
         rows.push({
@@ -2041,10 +2049,17 @@ export function openOperatorSettings(
           startPopupWork(
             request.port.workOwner,
             async () => {
-              const pending = id.startsWith('offline-file-')
-                ? service.change(id.slice('offline-file-'.length))
-                : await service.review(id === 'offline-withdraw', context.signal);
+              const pending =
+                id === 'offline-discard'
+                  ? service.discard()
+                  : id.startsWith('offline-file-')
+                    ? service.change(id.slice('offline-file-'.length))
+                    : await service.review(id === 'offline-withdraw', context.signal);
               if (!relevant()) return;
+              if (pending.lines.some((line) => scrubPopupText(line) !== line))
+                throw new OfflineSetupError(
+                  'This review contains text that cannot be shown exactly. No changes made.',
+                );
               offlinePending = pending;
               context.setContent(
                 offlineStep,
@@ -2053,13 +2068,15 @@ export function openOperatorSettings(
                 'confirm details',
               );
             },
-            () => {
+            (error) => {
               if (relevant())
                 context.setContent(
                   offlineStep,
                   report([
                     'Offline tools unavailable.',
-                    'Start your local Docker Engine with a trusted relavium-tools:local Linux image. Check project file access and try again.',
+                    error instanceof OfflineSetupError
+                      ? error.message
+                      : 'Check access to this project and review the current selection.',
                     'No image downloaded or project files sent.',
                   ]),
                   [],
@@ -2104,7 +2121,18 @@ export function openOperatorSettings(
             checkCommand + 1,
             report([
               'Saved settings · new sessions',
-              ...previewIsolation(entry ?? '', mode, stale ? undefined : observed),
+              ...previewIsolation(
+                entry ?? '',
+                mode,
+                confinement?.offline
+                  ? {
+                      ...(stale || !observed ? { kind: 'off' as const } : observed),
+                      offlineTools: confinement.offline.state(),
+                    }
+                  : stale
+                    ? undefined
+                    : observed,
+              ),
               ...(stale ? ['Settings changed. Readiness will be checked in a new chat.'] : []),
             ]),
           );
@@ -2476,6 +2504,7 @@ export function openOperatorSettings(
           context.setContent(offlineStep, { kind: 'loading', what: 'Checking reviewed access' });
           const done = (message: string) => {
             if (context.signal.aborted || offlineAttempt !== ticket) return;
+            result = message;
             read(context, message);
             context.goToStep(projectReturn);
           };

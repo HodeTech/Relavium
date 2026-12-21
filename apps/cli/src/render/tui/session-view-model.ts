@@ -862,7 +862,10 @@ export function reduceSessionEvent(
       if (event.managedCommandAttention === undefined) return next;
       return appendNotice(
         next,
-        formatManagedCommandAttention(event.managedCommandAttention.progress),
+        formatManagedCommandAttention(
+          event.managedCommandAttention.progress,
+          event.managedCommandAttention.offline,
+        ),
       );
     }
 

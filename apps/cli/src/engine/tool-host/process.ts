@@ -281,7 +281,26 @@ export function createNodeProcessCapability(
       return { receipt, result: { exitCode, durationMs, stdout, stderr: '' } };
     } catch (error) {
       if (error instanceof OfflineUncertain)
-        throw new ToolCommandStoppedError(undefined, 'unverified', { output: '' }, error);
+        throw new ToolCommandStoppedError(
+          undefined,
+          'unverified',
+          {
+            managed: true,
+            offline: error.stage,
+            ...(error.exit === undefined
+              ? {}
+              : {
+                  managedProgress: {
+                    exitCode: error.exit,
+                    confirmedWrites: 0,
+                    pendingWrite: false,
+                    publication: 'complete',
+                    cleanup: 'unconfirmed',
+                  },
+                }),
+          },
+          error,
+        );
       throw new IsolationDeniedError(
         'Offline command did not start. Review Offline tools in /settings safeguards.',
       );
@@ -305,7 +324,10 @@ export function createNodeProcessCapability(
       const cwd = await jailCwd(config.workspaceDir, opts.cwd);
       const workspace = await realpath(config.workspaceDir);
       const route = routeFor([command, ...args]);
-      const unavailable = (reason: string): PreparedCommand => ({
+      const unavailable = (
+        reason: string,
+        offlineIssue?: 'withdrawn' | 'uncertain' | 'unavailable' | 'scope',
+      ): PreparedCommand => ({
         facts: Object.freeze({
           cwd,
           executableTrusted: false,
@@ -314,7 +336,11 @@ export function createNodeProcessCapability(
             ? {
                 isolation: {
                   route: 'blocked' as const,
-                  ...(route === 'blocked' ? {} : { inspection: true as const }),
+                  ...(offlineIssue
+                    ? { offlineIssue }
+                    : route === 'blocked'
+                      ? {}
+                      : { inspection: true as const }),
                 },
               }
             : {}),
@@ -324,11 +350,22 @@ export function createNodeProcessCapability(
           return Promise.reject(new ProcessDeniedError(reason));
         },
       });
-      if (route === 'blocked') return unavailable('Command isolation is required.');
+      if (route === 'blocked') {
+        const state = offlineCommand([command, ...args]) ? offline?.state() : undefined;
+        return unavailable(
+          'Command isolation is required.',
+          state === 'withdrawn' || state === 'uncertain' || state === 'unavailable'
+            ? state
+            : undefined,
+        );
+      }
       if (route === 'offline') {
         const binding = access();
         if (!binding || cwd !== workspace || Object.keys(declaredEnv).length)
-          return unavailable('Offline tools require the project root and no custom environment.');
+          return unavailable(
+            'Offline tools require the project root and no custom environment.',
+            binding ? 'scope' : 'unavailable',
+          );
         const owned = [command, ...args];
         const timeout = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);
         let execution: PreparedCommand['execution'];
@@ -479,6 +516,8 @@ export function createNodeProcessCapability(
               !sameExecutable(invocationIdentity, currentInvocation)))
         )
           throw new ProcessDeniedError('the executable changed after it was inspected');
+        if (route !== routeFor([command, ...ownedArgs]))
+          throw new ProcessDeniedError('The command environment changed after review.');
         if (currentCwd.dev !== cwdIdentity.dev || currentCwd.ino !== cwdIdentity.ino)
           throw new ProcessDeniedError('the working directory changed after inspection');
       };

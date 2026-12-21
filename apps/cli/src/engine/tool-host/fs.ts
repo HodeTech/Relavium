@@ -119,6 +119,19 @@ import {
 
 type FsReadRange = NonNullable<FsReadOpts['range']>;
 type FsFindOpts = Parameters<NonNullable<FsCapability['findFiles']>>[1];
+type OfflineInventory = (
+  select: (name: string) => boolean,
+  signal: AbortSignalLike,
+) => Promise<FsFindResult>;
+const projectInventories = new WeakMap<FsCapability, OfflineInventory>();
+/** Host-only selection before the result cap. Ordinary find_files keeps its own limits. */
+export function offlineInventory(
+  fs: FsCapability,
+  select: (name: string) => boolean,
+  signal: AbortSignalLike,
+) {
+  return projectInventories.get(fs)?.(select, signal);
+}
 type FsFindResult = Awaited<ReturnType<NonNullable<FsCapability['findFiles']>>>;
 type FsSearchOpts = Parameters<NonNullable<FsCapability['searchFiles']>>[1];
 type FsSearchResult = Awaited<ReturnType<NonNullable<FsCapability['searchFiles']>>>;
@@ -377,6 +390,19 @@ export function createNodeFsEnvironment(input: NodeFsCapabilityConfig): {
         listOne(owned(), maxGlobMatches, path, opts, signal, await inventory(path, signal)),
       ),
   };
+  projectInventories.set(capability, (select, signal) =>
+    guarded(async () =>
+      discover(
+        owned(),
+        '.',
+        { glob: '**/*' },
+        undefined,
+        signal,
+        await inventory('.', signal),
+        select,
+      ),
+    ),
+  );
   evidenceAccess.set(capability, (scope, path, digest, start, end) => {
     if (start < 0 || end < start) return false;
     const intervals = (scopes.get(scope) ?? [])
@@ -3110,6 +3136,7 @@ async function discover(
   search: undefined,
   signal: AbortSignalLike | undefined,
   stage: FsStageInventory,
+  select?: (name: string) => boolean,
 ): Promise<FsFindResult>;
 async function discover(
   config: NodeFsCapabilityConfig,
@@ -3126,6 +3153,7 @@ async function discover(
   search: FsSearchOpts | undefined,
   signal: AbortSignalLike | undefined,
   stage: FsStageInventory,
+  select?: (name: string) => boolean,
 ): Promise<FsFindResult | FsSearchResult> {
   throwIfAborted(signal);
   const glob = find?.glob ?? search?.glob;
@@ -3492,6 +3520,7 @@ async function discover(
           if (isLink) stats.skippedSymlink++;
           return 'next';
         }
+        if (select && !select(relWorkspace(config, candidate))) return 'next';
         if (stats.filesScanned >= (find !== undefined ? FIND_FILES : SCAN_FILES)) {
           stop('files');
           return 'stop';
@@ -3526,7 +3555,7 @@ async function discover(
             lastModified: fileInfo.mtime.toISOString(),
             mtimeMs: fileInfo.mtimeMs,
           });
-          if (files.length >= SCAN_MATCHES) {
+          if (files.length >= (select ? 513 : SCAN_MATCHES)) {
             stop('matches');
             return 'stop';
           }

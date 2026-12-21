@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNodeFsCapability } from '../fs.js';
 import { createNodeProcessCapability } from '../process.js';
+import { scrubPopupText } from '../../../popups/popup-text.js';
 import { offlineCommand } from './offline-command.js';
 import { offlineProfile } from './offline-profile.js';
 import { OfflineUncertain, outputFrames, runOfflineEngine } from './offline-engine.js';
@@ -115,6 +116,7 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
     expect(service.state()).toBe('off');
     const review = await service.review(false, signal);
     expect(review.lines).toContain('main.ts');
+    expect(review.lines.map(scrubPopupText)).toEqual(review.lines);
     expect(review.lines).not.toContain('.env');
     expect(service.state()).toBe('off');
     await review.confirm(signal, admit);
@@ -165,6 +167,70 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
     });
     await expect(settings().spawn('pnpm', ['test'], {}, {})).rejects.toThrow();
     expect(execute).toHaveBeenCalledTimes(2);
+  });
+  it('can publish siblings without accepting other source changes', async () => {
+    await writeFile(join(workspace, 'next.ts'), 'original');
+    await grant();
+    for (const script of ['build', 'format']) {
+      const names =
+        script === 'build' ? ['dist/first.js', 'dist/second.js'] : ['main.ts', 'next.ts'];
+      const content = 'const text = items[0] + "Ａ";';
+      execute.mockResolvedValueOnce({
+        ...success,
+        changes: names.map((name) => ({ name, text: content })),
+      });
+      await settings().spawn('pnpm', ['run', script], {}, {});
+      expect(service.pending()).toHaveLength(2);
+      for (const item of service.pending()) {
+        const review = service.change(item.key);
+        const line = review.lines.find((x) => x.startsWith('+ '));
+        expect(review.lines.map(scrubPopupText)).toEqual(review.lines);
+        expect(JSON.parse(line?.slice(2) ?? '')).toEqual(content);
+        await expect(review.confirm(signal, admit)).resolves.toContain('Applied one');
+      }
+      for (const name of names)
+        expect(await readFile(join(workspace, name), 'utf8')).toEqual(content);
+    }
+  });
+  it('invalidates a publication on input additions and discards the remainder', async () => {
+    await grant();
+    execute.mockResolvedValueOnce({
+      ...success,
+      changes: [
+        { name: 'dist/one.js', text: 'one' },
+        { name: 'dist/two.js', text: 'two' },
+      ],
+    });
+    await settings().spawn('pnpm', ['run', 'build'], {}, {});
+    await writeFile(join(workspace, 'late.ts'), 'late');
+    await expect(service.change('1').confirm(signal, admit)).rejects.toThrow();
+    await service.discard().confirm(signal, admit);
+    expect(service.pending()).toHaveLength(0);
+    await expect(readFile(join(workspace, 'dist/one.js'))).rejects.toThrow();
+  });
+  it('does not use the model search ceiling for the host inventory', async () => {
+    for (let i = 0; i < 201; i++) await writeFile(join(workspace, String(i) + '.ts'), 'test');
+    const review = await service.review(false, signal);
+    expect(review.lines).toContain('200.ts');
+    expect(review.lines).toContain('main.ts');
+  });
+  it('blocks local release when the profile becomes mandatory', async () => {
+    const prepared = await settings().prepareCommand?.('pnpm', ['test'], {}, {});
+    const localReview = prepared?.facts.isolation?.binding;
+    expect(localReview).toBeTruthy();
+    await grant();
+    if (!prepared || !localReview) throw new Error('expected command');
+    await expect(prepared.dispatch(signal, { kind: 'release', localReview })).rejects.toThrow();
+    expect(execute).not.toHaveBeenCalled();
+  });
+  it('retains a verified exit on uncertain retirement', async () => {
+    await grant();
+    execute.mockRejectedValueOnce(new OfflineUncertain('unconfirmed', 7));
+    await expect(settings().spawn('pnpm', ['test'], {}, {})).rejects.toMatchObject({
+      managed: true,
+      offline: 'unconfirmed',
+      managedProgress: { exitCode: 7, cleanup: 'unconfirmed' },
+    });
   });
   it('preserves newer content between review and publication', async () => {
     await grant();

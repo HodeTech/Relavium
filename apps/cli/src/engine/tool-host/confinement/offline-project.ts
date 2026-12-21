@@ -13,7 +13,7 @@ import {
 } from '../../../instructions/owned-state.js';
 import { withOwnedStateClaim } from '../../../instructions/owned-state-claim.js';
 import { namesInstructionPath } from '../../../instructions/write-floor.js';
-import { isProtectedPath, isSensitiveReadPath } from '../fs.js';
+import { offlineInventory, isProtectedPath, isSensitiveReadPath } from '../fs.js';
 import { namesProjectCredentialPath } from './operator-protected-paths.js';
 import type { OfflineInput } from './offline-engine.js';
 
@@ -67,7 +67,8 @@ export function projectRecord(home: string, root: string) {
         const value = grant.parse({ ...next, revision: randomUUID(), version: 1 });
         const bytes = Buffer.from(JSON.stringify(value) + '\n');
         withStateFile(folder, name, 'append', (file) => {
-          if (file.stat.size + BigInt(bytes.length) > 512n * 1024n) throw refused();
+          if (file.stat.size + BigInt(bytes.length) + (next.enabled ? 512n : 0n) > 512n * 1024n)
+            throw refused();
           appendStateFile(file, file.stat, [bytes]);
         });
         if (read()?.revision !== value.revision) throw refused();
@@ -114,7 +115,7 @@ export interface ProjectFiles {
 export async function snapshot(project: ProjectFiles, signal: AbortSignal) {
   const { root, fs, extras } = project;
   const identity = room(root);
-  const found = await fs.findFiles?.('.', { glob: '**/*' }, signal);
+  const found = await offlineInventory(fs, (name) => allowedInput(name, root, extras), signal);
   if (!found || found.stats.limit || found.stats.unreadable) throw refused();
   const names = found.files
     .map((file) => file.path)
@@ -124,9 +125,13 @@ export async function snapshot(project: ProjectFiles, signal: AbortSignal) {
   let bytes = 0;
   const files: OfflineInput[] = [];
   const versions = new Map<string, string>();
+  const parents = new Map<string, string>();
+  const hashes = new Map<string, string>();
   for (const name of names) {
     signal.throwIfAborted();
     const path = join(root, name);
+    const parent = dirname(path);
+    if (!parents.has(parent)) parents.set(parent, room(parent));
     const current = version(path);
     const file = await fs.readFile(name, {}, signal);
     bytes += file.sizeBytes;
@@ -140,14 +145,42 @@ export async function snapshot(project: ProjectFiles, signal: AbortSignal) {
     )
       throw refused();
     versions.set(name, current);
+    hashes.set(name, digest(file.content));
     files.push({ name, text: file.content });
   }
   const verify = () => {
     if (identity !== room(root)) throw refused();
+    for (const [parent, id] of parents) if (room(parent) !== id) throw refused();
     for (const [name, stamp] of versions) if (version(join(root, name)) !== stamp) throw refused();
   };
   verify();
-  return { files, names: digest(JSON.stringify(names)), identity, versions, verify, bytes };
+  const signature = digest(JSON.stringify(names));
+  const revalidate = async (cancel: AbortSignal, fresh: ProjectFiles = project) => {
+    verify();
+    const next = await snapshot(fresh, cancel);
+    if (next.names !== signature || next.identity !== identity) throw refused();
+    for (const [name, hash] of hashes) if (next.hashes.get(name) !== hash) throw refused();
+    verify();
+  };
+  async function accepted(name: string, text: string, cancel: AbortSignal) {
+    const path = join(root, name);
+    const stamp = version(path);
+    const file = await fs.readFile(name, {}, cancel);
+    if (file.content !== text || stamp !== version(path)) throw refused();
+    versions.set(name, stamp);
+    hashes.set(name, digest(text));
+  }
+  return {
+    files,
+    names: signature,
+    identity,
+    versions,
+    verify,
+    bytes,
+    revalidate,
+    hashes,
+    accepted,
+  };
 }
 export type Snapshot = Awaited<ReturnType<typeof snapshot>>;
 
@@ -157,7 +190,7 @@ function outputParent(root: string) {
 }
 /** Only new direct children of dist are publishable. Existing files never get replaced. */
 export async function buildTargets(root: string) {
-  const parent = outputParent(root);
+  let parent = outputParent(root);
   const existing = new Set<string>();
   if (parent) {
     const dir = await opendir(join(root, 'dist'));
@@ -166,7 +199,12 @@ export async function buildTargets(root: string) {
       existing.add('dist/' + entry.name);
     }
   }
-  return (name: string) => {
+  return (name: string, accepted = false) => {
+    if (accepted) {
+      if (parent !== undefined) return;
+      parent = room(join(root, 'dist'));
+      return;
+    }
     if (
       !ARTIFACT.test(name) ||
       existing.has(name) ||
@@ -188,7 +226,14 @@ function show(text: string) {
     /[\p{Cf}\p{Cc}]/u.test(text.replace(/[\n\r\t]/gu, ''))
   )
     throw refused();
-  return text.split('\n').map((line) => JSON.stringify(line));
+  return text
+    .split('\n')
+    .map((line) =>
+      JSON.stringify(line).replace(
+        /[\u005b\u005d]|[^\x20-\x7e]| (?= )/g,
+        (unit) => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'),
+      ),
+    );
 }
 
 export function proposal(
@@ -196,8 +241,9 @@ export function proposal(
   original: Snapshot,
   change: OfflineInput,
   format: boolean,
-  output: ((name: string) => void) | undefined,
+  output: Awaited<ReturnType<typeof buildTargets>> | undefined,
   admitGrant: () => void,
+  fresh: () => ProjectFiles,
 ): OfflineReview {
   const { name, text } = change;
   const source = original.files.find((file) => file.name === name);
@@ -207,6 +253,8 @@ export function proposal(
   const verify = () => {
     admitGrant();
     original.verify();
+    if (namesInstructionPath(join(project.root, name), project.root, fresh().extras))
+      throw refused();
     if (before === null) output?.(name);
     else if (
       !allowedInput(name, project.root, project.extras) ||
@@ -216,7 +264,7 @@ export function proposal(
   };
   verify();
   const lines = [
-    'Review one file · ' + name,
+    'Review one file - ' + name,
     'Only this change will be applied. Review every line. Text is quoted.',
     ...(before === null ? ['New file'] : show(before).map((line) => '- ' + line)),
     ...show(text).map((line) => '+ ' + line),
@@ -227,20 +275,39 @@ export function proposal(
     confirm: async (signal, admit) => {
       admit();
       verify();
+      await original.revalidate(signal, fresh());
       const write = await project.fs.prepareWrite?.(
         { kind: 'write', path: name, content: text, createDirs: before === null },
         signal,
       );
       if (!write) throw refused();
+      let started = false,
+        applied = false;
+      let message = 'Applied one reviewed file. Other files are unchanged.';
       try {
         if (write.before !== before || write.after !== text) throw refused();
         verify();
         admit();
+        started = true;
         await write.execute(signal);
-        return 'Applied one reviewed file. Other files are unchanged.';
+        applied = true;
+        if (before === null) output?.(name, true);
+        else await original.accepted(name, text, signal);
+      } catch (error) {
+        if (!started) throw error;
+        message = applied
+          ? 'File applied. Check the project before reviewing other changes.'
+          : 'Write outcome uncertain. Check the file and its folder before retrying.';
       } finally {
-        await write.release();
+        try {
+          await write.release();
+        } catch {
+          message = applied
+            ? 'File applied. Cleanup unconfirmed. Inspect the project.'
+            : 'Cleanup unconfirmed. Check the file and its folder before retrying.';
+        }
       }
+      return message;
     },
   };
 }

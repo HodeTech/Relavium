@@ -74,7 +74,21 @@ export { stripTerminalControls };
 
 export function formatManagedCommandAttention(
   progress: ManagedCommandProgress | undefined,
+  offline?: 'not-sent' | 'unconfirmed' | 'retired',
 ): string {
+  if (offline) {
+    if (offline === 'retired')
+      return 'Offline environment removed. Command outcome unknown. Check before retrying.';
+    const status = progress
+      ? 'Command exited with code ' + String(progress.exitCode) + '.'
+      : offline === 'not-sent'
+        ? 'Command not sent.'
+        : 'Command outcome unknown.';
+    return (
+      status +
+      ' No files applied. Check the local engine for jobs labeled dev.relavium.temporary-job before retrying.'
+    );
+  }
   const details =
     progress === undefined
       ? 'The outcome of the confined command needs verification.'

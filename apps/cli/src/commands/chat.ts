@@ -8190,7 +8190,9 @@ export function makePlainPrinter(
       }
       case 'agent:tool_result':
         if (event.managedCommandAttention !== undefined)
-          io.writeErr(`${formatManagedCommandAttention(event.managedCommandAttention.progress)}\n`);
+          io.writeErr(
+            `${formatManagedCommandAttention(event.managedCommandAttention.progress, event.managedCommandAttention.offline)}\n`,
+          );
         return;
       case 'session:compacting':
         if (event.reason !== 'manual') io.writeErr('compacting: summarizing the conversation…\n');

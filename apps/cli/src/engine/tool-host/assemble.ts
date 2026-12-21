@@ -68,6 +68,7 @@ export function unwiredToolArms(profile: ToolEnvProfile): readonly ToolHostArm[]
 export interface AssembleToolEnvOptions {
   /** Invocation-owned native creation authority, inert until a capability actually spawns. */
   readonly nativeProcesses?: NativeProcessController;
+  readonly extraInstructionPaths?: readonly string[] | undefined;
   readonly commandIsolation?: import('./confinement/isolation.js').CommandIsolation | undefined;
   readonly confinement?: SessionConfinement;
   /**
@@ -168,6 +169,7 @@ export function assembleToolEnv(opts: AssembleToolEnvOptions): AssembledToolEnv 
           ? offlineProfile({
               workspace: opts.workspaceDir,
               home: opts.operatorHomeDir,
+              extraInstructions: () => opts.extraInstructionPaths ?? [],
               fs: () => fs,
               interactive: false,
             })
