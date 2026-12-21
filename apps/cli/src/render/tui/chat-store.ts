@@ -190,7 +190,10 @@ export interface ChatStoreSnapshot {
   readonly resultChips?: ResultChips | undefined;
   readonly queue: QueueState;
   readonly queueControls: QueueControls | undefined;
-  readonly markdown: Pick<MarkdownStream, 'tail' | 'plainTail' | 'sourceTail' | 'elided'>;
+  readonly markdown: Pick<
+    MarkdownStream,
+    'tail' | 'plainTail' | 'sourceTail' | 'elided' | 'readingProjection' | 'viewportTail'
+  >;
   readonly displaySuspended: boolean;
   readonly state: SessionViewState;
   /** The active chat mode (ADR-0057) — REPL-set (Shift+Tab / `/mode`), shown in the footer. */

@@ -11,9 +11,21 @@ import {
 afterEach(cleanup);
 const base = { sessionId: 'matrix-session', timestamp: '2026-12-21T00:00:01Z' };
 
-async function start(host: string, color: boolean): Promise<ChatMount> {
-  const variant = { renderer: 'alt' as const, color, size: { cols: 80, rows: 24 } };
-  const mount = host === 'home' ? await mountHostedChat(variant) : mountStandaloneChat(variant);
+async function start(
+  host: string,
+  color: boolean,
+  copied?: string[],
+  size = { cols: 80, rows: 24 },
+): Promise<ChatMount> {
+  const variant = { renderer: 'alt' as const, color, size };
+  const clipboard = (text: string) => {
+    copied?.push(text);
+    return { kind: 'written' as const, characters: text.length };
+  };
+  const mount = await (host === 'home' ? mountHostedChat : mountStandaloneChat)(variant, {
+    standalone: { clipboard },
+    hosted: { home: { props: { clipboard } } },
+  });
   await mount.settle();
   mount.store.appendUser('A question here');
   mount.store.apply({ ...base, type: 'session:turn_started', sequenceNumber: 1 });
@@ -144,25 +156,146 @@ describe.each(['home', 'standalone'])('streaming in %s', (host) => {
   it('keeps split controls out of scrollback and discards a pre-tool segment', async () => {
     const m = await start(host, false);
     try {
-      await append(m, lines(90) + '\x1b]0;hidden-control');
+      await append(m, 'Visible sentinel\x1b]0;hidden-control');
+      expect(m.text()).toContain('Visible sentinel');
+      expect(m.text()).not.toContain('hidden-control');
+      await append(m, ' also hidden\x07 safe suffix\n' + lines(90), 3);
       m.key('\x1b[1;5H');
       await m.settle();
       expect(numbers(m)[0]).toBe('Line-001');
+      expect(m.text()).toContain('Visible sentinel safe suffix');
       expect(m.text()).not.toContain('hidden-control');
+      expect(m.text()).not.toContain('also hidden');
       m.store.apply({
         ...base,
         type: 'agent:tool_call',
-        sequenceNumber: 3,
+        sequenceNumber: 4,
         nodeId: 'n',
         model: 'm',
         toolId: 'read_file',
         toolInput: {},
       });
-      await append(m, 'replacement segment\n'.repeat(210), 4);
+      await append(m, 'replacement segment\n'.repeat(210), 5);
       expect(m.text()).not.toContain('Line-001');
       m.key('\x1b[1;5F');
       await m.settle();
       expect(m.text()).toContain('replacement segment');
+    } finally {
+      m.unmount();
+    }
+  });
+  it.each([true, false])('can reach every row in a tall terminal (color %s)', async (color) => {
+    const m = await start(host, color, undefined, { cols: 120, rows: 80 });
+    try {
+      const source = Array.from(
+        { length: 64 },
+        (_, i) => '- Line-' + String(i + 1).padStart(3, '0') + ' ' + 'line '.repeat(13),
+      ).join('\n');
+      await append(m, source);
+      m.key('\x1b[1;5H');
+      await m.settle();
+      expect(numbers(m)[0]).toBe('Line-001');
+      expect(numbers(m).at(-1)).toBe('Line-064');
+    } finally {
+      m.unmount();
+    }
+  });
+  it('keeps a pending table literal when navigating and selecting', async () => {
+    const m = await start(host, true);
+    try {
+      await append(
+        m,
+        '|Row|Data|\n|---|---|\n' +
+          Array.from(
+            { length: 30 },
+            (_, i) =>
+              '|' +
+              String(i + 101) +
+              '|' +
+              (i % 4 === 0 ? 'alpha beta gamma delta '.repeat(3) : 'Beta') +
+              '|',
+          ).join('\n'),
+      );
+      const before = m.frame().filter((row) => row.includes('|'));
+      expect(before.length).toBeGreaterThan(2);
+      m.key('\x1b[<64;30;8M');
+      await m.settle();
+      expect(m.frame().filter((row) => row.includes('|'))).toContain(before[0]);
+      expect(m.text()).not.toContain('│');
+      m.key('\x1b[<65;30;8M');
+      await m.settle();
+      expect(m.frame().filter((row) => row.includes('|'))).toEqual(before);
+    } finally {
+      m.unmount();
+    }
+  });
+  it.each([true, false])(
+    'copies exactly the live selection across growth (start in history %s)',
+    async (mixed) => {
+      const copied: string[] = [];
+      const m = await start(host, true, copied);
+      try {
+        await append(m, lines(60));
+        m.key('\x1b[1;5H');
+        await m.settle();
+        const row = m.frame().findIndex((line) => line.includes('Line-004')) + 1;
+        const startAt = mixed ? 3 : row;
+        m.key('\x1b[<0;' + (mixed ? '7' : '9') + ';' + String(startAt) + 'M');
+        await m.settle();
+        await append(m, '\n- Line-061 new', 3);
+        m.key('\x1b[<32;16;' + String(row) + 'M');
+        await m.settle();
+        m.key('\x1b[<0;16;' + String(row) + 'm');
+        await m.settle();
+        expect(copied).toHaveLength(1);
+        if (mixed) expect(copied[0]).toContain('A question here');
+        expect(copied[0]?.endsWith('Line-004')).toBe(true);
+        m.key('\x1b[1;5F');
+        await m.settle();
+        expect(
+          m
+            .cells()
+            .slice(2, 15)
+            .flat()
+            .some((c) => c.style.inverse),
+        ).toBe(false);
+      } finally {
+        m.unmount();
+      }
+    },
+  );
+  it('resumes following when a note is collapsed without user navigation', async () => {
+    const m = await start(host, true);
+    try {
+      m.store.notice('Long note ' + 'words '.repeat(140), undefined, 'Short heading');
+      await append(m, lines(12));
+      for (const label of ['Short heading', 'Click to collapse']) {
+        const row = m.frame().findIndex((line) => line.includes(label)) + 1;
+        expect(row, m.text()).toBeGreaterThan(0);
+        m.key('\x1b[<0;10;' + String(row) + 'M');
+        await m.settle();
+        m.key('\x1b[<0;10;' + String(row) + 'm');
+        await m.settle();
+      }
+      await append(m, '\n- Line-013 more', 3);
+      expect(numbers(m).at(-1), m.text()).toBe('Line-013');
+      expect(m.text()).not.toContain('Ctrl+End');
+    } finally {
+      m.unmount();
+    }
+  });
+  it.each([true, false])('keeps long prose aligned on press (color %s)', async (color) => {
+    const m = await start(host, color);
+    try {
+      await append(
+        m,
+        Array.from({ length: 1050 }, (_, i) => 'word' + String(i).padStart(4, '0')).join(' '),
+      );
+      const previous = m.frame()[8];
+      expect(previous).toContain('word');
+      m.key('\x1b[<0;10;9M');
+      await m.settle();
+      expect(m.frame()[8]).toBe(previous);
     } finally {
       m.unmount();
     }

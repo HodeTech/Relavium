@@ -861,14 +861,15 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
       streaming(store, 2000);
       await settleFrames();
 
-      const rows = (h.lastFrame() ?? '').split('\n');
+      const rows = withoutStyles(h.lastFrame() ?? '').split('\n');
       const hintRow = rows.find((r) => r.includes('Esc stops the turn'));
       expect(hintRow).toBeDefined();
-      expect(hintRow?.trim()).toMatch(/Esc stops the turn$/); // …and nothing else on it
+      expect(hintRow?.trim()).toMatch(/Esc stops the turn$/);
+      expect(hintRow).not.toContain('yyyy');
       expect(rows.length).toBeLessThanOrEqual(24);
     });
 
-    it('the streamed content fits the live row budget and marks a clipped tail', async () => {
+    it('the streamed content fits the viewport and advertises paging', async () => {
       const store = seed(30);
       const h = render(chatApp(store));
       setWindowSize(h.stdout, 80, 24);
@@ -879,17 +880,22 @@ describe('ChatApp alt-screen transcript viewport (2.6.F Step 4b, ADR-0068 §c)',
       const rows = (h.lastFrame() ?? '').split('\n');
       const contentRows = rows.filter((r) => r.includes('yyyy'));
       expect(contentRows.length).toBeLessThanOrEqual(liveAnswerRowBudget(24));
-      expect(rows.some((r) => r.includes('...'))).toBe(true); // the tail is marked
+      expect(rows.some((r) => r.includes('PgUp to read'))).toBe(true);
     });
 
-    it('the transcript viewport still renders — the live region does not swallow the whole frame', async () => {
+    it('the preceding transcript remains reachable while the answer fills the viewport', async () => {
       const store = seed(30);
       const h = render(chatApp(store));
       setWindowSize(h.stdout, 80, 24);
       await settleFrames();
       streaming(store, 2000);
       await settleFrames();
-      expect(h.lastFrame() ?? '').toContain('MSG29'); // the newest transcript entry is still visible
+      expect(h.lastFrame() ?? '').not.toContain('MSG29');
+      h.stdin.write('\x1b[5~');
+      await settleFrames();
+      h.stdin.write('\x1b[5~');
+      await settleFrames();
+      expect(h.lastFrame() ?? '').toContain('MSG29');
     });
   });
 });

@@ -13,6 +13,7 @@ import { clampOffset, maxOffset } from './viewport.js';
  */
 export interface ScrollState {
   /** Only held while reading a running reply. */
+  readonly noteAnchor?: object;
   readonly reading?: import('./live-reply.js').ReadingReply;
   /** The top display-line index shown when NOT following. Ignored while `following` (the view is pinned to the tail,
    *  whose offset is derived from the live geometry — see {@link effectiveOffset}). */

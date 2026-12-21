@@ -529,7 +529,7 @@ interface ChatViewProps {
   readonly toolDisplays?: ReadonlyMap<string, ToolDisplay> | undefined;
   readonly hidden?: boolean;
   readonly markdown?:
-    | Pick<MarkdownStream, 'tail' | 'plainTail' | 'sourceTail' | 'elided'>
+    | Pick<MarkdownStream, 'tail' | 'plainTail' | 'sourceTail' | 'elided' | 'viewportTail'>
     | undefined;
   readonly displaySuspended?: boolean | undefined;
   readonly acknowledgement?: TranscriptAcknowledgement | undefined;
@@ -1610,9 +1610,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   const streamingRows = useMemo((): readonly DisplayLine[] | undefined => {
     if (!streamInViewport || !following || !props.markdown || !viewportRows) return undefined;
     const columns = Math.max(1, Math.min(CHAT_PROSE_COLUMNS, grid.content));
-    const tail = color
-      ? props.markdown.tail(columns, viewportRows)
-      : props.markdown.plainTail(columns, viewportRows);
+    const tail = props.markdown.viewportTail(columns, viewportRows, color);
     return tail.map((row) => ({ ...screenStreamRow(row), style: 'assistant' }));
   }, [
     streamInViewport,
@@ -1629,10 +1627,16 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     const spinner = plain ? glyphOf('running', true) : spinnerFrame(tick);
     const dots = plain ? '...' : '…';
     if (streamInViewport) {
-      const guidance = following ? 'PgUp to read' : 'Ctrl+End to follow';
-      const footer = hideLiveStopHint
-        ? guidance
-        : legend([{ text: guidance }], STOP_THE_TURN, plain);
+      const action = following
+        ? { keys: 'PgUp', verb: 'to read' }
+        : { keys: 'Ctrl+End', verb: 'to follow' };
+      const guidance = keyHint([action], plain);
+      const full = legend([action], STOP_THE_TURN, plain);
+      const showStop =
+        !hideLiveStopHint &&
+        (props.interruptArmed || !queueShown || props.queueStore === undefined);
+      const footer =
+        showStop && displayWidth(spinner + ' ' + full) <= chromeGrid.content ? full : guidance;
       return {
         rows: 1,
         node: (
@@ -1795,6 +1799,9 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     running,
     streamInViewport,
     following,
+    queueShown,
+    props.queueStore,
+    props.interruptArmed,
     grid.columns,
     plain,
     props.displaySuspended,
@@ -1869,7 +1876,9 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
   // Full-screen the live region is ONE budget (`liveRegionRows`): the busy line or the answer and the interrupt note keep their rows, and the tool calls
   // and the reasoning panel above them are cut to what is left (`maxTopRows`), so the rule, the status line and the hint stay on the frame.
   // A large tool batch must leave the actual answer readable. LiveTurn keeps a count and /details on overflow.
-  const liveBudget = streamInViewport ? Math.min(4, frameBudget) : frameBudget;
+  const liveBudget = streamInViewport
+    ? Math.min(Math.max(3, Math.floor(frameBudget / 2)), frameBudget)
+    : frameBudget;
   const maxTopRows = busy === undefined ? undefined : Math.max(0, liveBudget - busy.rows);
   const liveTurn = useMemo(
     () =>
@@ -2670,7 +2679,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
         !scrollRef.current.following &&
         offset !== scrollRef.current.offset
       )
-        applyScroll({ offset, following: false });
+        applyScroll({ ...scrollRef.current, offset, following: false });
     },
   );
   const [scroll, setScroll] = useState<ScrollState>(INITIAL_SCROLL);
@@ -2703,6 +2712,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   };
   const applyScroll = (next: ScrollState): void => {
     const updated = withReading(next, scrollRef.current, props.store.getSnapshot());
+    if (scrollRef.current.reading && !updated.reading && !gestureActiveRef.current)
+      applySelection(undefined);
     scrollRef.current = updated;
     setScroll(updated);
   };
@@ -3621,6 +3632,12 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
     };
   };
   const routeSelection = (event: TerminalMouseEvent, scrollAtEdge = true): void => {
+    const measured = scrollGeomRef.current;
+    if (
+      event.kind === 'press' &&
+      (event.row <= measured.top || event.row > measured.top + measured.height)
+    )
+      return;
     routeMouseSelection(
       event,
       {
@@ -3707,8 +3724,13 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       noteMode(groups.mouse, windowSize.columns, windowSize.rows),
     );
     const grid = chatGrid(windowSize.columns);
+    const projected = readingTranscript(
+      transcript,
+      snapshot.state,
+      readReply(snapshot, scrollRef.current.reading),
+    );
     const rows = transcriptRows(
-      readingTranscript(transcript, snapshot.state, readReply(snapshot, scrollRef.current.reading)),
+      projected,
       grid,
       snapshot.color,
       snapshot.toolDisplays,
@@ -3722,9 +3744,9 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       return;
     }
     const selected = transcriptSelectionText(
-      transcript,
+      projected,
       grid,
-      normalizeSelection(state),
+      range,
       snapshot.color,
       snapshot.toolDisplays,
       plain,

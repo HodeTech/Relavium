@@ -1,6 +1,5 @@
-import { TerminalStream } from '../terminal-stream.js';
+import { readingEntry } from './chat-projection.js';
 import type { ChatStoreSnapshot } from './chat-store.js';
-import { ScreenStream } from './screen-text.js';
 import {
   reduceScroll,
   type ScrollGeometry,
@@ -53,13 +52,13 @@ export function readReply(
   if (current(prior, state)) return prior;
   const existing = replies.get(state);
   if (existing) return existing;
-  const text = new ScreenStream().append(new TerminalStream().append(state.turnText));
+  const { text, blocks } = snapshot.markdown.readingProjection(snapshot.color);
   const reply: ReadingReply = {
     segment: state.liveToolCalls,
     turn: state.turnCount,
     started: state.turnStartedAtMs,
     length: state.turnText.length,
-    entry: { role: 'assistant', text },
+    entry: readingEntry(text, blocks),
   };
   replies.set(state, reply);
   return reply;
@@ -121,5 +120,14 @@ export function moveTranscript(
     }
     next = step;
   }
+  // A tall terminal may fit the entire answer even though the live source window clipped its head.
+  // Keep this explicit read visible until the next downward gesture.
+  if (
+    next.following &&
+    reading &&
+    snapshot?.state.liveTokensTruncated &&
+    (motion === 'top' || motion === 'page-up' || motion === 'line-up')
+  )
+    return { offset: 0, following: false, reading };
   return next.following || !reading ? next : { ...next, reading };
 }

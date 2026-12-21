@@ -403,11 +403,17 @@ describe.each(HOSTS)('the live region of the chat, in the %s host', (host) => {
         const content = (frame: readonly string[]): string[] =>
           frame.map((row) => row.slice(grid.margin).trimEnd());
         const before = content(m.frame());
-        const stop = before.findIndex((row) => row.includes('Esc stops'));
+        const stop = before.findIndex((row) =>
+          row.includes(renderer === 'alt' ? 'PgUp to read' : 'Esc stops'),
+        );
         // the streamed rows: the rows above the busy line that carry the answer (it is the only thing but the header above it)
         const start = before.findIndex((row) => row.includes('Add a TAX_RATE'));
         expect(start, before.join('\n')).toBeGreaterThanOrEqual(0);
-        const live = before.slice(start, stop).filter((row) => row !== '');
+        // In full screen the reasoning panel stays in the dock, below the scrolling answer.
+        const reasoning = before.findIndex((row) => row.includes('Reasoning'));
+        const live = before
+          .slice(start, reasoning > start ? reasoning : stop)
+          .filter((row) => row !== '');
         expect(live.length, before.join('\n')).toBeGreaterThan(2);
         // complete the turn: the reply lands in the transcript, wrapped by the transcript's own layout
         m.store.apply(

@@ -833,7 +833,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         !scrollRef.current.following &&
         offset !== scrollRef.current.offset
       )
-        applyScroll({ offset, following: false });
+        applyScroll({ ...scrollRef.current, offset, following: false });
     },
   );
   liveToolFrameRef.current = () => {
@@ -894,6 +894,8 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
   };
   const applyScroll = (next: ScrollState): void => {
     const updated = withReading(next, scrollRef.current, state.session?.store.getSnapshot());
+    if (scrollRef.current.reading && !updated.reading && !gestureActiveRef.current)
+      applySelection(undefined);
     scrollRef.current = updated;
     setScroll(updated);
   };
@@ -990,6 +992,12 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
     };
   };
   const routeSelection = (event: TerminalMouseEvent, scrollAtEdge = true): void => {
+    const measured = scrollGeomRef.current;
+    if (
+      event.kind === 'press' &&
+      (event.row <= measured.top || event.row > measured.top + measured.height)
+    )
+      return;
     routeMouseSelection(
       event,
       {
@@ -1082,8 +1090,13 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       noteMode(groups.mouse, size.cols, size.rows),
     );
     const grid = chatGrid(size.cols);
+    const projected = readingTranscript(
+      transcript,
+      snapshot.state,
+      readReply(snapshot, scrollRef.current.reading),
+    );
     const rows = transcriptRows(
-      readingTranscript(transcript, snapshot.state, readReply(snapshot, scrollRef.current.reading)),
+      projected,
       grid,
       snapshot.color,
       snapshot.toolDisplays,
@@ -1097,9 +1110,9 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
       return;
     }
     const selected = transcriptSelectionText(
-      transcript,
+      projected,
       grid,
-      normalizeSelection(state_),
+      range,
       snapshot.color,
       snapshot.toolDisplays,
       plain,

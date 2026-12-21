@@ -103,3 +103,22 @@ describe('markdown projection', () => {
     expect(layoutMarkdown(stream.finish(), 80).map((row) => row.text)).toEqual(['heading']);
   });
 });
+
+describe('full-screen text while streaming', () => {
+  it.each([true, false])('holds wrap boundaries through appends and resize (color %s)', (color) => {
+    const stream = new MarkdownStream();
+    let source = 'İstanbul ve İzmir. '.repeat(250);
+    stream.append(source);
+    for (const width of [68, 68, 68, 52, 52]) {
+      const addition = 'Yeni kelimeler geldi. ';
+      stream.append(addition);
+      source += addition;
+      const tail = () => stream.viewportTail(width, 24, color).map((row) => row.text);
+      expect(tail()).toEqual(text(source, width).slice(-24));
+      expect(tail()).toEqual(text(source, width).slice(-24));
+    }
+    stream.reset();
+    stream.append('Another answer');
+    expect(stream.viewportTail(68, 24, color).map((line) => line.text)).toEqual(['Another answer']);
+  });
+});

@@ -162,16 +162,18 @@ describe('MVP-2 truthful feedback', () => {
       store.flush();
       const snapshot = store.getSnapshot();
       const capture = render(
-        <ChatView
-          {...snapshot}
-          nowMs={0}
-          editor={emptyEditor()}
-          running
-          mode="ask"
-          reasoningVisible={false}
-          columns={80}
-          viewport={{ rows: 24, cols: 80, scroll: INITIAL_SCROLL, onMeasure: () => {} }}
-        />,
+        <Box height={24} flexDirection="column">
+          <ChatView
+            {...snapshot}
+            nowMs={0}
+            editor={emptyEditor()}
+            running
+            mode="ask"
+            reasoningVisible={false}
+            columns={80}
+            viewport={{ rows: 24, cols: 80, scroll: INITIAL_SCROLL, onMeasure: () => {} }}
+          />
+        </Box>,
       );
       await waitFor(() => (capture.lastFrame() ?? '').includes('literal'));
       const frame = stripTerminalControls(capture.lastFrame() ?? '');

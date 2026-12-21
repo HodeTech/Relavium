@@ -147,7 +147,9 @@ export function TranscriptViewport(props: Readonly<TranscriptViewportProps>): Re
         const text = line.text === '' ? ' ' : line.text;
         // `index` is the row on screen; the SELECTION lives in absolute wrapped-transcript coordinates, so translate.
         const span =
-          props.selection === undefined ? undefined : lineSpan(offset + index, props.selection);
+          props.selection === undefined || index >= history.length
+            ? undefined
+            : lineSpan(offset + index, props.selection);
         const segments = span === undefined ? undefined : splitRow(text, span);
         return (
           <TranscriptRow

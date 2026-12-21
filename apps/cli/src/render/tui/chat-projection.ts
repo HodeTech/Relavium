@@ -726,6 +726,16 @@ function hangingRows(
  */
 export const CHAT_PROSE_COLUMNS = 84;
 
+/** A paused answer keeps the live parser's provisional blocks, including a verbatim open table. */
+export function readingEntry(
+  text: string,
+  blocks: readonly MarkdownBlock[] | undefined,
+): TranscriptEntry {
+  const entry: TranscriptEntry = { role: 'assistant', text };
+  if (blocks) entryParseCache.set(entry, blocks);
+  return entry;
+}
+
 function replyBodyRows(
   entry: TranscriptEntry,
   source: string,

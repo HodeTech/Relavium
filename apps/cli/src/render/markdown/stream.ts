@@ -1,4 +1,4 @@
-import { displayWidth } from '../tui/viewport.js';
+import { displayWidth, wrapText } from '../tui/viewport.js';
 import { parseInline } from './inline.js';
 import { StaticInlineIndex } from './inline-index.js';
 import type { InlineSourceIndex } from './inline-index.js';
@@ -2552,6 +2552,10 @@ export class MarkdownStream {
   private openingInfo: { at: number; mode: 'run' | 'info' } | undefined;
   private invalidOpening = false;
   private source: string[] = [];
+  private flowing:
+    | { columns: number; rows: number; color: boolean; consumed: number; lines: string[] }
+    | undefined;
+  private simpleProse = true;
   private sourceLength = 0;
   private sourceWindow = '';
   private clippedSource: string | undefined;
@@ -2669,6 +2673,13 @@ export class MarkdownStream {
   append(chunk: string): void {
     if (!chunk) return;
     const initialOffset = this.sourceLength;
+    // Keep the same word boundaries as a finalized, unstyled paragraph, even past the live
+    // source window. Anything that may interpret as Markdown stays with the semantic projection.
+    if (
+      this.simpleProse &&
+      ((!this.sourceLength && !/^\p{L}/u.test(chunk)) || /[^\p{L}\p{N} .,;!?:]/u.test(chunk))
+    )
+      this.simpleProse = false;
     this.source.push(chunk);
     this.columns.append(chunk);
     this.sourceLength += chunk.length;
@@ -3739,12 +3750,45 @@ export class MarkdownStream {
     return lines;
   }
 
-  /** Full projection for compatibility/debugging; use tail() while streaming. */
+  /** A moving source cut can change the first word of every visible row on each token.
+   * For unstyled text, continue wrapping just the open row and new chunks. The retained
+   * rows are bounded by the terminal. A resize rebuilds this one layout at its new width. */
+  viewportTail(columns: number, rows: number, color: boolean): readonly MarkdownDisplayLine[] {
+    if (!Number.isSafeInteger(columns) || columns < 1 || !Number.isSafeInteger(rows) || rows < 1)
+      return [];
+    if (color && !this.simpleProse) return this.tail(columns, rows);
+    if (this.sourceLength <= LIVE_SOURCE_LIMIT)
+      return color ? this.tail(columns, rows) : this.plainTail(columns, rows);
+    let window = this.flowing;
+    if (!window || window.columns !== columns || window.rows !== rows || window.color !== color)
+      window = { columns, rows, color, consumed: 0, lines: [] };
+    if (window.consumed < this.source.length) {
+      const open = window.lines.pop() ?? '';
+      const added = this.source.slice(window.consumed).join('');
+      const lines = wrapText(open + added, columns, true);
+      window.lines = window.lines.concat(lines).slice(-rows);
+      window.consumed = this.source.length;
+      this.flowing = window;
+    }
+    return window.lines.map((text) => ({ text, spans: [{ text }] }));
+  }
+
+  /** Join once on a deliberate reading gesture. Never called by the per-token render path. */
+  readingProjection(color: boolean): { text: string; blocks?: readonly MarkdownBlock[] } {
+    const text = this.source.join('');
+    return color ? { text, blocks: this.openBlocks(text) } : { text };
+  }
+
   snapshot(): readonly MarkdownBlock[] {
-    const blocks = [...parseMarkdown(this.source.join(''))];
+    return this.openBlocks(this.source.join(''));
+  }
+
+  /** Includes unfinished tables in their current verbatim form. */
+  private openBlocks(text: string): readonly MarkdownBlock[] {
+    const blocks = [...parseMarkdown(text)];
     const last = blocks[blocks.length - 1];
     if (last?.kind === 'table' && this.pendingSize > 0)
-      blocks[blocks.length - 1] = literal(last.source);
+      blocks[blocks.length - 1] = { ...literal(last.source), tableSource: true };
     return blocks;
   }
 
@@ -3762,6 +3806,8 @@ export class MarkdownStream {
     this.openingInfo = undefined;
     this.invalidOpening = false;
     this.source = [];
+    this.simpleProse = true;
+    this.flowing = undefined;
     this.sourceLength = 0;
     this.sourceWindow = '';
     this.clippedSource = undefined;
