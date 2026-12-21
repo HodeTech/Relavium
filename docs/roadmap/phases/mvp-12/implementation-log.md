@@ -8158,3 +8158,53 @@ and ADR-0220. Compare paid progress, results, no matches and rate limits
 in both chat renderers. Check the credit reminder through a line wrap
 and verify that status words survive with colour disabled.
 ```
+
+### Chat reports and transcript reading on 2026-12-21
+
+A design review preceded [ADR-0262](../../../decisions/0262-browse-the-current-chat-without-an-external-editor.md)
+and the implementation in `20dade760`. The [transcript reader](../../../reference/cli/chat-session.md#selection-copy-and-the-documents)
+lets a person search the current view in either chat. The configured editor
+still receives a temporary copy. The cost report groups usage, models,
+context and limits. The [context report](../../../reference/cli/instruction-files.md#12-context-the-status-segment-the-doctor-init)
+gives each section a detail view. Ordinary notes share the same muted
+style and width check. The instruction sheet and Doctor explain their
+decisions. Approval rules, provider requests and confinement grants are
+unchanged.
+
+Two independent review rounds covered the reader, reports, keyboard
+navigation and notice classification, including a separate security review.
+The first corrections in `95f91b518` kept actionable notices visible,
+protected text before indexing and after Unicode normalization, preserved
+file changes in narrow lists and made room for receipt controls. In both
+chat hosts Home and End could drop `--here` and select the configured
+editor. Regression tests reproduced this before `3849924be`, which also
+kept incomplete usage visible after manual compaction and aligned the
+`/clear` feedback. The workspace suite caught a missing recording for
+the long-note return hint. `ddaec158c` covers the actual Details rows
+at 80 and 100 columns.
+
+Local pseudo-terminal checks used the interactive renderer with synthetic
+data at 80×24 and 115×35. They covered click to expand and collapse,
+context details, filtering and returning to chat. At 80×24 the cost report
+also showed copy, receipts and release together. The main views remained
+readable with colour off. A local test executable verified the wait flag,
+private temporary file, cleanup, unsuccessful exit and missing editor
+paths. These checks used no live provider or personal conversation and
+did not launch a graphical editor.
+
+Workspace lint, type checks, build, test isolation, the compiled CLI smoke
+check and the documentation site checks passed.
+The final workspace run passed 52,599 tests and skipped 98 across seven
+packages. The CLI ran from source. Six unchanged packages reused cached
+results.
+
+#### Review of chat reports and transcript reading
+
+```text
+Review 57190d2fe..development in apps/cli and the CLI references for
+MVP-12 against ADR-0145, ADR-0148, ADR-0255 and ADR-0262. Check both chat
+hosts with and without a configured editor. Test /edit --here after Home
+and End, filtering, copy and return. Check text masking and entry limits.
+Compare cost totals and controls, changed context sources, approval and
+recovery notices, and Doctor guidance at the minimum terminal size.
+```

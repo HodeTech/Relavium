@@ -273,6 +273,11 @@ Switching clears the previous typed messages sent for review and keeps
 prior refusals, counters and any pause.
 [Reviewer configuration](../contracts/config-spec.md#reviewer)
 
+A `reviewer model` warning marked `not checked` in `/doctor` means this
+release has no recorded evaluation for that model and reviewer prompt.
+The check uses a local list. It does not contact your provider. Review
+the selected model and approval mode under **Reviewer**.
+
 **Confinement for Node tests** starts Off. Enable it for the next eligible
 macOS chat. Use `node --test --experimental-test-isolation=none`
 with Node 22 or `node --test --test-isolation=none` with Node 24. Test files share

@@ -943,6 +943,9 @@ uses its hard-stop policy unless an eligible current-project call requires confi
 `/doctor` and `/permissions` use this closed vocabulary. Home describes readiness for a new
 chat. An open chat shows its own confinement result. The `Confinement` row in
 the `/doctor` quick report reads that status on open and on `[r]`.
+For a missing project grant, Doctor also explains the private project copy
+and the two controls in [Auto & safeguards](settings.md#auto--safeguards).
+A change to the global switch applies to a new chat.
 
 | Reason | Words on the existing surfaces |
 |---|---|

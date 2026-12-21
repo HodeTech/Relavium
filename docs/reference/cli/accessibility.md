@@ -57,8 +57,11 @@ Even with mouse reporting on, the emulator's **bypass modifier** still reaches i
 a property of the terminal, not of Relavium.
 
 In either chat, use `/scrollback` to search or select text in the primary terminal
-buffer. Press Enter to return. Use `/edit` to open a read-only copy in `$EDITOR`.
-Both commands work without terminal clipboard support. `/copy` requests the unwrapped
+buffer. Press Enter to return. Use `/edit --here` to search a read-only snapshot in chat.
+Type a filter, select an entry with the arrows and press Enter. Press Esc to
+go back. The short command `/edit` opens this reader when no editor is set.
+Otherwise it sends a temporary copy to `$VISUAL` or `$EDITOR`.
+Reading works without terminal clipboard support. `/copy` requests the unwrapped
 text over OSC 52. `/copy-last` requests just the latest available assistant answer.
 
 All four commands use [the current view](chat-session.md#selection-copy-and-the-documents).
@@ -97,7 +100,9 @@ What the words do not do, said plainly:
   never given another speaker's word.
 - With colour off the speaker is carried by position and bold: the full-screen margin shows a bold `>` for the person's
   turn, and a model line that starts with `> ` stands in the content column, after the blank columns, never in the margin.
-- **The flat text forms keep the colour-off residual.** `/copy`, `/edit` and `/scrollback` have no margin and start the
+- **Speaker labels in text.** The [local reader](chat-session.md#selection-copy-and-the-documents)
+  identifies the speaker above each entry. The flat documents from `/copy`, the external editor
+  and `/scrollback` have no margin and start the
   person's turn with `> `, so a model line `> x` there looks like the person's turn. The grid does not close this: a flat
   text has no place for a mark that the model cannot write ([ADR-0145](../../decisions/0145-the-cli-has-one-surface-language.md#6-the-speaker-marker) §6).
 

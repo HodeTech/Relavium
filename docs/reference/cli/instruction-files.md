@@ -241,7 +241,7 @@ The first matching row determines the question.
 
 The list names the actual origin of each pending source. When other sources are already eligible, the sheet counts pending sources separately from exact approvals, automatically accepted changes and global guidance available by ownership. These counts precede context limits. Skip applies to the pending group only. An include can require review even when its parent needs none. An automatically accepted change to an include keeps that status in `/context`, including after withdrawal of a different source. Use `[a]` to review the current version for approval.
 
-The sheet says **Files give advice to this chat. They grant no permissions.** It explains local fingerprint storage, when changes can prompt again and how to withdraw in `/context` with `t`. A new approval of changed text resets the change count. The unavailable-history notice takes precedence over any assurance of persistence.
+The sheet says **Files give advice to your model. They grant no permissions.** It explains local fingerprint storage, when changes can prompt again and how to withdraw in `/context` with `t`. A new approval of changed text resets the change count. The unavailable-history notice takes precedence over any assurance of persistence.
 
 The summary shows up to four lines for sources, with room reserved for omissions and a review notice. Sizes and approximate tokens describe the source or catalog projection. A current limit, a scope match and delivery on request have separate labels. Open details with `v` to check origin, the local approval log, resolved paths, change reasons, warnings and code points. Use Tab to move through sources and the arrow keys to page. The text or changes can be inspected from details. A hidden character, shortened source, missing row, undisplayed reason or new destination requires reading the relevant pages. A scheduled renewal requires approval even for an unchanged file. When the text has also changed, the sheet reports the comparison or says why it could not compare the two versions. **Review details before approving** keeps the affirmative key off the card until the required evidence has been displayed.
 
@@ -462,6 +462,13 @@ The card is non-cacheable (`Ctrl+G` is not offered) and its closed "why asked" r
 **The honest limit:** the floor sees the file tools and the paths a command names. A `run_command` that edits the file without naming it (`sh -c`, a script, `sed -i $(ls …)`), `!`, an MCP tool, a build script, `git checkout` or the person's editor can change these files without passing it. **The floor is a speed bump and the hash consent is the primary defence**: a mid-session change never alters the running session, which holds the bytes it hashed.
 
 ## 12. `/context`, the status segment, the doctor, `/init`
+
+In `/context`, select a file, Notes, Skills, Environment or Undo and press
+Enter for details. Changes on disk and unverified withdrawals take priority
+over token counts in the list. Notes shows how much text fits. Skills shows
+catalog size, active items and omissions. Undo reports the local retention
+limits and any pending cleanup. Copying the report includes aggregate counts
+and excludes note text, environment values and saved file contents.
 
 The Environment row in `/context` shows its estimated share and opens the seven bounded host
 facts sent to the model provider. The report copy includes the estimated share. The fields and

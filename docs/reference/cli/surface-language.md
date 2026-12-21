@@ -57,6 +57,10 @@ The [registry](../../../apps/cli/src/commands/repl-commands.ts) holds **40 defin
 | Instant, on the Home and in both chats | `/exit`, `/clear` |
 | Instant, in both chats only | `/cancel`, `/thinking`, `/compact`, `/trim`, `/scrollback`, `/edit`, `/copy`, `/copy-last`, `/remember` |
 
+The `/edit` command uses the configured editor if available.
+Without a configured editor, or with `/edit --here`, it opens the
+[read-only transcript report](chat-session.md#selection-copy-and-the-documents).
+
 In an interactive chat the instant notice for `/clear` follows a
 [single departure review](../../decisions/0248-confirm-a-fresh-chat-once-at-the-point-of-departure.md).
 This review also covers any unsent work. On the bare Home the command
@@ -191,7 +195,7 @@ A glyph the host draws as a status or a marker must not be reproducible by text 
 | --- | --- | --- |
 | `blankHostGlyphs` | The box-drawing block, the glyph of every role not marked `hostBlanked: false`, and the retired glyphs | Author text drawn inside a host card (a gate's message, an MCP consent's subject) |
 | `blankHostShapes`, `blankHostMarks` | The parentheses of the host's choice marks, `( )` and `(•)` (in the plain form `( )` and `(*)`), and in the plain form a leading `>` before a digit or a space. `blankHostMarks` runs `blankHostGlyphs` first | Model text beside the question card's marks |
-| `blankMarkerGlyphs` | Only `›`, `▸` and `⇄` (the roles marked `guarded`) | The chat's drawn rows of text that is not the host's. `/copy`, `/edit` and `/scrollback` keep every byte |
+| `blankMarkerGlyphs` | Only `›`, `▸` and `⇄` (the roles marked `guarded`) | The chat's drawn rows of text that is not the host's. `/copy`, the external editor and `/scrollback` keep the sanitized text. The [local reader](chat-session.md#selection-copy-and-the-documents) applies the popup’s additional text protections. |
 
 The three `hostBlanked: false` roles (`▲`, `▼`, `•`) are shapes that are also ordinary text, so an author's bullet list and a path holding a triangle are left alone.
 
@@ -360,8 +364,8 @@ Two rows join the sheet-rule table of [§4.1](#41-the-sheet-frame); no other she
 ```text
 ━━ Instruction files ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ waiting 0:12 ━━
 Read these instructions?
-Files give advice to this chat. They grant no permissions.
-Approving saves a fingerprint locally. Risky changes can prompt again.
+Files give advice to your model. They grant no permissions.
+Approving saves a fingerprint locally. Small edits may skip review.
 Withdraw later · /context then [t] · [r] revisits skipped files
 Project · AGENTS.md · 4.2 KB · ~1,050 tokens · new
 Nested · src/api/AGENTS.md · 0.9 KB · ~230 tokens · new
@@ -378,7 +382,7 @@ The row's text is repository-origin, so it passes the consent-surface scrub (`<U
 
 | Popup | Class and placements | Steps | The legend of the first step, and who owns it |
 | --- | --- | --- | --- |
-| `/context` | popup; chats | a list of the region's sections and sources, and a detail step for one source (`Enter`) | `↑/↓ select · Enter details · [r] reload · [t] withdraw · [c] copy · Esc close`, and on an auto-accepted row `[a] approve` joins it ([instruction-files.md](instruction-files.md)). `[c] copy` puts the report on the clipboard as text (paths, statuses, counts and fingerprints), never a file's body. At the popup's 68 columns the optional items drop in this order: `↑/↓ select`, `[c] copy`, `[t] withdraw`, `[r] reload`; `Enter details` and `Esc close` never *(proposed — OD-SL1)* |
+| `/context` | popup; chats | a list of the region's sections and sources, and a detail step for a source or section (`Enter`) | `↑/↓ select · Enter details · [r] reload · [t] withdraw · [c] copy · Esc close`, and on an auto-accepted row `[a] approve` joins it ([instruction-files.md](instruction-files.md)). `[c] copy` puts the report on the clipboard as text (paths, statuses, counts and fingerprints), never a file's body. At the popup's 68 columns the optional items drop in this order: `↑/↓ select`, `[c] copy`, `[t] withdraw`, `[r] reload`; `Enter details` and `Esc close` never *(proposed — OD-SL1)* |
 | `/undo` | popup, a flow; chats | `Check · Confirm · Done` (the rail of §4.2) | the confirmation is answered by `Ctrl+Y` through the popup host's chord guard and by nothing else; `Esc` steps back and `Ctrl+C` closes; neither reverts anything; the Done step persists until closed and is the result: **no transcript line** ([ADR-0155](../../decisions/0155-file-changes-are-snapshotted-and-can-be-undone.md) §6). Its rows use the table's glyphs with their words: `✓ restored`, `✓ deleted`, `✓ moved back`, `⊘ kept`, `✗ failed` |
 | `/notes` | popup; Home and chats | Inbox, Project and Global lists; a detail; an edit step; a Done step after a write | [notes.md](notes.md); the detail of a note the model proposed shows `From your words: <quote>`; an edit is a native-prompt text step or the `$EDITOR` hatch, because that flow uses the native text editor. Keys: Inbox `[a]` accept (a global proposal behind an armed `Enter` line), `[n]` dismiss, `[e]` edit; Project and Global `[p]` pin or unpin, `[k]` keep, `[e]` edit, `[m]` move (an armed line), `[d]` or `Delete` delete (an armed `Enter` line, never a single key), `[x]` export this scope, the letter `/workflows` uses for export |
 | `/skills` | popup; Home and chats | Skills, Rules, Built-in and optional Import tabs | [skills.md](skills.md) lists the controls. On Home, Enter opens details. In chat, Enter can use or review a skill. Open details with `v` in that case. Use `d` to stop active use and `t` to review withdrawal of a saved approval. |
