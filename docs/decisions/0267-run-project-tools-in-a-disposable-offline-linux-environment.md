@@ -92,3 +92,5 @@ before using this route. Exercise withdrawal, cancellation, cleanup failures,
 file conflicts and warm timings in synthetic projects. Keep missing platform
 evidence explicit. This pilot has no automatic activation or native release
 qualification. Require independent review before shipping.
+
+> Amended 2026-12-22 by [ADR-0268](0268-scope-dependency-transfers-and-workflow-isolation-to-the-operation.md). An independent operator action may supply reviewed package bytes to a single offline job. Its network policy is unchanged.
