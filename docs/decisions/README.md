@@ -299,6 +299,8 @@ to reflect ADR-0220 of 2026-12-14.
 | 0257 | [Bound local chat requests and wait for route capacity](0257-bound-local-chat-requests-and-wait-for-route-capacity.md) | Accepted | 2026-12-20 |
 | 0258 | [Allow readers during selective history changes](0258-allow-readers-during-selective-history-changes.md) | Accepted | 2026-12-21 |
 | 0259 | [Review account-free search after a store identity change](0259-review-account-free-search-after-a-store-identity-change.md) | Accepted | 2026-12-21 |
+| 0260 | [Finish chat after a failed search](0260-finish-chat-after-a-failed-search.md) | Accepted | 2026-12-21 |
+| 0261 | [Review a new search account after a store change](0261-review-a-new-search-account-after-a-store-change.md) | Accepted | 2026-12-21 |
 
 ## Creating a new ADR
 

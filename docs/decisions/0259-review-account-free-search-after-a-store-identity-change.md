@@ -4,6 +4,9 @@
 - **Date**: 2026-12-21
 - **Related**: [Local first](../standards/architectural-principles.md#3-local-first-by-default), [network decisions](0217-bind-chat-network-access-to-the-reviewed-request.md), [public Web](0224-review-built-in-web-requests-at-use.md), [MCP storage](../reference/shared-core/database-schema.md#mcp-authority-store--mvp-9)
 
+> **Amended 2026-12-21 by [ADR-0261](0261-review-a-new-search-account-after-a-store-change.md).**
+> A new account can be reviewed separately within the same recovery scope.
+
 ## Context
 
 An interactive chat could use its model while both Search and page reads

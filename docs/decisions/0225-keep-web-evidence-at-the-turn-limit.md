@@ -7,6 +7,9 @@
 > **Amended 2026-12-15 by [ADR-0226](0226-make-web-turn-limits-optional.md).**
 > The Web limits are now opt-in. The exhaustion behavior still applies.
 
+> **Amended 2026-12-21 by [ADR-0260](0260-finish-chat-after-a-failed-search.md).**
+> A later search skipped after a definite failure can also return fixed feedback.
+
 ## Context
 
 In both Ask and Auto, the maintainer saw three completed searches
