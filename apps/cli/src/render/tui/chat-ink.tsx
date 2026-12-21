@@ -3809,6 +3809,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
   };
   const decisionScroll = useDecisionScroll({
     plain,
+    notes: noteMode(groups.mouse, windowSize.columns, windowSize.rows),
     columns: windowSize.columns,
     expanded: groups.currentExpanded,
     store: props.store,

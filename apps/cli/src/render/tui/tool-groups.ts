@@ -125,7 +125,7 @@ export function useToolGroups(
   const openedByClick = useRef<string | undefined>(undefined);
   // Keep the exact pause we introduced. Any deliberate navigation replaces
   // the scroll object and therefore cancels the automatic return to the tail.
-  const notePause = useRef<{ id: string; scroll: ScrollState } | undefined>(undefined);
+  const notePause = useRef<ScrollState | undefined>(undefined);
   const mouse = useMouseHints();
   return {
     mouse,
@@ -228,18 +228,20 @@ export function useToolGroups(
         // notes unless following the new tail would scroll the heading away.
         // onFrame still reflows a reader who deliberately scrolled up.
         const after = liveFrame();
-        const previous = notePause.current;
-        notePause.current = undefined;
+        // Other notes may be inspected during this pause. Only user
+        // navigation cancels it. Closing the last obstructing note restores it.
+        const pausedForNotes = notePause.current === scroll;
         if (
           !opening &&
-          previous?.id === action.id &&
-          previous.scroll === scroll &&
+          pausedForNotes &&
           after &&
           after.lines.length - frame.firstRow <= geometry.height
-        )
+        ) {
+          notePause.current = undefined;
           return { offset: frame.firstRow, following: true };
+        }
         if (after && after.lines.length - row <= geometry.height) return undefined;
-        if (opening && scroll.following) notePause.current = { id: action.id, scroll: pause };
+        if (scroll.following || pausedForNotes) notePause.current = pause;
       }
       return pause;
     },

@@ -158,15 +158,31 @@ it('expands only host-designated notes without interpreting text in ordinary not
     { role: 'notice', text, disclosure },
     { role: 'notice', text },
   ];
-  const rows = wrapTranscript(fold(source, new Set()), 72);
+  const closed = fold(source, new Set());
+  const wide = wrapTranscript(closed, 72);
+  expect(wide.map((row) => row.text)).toEqual([text, text]);
+  expect(wide.every((row) => row.action === undefined)).toBe(true);
+  expect(wide[0]?.mutedNote).toBe(true);
+  expect(wide[1]?.mutedNote).toBeUndefined();
+  const rows = wrapTranscript(closed, 32);
   expect(rows[0]?.text).not.toContain('Full safe history details');
   expect(rows[0]?.action).toEqual({ kind: 'tool-group', id: disclosure.id });
-  expect(rows[1]?.text).toContain('Full safe history details');
-  expect(rows[1]?.action).toBeUndefined();
+  expect(
+    rows
+      .slice(1)
+      .map((row) => row.text.trim())
+      .join(' '),
+  ).toBe(text);
+  expect(rows.slice(1).every((row) => row.action === undefined)).toBe(true);
   const entry = detailRows(source, new Set(), new Map())[0];
   expect(entry?.group?.id).toBe(disclosure.id);
-  const open = wrapTranscript(fold(source, new Set([disclosure.id])), 72);
-  expect(open.filter((r) => r.text.includes('Full safe history details'))).toHaveLength(2);
+  const open = wrapTranscript(fold(source, new Set([disclosure.id])), 32);
+  expect(
+    open
+      .slice(1)
+      .map((row) => row.text.trim())
+      .join(' '),
+  ).toBe([text, text].join(' '));
 });
 
 it('labels expired workflow previews and never upgrades a request to completed', () => {

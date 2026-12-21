@@ -1179,6 +1179,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
 
   const decisionScroll = useDecisionScroll({
     plain,
+    notes: noteMode(groups.mouse, size.cols, size.rows),
     columns: size.cols,
     expanded: groups.currentExpanded,
     store: state.session?.store,

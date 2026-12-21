@@ -199,7 +199,13 @@ describe('interactive tool groups in both chat hosts', () => {
         undefined,
         'Reviewer on · Extra call may approve in error',
       );
-      for (let i = 0; i < 13; i++) m.store.notice('Tail ' + i);
+      m.store.notice('Workspace context sent · /cost', undefined, 'Workspace context sent');
+      m.store.notice(
+        'Context auto-compacted to fit the window. The summary used 158 tokens and retained the last turn.',
+        undefined,
+        'Context auto-compacted',
+      );
+      for (let i = 2; i < 13; i++) m.store.notice('Tail ' + i);
       const click = async (label: string) => {
         await vi.waitFor(() => expect(m.text()).toContain(label));
         const row = m.frame().findIndex((line) => line.includes(label)) + 1;
@@ -211,6 +217,10 @@ describe('interactive tool groups in both chat hosts', () => {
       await click('Reviewer on');
       await vi.waitFor(() => expect(m.text()).toContain('separate model request'));
       expect(m.text()).not.toContain('Tail 12');
+      await click('Context auto-compacted');
+      await vi.waitFor(() => expect(m.text()).toContain('The summary used 158'));
+      await click('Context auto-compacted');
+      await vi.waitFor(() => expect(m.text()).not.toContain('The summary used 158'));
       await click('Click to collapse');
       await vi.waitFor(() => expect(m.text()).toContain('Tail 12'));
       for (let i = 13; i < 32; i++) m.store.notice('Tail ' + i);

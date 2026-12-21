@@ -96,9 +96,7 @@ describe('the host request-context boundary', () => {
     expect(unwrapUntrusted(section)).toContain('workspace: ' + expected + '\n');
     const receipt = host.claimFirstSend();
     expect(receipt?.summary).toBe(
-      expected === 'unknown'
-        ? 'Workspace context sent · No project here'
-        : 'Workspace context sent',
+      expected === 'unknown' ? 'Context sent · No project' : 'Workspace context sent',
     );
     expect(receipt?.text).toBe(
       expected === 'unknown'

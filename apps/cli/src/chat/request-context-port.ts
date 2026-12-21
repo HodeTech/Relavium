@@ -35,7 +35,7 @@ const requestContextSentNotice = {
 };
 const noProjectContextSentNotice = {
   text: 'Workspace context sent · no project in this directory · /cost',
-  summary: 'Workspace context sent · No project here',
+  summary: 'Context sent · No project',
 };
 
 const firstFrame =

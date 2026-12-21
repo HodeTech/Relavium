@@ -2,6 +2,9 @@ import { cleanup, render } from 'ink-testing-library';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createChatStore } from './chat-store.js';
 import { decisionReadingKey, useDecisionScroll } from './decision-scroll.js';
+import { groupToolCalls, noteMode } from './tool-groups.js';
+import { transcriptRows } from './chat-projection.js';
+import { chatGrid } from './chat-grid.js';
 import { NO_OVERLAYS } from './overlay-flags.js';
 import { INITIAL_SCROLL, type ScrollState } from './scroll.js';
 import { FULLSCREEN_TRANSCRIPT_BOUND } from './session-view-model.js';
@@ -65,6 +68,7 @@ it.each([true, false])(
       reader = useDecisionScroll({
         store,
         columns: 80,
+        notes: 'keyboard',
         plain: true,
         expanded: () => new Set(),
         measured,
@@ -100,3 +104,56 @@ it.each([true, false])(
     }
   },
 );
+
+it('keeps a decision reader on the same message when a resize disables keyboard details', async () => {
+  const store = makeStore();
+  store.notice('Detailed receipt. '.repeat(14), undefined, 'Receipt');
+  for (let i = 0; i < 24; i++) store.notice('Separate row ' + i);
+  const scroll: { current: ScrollState } = { current: { following: false, offset: 10 } };
+  const abort = new AbortController();
+  const decision = store.requestCheckpoint({ rounds: 32, interval: 32 }, abort.signal);
+  const measured = {
+    current: { height: 10, width: 80, totalLines: 25, top: 3, left: 8, boxLeft: 0 },
+  };
+  const expanded = new Set<string>();
+  function Probe({ columns, rows }: { columns: number; rows: number }) {
+    useDecisionScroll({
+      store,
+      columns,
+      notes: noteMode(false, columns, rows),
+      plain: true,
+      expanded: () => expanded,
+      measured,
+      overlays: () => NO_OVERLAYS,
+      geometry: () => measured.current,
+      scroll,
+      apply: (s) => {
+        scroll.current = s;
+      },
+    });
+    return null;
+  }
+  const tree = render(<Probe columns={80} rows={24} />);
+  try {
+    for (const [cols, rows] of [
+      [80, 20],
+      [54, 24],
+      [80, 24],
+    ] as const) {
+      tree.rerender(<Probe columns={cols} rows={rows} />);
+      const view = groupToolCalls(
+        store.getSnapshot().state.transcript,
+        expanded,
+        undefined,
+        noteMode(false, cols, rows),
+      );
+      const lines = transcriptRows(view, chatGrid(cols));
+      await vi.waitFor(() => expect(lines[scroll.current.offset]?.text).toBe('Separate row 9'));
+    }
+    expect(store.getSnapshot().checkpoint).toBeDefined();
+  } finally {
+    abort.abort();
+    await expect(decision).rejects.toMatchObject({ name: 'AbortError' });
+    tree.unmount();
+  }
+});
