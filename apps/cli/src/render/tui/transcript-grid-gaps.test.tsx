@@ -8,6 +8,7 @@ import { chatGrid, marginCell } from './chat-grid.js';
 import {
   toolScreenRows,
   transcriptEntrySpan,
+  transcriptDocument,
   transcriptRows,
   transcriptScrollGeometry,
   transcriptSelectionText,
@@ -19,6 +20,7 @@ import {
   INLINE_TRANSCRIPT_BOUND,
   type SessionViewSeed,
   type TranscriptEntry,
+  type TurnSummary,
 } from './session-view-model.js';
 import { mountInk, type InkMount } from './surface-matrix/mount.js';
 import type { ToolDisplay } from './tool-display.js';
@@ -346,6 +348,98 @@ describe('the inline scrollback on the grid: where the header and the width come
     const frame = mount.frame();
     expect(frame.find((row) => row.endsWith('one'))).toBe('you   one');
     expect(frame.find((row) => /^ +-+$/u.test(row))).toBe(`${' '.repeat(6)}${'-'.repeat(68)}`);
+  });
+});
+
+describe('the per-reply usage line', () => {
+  const summary: TurnSummary = {
+    stopReason: 'stop',
+    toolsRan: false,
+    tokensUsed: { input: 371, output: 714 },
+    cache: { input: 371, read: 11990, written: 0 },
+    durationMs: 11500,
+  };
+  const reply: TranscriptEntry = { role: 'assistant', text: 'Answer text', summary };
+
+  it.each([true, false])(
+    'distinguishes the routine receipt from the answer without changing the document (colour %s)',
+    async (color) => {
+      const grid = chatGrid(80);
+      const lines = transcriptRows([reply], grid, color);
+      const mount = mountInk(
+        <Box flexDirection="column" height={lines.length}>
+          <TranscriptViewport lines={lines} grid={grid} color={color} scroll={INITIAL_SCROLL} />
+        </Box>,
+        { renderer: 'alt', color, size: { cols: 80, rows: lines.length } },
+      );
+      mounts.push(mount);
+      await mount.settle();
+      const expected = color
+        ? '0 tools · ↑371 ↓714 · cache 97% · 11.5s'
+        : '0 tools | 371 in 714 out | cache 97% | 11.5s';
+      expect(mount.frame().map((row) => row.trim())).toEqual(['Answer text', expected]);
+      const cells = mount.cells();
+      expect(cells[0]?.[grid.margin]?.style.dim).toBe(false);
+      expect(cells[0]?.[grid.margin]?.style.fg).toBeUndefined();
+      const ink = cells[1]?.filter((cell) => cell.char.trim() !== '');
+      expect(
+        ink?.every(
+          (cell) =>
+            !cell.style.bold &&
+            cell.style.dim === color &&
+            cell.style.fg === (color ? '90' : undefined),
+        ),
+      ).toBe(true);
+      expect(transcriptDocument([reply])).toContain(
+        'No tool calls · ↑371 ↓714 · cache 97% · 11.5s',
+      );
+    },
+  );
+
+  it('requires evidence for the zero count and keeps approval wait separate', () => {
+    const receipt = (turn: TurnSummary) =>
+      transcriptRows(
+        [{ role: 'assistant', text: 'Done', summary: turn }],
+        chatGrid(120),
+        true,
+      ).find((line) => line.style === 'summary')?.text;
+    expect(receipt({ stopReason: 'stop', tokensUsed: summary.tokensUsed })).toBe(
+      'stop · ↑371 ↓714',
+    );
+    expect(receipt({ ...summary, toolsRan: true, waitedMs: 2000 })).toBe(
+      'stop · ↑371 ↓714 · cache 97% · 9.5s · 2.0s waiting for you',
+    );
+  });
+
+  it('keeps wrapped metrics quiet, but never lowers warning or attribution contrast', () => {
+    const rows = (change: Partial<TurnSummary>, text = 'answer') =>
+      transcriptRows(
+        [{ role: 'assistant', text, summary: { ...summary, ...change } }],
+        chatGrid(28),
+        true,
+      ).filter((line) => line.style === 'summary');
+    expect(rows({}).length).toBeGreaterThan(1);
+    expect(rows({}).every((line) => line.muted)).toBe(true);
+    expect(rows({ toolsRan: true }).every((line) => line.muted)).toBe(true);
+    for (const exceptional of [
+      { incomplete: {} },
+      { deniedCalls: 1 },
+      { toolStop: { uncertain: true } },
+      { errorCode: 'provider_auth' },
+      { model: 'fallback' },
+      { stopReason: 'aborted' },
+      { stopReason: 'length' },
+      { stopReason: 'content_filter' },
+    ] satisfies Partial<TurnSummary>[]) {
+      const lines = rows(exceptional);
+      expect(lines.length).toBeGreaterThan(0);
+      expect(lines.some((row) => row.muted)).toBe(false);
+    }
+    for (const text of ['', '   ', '›', '\u001b[0m']) {
+      const onlySummary = rows({}, text);
+      expect(onlySummary[0]?.text).toContain('No tool calls');
+      expect(onlySummary.some((row) => row.muted)).toBe(false);
+    }
   });
 });
 

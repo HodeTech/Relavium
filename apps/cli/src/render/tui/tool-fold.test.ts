@@ -162,8 +162,8 @@ it('expands only host-designated notes without interpreting text in ordinary not
   const wide = wrapTranscript(closed, 72);
   expect(wide.map((row) => row.text)).toEqual([text, text]);
   expect(wide.every((row) => row.action === undefined)).toBe(true);
-  expect(wide[0]?.mutedNote).toBe(true);
-  expect(wide[1]?.mutedNote).toBeUndefined();
+  expect(wide[0]?.muted).toBe(true);
+  expect(wide[1]?.muted).toBeUndefined();
   const rows = wrapTranscript(closed, 32);
   expect(rows[0]?.text).not.toContain('Full safe history details');
   expect(rows[0]?.action).toEqual({ kind: 'tool-group', id: disclosure.id });

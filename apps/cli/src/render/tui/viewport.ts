@@ -51,8 +51,8 @@ export interface DisplayLine {
   readonly outcome?: OutcomeSpan;
   /** Host-owned view affordance, never inferred from model text. */
   readonly action?: TranscriptAction;
-  /** A host informational note, including complete one-line text with no action. */
-  readonly mutedNote?: true;
+  /** Low-emphasis informational notes and routine completion metrics. */
+  readonly muted?: true;
   /** Reference to the already rendered calls, for selection invalidation only. */
   readonly toolOrigin?: readonly import('./session-view-model.js').ToolCallView[];
   readonly text: string;

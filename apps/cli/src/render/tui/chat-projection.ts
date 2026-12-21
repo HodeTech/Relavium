@@ -600,6 +600,21 @@ export function errorRecoveryHint(
   }
 }
 
+/** Only ordinary completions are secondary. A stop, denied action, partial
+ * usage record or model change must keep its full contrast and wording. */
+function routineMetrics(summary: TurnSummary): boolean {
+  return (
+    summary.stopReason === 'stop' &&
+    summary.errorCode === undefined &&
+    summary.recovery === undefined &&
+    summary.toolStop === undefined &&
+    summary.deniedCalls === undefined &&
+    summary.incomplete === undefined &&
+    summary.model === undefined &&
+    !summary.failedTools?.length
+  );
+}
+
 /**
  * Project ONE transcript entry to its LOGICAL display lines — prefixes, styles, and display-boundary sanitization,
  * but NO width-wrapping (a returned `text` may still contain `\n`). The single source of the transcript's rendered
@@ -618,6 +633,7 @@ export function entryLines(
   entry: TranscriptEntry,
   displays?: ReadonlyMap<string, ToolDisplay>,
   plain = false,
+  target: 'document' | 'screen' = 'document',
 ): DisplayLine[] {
   if (entry.role === 'tools') {
     const lines: DisplayLine[] = [];
@@ -653,9 +669,19 @@ export function entryLines(
       { text: entry.turn ? formatTurnSummary(entry.turn, plain, text) : text, style: 'notice' },
     ];
   }
-  const lines: DisplayLine[] = [{ text: stripTerminalControls(entry.text), style: 'assistant' }];
+  // Judge emptiness once, as drawn. Host marker glyphs alone leave no
+  // visible reply. Its summary is then the only row and needs full contrast.
+  const text = stripTerminalControls(entry.text);
+  const body = target === 'screen' && screenModelText(text).trim() === '' ? '' : text;
+  const lines: DisplayLine[] = [{ text: body, style: 'assistant' }];
   if (entry.summary === undefined) return lines;
-  lines.push({ text: ` ${formatTurnSummary(entry.summary, plain)}`, style: 'summary' });
+  const muted = target === 'screen' && body !== '' && routineMetrics(entry.summary);
+  const label = muted && entry.summary.toolsRan === false ? '0 tools' : undefined;
+  lines.push({
+    text: ` ${formatTurnSummary(entry.summary, plain, label)}`,
+    style: 'summary',
+    ...(muted ? { muted: true } : {}),
+  });
   const hint = errorRecoveryHint(
     entry.summary.errorCode,
     entry.summary.errorMessage,
@@ -775,7 +801,7 @@ function noteHeading(note: NoteDisclosure, cols: number): DisplayLine[] {
     note.id === 'resume:history' ||
     note.id.startsWith('resume:stop:');
   return hangingRows(protectedLabel && !suffix ? label : text, 'notice', cols, 'notice').map(
-    (row) => ({ ...row, mutedNote: true, action: { kind: 'tool-group', id: note.id } }),
+    (row) => ({ ...row, muted: true, action: { kind: 'tool-group', id: note.id } }),
   );
 }
 
@@ -926,7 +952,7 @@ function entryRows(
   mark: MarkMarkdownRow,
 ): DisplayLine[] {
   if (entry.role === 'tools') return toolCallRows(entry, cols, displays);
-  const source = entryLines(entry, displays, plainFormInForce());
+  const source = entryLines(entry, displays, plainFormInForce(), 'screen');
   const first = source[0]?.text ?? '';
   if (entry.role === 'user')
     return hangingRows(
@@ -946,7 +972,7 @@ function entryRows(
       )
         return hangingRows(original, 'notice', cols, 'notice').map((line) => ({
           ...line,
-          mutedNote: true,
+          muted: true,
         }));
     }
     const header = entry.disclosure ? noteHeading(entry.disclosure, cols) : [];
@@ -979,11 +1005,7 @@ function entryRows(
       ),
     );
   }
-  // A reply with no words of its own (a turn stopped or failed before its first token, a restored empty final) draws no body row: its summary is
-  // its first row, and an entry with neither draws nothing (review round 1, C-2). Judged on the text as drawn: a reply of only the host's marker
-  // glyphs, which the row blanks, is empty too (review round 2, M2-2).
-  const rows =
-    screenModelText(first).trim() === '' ? [] : replyBodyRows(entry, first, cols, color, mark);
+  const rows = first === '' ? [] : replyBodyRows(entry, first, cols, color, mark);
   for (const line of source.slice(1)) {
     const text = contentOfLine(line);
     const code = entry.summary?.errorCode;
@@ -1000,6 +1022,10 @@ function entryRows(
             role: stopped ? 'attention' : 'failure',
           }),
         );
+    } else if (line.muted) {
+      rows.push(
+        ...hangingRows(text, line.style, cols).map((row) => ({ ...row, muted: true as const })),
+      );
     } else rows.push(...hangingRows(text, line.style, cols));
   }
   const head = rows[0];

@@ -249,9 +249,7 @@ describe('interactive tool groups in both chat hosts', () => {
     ];
     const presented = groupToolCalls(source, NO_EXPANDED_GROUPS, undefined, 'mouse');
     const at = (cols: number) => transcriptRows(presented, chatGrid(cols), true);
-    expect(at(80)).toEqual([
-      { text: original, style: 'notice', margin: 'notice', mutedNote: true },
-    ]);
+    expect(at(80)).toEqual([{ text: original, style: 'notice', margin: 'notice', muted: true }]);
     expect(at(79)[0]?.text).toBe('Note summary · Click to expand');
     expect(at(79)[0]?.action?.id).toBe('live:note:1');
     expect(at(100)[0]?.action).toBeUndefined();
