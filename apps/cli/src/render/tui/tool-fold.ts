@@ -231,7 +231,10 @@ export function groupToolCalls(
 
 // A list row refers to existing presentation evidence only. Collapsed
 // calls may still have a single inspectable member after preview eviction.
-export interface DetailRow extends Pick<ToolDisplay, 'toolId' | 'outcome' | 'target' | 'stats'> {
+export interface DetailRow extends Pick<
+  ToolDisplay,
+  'toolId' | 'outcome' | 'target' | 'stats' | 'searchSkipped'
+> {
   readonly callId?: string | undefined;
   readonly stop?: TurnSummary;
   readonly disclosure?: { summary: string; note?: boolean; body?: string; accepted?: boolean };
@@ -284,6 +287,7 @@ export function detailRows(
           callId: display?.callId,
           toolId: call.toolId,
           outcome: toolOutcome(call, display),
+          ...(call.searchSkipped || display?.searchSkipped ? { searchSkipped: true as const } : {}),
           ...(call.toolId === 'run_workflow' &&
           call.resolved &&
           toolOutcome(call, display) !== 'running'

@@ -103,7 +103,7 @@ export class ToolChoice {
       try {
         this.#notify(
           r.webRefused
-            ? 'Commands and attached tools paused for this turn after a Web request was blocked or failed.'
+            ? 'Commands and attached tools paused after a Web request was blocked or failed. Check the request, then send a new instruction.'
             : PAUSE,
         );
       } catch {

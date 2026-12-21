@@ -2772,6 +2772,7 @@ function updateToolDisplay(
       ...next,
       outcome: event.outcome,
       ...(event.networkNotSent ? { networkNotSent: true as const } : {}),
+      ...(event.searchSkipped ? { searchSkipped: true as const } : {}),
       ...(observation?.hadSources ? { hadSources: true as const } : {}),
       ...(observation?.expiredSummary ? { expiredSummary: observation.expiredSummary } : {}),
       ...(observation?.target ? { target: observation.target } : {}),

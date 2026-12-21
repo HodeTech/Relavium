@@ -206,3 +206,19 @@ it('labels expired workflow previews and never upgrades a request to completed',
     expect(view.rows.at(-1)?.text).not.toContain('completed');
   }
 });
+
+it('labels a skipped search in Details without changing the denial receipt', () => {
+  const skipped = { ...call(1, 0, 'denied'), toolId: 'web_search', searchSkipped: true as const };
+  const displays = new Map([
+    [skipped.id, { ...skipped, callId: skipped.id, outcome: 'denied' as const }],
+  ]);
+  for (const calls of [
+    detailRows([entry(skipped)], new Set(), new Map()),
+    detailRows([], new Set(), displays),
+  ]) {
+    expect(calls[0]?.outcome).toBe('denied');
+    const view = callListView({ calls, selected: 0, columns: 80, terminalRows: 24 });
+    expect(view.rows[0]?.text).toContain('skipped');
+    expect(view.rows[0]?.text).not.toContain('denied');
+  }
+});

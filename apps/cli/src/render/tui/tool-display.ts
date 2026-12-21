@@ -10,6 +10,7 @@ export interface ToolDisplay {
   readonly summary?: string;
   /** Stay honest about evicted evidence without retaining any source data. */
   readonly networkNotSent?: true;
+  readonly searchSkipped?: true;
   readonly hadSources?: true;
   /** Fixed facts only, for Details after eviction of the response. */
   readonly expiredSummary?: string;

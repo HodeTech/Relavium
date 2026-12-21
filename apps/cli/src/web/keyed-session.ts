@@ -177,15 +177,6 @@ export function keyedSession(
       };
       const reviewNetwork: Review = (args) => {
         check();
-        const stopped = network.searchStopped();
-        if (stopped) {
-          summary = 'Previous search failed. Search not sent.';
-          throw new ToolDeniedByUserError(id, 'user_rejected', summary, {
-            denialClass: 'mode',
-            fatal: !stopped.confirmed,
-            networkStop: 'search_stopped',
-          });
-        }
         if (
           reservation ||
           !args ||
@@ -203,6 +194,15 @@ export function keyedSession(
           ...('maxResults' in args ? { maxResults: args.maxResults } : {}),
         });
         if (!query || (anonymous && query.numResults !== 5)) return refuse();
+        const stopped = network.searchStopped();
+        if (stopped) {
+          summary = 'Previous search failed. Search not sent.';
+          throw new ToolDeniedByUserError(id, 'user_rejected', summary, {
+            denialClass: 'mode',
+            fatal: !stopped.confirmed,
+            networkStop: 'search_stopped',
+          });
+        }
         reservation = turn.reserve('search');
         if (!reservation) {
           if (turn.status('search') !== 'limit') return refuse();

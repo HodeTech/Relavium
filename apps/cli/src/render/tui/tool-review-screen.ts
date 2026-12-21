@@ -869,7 +869,7 @@ export function callListView(input: {
       call.stats === undefined ? '' : `+${call.stats.addedLines} -${call.stats.removedLines}`,
       call.group?.expanded ? 'in group of ' + call.group.size : '',
       call.callId ? '' : 'Details expired',
-      outcome.word,
+      call.outcome === 'denied' && call.searchSkipped ? 'skipped' : outcome.word,
     ]
       .filter((part) => part.length > 0)
       .join(separator());

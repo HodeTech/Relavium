@@ -53,6 +53,8 @@ it.each(['guided', 'web_search'])(
     await expect(send('read_file')).rejects.toBeInstanceOf(ToolDeniedByUserError);
     expect(visited).toEqual([name, 'read_file']);
     expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain('Web request');
+    expect(notices[0]).toContain('send a new instruction');
   },
 );
 

@@ -1634,6 +1634,24 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
     20000,
   );
 
+  it('does not classify invalid input as a skip after a search error', async () => {
+    const { deps, f } = await fixture(
+      false,
+      true,
+      [
+        call('first', 'web_search', { query }),
+        call('invalid', 'web_search', { query: 'invalid '.repeat(76) }),
+        textTurn('Unexpected'),
+      ],
+      'limited',
+    );
+    const { completion, toolRows } = await research(deps, f);
+    expect(f.sends).toEqual(['web_search_exa']);
+    expect(f.requests).toHaveLength(2);
+    expect(toolRows.at(-1)).not.toContain('skipped');
+    expect(completion).toMatchObject({ error: { code: 'tool_denied' } });
+  }, 20000);
+
   it('keeps a stopped service distinct from local exhaustion on the last search', async () => {
     const batch = Array.from({ length: 4 }, (_, i) =>
       call('q' + String(i), 'web_search', { query: query + ' ' + String(i) }).slice(0, -1),
