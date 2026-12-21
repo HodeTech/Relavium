@@ -120,11 +120,18 @@ function useInThisChat(
   picked: ChatMode,
 ): boolean {
   if (member.current() === picked) {
-    port.announce(modeChangedNotice(picked), 'mode');
+    port.announce(
+      modeChangedNotice(picked, port.permissions?.confinement?.peek()?.commandIsolation),
+      'mode',
+    );
     return true;
   }
   const applied = member.apply(picked);
-  if (applied && !announcesEffect(picked)) port.announce(modeChangedNotice(picked), 'mode');
+  if (applied && !announcesEffect(picked))
+    port.announce(
+      modeChangedNotice(picked, port.permissions?.confinement?.peek()?.commandIsolation),
+      'mode',
+    );
   return applied;
 }
 

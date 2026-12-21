@@ -75,13 +75,7 @@ export function commandLine(cmd: ShellCommand): string {
  * with a keyboard never is; the sentence says so plainly and names no config key. The command string is the user's OWN typed
  * input (already visible + history-recallable), so echoing it adds no exposure.
  */
-export function shellDenyHint(
-  cmd: ShellCommand,
-  allowlist: boolean,
-  mode: ChatMode,
-  isolationBlocked = false,
-): string {
-  if (isolationBlocked) return 'Not started. Review command isolation in /settings safeguards.';
+export function shellDenyHint(cmd: ShellCommand, allowlist: boolean, mode: ChatMode): string {
   const line = commandLine(cmd);
   if (allowlist) return `! ${line}: not run — it is not allowed here.`;
   if (mode === 'plan') {

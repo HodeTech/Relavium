@@ -3096,7 +3096,8 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       return;
     }
     if (outcome.kind === 'denied') {
-      props.store.note(shellDenyHint(parsed, outcome.allowlist, mode, outcome.isolationBlocked));
+      if (!outcome.isolationBlocked)
+        props.store.note(shellDenyHint(parsed, outcome.allowlist, mode));
       return;
     }
     props.store.note(

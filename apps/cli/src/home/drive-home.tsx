@@ -3495,7 +3495,10 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           read: () => readStartupDefault(startingModes, deps.global.cwd),
           reviewerOn: () => {
             try {
-              return startingModes.read(deps.global.cwd).config.chat.reviewer?.mode === 'on';
+              const chat = startingModes.read(deps.global.cwd).config.chat;
+              return (
+                (chat.commandIsolation ?? 'standard') === 'standard' && chat.reviewer?.mode === 'on'
+              );
             } catch {
               // If the config changes between reads, avoid understating the risk.
               return true;

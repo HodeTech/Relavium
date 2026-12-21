@@ -24,7 +24,7 @@ import { CHAT_MODES, type ChatMode } from '@relavium/shared';
 import {
   announcesEffect,
   autoModeRisks,
-  MODE_EFFECT,
+  effectiveMode,
   modeEffectForUndo,
 } from '../chat/mode-effects.js';
 import { REVIEWER_EFFECT_CLAUSE, REVIEWER_RISK_ROW } from '../chat/reviewer-surfaces.js';
@@ -126,6 +126,8 @@ function nameOf(mode: ChatMode): string {
  * whole effect, which the frame states under the list while the row is highlighted, and the `Enter` and the letters of its row.
  */
 export function modeContent(facts: ModeListFacts): PopupContent {
+  const reviewerOn =
+    facts.reviewerOn === true && (facts.confinement?.commandIsolation ?? 'standard') === 'standard';
   const rows: PopupListRow[] = [
     {
       id: INTRO_ROW,
@@ -138,15 +140,18 @@ export function modeContent(facts: ModeListFacts): PopupContent {
       return {
         id: mode,
         label: nameOf(mode),
-        detail: MODE_EFFECT[mode].short,
+        detail: effectiveMode(mode, facts.confinement?.commandIsolation).short,
         effect:
-          modeEffectForUndo(mode, facts.undoAvailable !== false) +
-          (mode === 'auto' && facts.reviewerOn === true ? REVIEWER_EFFECT_CLAUSE : ''),
+          modeEffectForUndo(
+            mode,
+            facts.undoAvailable !== false,
+            facts.confinement?.commandIsolation,
+          ) + (mode === 'auto' && reviewerOn ? REVIEWER_EFFECT_CLAUSE : ''),
         ...(mode === 'auto'
           ? {
               effectDetails: [
                 ...autoModeRisks(facts.autoAccepted === true),
-                ...(facts.reviewerOn === true ? [REVIEWER_RISK_ROW] : []),
+                ...(reviewerOn ? [REVIEWER_RISK_ROW] : []),
                 ...(facts.confinement === undefined
                   ? []
                   : facts.confinement.commandIsolation

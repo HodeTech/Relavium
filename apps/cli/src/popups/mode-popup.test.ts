@@ -1032,3 +1032,24 @@ it('discloses prospective Auto approvals on the Home before starting a chat', ()
   const view = popupBoxOf(frame, { renderer: 'alt', color: false, size: { cols: 100, rows: 30 } });
   expect(view.rows.join(' ')).toContain('the reviewer may approve some stops');
 });
+
+it.each(['protected', 'isolated'] as const)(
+  'explains the pinned %s ceiling across modes',
+  (commandIsolation) => {
+    const result = modeContent({
+      ...chat('auto', 'auto'),
+      confinement: { kind: 'off', commandIsolation },
+      reviewerOn: true,
+      autoAccepted: true,
+    });
+    if (result.kind !== 'list') throw new Error('Expected approval modes');
+    const auto = result.rows.find((row) => row.id === 'auto');
+    expect(auto?.detail).toContain(
+      commandIsolation === 'protected' ? 'local commands' : 'isolated commands',
+    );
+    expect(auto?.effect).not.toContain('reviewer');
+    expect(result.rows.find((row) => row.id === 'ask')?.effect).toContain(
+      'Verify grants do not apply',
+    );
+  },
+);

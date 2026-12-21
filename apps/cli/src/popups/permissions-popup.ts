@@ -1,4 +1,4 @@
-import { isolationSummary } from '../engine/tool-host/confinement/isolation.js';
+import { optionalIsolation, isolationSummary } from '../engine/tool-host/confinement/isolation.js';
 import { scrubbedCommandDisplay } from '@relavium/core';
 /**
  * The `/permissions` popup in a chat ([ADR-0137](../../../../docs/decisions/0137-permissions-is-a-sheet-and-esc-steps-back-out-of-the-full-view.md)
@@ -199,7 +199,7 @@ function sentence(prefix: string, text: string): PopupListRow[] {
 }
 
 function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
-  const rows = profileRows(state);
+  const rows = state && optionalIsolation(state) ? [] : profileRows(state);
   return state?.commandIsolation
     ? [
         section('command-isolation', 'Command isolation'),

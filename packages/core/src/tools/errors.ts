@@ -104,7 +104,7 @@ export class ToolDeniedByUserError extends ToolDispatchError {
   /** `true` when no person could answer and the host named the action it refused: the model's text then carries {@link explanation} (ADR-0174 §3.5). */
   readonly unattendedStop: boolean;
   /** `true` when the engine refused a repeat of an invocation the user already declined this turn (ADR-0117 §3). */
-  readonly isolationBlocked: boolean;
+  readonly isolationBlocked: boolean | 'inspection';
   readonly repeated: boolean;
 
   constructor(
@@ -117,7 +117,7 @@ export class ToolDeniedByUserError extends ToolDispatchError {
       readonly networkStop?: 'search_limit' | 'search_stopped' | 'page_limit' | 'page_access';
       readonly steer?: 'file_ops_use_typed_tools';
       readonly unattendedStop?: boolean;
-      readonly isolationBlocked?: boolean;
+      readonly isolationBlocked?: boolean | 'inspection';
       readonly repeated?: boolean;
       /**
        * Keep this refusal fatal even though a decision made it: a consent AUTHORITY that was revoked mid-turn
@@ -136,7 +136,7 @@ export class ToolDeniedByUserError extends ToolDispatchError {
     this.networkStop = detail?.networkStop;
     this.steer = detail?.steer;
     this.unattendedStop = detail?.unattendedStop === true;
-    this.isolationBlocked = detail?.isolationBlocked === true;
+    this.isolationBlocked = detail?.isolationBlocked ?? false;
     this.repeated = detail?.repeated === true;
   }
 }

@@ -560,6 +560,7 @@ describe('operator launch summary', () => {
         toolId,
         outcome: 'success',
         commandExecution: { route: 'local', exitCode },
+        summary: 'Error TS12345 in sample.ts',
       });
     }
     const { state, toolDisplays } = store.getSnapshot();
@@ -568,6 +569,7 @@ describe('operator launch summary', () => {
     expect(calls[1]?.success).toBe(false);
     expect(toolDisplays.get('run-7')?.outcome).toBe('failure');
     expect(toolDisplays.get('run-7')?.summary).toContain('Exit 7');
+    expect(toolDisplays.get('run-7')?.summary).toContain('Error TS12345 in sample.ts');
   });
 
   it('preserves unlinked calls and an error after acceptance, and marks a successful refusal', () => {

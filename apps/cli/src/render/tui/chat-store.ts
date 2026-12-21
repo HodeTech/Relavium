@@ -2784,13 +2784,18 @@ function updateToolDisplay(
         ? {
             summary:
               event.commandExecution.route === 'blocked'
-                ? 'Not started. Review Command isolation in /settings safeguards.'
+                ? event.commandExecution.inspection
+                  ? 'Not started. Check the program installation and working directory.'
+                  : 'Not started. Review Command isolation in /settings safeguards.'
                 : (event.commandExecution.route === 'isolated'
                     ? 'Isolated · network off.'
                     : 'Local · files and network may be accessible.') +
                   ' Exit ' +
                   String(event.commandExecution.exitCode) +
-                  '.',
+                  '.' +
+                  (event.summary && (event.outcome === 'success' || event.outcome === 'failure')
+                    ? '\n' + boundedDisplayText(event.summary, 1900)
+                    : ''),
           }
         : event.summary === undefined ||
             (event.outcome === 'success' && observation?.guidedSearch === 'Server text')

@@ -2655,6 +2655,7 @@ export function createChatModeControl(
     | 'attentionBell'
     | 'instructionFloor'
     | 'confinement'
+    | 'projectConfinementObservation'
     | 'notes'
     | 'instructions'
     | 'reviewer'
@@ -2912,7 +2913,14 @@ export function createChatModeControl(
       if (changes) {
         // A change into a mode with no word of its own (a narrowing: the status line is its confirmation) withdraws the word of the mode it
         // left, which would otherwise stay on the row for its few seconds claiming authority the chat no longer has.
-        if (announcesEffect(effective)) opts.announce?.(modeChangedNotice(effective), 'mode');
+        if (announcesEffect(effective))
+          opts.announce?.(
+            modeChangedNotice(
+              effective,
+              built.projectConfinementObservation?.preferences?.commandIsolation,
+            ),
+            'mode',
+          );
         else opts.announce?.('', 'mode');
       }
       if (needsAcceptance) {
@@ -4157,7 +4165,13 @@ export function createChatLineHandler(
       // host's notification. The mode control has announced a change into `accept-edits` or `auto` and said why a refused change did not
       // happen; a narrowing, or a mode already in force, is confirmed here.
       if (applied && (from === mode || !announcesEffect(mode)))
-        announce(modeChangedNotice(mode), 'mode');
+        announce(
+          modeChangedNotice(
+            mode,
+            built.projectConfinementObservation?.preferences?.commandIsolation,
+          ),
+          'mode',
+        );
     },
     // `/effort [tier]` (ADR-0066 §5): set the session's reasoning-effort override, or (bare `/effort`) show the
     // current tier + explain each option. Applying pushes the SESSION override on the SAME instance — a per-turn

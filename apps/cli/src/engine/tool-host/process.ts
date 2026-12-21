@@ -259,7 +259,14 @@ export function createNodeProcessCapability(
           cwd,
           executableTrusted: false,
           operands: 'unknown',
-          ...(route !== 'standard' ? { isolation: { route: 'blocked' as const } } : {}),
+          ...(route !== 'standard'
+            ? {
+                isolation: {
+                  route: 'blocked' as const,
+                  ...(route === 'blocked' ? {} : { inspection: true as const }),
+                },
+              }
+            : {}),
         }),
         dispatch: (signal) => {
           throwIfAborted(signal);
@@ -429,7 +436,18 @@ export function createNodeProcessCapability(
               maxBufferBytes,
               signal,
               nativeProcesses,
-              recheck,
+              recheck:
+                route !== 'standard'
+                  ? async () => {
+                      try {
+                        await recheck();
+                      } catch (error) {
+                        if (error instanceof ProcessDeniedError)
+                          throw new IsolationDeniedError(error.message);
+                        throw error;
+                      }
+                    }
+                  : recheck,
               modelCommand: true,
             };
             const confinement = config.confinement;
@@ -504,11 +522,11 @@ export function createNodeProcessCapability(
     },
     spawn: async (command, args, declaredEnv, opts, signal) => {
       throwIfAborted(signal);
-      assertSafeDeclaredEnv(declaredEnv);
       if (config.commandIsolation && config.commandIsolation !== 'standard')
         throw new IsolationDeniedError(
           'This command needs isolation or explicit local approval. Review /settings safeguards.',
         );
+      assertSafeDeclaredEnv(declaredEnv);
       const executable = await resolveExecutable(command);
       const timeoutMs = Math.min(opts.timeoutMs ?? defaultTimeoutMs, maxTimeoutMs);
       const cwd = await jailCwd(config.workspaceDir, opts.cwd);

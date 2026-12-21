@@ -2109,7 +2109,11 @@ export function describeCall(
   }
   const gap = legendSeparator(plainFormInForce());
   if (call.commandExecution?.route === 'blocked')
-    return label('not started', gap + 'access required', 'attention');
+    return label(
+      'not started',
+      gap + (call.commandExecution.inspection ? 'check program and folder' : 'access required'),
+      'attention',
+    );
   if (call.commandExecution) {
     const { route, exitCode } = call.commandExecution;
     const suffix =

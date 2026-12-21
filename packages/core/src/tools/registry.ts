@@ -276,6 +276,8 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
         });
         return result;
       } catch (error) {
+        if (error instanceof ToolDispatchError && error.refusedBeforeLaunch === true)
+          progress.commandExecution = { route: 'blocked' };
         const network =
           ctx.reviewNetwork !== undefined && tools.get(toolCall.name)?.policy.egress !== undefined;
         const receipt = network ? ctx.networkReceipt?.() : undefined;
@@ -668,7 +670,9 @@ function reportWrite(ctx: ToolDispatchContext, writeOutcome: FileWriteOutcome | 
 }
 
 interface DispatchProgress {
-  commandExecution?: PreparedCommand['execution'] | { readonly route: 'blocked' };
+  commandExecution?:
+    | PreparedCommand['execution']
+    | { readonly route: 'blocked'; readonly inspection?: true };
   fileWrite?: true;
   writeRefusal?: Exclude<FileWriteOutcome, 'written' | 'uncertain'>;
   readonly callId: string;
@@ -1541,7 +1545,10 @@ async function confirmDispatch(
   }
   if (decision.outcome !== 'approve') {
     if (progress && decision.isolationBlocked && action === 'process')
-      progress.commandExecution = { route: 'blocked' };
+      progress.commandExecution = {
+        route: 'blocked',
+        ...(decision.isolationBlocked === 'inspection' ? { inspection: true } : {}),
+      };
     // The embedding host owns protection of optional diagnostic text; it may be a user explanation,
     // not a fixed label. A public denial code establishes neither origin nor privacy.
     const why =
@@ -1556,7 +1563,9 @@ async function confirmDispatch(
     }
     throw new ToolDeniedByUserError(def.id, 'user_rejected', `tool \`${def.id}\` denied${why}`, {
       denialClass: decision.denialClass ?? 'user',
-      ...(decision.isolationBlocked && action === 'process' ? { isolationBlocked: true } : {}),
+      ...(decision.isolationBlocked && action === 'process'
+        ? { isolationBlocked: decision.isolationBlocked }
+        : {}),
       ...(decision.steer === 'file_ops_use_typed_tools' ? { steer: decision.steer } : {}),
       // Only an `unavailable` refusal can name a stop for a run with no person (ADR-0174 §3.5); any other class ignores the flag.
       ...(decision.unattendedStop === true && decision.denialClass === 'unavailable'

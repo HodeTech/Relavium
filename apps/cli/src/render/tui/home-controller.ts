@@ -5491,7 +5491,8 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       return;
     }
     if (outcome.kind === 'denied') {
-      active.store.note(shellDenyHint(parsed, outcome.allowlist, mode, outcome.isolationBlocked));
+      if (!outcome.isolationBlocked)
+        active.store.note(shellDenyHint(parsed, outcome.allowlist, mode));
       return;
     }
     active.store.note(

@@ -988,7 +988,13 @@ async function askAboutCommand(
       deps.notify?.('Not started. ' + reason + ' See /settings safeguards.');
       return { outcome: 'reject', denialClass: 'mode', reason, isolationBlocked: true };
     };
-    if (isolation.route === 'blocked') return stop('Isolation required or executable unavailable.');
+    if (isolation.route === 'blocked' && isolation.inspection) {
+      const reason = 'Check the program installation and working directory.';
+      deps.notify?.('Not started. ' + reason);
+      return { outcome: 'reject', denialClass: 'mode', reason, isolationBlocked: 'inspection' };
+    }
+    if (isolation.route === 'blocked')
+      return stop('Isolation required. This command is unsupported.');
     const sensitive =
       instructionPath || classification.protectedPath || classification.stop !== undefined;
     if (isolation.route === 'node') {

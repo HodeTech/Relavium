@@ -299,6 +299,15 @@ describe.skipIf(!posix)('stricter command preferences', () => {
       isolationBlocked: true,
     });
   });
+  it('distinguishes an unavailable program from missing isolation', async () => {
+    const rig = setup();
+    await expect(
+      rig.confirm(scoped(VERIFY, { route: 'blocked', inspection: true })),
+    ).resolves.toMatchObject({ outcome: 'reject', isolationBlocked: 'inspection' });
+    expect(rig.notify).toHaveBeenCalledWith(
+      'Not started. Check the program installation and working directory.',
+    );
+  });
   it('never offers a local retry on a profile failure', async () => {
     const node = scoped(['node', '--test', '--experimental-test-isolation=none'], {
       route: 'node',
