@@ -2608,6 +2608,12 @@ export class MarkdownStream {
     return this.sourceLength > LIVE_SOURCE_LIMIT || this.layoutElided;
   }
 
+  /** Continuous prose wraps from the start even beyond the bounded source window.
+   * A short viewport tail then contains the whole paragraph. */
+  get viewportSourceClipped(): boolean {
+    return this.sourceLength > LIVE_SOURCE_LIMIT && !(this.simpleProse && this.flow !== undefined);
+  }
+
   /** Sanitized source projection for the color-disabled live renderer. */
   sourceTail(): string {
     if (this.clippedSource === undefined) {

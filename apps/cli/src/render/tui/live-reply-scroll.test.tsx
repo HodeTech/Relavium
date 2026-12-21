@@ -464,4 +464,19 @@ describe.each(['home', 'standalone'])('streaming in %s', (host) => {
       }
     },
   );
+
+  it.each([true, false])(
+    'does not advertise hidden prose when the entire reply fits (color %s)',
+    async (color) => {
+      const m = await start(host, color, undefined, { cols: 120, rows: 80 });
+      try {
+        await append(m, 'Firstword ' + 'line '.repeat(820) + 'Lastword');
+        expect(m.text()).toContain('Firstword');
+        expect(m.text()).toContain('Lastword');
+        expect(m.text()).not.toContain('Earlier text available');
+      } finally {
+        m.unmount();
+      }
+    },
+  );
 });

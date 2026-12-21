@@ -192,7 +192,7 @@ export interface ChatStoreSnapshot {
   readonly queueControls: QueueControls | undefined;
   readonly markdown: Pick<
     MarkdownStream,
-    'tail' | 'plainTail' | 'sourceTail' | 'elided' | 'viewportTail'
+    'tail' | 'plainTail' | 'sourceTail' | 'elided' | 'viewportTail' | 'viewportSourceClipped'
   >;
   readonly readStream: ReturnType<MarkdownStream['reader']>;
   readonly displaySuspended: boolean;

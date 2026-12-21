@@ -353,8 +353,7 @@ import { nextMode, type ChatMode } from '../../chat/chat-mode.js';
 import { attemptClipboardWrite, CLIPBOARD_SENT, type ClipboardWriter } from '../clipboard.js';
 import { MarkdownText } from './markdown-text.js';
 import { TranscriptRow, TranscriptRowBody } from './transcript-row.js';
-import type { MarkdownStream } from '../markdown/index.js';
-import type { ChatStoreController } from './chat-store.js';
+import type { ChatStoreController, ChatStoreSnapshot } from './chat-store.js';
 import { assertRenderStoreAgree } from './session-view-model.js';
 import type { SessionViewState, TranscriptEntry } from './session-view-model.js';
 
@@ -531,9 +530,7 @@ interface ChatViewProps {
   readonly chatTitle?: SavedHeaderTitle | undefined;
   readonly toolDisplays?: ReadonlyMap<string, ToolDisplay> | undefined;
   readonly hidden?: boolean;
-  readonly markdown?:
-    | Pick<MarkdownStream, 'tail' | 'plainTail' | 'sourceTail' | 'elided' | 'viewportTail'>
-    | undefined;
+  readonly markdown?: ChatStoreSnapshot['markdown'] | undefined;
   readonly displaySuspended?: boolean | undefined;
   readonly acknowledgement?: TranscriptAcknowledgement | undefined;
   readonly state: SessionViewState;
@@ -1626,6 +1623,8 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
     color,
     grid.content,
   ]);
+  const clippedReply =
+    !!streamingRows && state.liveTokensTruncated && props.markdown?.viewportSourceClipped === true;
   const busy = useMemo((): { readonly node: ReactElement; readonly rows: number } | undefined => {
     if (!running || (marginForm === 'word' && grid.columns < INLINE_ROLE_COLUMNS)) return undefined;
     const spinner = plain ? glyphOf('running', true) : spinnerFrame(tick);
@@ -1982,7 +1981,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
         <TranscriptViewport
           lines={wrappedTranscript}
           live={streamingRows}
-          clipped={!!streamingRows && state.liveTokensTruncated && props.markdown?.elided === true}
+          clipped={clippedReply}
           grid={grid}
           color={color}
           scroll={viewport.scroll}
@@ -1997,7 +1996,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
               const previewOnly = streamingRows.length < geometry.height;
               const rows = streamingRows.slice(-geometry.height);
               // With no previous entry the transcript supplies no gap for the clipping notice.
-              if (previewOnly && !presentedTranscript.length && props.markdown?.elided)
+              if (previewOnly && !presentedTranscript.length && clippedReply)
                 rows.unshift({ style: 'assistant', text: '' });
               pinReplyFrame(state, {
                 previewOnly,
