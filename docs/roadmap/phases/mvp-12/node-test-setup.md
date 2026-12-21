@@ -1,6 +1,6 @@
 # Set up Node for isolated Auto tests
 
-> Design proposal · 2026-12-21 · [MVP-12 units 7 and 10](README.md) · [Proposed ADR-0263](../../../decisions/0263-guide-node-setup-for-confined-tests.md) · [Interactive drawings](node-test-setup.html) · [Current Settings](../../../reference/cli/settings.md#auto--safeguards)
+> Approved design · 2026-12-21 · [MVP-12 units 7 and 10](README.md) · [ADR-0263](../../../decisions/0263-guide-node-setup-for-confined-tests.md) · [Interactive drawings](node-test-setup.html) · [Current Settings](../../../reference/cli/settings.md#auto--safeguards)
 
 **Goal.** A person who can already chat should know which tests are affected,
 whether they need to do anything and how to resolve the issue without
@@ -8,8 +8,8 @@ changing their development environment. They should never have to identify
 a signing team, enter a path or choose a release in the usual case.
 
 Open the [offline walkthrough](node-test-setup.html) in a browser. Its links
-simulate choices using fictional paths and example sizes. The CLI does not
-yet offer this flow. This document governs the drawings.
+simulate choices using fictional paths and example sizes. The [CLI reference](../../../reference/cli/settings.md#node-for-confined-tests)
+describes the shipped controls. This document records the design and review evidence.
 
 ## The reported Mac
 
@@ -41,8 +41,7 @@ product copy.
 Enter find Node · [Ctrl+C] close · Esc back
 ```
 
-**Enter** transfers input to Settings with **Node for confined tests**
-selected and opens its setup view. No search task starts until the person
+**Enter** opens the same **Node for confined tests** view used by Settings. No search task starts until the person
 opens that view. The same row under **/settings safeguards → Confinement**
 works independently. Keep provider remedies Home-only. Offer this new
 remedy on Home and both idle chats where supported. Keep Doctor at two
@@ -283,9 +282,54 @@ paginate with escaped control characters. Require full review before
 enabling confirmation, including after resize. Keep paths and raw process
 output out of Doctor copies, diagnostics, saved chat, logs and model input.
 
-## Acceptance before implementation can ship
+## Release record
 
-- [ ] Reproduce matching version plus failed publisher check, correct publisher
+On 2026-12-21 the [current-project qualification](../../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
+and the [pinned artifact](../../../../apps/cli/src/engine/tool-host/confinement/node-artifact.ts)
+were checked together. The offer requires Apple silicon, Darwin 27.0.0,
+macOS build 26A434 and [Node 22.24.0](../../../decisions/0264-qualify-node-22-24-for-guided-current-project-setup.md). Other builds
+and managed checkouts do not inherit a download from the version number.
+
+The [official archive](https://nodejs.org/en/download/archive/v22.24.0)
+supplied the Darwin arm64 tar.gz. The release check used a temporary
+keyring from the [Node release keys](https://github.com/nodejs/release-keys)
+and verified the [signed checksums](https://nodejs.org/dist/v22.24.0/SHASUMS256.txt.asc)
+with `gpgv`. The valid signer fingerprint was
+`5BE8A3F6C8A5C01D106C0AD820B1A390B168D356`. The archive matched the
+signed SHA-256 entry. Independent extraction checked the executable
+against its Apple requirement and the separately extracted license text.
+The [December security release](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)
+replaced 22.23.1 as the proposed download before rollout. The linked artifact record owns the sizes, digests and
+byte ranges. The CLI admits exactly those bytes after verifying the
+compressed file. No filesystem entry from the archive controls a path,
+link, mode or script.
+
+**Lifetime and incident response.** The offer opens 2026-12-21 UTC and
+closes at 2027-01-20 00:00 UTC. At each renewal check the current Node
+release advisories, qualification evidence, official keys and signed
+manifest again. Inspect regular file types, executable and license,
+rerun private acquisition and the isolated dispatch test, and record
+a fresh review in a trusted CLI change before publishing. Never roll the
+date forward automatically. An expired record stops new downloads.
+An installed copy with valid evidence can still work offline.
+
+If release trust changes, stop distribution, add the executable digest
+to the withdrawal list, keep earlier withdrawals, and issue a trusted
+CLI update. Report the affected release, tell operators to stop using
+it and update the CLI, reset affected projects, and qualify a replacement
+separately. The updated host checks withdrawals even for manual choices
+outside the private folder. An offline installation cannot learn of a
+new withdrawal until it receives that update. Keep a missing receipt,
+unknown use or a changed file blocked. Never ask an operator to disable
+the publisher check.
+
+## Acceptance checks
+
+Use these checks for each qualification. The [implementation record](implementation-log.md#guided-node-setup)
+distinguishes terminal, synthetic and real host evidence, including the
+working directory where a separate input check stopped dispatch.
+
+- Reproduce matching version plus failed publisher check, correct publisher
   plus wrong version, damaged signed file, inconclusive helper failure
   and a healthy control. Only a proven signature failure gets the signature
   explanation. A normal startup performs zero additional
@@ -293,30 +337,30 @@ output out of Doctor copies, diagnostics, saved chat, logs and model input.
   Demonstrate that retry after a timeout with the same selection and grant
   runs a new local check. Toggle the global switch both ways without
   restarting Home, then compare a new chat with an existing one.
-- [ ] On Home and both idle chats verify Doctor → setup → back, direct
+- On Home and both idle chats verify Doctor → setup → back, direct
   Settings, saved draft, no lost selection, correct focus after cancellation,
   long paths, 80×24 and wide, inline, no colour, reduced motion, keyboard
   only and a resize below minimum. Verify the shell and JSON contracts.
-- [ ] With zero, one and several verified matches, exercise retry, offline
+- With zero, one and several verified matches, exercise retry, offline
   selection, duplicate paths and a changed candidate. No verified local
   path needs a download. Check mismatched launching Node with access off,
   a revoked grant in another terminal, two projects and a stale review.
   Repeat the same selection and reset with concurrent work. Assert the
   same revision. Separately review switching from default to a pinned path.
-- [ ] Exercise download eligibility, two separate confirmations, network
+- Exercise download eligibility, two separate confirmations, network
   refusal, interruption, invalid content, disk exhaustion, concurrent copies,
   stale metadata, withdrawal after download, cleanup failure, reset and
   removal while in use. Cancel selection after a successful download,
   reopen setup from Doctor and reuse the verified copy with no second
   transfer. Verify the destination, existing Node and previous selection
   after every failure.
-- [ ] In an isolated fixture on a qualified Mac, save, reopen and check an
+- In an isolated fixture on a qualified Mac, save, reopen and check an
   eligible explicit test on user request. Observe private preparation and
   enforced stop after withdrawal in the session that observed the grant.
   Check ordinary Auto policy separately in a fresh session without a
   grant. No automatic replay. Unsupported profiles offer no ineffective
   setup. No project tests run during the walkthrough.
-- [ ] Run workspace lint, strict type checks, tests, build, compiled CLI
+- Run workspace lint, strict type checks, tests, build, compiled CLI
   smoke and popup fixtures. Require two review rounds and separate D64
   security review for the executable and network boundaries. Update the
   canonical references and both user guides with the implementation.

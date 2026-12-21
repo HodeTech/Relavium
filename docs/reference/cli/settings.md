@@ -290,9 +290,8 @@ or a [managed checkout profile](../../decisions/0184-enable-the-first-managed-no
 In **Auto & safeguards**, the global switch applies to new chats and
 **Current project confinement** gives eligible tests access to a private
 copy of the current checkout. **Node for confined tests** chooses which
-executable runs those tests. It can use the absolute path of an official
-signed executable. Select **Use Relavium’s Node for confined tests** to
-restore the default. The project grant opens a review of the exact project
+executable runs those tests. Use the [guided check](#node-for-confined-tests)
+to find and verify a copy before changing the project. The project grant opens a review of the exact project
 and what tests can read and send as output. After reading the scope, press
 `Enter` and confirm with `Ctrl+Y`. Use the same row to withdraw a grant.
 The grant takes effect across open chats. Start a new chat to apply a
@@ -302,6 +301,60 @@ own copy.
 
 See [catalog controls](provider-and-model-management.md#catalog-health-and-change-review)
 and [model preferences](provider-and-model-management.md#model-picker-and-preferences) for their scope and review steps.
+
+### Node for confined tests
+
+On a [qualified Mac](command-permissions.md#current-project-confinement),
+open **Confinement** in `/settings safeguards`. Choose **Node for confined
+tests**. The same setup opens with **Enter** on an actionable Node check
+in `/doctor` on Home or in an idle chat. Esc returns to the original
+view. Neither opening Doctor nor starting a chat searches for candidates.
+
+- **Choose.** Relavium checks the selected file, its own Node, a private
+  copy and a short list of known local installations. Only a verified
+  option can be selected. One suitable alternative can go straight to
+  review. **Continue checking this Mac** resumes an interrupted batch.
+  **Check again** starts a fresh check. To supply another
+  copy, choose **Choose an existing file** and enter its full local path
+  outside the project. Enter completes a unique match or checks the file.
+  Use the actual executable path. Linked and protected paths are refused.
+- **Review download.** With no suitable local result, an eligible release
+  can offer a private copy. Read the version, architecture, exact source,
+  size and location. Press **Enter**, then **Ctrl+Y**. Only this step
+  connects to `nodejs.org`, which sees the request and IP address. No
+  project files, conversation or provider credentials accompany it.
+  Relavium checks the archive and installs only Node and its license in
+  its own versioned folder under
+  `~/Library/Application Support/Relavium/Test Runtimes/`. It leaves
+  global Node, your package manager and PATH alone. The [release record](../../roadmap/phases/mvp-12/node-test-setup.md#release-record)
+  governs eligibility, expiry and withdrawal. If a download is unavailable,
+  use an existing verified file.
+- **Review use.** Confirm the exact project, executable and test command.
+  Read to the end and press **Enter**, then **Ctrl+Y** again. A completed
+  download remains available if you back out before choosing it. Another
+  project can reuse it only after its own selection. Saving a new path
+  can stop pending launches and writes using the previous selection.
+  Rechecking an unchanged choice keeps the revision. A stale review needs
+  another check. Neither action changes Auto consent, global preferences
+  or project access.
+- **Result.** Check both the saved choice and readiness. Review project
+  access or the global switch if prompted. Home reports readiness for a
+  new chat. An open chat keeps its global preference. Setup uses
+  synthetic checks and never starts or repeats a project test.
+  A later refusal to verify project inputs can concern file types,
+  metadata or snapshot limits even when Node is ready. Review the
+  checkout before trying the test again. Reinstalling Node will not
+  change these project inputs.
+
+**Use Relavium’s Node for confined tests** restores the default even
+when verification fails. Withdraw access independently under **Current
+project confinement**. A chat that observed a grant keeps stopping
+covered commands if the grant is withdrawn. A new chat without a grant
+uses the ordinary Auto policy, which may run commands without isolation.
+Reset any project still referencing the downloaded path before choosing
+**Remove downloaded copy**. Removal has its own confirmation. Unknown
+ownership, references and active use block deletion. External installations
+are never removed.
 
 ## Installation and maintenance
 

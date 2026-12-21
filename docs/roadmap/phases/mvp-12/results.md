@@ -364,6 +364,14 @@ variations and exact counts were not retained as executable fixtures.
 Those totals cannot be independently reproduced and carry no acceptance
 weight. The cases above support only the stated conclusions.
 
+## Node setup for isolated tests
+
+The [guided Node setup record](implementation-log.md#guided-node-setup)
+covers the two independent reviews, local terminal checks, opt-in Mac
+runs and the refusal to copy unsupported metadata. The
+[release record](node-test-setup.md#release-record) limits acquisition
+independently of the local profile.
+
 ## Qualification and rollback
 
 - **CI and static analysis.** The [run for `a367c3070`](https://github.com/HodeTech/Relavium/actions/runs/50530074265)

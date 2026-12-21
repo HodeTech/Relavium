@@ -921,7 +921,14 @@ command still needs to resolve to a trusted executable on PATH during command
 inspection. A selected official Node executable supplies the confined launch.
 
 The project grant and Node executable are managed in
-[Settings](settings.md#auto--safeguards). Eligible Auto calls under a
+[Settings](settings.md#node-for-confined-tests). The check uses local
+synthetic inputs only after verifying the publisher and the launch
+prerequisites. A setup result cannot authorize a launch. Every launch
+still checks the selected executable, the exact profile, the project
+revision and the inputs. For a private copy, the host also requires the
+installation receipt, artifact integrity and current ownership. A usage
+record spans command execution and cleanup. Removing an unused installation
+and saving project paths share a cross-process lock. Eligible Auto calls under a
 grant stop if validation or confinement setup fails. Other command forms
 use the ordinary Auto policy. A revoked grant stops further launches and
 output publication. An entered confined test or checked write may finish.
@@ -930,8 +937,12 @@ live input or target versions have changed. An uncertain result is never
 automatically replayed.
 
 The first [current-project profile](../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
-is available for opt-in on the verified macOS build and signed Node 22
-release. The grant and global Node test setting both apply.
+is available for opt-in on the verified macOS build and the two
+[qualified Node releases](../../decisions/0264-qualify-node-22-24-for-guided-current-project-setup.md).
+The grant and global Node test setting both apply. The private copy
+requires explicit selection even when it started the CLI. An intact,
+withdrawn release can be removed after all references and active uses
+are cleared. It cannot run a check or test.
 
 ### Confinement availability
 
@@ -1175,7 +1186,8 @@ before tests start. Operators can opt in under **Auto & safeguards** in
 Existing Verify-kind grants keep their scope.
 
 A normal Git checkout can opt into the [current-project profile](../../decisions/0189-enable-the-first-current-project-node-confinement-profile.md)
-on ARM64, Darwin `27.0.0`, macOS build `26A434`, with signed Node `22.23.1`.
+on ARM64, Darwin `27.0.0`, macOS build `26A434`, with signed Node `22.23.1`
+or [`22.24.0`](../../decisions/0264-qualify-node-22-24-for-guided-current-project-setup.md).
 Turn on **Confinement for Node tests** and grant access under **Current project confinement**.
 An eligible `node --test --experimental-test-isolation=none` call runs on a
 private project snapshot. Its checked outputs are published back to the project.

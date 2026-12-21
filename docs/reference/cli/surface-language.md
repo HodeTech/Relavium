@@ -392,6 +392,12 @@ The row's text is repository-origin, so it passes the consent-surface scrub (`<U
 
 `/doctor` and `/cost` gain **rows, not steps**: `/doctor` an `Instructions` section, a `confinement` row and the reviewer diagnostics ([commands.md](commands.md#init-and-doctor)); `/cost` a `Reviewer` line with the calls the reviewer made and their price ([chat-session.md](chat-session.md#9-the-reviewer-in-a-session)). Neither adds a surface.
 
+**Node for confined tests** is a child of the Confinement detail in
+`/doctor` or the Confinement list in `/settings safeguards`. Its path
+shows Choose, Review and Result, with a separate file entry on demand.
+The parent resumes with its row selected. Each guarded action requires
+a new full read and a separate confirmation. [Controls and scope](settings.md#node-for-confined-tests)
+
 Every popup keeps the rules of §4.2: opened only by the user's command, between turns, with no card or sheet open; written into neither the transcript nor the Home's notice (the residue rule, with the model-switch marker as its one exception; `/undo` adds none: [chat-session.md](chat-session.md#6-undo-in-a-session)); a sheet that arrives closes it unanswered; below 80×24 a note replaces it. A popup that shows repository or note text uses the
 consent-surface scrub, **not** the display sanitiser (S14).
 

@@ -33,4 +33,4 @@ The first implementation pass protects decisions and unsent work. The second bri
 
 ## Design follow-up
 
-[Node setup for isolated Auto tests](node-test-setup.md) extends units 7 and 10. Open the [interactive drawings](node-test-setup.html) locally to compare recovery paths. They simulate the proposed interface and use example data. They do not capture or operate the CLI.
+[Node setup for isolated Auto tests](node-test-setup.md) extends units 7 and 10. Open the [interactive drawings](node-test-setup.html) locally to compare recovery paths. They illustrate the [Settings flow](../../../reference/cli/settings.md#node-for-confined-tests) with example data. They do not capture or operate the CLI.

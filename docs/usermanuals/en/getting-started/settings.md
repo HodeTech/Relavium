@@ -20,6 +20,17 @@ Under **Colours**, choose **Terminal**, **Pastel dark** or **Pastel light** to s
 - **Access and history** — Use `/settings web` for [Web access](../integrations/web.md). Check **Permissions** and **MCP servers** separately. In `/settings requests`, review [automatic chat titles](../chat/sessions.md). On Home open **Maintenance** just below **Models & mode** to manage [chats](../chat/sessions.md), [workflow runs](../workflows/runs.md) and [agent summaries](../agents/delegation.md).
 - **Local diagnostics** — To [record a problem and review one incident](../reference/diagnose-mode.md), use `/settings diagnostics`. Ctrl+P opens Settings while keeping your draft. **Diagnostics** is near the end, just above **This install**.
 
+## When Doctor can’t use Node for isolated tests
+
+You can keep chatting and using your usual Node installation. If you want Auto to run isolated Node tests on a supported Mac, open `/doctor`, choose **Confinement** and press **Enter** on **Find Node**. You can also go to **Confinement** → **Node for confined tests** in `/settings safeguards`. If the check didn’t finish, go back to Checks and press `r`.
+
+1. Choose a verified local copy. If you already have another installation, use **Choose an existing file**. The local check works offline. If it pauses, choose **Continue checking this Mac**.
+2. If offered, **Review download** lets you keep a private copy. Review the source, space and destination, press **Enter**, then **Ctrl+Y**. Only this step contacts nodejs.org. Your shell and Homebrew stay unchanged.
+3. Review the project, Node and command. Press **Enter**, then **Ctrl+Y** to use it here. Esc keeps a finished download for later. You can reuse it in another project after a separate review.
+4. Check the result for any remaining step. **Current project confinement** controls project access. **Confinement for Node tests** applies to new chats. Setup never runs a project test. Even when Node is ready, each test launch checks the project files separately.
+
+To change back, choose **Use Relavium’s Node for confined tests**. After every project using the private copy has switched away and its tests have stopped, **Remove downloaded copy** can remove it.
+
 ## Check which value applies
 
 A project or workspace can supply its own limits. Turning off a personal cap can leave a stricter project limit in place. After changing a turn limit, reopen the chat and compare the saved value with the live limit. For an unavailable option, select it to see why.

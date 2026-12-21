@@ -8208,3 +8208,104 @@ and End, filtering, copy and return. Check text masking and entry limits.
 Compare cost totals and controls, changed context sources, approval and
 recovery notices, and Doctor guidance at the minimum terminal size.
 ```
+
+### Guided Node setup
+
+On 2026-12-21, `93758758e` implemented [ADR-0263](../../../decisions/0263-guide-node-setup-for-confined-tests.md)
+and [ADR-0264](../../../decisions/0264-qualify-node-22-24-for-guided-current-project-setup.md)
+on `development`. The [Settings reference](../../../reference/cli/settings.md#node-for-confined-tests)
+owns the controls. The [release record](node-test-setup.md#release-record)
+owns the distribution scope, evidence and expiration. The official
+22.24.0 archive was checked separately from the local 22.23.1 option.
+The CLI never changes the machine’s Node installation.
+
+A single implementation step covered the shared Doctor and Settings view,
+project choice, admission and optional private copy. The separate D64
+review led to identity checks before cleanup, renewed checks before
+publication and clearer project access disclosure. Three independent
+reviewers examined each of two rounds.
+
+- `b72cd37b2` refreshed access after another terminal changed the project,
+  separated new chats from chats that had observed a grant, kept the
+  session preferences across a rebuild, preserved completed local checks
+  across batches and kept a completed path editable. It also rechecked
+  eligibility before connection, distinguished a saved reference from
+  a storage fault and waited for cancellation cleanup.
+- `8cfe20ed3` refreshed Permissions and Mode, retained an unverified
+  outcome across same-chat rebuilds, discarded outdated probe results and
+  applied both current preferences for a new chat. It separated read-only
+  cancellation from publication, serialized late checks and kept a
+  withdrawn installation removable without executing it. Starting the
+  CLI on its own private copy still requires a selection for each project.
+
+#### Local verification
+
+- On the reported Mac, a real pseudo-terminal ran the compiled CLI with a
+  temporary home, separate Git projects, keyboard controls and colour off.
+  At 80×24 Doctor explained the failed signature check. The first setup
+  frame took 10 ms in the last run. A real HTTPS download finished without
+  a project selection. Back, reopen and resize to 108×33 reused the
+  retained copy. A separate confirmation saved it. Home reported the
+  result for new chats. A second project opened Settings directly, reused
+  the copy and returned to the same row. Its stored access remained off.
+  A damaged file in a third fixture produced an inconclusive check.
+  Retrying with `r` preserved the record and offered no download.
+- Automated popup and provider cases cover both chat hosts, inline and
+  overlay rendering, narrow and paged paths, resize, focus, cancellation,
+  status refresh and the approval guards. Controlled tests cover the
+  wrong-version marker, unknown helper failures, interrupted reads,
+  malformed downloads, expiry and a changed project. No live model was
+  required. There was no change to the shell or JSON vocabulary.
+- The [native project tests](../../../../apps/cli/src/engine/tool-host/confinement/macos-current-project.evidence.test.ts),
+  [private installation test](../../../../apps/cli/src/engine/tool-host/confinement/node-setup.evidence.test.ts)
+  and [provider cases](../../../../apps/cli/src/engine/tool-host/confinement/provider-node-setup.test.ts)
+  passed four times on Apple silicon, Darwin 27.0.0, build 26A434
+  (15 tests each time). These repeats used the exact downloaded archive
+  as a local stream. The tests exercised real isolated Node execution,
+  publication, withdrawal, a concurrent user, another project’s reference,
+  reset, a simulated release withdrawal and removal. Four launches per
+  run used a clean copy of the Git-visible Relavium content. Readiness
+  took 1.10–1.19 seconds. Snapshot preparation took 4.09–10.52 seconds on the
+  first launch and 1.38–1.87 seconds on subsequent launches. Other
+  workspace checks ran concurrently. These are local observations for
+  the existing opt-in profile.
+- One attempt on the original checkout stopped during the native input
+  check. Two HTML files had extra macOS metadata (`com.apple.macl` and
+  `com.apple.lastuseddate#PS`). A clean copy of the Git-visible files
+  passed. No file attributes were cleared and the native input rules
+  remain in force. Setup reports runtime readiness separately from the
+  checks at test launch.
+
+The native library built with the pinned toolchain. Rust format and
+offline checks passed. The tests added in `7ca53e830` covered expired
+and invalid inputs and the private directory transition. The native
+suite passed 88 cases with five ignored. An additional Clippy run with all
+targets and warnings as errors failed, including unused native exports
+in the test target. Ordinary Clippy completed. A library comparison
+against `df59be255` reported the same 13 warnings in both trees.
+With the two tests, the aggregate all-target count fell from 325 to
+299. The difference came from fewer unused items in the test build.
+No lint rule or threshold changed.
+
+The workspace run passed 52,685 tests and skipped 101. The CLI ran
+38,444 tests from source and skipped 88. Six unchanged packages reused
+cached results. The two native test cases above were added separately
+after the workspace run. The workspace build, lint, strict type checks,
+test isolation, compiled CLI smoke, bootstrap and generated documentation
+checks passed. The documentation site smoke covered desktop and mobile
+navigation. The installer suite passed seven cases.
+
+#### Review of guided Node setup
+
+```text
+Review df59be255..development in apps/cli, its native metadata adapter
+and the CLI references against ADR-0148, ADR-0185, ADR-0263 and ADR-0264.
+Check Doctor and Settings on Home and in both chat hosts. Retry a slow
+scan, edit a completed path, cancel a download, and select a retained
+copy in a second project. Confirm separate approval for each change.
+Compare an open chat and a new one after withdrawal. Verify that a stale
+review or failed identity check blocks changes. Check that a withdrawn
+release cannot run and that removal needs valid ownership, no project
+references and no active use. Check the release dates and offline
+behavior. Keep machine-readable output stable.
+```

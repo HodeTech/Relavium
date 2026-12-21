@@ -2131,6 +2131,13 @@ behaves as `--no-instructions` and `--trust-instructions` does not override it; 
   probe contacts the provider. The reviewer evaluates eligible hard stops independently of the
   confinement state. [Reviewer contract](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md#12-where-it-is-shown-and-how-it-is-measured)
 
+In the interactive **Confinement** detail, **Enter** can open
+[Node setup](settings.md#node-for-confined-tests) for a confirmed runtime
+problem. If the local check was inconclusive, return to Checks and press
+`r` to check again. This does not run a deep provider check. The setup
+returns to the same detail. The shell and JSON reports keep their
+existing reason and severity and omit setup paths.
+
 ### The reviewer: no new command
 
 The reviewer ([ADR-0158](../../decisions/0158-a-second-model-may-approve-what-auto-would-ask-and-can-never-refuse-or-grant.md), [unit 9](../../roadmap/phases/mvp-5/unit-9-reviewer.md)) is an operator setting of the global configuration, **off by default**, and adds **no
