@@ -32,6 +32,7 @@ import {
   type ReviewerFacts,
 } from '../chat/reviewer-surfaces.js';
 import {
+  HOME_ACCESS_WITHDRAWN,
   qualifiedNodeTestCommand,
   unavailableDetail,
   type ConfinementState,
@@ -230,7 +231,7 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
         section('confinement', 'Confinement · unavailable'),
         ...sentence(
           'confinement-body',
-          `Not confined: ${unavailableDetail(state)}. ${state.currentProjectRequired === true ? 'Eligible Auto commands stop. ' : ''}/doctor has the details.`,
+          `Not confined: ${unavailableDetail(state)}. ${state.homeAccessWithdrawn ? HOME_ACCESS_WITHDRAWN + ' ' : state.currentProjectRequired === true ? 'Eligible Auto commands stop. ' : ''}/doctor has the details.`,
         ),
       ];
     case 'off':
@@ -238,9 +239,11 @@ function confinementRows(state: ConfinementState | undefined): PopupListRow[] {
         section('confinement', 'Confinement · off'),
         ...sentence(
           'confinement-body',
-          state.currentProjectRequired === true
-            ? 'Turned off in your settings. Eligible Auto commands stop under the project grant.'
-            : 'Turned off in your settings. Commands run unconfined.',
+          state.homeAccessWithdrawn
+            ? HOME_ACCESS_WITHDRAWN
+            : state.currentProjectRequired === true
+              ? 'Turned off in your settings. Eligible Auto commands stop under the project grant.'
+              : 'Turned off in your settings. Commands run unconfined.',
         ),
       ];
   }

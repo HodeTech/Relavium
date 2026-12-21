@@ -23,7 +23,7 @@ import {
   preparePermissionState,
   loadNativeMetadataProtocol,
 } from '../fs-native-metadata.js';
-import { withRuntimeBarrier } from './macos-current-project.js';
+import { RuntimeReferenced, withRuntimeBarrier } from './macos-current-project.js';
 import {
   downloadNodeArchive,
   extractNodeMembers,
@@ -379,7 +379,10 @@ export async function installRuntime(
     // Recreating a missing file at a still-saved path could reactivate it for
     // an unrelated project without selection. Verify both now and at publication.
     withRuntimeBarrier(home, (ensureUnused) => ensureUnused(offer.path));
-    const archive = await downloadNodeArchive(signal, progress, undefined, lifetime);
+    const archive = await downloadNodeArchive(signal, progress, undefined, {
+      work: lifetime.work,
+      assertAdmitting: check,
+    });
     progress('Verifying download');
     check();
     prepareDirectory(home, false);
@@ -413,6 +416,7 @@ export async function installRuntime(
     }
   } catch (error) {
     if (published) throw new NodeSetupError('retained');
+    if (error instanceof RuntimeReferenced) throw new NodeSetupError('referenced');
     if (error instanceof NodeSetupError) throw error;
     throw new NodeSetupError(hasCode(error, 'ENOSPC') ? 'space' : 'storage');
   }

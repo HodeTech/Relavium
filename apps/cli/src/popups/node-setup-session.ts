@@ -1,3 +1,4 @@
+import { NodeSetupError } from '../engine/tool-host/confinement/node-local.js';
 import { inProcessNodeTestCommand } from '../chat/command-classifier.js';
 import {
   createNodeSetup,
@@ -102,7 +103,10 @@ function choices(scan: NodeScan, message?: string): PopupContent {
   const rows: PopupListRow[] = [];
   const current = scan.choices.find((item) => item.current);
   const retryFirst = scan.incomplete || scan.issue?.kind === 'unknown';
-  if (retryFirst) rows.push(RETRY);
+  if (retryFirst)
+    rows.push(
+      scan.more ? { ...RETRY, label: 'Continue checking this Mac', enterVerb: 'continue' } : RETRY,
+    );
   for (const [index, item] of scan.choices.entries()) {
     rows.push({
       id: 'choice-' + String(index),
@@ -303,6 +307,7 @@ export function openNodeSetup(input: NodeSetupInput): void {
     what: string,
     operation: (signal: AbortSignal) => Promise<void>,
     fail: (message: string) => void,
+    cancelled?: (error?: unknown) => void,
   ): void {
     stop();
     work = new AbortController();
@@ -315,17 +320,20 @@ export function openNodeSetup(input: NodeSetupInput): void {
     context.goToStep(step);
     const failed = (error: unknown) => {
       if (!signal.aborted) fail(nodeSetupFailure(error));
+      else if (!context.signal.aborted && !owner?.signal?.aborted) cancelled?.(error);
     };
     startPopupWork(
       owner,
       async () => {
         await macrotask();
-        if (signal.aborted) return;
+        if (signal.aborted) return failed(signal.reason);
         try {
           await operation(signal);
         } catch (error) {
           failed(error);
+          return;
         }
+        if (signal.aborted) failed(signal.reason);
       },
       failed,
     );
@@ -395,7 +403,7 @@ export function openNodeSetup(input: NodeSetupInput): void {
       ]),
       [],
       'check',
-      { value },
+      { value, append: true },
     );
     context.goToStep(FILE);
   }
@@ -447,6 +455,13 @@ export function openNodeSetup(input: NodeSetupInput): void {
       (message) => {
         downloading = false;
         find(context, message);
+      },
+      (error) => {
+        if (context.stepIndex() !== CHOOSE) return;
+        if (error instanceof NodeSetupError && error.reason === 'cleanup') {
+          scan = undefined;
+          showList(context, nodeSetupFailure(error));
+        } else find(context, 'Download stopped. Check for a retained copy before retrying.');
       },
     );
   }
@@ -613,7 +628,12 @@ export function openNodeSetup(input: NodeSetupInput): void {
         review = undefined;
         if (downloading) {
           downloading = false;
-          find(context, 'Check for a retained copy before retrying.');
+          context.setContent(
+            CHOOSE,
+            { kind: 'loading', what: 'Stopping download and checking private files' },
+            [],
+            false,
+          );
         }
       },
       chordRefused: (context) => context.notify('No confirmation. Review the details again.'),

@@ -18,6 +18,8 @@ const failureText = {
   integrity: 'Couldn’t verify the download. Choose an existing file or review a new download.',
   storage: 'Couldn’t prepare the private copy. Check local storage and permissions.',
   retained: 'A private copy may remain. No project change. Check again.',
+  referenced:
+    'Another project still selects this copy. Reset its Node selection in /settings safeguards before downloading again.',
   busy: 'Couldn’t confirm this copy is unused. Check project selections and active tests, then try again.',
   cleanup: 'Couldn’t confirm cleanup of the private files. Check local storage before retrying.',
 };

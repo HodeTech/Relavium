@@ -397,6 +397,44 @@ describe('Node for confined tests', () => {
     expect(test.save).not.toHaveBeenCalled();
   });
 
+  it('keeps a completed directory editable after typing and backspace', async () => {
+    const test = rig(none);
+    await tick();
+    test.key(DOWN);
+    test.key(ENTER);
+    test.settle();
+    test.complete.mockResolvedValue('~/.nvm/');
+    test.host.paste('~/.nv');
+    test.key(ENTER);
+    await tick();
+    test.key({}, 'v');
+    expect(test.step().state.filter).toBe('~/.nvm/v');
+    test.key({ backspace: true });
+    expect(test.step().state.filter).toBe('~/.nvm/');
+  });
+
+  it('awaits cancellation and reports uncertain cleanup before any new search', async () => {
+    let reject: ((reason: unknown) => void) | undefined;
+    const test = rig(none, {
+      acquire: () =>
+        new Promise((_resolve, fail) => {
+          reject = fail;
+        }),
+    });
+    await tick();
+    test.key(ENTER);
+    test.arm();
+    test.answer();
+    await tick();
+    test.key(ESC);
+    expect(test.text()).toContain('Stopping download');
+    reject?.(new NodeSetupError('cleanup'));
+    await tick();
+    expect(test.text()).toContain('confirm cleanup');
+    expect(test.scan).toHaveBeenCalledOnce();
+    expect(test.text()).not.toContain('Review download');
+  });
+
   it('stops a pending transfer on Back and ignores its late progress and result', async () => {
     let release: (() => void) | undefined;
     const test = rig(none, {

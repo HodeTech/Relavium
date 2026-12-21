@@ -78,6 +78,7 @@ import {
   rootOwnedRuntime,
   type LinuxPackageProfile,
 } from './linux-package-runtime.js';
+import { awaitConfinementCheck } from './await-check.js';
 import { createLinuxWorkspace, pinLinuxLayers } from './linux-run.js';
 import {
   expectedLinuxView,
@@ -1245,32 +1246,6 @@ async function createMacProbeScratch(work: ProbeWork, workspace: Workspace): Pro
 interface LinuxRuntimeFile {
   readonly path: string;
   readonly version: BigIntStats;
-}
-
-/** Cancel this wait without cancelling an identity probe another command may use. */
-async function awaitConfinementCheck<T>(
-  start: () => Promise<T>,
-  signal?: AbortSignalLike,
-): Promise<T> {
-  const aborted = () => new DOMException('Confinement check cancelled.', 'AbortError');
-  if (signal?.aborted === true) throw aborted();
-  if (signal === undefined) return start();
-  let cancel: (() => void) | undefined;
-  const cancelled = new Promise<never>((_resolve, reject) => {
-    cancel = () => reject(aborted());
-    signal.addEventListener('abort', cancel);
-  });
-  try {
-    return await Promise.race([
-      cancelled,
-      Promise.resolve().then(() => {
-        if (signal.aborted) throw aborted();
-        return start();
-      }),
-    ]);
-  } finally {
-    if (cancel !== undefined) signal.removeEventListener('abort', cancel);
-  }
 }
 
 /** Inspect the running Node executable or one of the fixed system runtime binaries. */
@@ -2696,7 +2671,15 @@ export function createSessionConfinement(
   }
 
   function projectSettingsStamp(status: ReturnType<NonNullable<typeof live>['status']>): string {
-    return status.kind === 'unavailable' ? status.kind : `${status.kind}:${status.revision ?? ''}`;
+    return status.kind === 'unavailable'
+      ? status.kind
+      : JSON.stringify([
+          status.kind,
+          status.identity,
+          status.revision,
+          status.runtime,
+          status.replaced,
+        ]);
   }
 
   function currentSetup() {
@@ -3061,11 +3044,7 @@ export function createSessionConfinement(
     if (closed) return Promise.resolve(unavailable('start-failed'));
     if (live !== undefined && inspectedProjectSettings !== undefined && state !== undefined) {
       const latest = live.status();
-      if (
-        latest.kind === 'granted' &&
-        projectSettingsStamp(latest) !== inspectedProjectSettings &&
-        !refreshBlocked()
-      ) {
+      if (projectSettingsStamp(latest) !== inspectedProjectSettings && !refreshBlocked()) {
         // A timed-out inspection may still be retiring its processes and view.
         if (state.kind === 'unavailable' && state.reason === 'probe-failed') return refresh();
         // A new grant or runtime selection can come from another invocation.

@@ -743,7 +743,7 @@ describe('operator Settings', () => {
     return { ...test, save, check, refresh, select };
   }
 
-  it('keeps setup reachable without access and restores the same tab and row on cancellation', () => {
+  it('keeps setup reachable without access and restores the same tab and row on cancellation', async () => {
     const test = projectSettings({ kind: 'off', identity: 'fixture' }, true);
     test.key('', { rightArrow: true });
     test.key('', { rightArrow: true });
@@ -752,6 +752,8 @@ describe('operator Settings', () => {
     expect(test.step().state.content).toMatchObject({ kind: 'loading', what: 'Checking this Mac' });
     test.key('', ESC);
     expect(test.host.getSnapshot().depth).toBe(1);
+    await vi.waitFor(() => expect(test.refresh).toHaveBeenCalledOnce());
+    await Promise.resolve();
     expect(test.step().state.content).toMatchObject({ tabs: { selected: 2 } });
     expect(test.rows().highlighted).toBe('project-confinement-node');
     expect(test.check).not.toHaveBeenCalled();

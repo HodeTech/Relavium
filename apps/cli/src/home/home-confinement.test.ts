@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ConfinementState } from '../engine/tool-host/confinement/state.js';
+import { readDoctorConfinement } from '../popups/doctor-confinement.js';
 import { homeConfinementReadiness } from './home-confinement.js';
 
 const active: ConfinementState = {
@@ -60,6 +61,37 @@ describe('Home confinement readiness for new chats', () => {
     await home.close();
     expect(checks).toHaveLength(4);
     for (const check of checks) expect(check.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('distinguishes new chats from an open chat after confirmed withdrawal', async () => {
+    const previous: ConfinementState = {
+      kind: 'unavailable',
+      reason: 'current-project-grant-required',
+      currentProjectRequired: true,
+    };
+    const control = probe(previous);
+    const home = homeConfinementReadiness(
+      '/project',
+      {},
+      () => ({}),
+      () => ({
+        ...control,
+        currentProject: {
+          root: '/project',
+          status: () => ({ kind: 'off', identity: 'same' }),
+          enterUnconfined: (run) => run(),
+          requiresConfinement: () => true,
+          save: () => Promise.resolve(),
+          resolveRuntime: (path) => path,
+        },
+      }),
+    );
+    const detail = await readDoctorConfinement(home, 'home', true, new AbortController().signal);
+    expect(detail.check.detail).toContain('New chats may run Auto commands without isolation');
+    expect(detail.check.detail).toContain('Chats that saw the grant');
+    expect(home.peek()?.currentProjectRequired).toBeUndefined();
+    expect(control.peek().currentProjectRequired).toBe(true);
+    await home.close();
   });
 
   it('withholds an old green result and the setup profile after a failed read', async () => {

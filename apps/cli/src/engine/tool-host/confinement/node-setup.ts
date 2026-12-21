@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 
+import { awaitConfinementCheck } from './await-check.js';
 import type { CurrentProjectConfinementStatus } from './macos-current-project.js';
 import { privateNodePath, releaseOffer, type NodeTransfer } from './node-artifact.js';
 import {
@@ -48,6 +49,7 @@ export interface NodeScan {
   readonly incompleteSource?: string;
   readonly issue?: NodeIssue;
   readonly incomplete: boolean;
+  readonly more?: true;
   readonly choices: readonly NodeChoice[];
   readonly versions: readonly string[];
   readonly download?: NodeDownload;
@@ -131,7 +133,43 @@ export function createNodeSetup(
   if (!project || !probe) throw new NodeSetupError('unknown');
   const { root, status, save } = project;
   let active: Review | undefined;
-  let resumeAt = 0;
+  let continuation:
+    | {
+        review: Review;
+        next: number;
+        choices: NodeChoice[];
+        issue: NodeIssue | undefined;
+        incompleteSource: string | undefined;
+      }
+    | undefined;
+  let retiring: Promise<void> | undefined;
+  function carryForward(r: Review) {
+    const batch = continuation;
+    continuation = undefined;
+    if (
+      !batch ||
+      !sameRecord(batch.review.seen, r.seen) ||
+      r.profile.home !== batch.review.profile.home ||
+      r.profile.versions.join() !== batch.review.profile.versions.join()
+    )
+      return;
+    try {
+      const choices = batch.choices.map((choice) => {
+        const stamp = runtimeStamp(choice.path);
+        if (batch.review.verified.get(choice) !== stamp) throw new NodeSetupError('stale');
+        assertRuntimeProof(r.profile.home, choice.path);
+        const fresh = Object.freeze({ ...choice });
+        r.verified.set(fresh, stamp);
+        return fresh;
+      });
+      return { ...batch, choices };
+    } catch {
+      // A changed file invalidates the batch. Start with the current selection.
+      r.verified.clear();
+      return;
+    }
+  }
+
   function requireReview(signal: AbortSignal, r = active): Review {
     signal.throwIfAborted();
     const profile = probe?.profile();
@@ -157,6 +195,7 @@ export function createNodeSetup(
     const { home, versions } = r.profile;
     signal.throwIfAborted();
     const canonical = await localNodePath(home, root, path);
+    signal.throwIfAborted();
     if (isPrivateRuntime(home, canonical) && canonical !== privateNodePath(home))
       throw new NodeSetupError('file');
     const stamp = runtimeStamp(canonical);
@@ -169,10 +208,13 @@ export function createNodeSetup(
     if (runtimeStamp(canonical) !== stamp || !versions.includes(result.version))
       throw new NodeSetupError('stale');
     assertRuntimeProof(home, canonical);
-    const pin = manual && !r.seen.runtime && canonical === process.execPath;
+    const pin =
+      !r.seen.runtime &&
+      canonical === process.execPath &&
+      (manual || result.version !== process.versions.node);
     const choice = Object.freeze({
       path: canonical,
-      source: pin ? 'Pin current Node path' : source,
+      source: pin ? 'Use this Node path' : source,
       version: result.version,
       current: !pin && canonical === (r.seen.runtime ?? process.execPath),
       privateCopy: canonical === privateNodePath(home),
@@ -221,35 +263,51 @@ export function createNodeSetup(
       active = r;
       const current = seen.runtime ?? process.execPath;
       const entries = [...candidates(profile, seen)];
-      const start = resumeAt % entries.length;
-      const choices: NodeChoice[] = [];
-      let issue: NodeIssue | undefined;
-      let incompleteSource: string | undefined;
       const timer = AbortSignal.timeout(3000);
       const cancel = AbortSignal.any([timer, signal]);
-      resumeAt = 0;
-      for (let i = 0; i < entries.length; i++) {
-        const index = (start + i) % entries.length;
+      const previous = carryForward(r);
+      const start = previous?.next ?? 0;
+      const choices = previous?.choices ?? [];
+      let issue = previous?.issue;
+      let incompleteSource = previous?.incompleteSource;
+      for (let index = start; index < entries.length; index++) {
         const pair = entries[index];
         if (!pair) continue;
         const [path, source] = pair;
+        let started = false;
         try {
-          const result = await inspect(r, path, source, cancel);
+          const result = await awaitConfinementCheck(async () => {
+            // A timed-out file read may still own a handle. Do not pile up
+            // operations on retries. Native processes have their own join.
+            await retiring;
+            cancel.throwIfAborted();
+            started = true;
+            const run = () => inspect(r, path, source, cancel);
+            const work = lifetime.work?.retainWork?.(run) ?? run();
+            retiring = work.then(
+              () => undefined,
+              () => undefined,
+            );
+            return work;
+          }, cancel);
           if ('kind' in result) {
             if (path === current) issue = result;
             if (result.kind === 'unknown') incompleteSource ??= source;
           } else choices.push(result);
         } catch (error) {
           signal.throwIfAborted();
+          if (timer.aborted && (index > start || !started)) {
+            requireReview(signal, r);
+            // Retry a candidate interrupted by the cumulative budget with
+            // a full budget of its own. Completed checks retain no consent.
+            continuation = { review: r, next: index, choices, issue, incompleteSource };
+            incompleteSource ??= source;
+            break;
+          }
           const missing = hasCode(error, 'ENOENT');
           const invalid = error instanceof NodeSetupError && error.reason === 'file';
           if (!missing && !invalid) incompleteSource ??= source;
           if (path === current) issue = { kind: missing || invalid ? 'file' : 'unknown' };
-        }
-        if (timer.aborted) {
-          resumeAt = index + 1;
-          incompleteSource ??= source;
-          break;
         }
       }
       requireReview(signal, r);
@@ -276,6 +334,7 @@ export function createNodeSetup(
         versions: profile.versions,
         choices,
         incomplete,
+        ...(continuation ? { more: true } : {}),
         ...(issue ? { issue } : {}),
         ...(removable ? { removable } : {}),
         ...(r.offer ? { download: r.offer } : { unavailable }),

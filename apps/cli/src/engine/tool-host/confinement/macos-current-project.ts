@@ -80,7 +80,33 @@ export interface ProjectConfinementObservation {
   readonly root: string;
   readonly sessionId: string;
   granted: boolean;
+  readonly preferences?: {
+    readonly confinement: 'auto' | 'off' | undefined;
+    readonly nodeTestConfinement: boolean | undefined;
+  };
 }
+
+/** Model and tool changes rebuild the host, but do not start a new conversation. */
+export function observeChatProject(
+  root: string,
+  sessionId: string,
+  chat: {
+    readonly confinement?: 'auto' | 'off' | undefined;
+    readonly nodeTestConfinement?: boolean | undefined;
+  },
+  previous?: ProjectConfinementObservation,
+) {
+  if (previous?.sessionId === sessionId && previous.root === root && previous.preferences)
+    return { observation: previous, preferences: previous.preferences };
+  const preferences = {
+    confinement: chat.confinement,
+    nodeTestConfinement: chat.nodeTestConfinement,
+  };
+  const granted = previous?.sessionId === sessionId && previous.root === root && previous.granted;
+  return { observation: { root, sessionId, granted, preferences }, preferences };
+}
+
+export class RuntimeReferenced extends ConfinementToolchainUnavailableError {}
 
 const permissionCheck = (required: boolean) => {
   try {
@@ -141,12 +167,12 @@ function ensureUnused(parent: InstructionStateDirectory, path: string) {
       if (/^(?:runtime|[a-f0-9]{64})[.]lock(?:-journal)?$/u.test(entry.name)) continue;
       if (!/^[a-f0-9]{64}[.]json$/u.test(entry.name)) throw refused();
       const saved = readGrant(parent, entry.name);
+      if (saved === undefined) throw refused();
       if (
-        saved === undefined ||
-        (saved.runtime !== undefined &&
-          saved.runtime.normalize('NFD').toLowerCase() === path.normalize('NFD').toLowerCase())
+        saved.runtime !== undefined &&
+        saved.runtime.normalize('NFD').toLowerCase() === path.normalize('NFD').toLowerCase()
       )
-        throw refused();
+        throw new RuntimeReferenced('A project still selects this runtime.');
     }
     throw refused();
   } finally {

@@ -1,7 +1,8 @@
 import { confinementCheck, okCheck, warnCheck, type DoctorCheck } from '../chat/doctor.js';
-import type {
-  ConfinementAvailability,
-  ConfinementState,
+import {
+  HOME_ACCESS_WITHDRAWN,
+  type ConfinementAvailability,
+  type ConfinementState,
 } from '../engine/tool-host/confinement/state.js';
 import type { DoctorSurface } from './doctor-port.js';
 import type { PopupContent, ReportEmphasis } from './frame-model.js';
@@ -72,6 +73,11 @@ function nodeProblem(
       const observed = version(issue.version);
       const required = profile?.versions.map(version).filter(Boolean).join(' or ');
       const name = observed ? 'Node ' + observed : 'This Node version';
+      if (observed && profile?.versions.includes(observed)) {
+        reason =
+          'Node changed since Relavium started. Restart Relavium or review this copy for the project.';
+        break;
+      }
       reason = required
         ? name + ' is incompatible. This Mac needs ' + required + '.'
         : name + ' is incompatible with isolated tests.';
@@ -87,9 +93,11 @@ function nodeProblem(
     find ? 'Check this Mac first. Nothing will be downloaded.' : SAFEGUARDS,
     {
       find,
-      note: accessOff
-        ? 'Chat still works. Review project access after choosing Node.'
-        : 'Chat still works. You can keep your current Node setup.',
+      note: state.homeAccessWithdrawn
+        ? HOME_ACCESS_WITHDRAWN
+        : accessOff
+          ? 'Chat still works. Review project access after choosing Node.'
+          : 'Chat still works. You can keep your current Node setup.',
     },
   );
 }
@@ -101,7 +109,11 @@ function describe(
   surface: DoctorSurface,
 ): DoctorConfinement {
   const again = confinement.currentProject && confinement.refresh ? CHECK_AGAIN : RESTART;
-  const stop = state.currentProjectRequired ? ' ' + STOP : '';
+  const stop = state.homeAccessWithdrawn
+    ? ' ' + HOME_ACCESS_WITHDRAWN
+    : state.currentProjectRequired
+      ? ' ' + STOP
+      : '';
   if (state.kind === 'off')
     return explanation(
       'Confinement is off',

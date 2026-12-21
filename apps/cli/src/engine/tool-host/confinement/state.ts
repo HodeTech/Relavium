@@ -91,7 +91,10 @@ export type ConfinementState = (
       readonly nodeTestMajor?: '22' | '24' | undefined;
     }
   | { readonly kind: 'off' }
-) & { readonly currentProjectRequired?: true };
+) & { readonly currentProjectRequired?: true; readonly homeAccessWithdrawn?: true };
+
+export const HOME_ACCESS_WITHDRAWN =
+  'New chats may run Auto commands without isolation. Chats that saw the grant still stop eligible commands.';
 
 export interface ConfinementAvailability {
   readonly detect: (signal?: AbortSignalLike) => Promise<ConfinementState>;
@@ -138,9 +141,11 @@ export function confinementDoctorDetail(state: ConfinementState): string {
   const command = qualifiedNodeTestCommand(state);
   return (
     'Project access is off. Auto needs permission to run eligible Node tests on a private copy of this project.' +
-    (state.currentProjectRequired
-      ? ' Eligible Auto commands stop until confinement is available.'
-      : '') +
+    (state.homeAccessWithdrawn
+      ? ' ' + HOME_ACCESS_WITHDRAWN
+      : state.currentProjectRequired
+        ? ' Eligible Auto commands stop until confinement is available.'
+        : '') +
     ' Open /settings safeguards and choose Confinement. Review Current project confinement. If you enable Confinement for Node tests, start a new chat.' +
     (command ? ' Supported command ' + command + '. Tests share one process.' : '')
   );
@@ -148,8 +153,9 @@ export function confinementDoctorDetail(state: ConfinementState): string {
 
 export function confinementDetail(state: ConfinementState): string {
   const command = qualifiedNodeTestCommand(state);
-  const restriction =
-    state.currentProjectRequired === true
+  const restriction = state.homeAccessWithdrawn
+    ? '. ' + HOME_ACCESS_WITHDRAWN
+    : state.currentProjectRequired === true
       ? '. Eligible Auto commands stop until confinement is available'
       : '';
   switch (state.kind) {

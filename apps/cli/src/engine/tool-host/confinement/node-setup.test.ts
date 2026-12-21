@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nodeEgressDeps } from '@relavium/db';
 import { preparePermissionState } from '../fs-native-metadata.js';
 import { createCurrentProjectConfinement, withRuntimeBarrier } from './macos-current-project.js';
+import * as paths from './node-local.js';
 import { localNodePath, NodeSetupError } from './node-local.js';
 import { createNodeSetup, nodeSetupFailure } from './node-setup.js';
 import type { NodeCheck, NodeRuntimeProbe } from './state.js';
@@ -85,6 +86,53 @@ describe.skipIf(process.platform === 'win32')('local Node choice and project rev
     expect(project.status()).toEqual(after);
     expect(network).not.toHaveBeenCalled();
   });
+  it('resumes interrupted discovery with fresh choices and no repeated completed checks', async () => {
+    const next = join(home, '.volta', 'tools', 'image', 'node', version, 'bin', 'node');
+    await mkdir(dirname(next), { recursive: true, mode: 0o700 });
+    await writeFile(next, 'fixture', { mode: 0o700 });
+    const deadline = new AbortController();
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal);
+    const checked: string[] = [];
+    let finish: (() => void) | undefined;
+    vi.mocked(probe.check).mockImplementation(async (path) => {
+      if (!path.startsWith(home + '/')) return { kind: 'signature' };
+      checked.push(path);
+      if (path === next && !deadline.signal.aborted) {
+        deadline.abort();
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      }
+      return { kind: 'verified', version };
+    });
+    const partial = await setup.scan(signal);
+    expect(partial).toMatchObject({ incomplete: true, more: true, incompleteSource: 'Volta' });
+    expect(partial.download).toBeUndefined();
+    const original = partial.choices[0];
+    if (!original) throw new Error('Expected the first verified choice');
+    finish?.();
+    const complete = await setup.scan(signal);
+    expect(complete.incomplete).toBe(false);
+    expect(complete.choices.map((choice) => choice.path)).toEqual([candidate, next]);
+    expect(checked).toEqual([candidate, next, next]);
+    await expect(setup.save(original, signal)).rejects.toMatchObject({ reason: 'stale' });
+  });
+
+  it('requires selection when the launching executable was replaced by a different approved version', async () => {
+    vi.spyOn(paths, 'localNodePath').mockImplementation((_home, _root, path) =>
+      path === process.execPath
+        ? Promise.resolve(path)
+        : Promise.reject(new NodeSetupError('file')),
+    );
+    const changed = version === String(process.versions.node) ? '22.24.0' : version;
+    vi.spyOn(probe, 'profile').mockReturnValue({ home, versions: [version, '22.24.0'] });
+    vi.mocked(probe.check).mockResolvedValue({ kind: 'verified', version: changed });
+    const result = await setup.scan(signal);
+    expect(result.choices).toEqual([
+      expect.objectContaining({ path: process.execPath, current: false, version: changed }),
+    ]);
+  });
+
   it('does not preserve an answer across scans, a replacement or a change of project access', async () => {
     await setup.scan(signal);
     const first = await setup.check(candidate, signal);

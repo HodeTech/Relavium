@@ -130,7 +130,10 @@ import {
   createSessionConfinement,
   type SessionConfinement,
 } from '../engine/tool-host/confinement/provider.js';
-import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
+import {
+  observeChatProject,
+  type ProjectConfinementObservation,
+} from '../engine/tool-host/confinement/macos-current-project.js';
 import type { OwnedMacosAttachment } from '../engine/tool-host/confinement/macos-managed-attachment.js';
 import {
   createSessionOutputStore,
@@ -977,11 +980,12 @@ function buildSessionRuntime(
       tier: 'sandboxed',
       readOnly: false,
     }));
-  const previousObservation = opts.retainedProjectConfinement;
-  const projectObservation =
-    previousObservation?.sessionId === sessionId && previousObservation.root === context.workingDir
-      ? previousObservation
-      : { root: context.workingDir, sessionId, granted: false };
+  const { observation: projectObservation, preferences: launch } = observeChatProject(
+    context.workingDir,
+    sessionId,
+    opts.chat,
+    opts.retainedProjectConfinement,
+  );
   const confinement =
     opts.oneShot === true ||
     opts.requestContext !== 'chat' ||
@@ -992,8 +996,8 @@ function buildSessionRuntime(
           workspace: context.workingDir,
           home: opts.operatorHomeDir,
           operatorConfigPath: opts.operatorConfigPath,
-          preference: opts.chat.confinement,
-          nodeTestOptIn: opts.chat.nodeTestConfinement,
+          preference: launch.confinement,
+          nodeTestOptIn: launch.nodeTestConfinement,
           currentProject: true,
           currentProjectObservation: projectObservation,
           managedFs: confinedFs,

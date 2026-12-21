@@ -77,6 +77,22 @@ export function homeConfinementReadiness(
     }
   };
 
+  // The Home observer never authorizes commands. Keep its history, but only
+  // describe a mandatory stop for a new chat while access is still required.
+  function forNewChats(state: ConfinementState): ConfinementState {
+    const { currentProjectRequired, ...rest } = state;
+    if (!currentProjectRequired || !currentProject) return state;
+    const access = currentProject.status();
+    if (access.kind !== 'off' || access.replaced) return state;
+    if (rest.kind === 'active' && rest.currentProject)
+      return {
+        kind: 'unavailable',
+        reason: 'current-project-grant-required',
+        homeAccessWithdrawn: true,
+      };
+    return { ...rest, homeAccessWithdrawn: true };
+  }
+
   const check = async (
     fresh: boolean,
     signal?: Parameters<Readiness['detect']>[0],
@@ -85,15 +101,18 @@ export function homeConfinementReadiness(
     if (active === undefined) return unknown();
     const result = fresh && active.refresh ? await active.refresh() : await active.detect(signal);
     // Never publish an answer to an older configuration.
-    return active === sync() ? result : unknown();
+    return active === sync() ? forNewChats(result) : unknown();
   };
 
   return {
     // The initial warmup uses the already-loaded settings, after first paint.
-    warm: () => probe.detect(),
+    warm: async () => forNewChats(await probe.detect()),
     detect: (signal) => check(false, signal),
     refresh: () => check(true),
-    peek: () => (unavailable || closed ? unknown() : probe.peek()),
+    peek: () => {
+      const state = unavailable || closed ? unknown() : probe.peek();
+      return state && forNewChats(state);
+    },
     ...(currentProject === undefined ? {} : { currentProject }),
     ...(nodeSetup === undefined
       ? {}

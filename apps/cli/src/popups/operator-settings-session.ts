@@ -397,6 +397,7 @@ export function openOperatorSettings(
   };
   let pendingProject: ProjectSetting | undefined;
   let projectArmed = false;
+  let refreshingSetup = false;
   let projectReview: readonly string[] = [];
   const maintenance = sectionSteps.get('maintenance')?.list;
   const restore = specs.length;
@@ -903,7 +904,7 @@ export function openOperatorSettings(
             : 'Give eligible Auto tests access to a private copy of this checkout. The grant applies to this project across chats.',
         enterVerb: project.kind === 'granted' ? 'review withdrawal' : 'review access',
       });
-      const profile = confinement?.nodeSetup?.profile();
+      const profile = refreshingSetup ? undefined : confinement?.nodeSetup?.profile();
       if (project.kind !== 'unavailable') {
         rows.push({
           id: 'project-confinement-node',
@@ -915,9 +916,11 @@ export function openOperatorSettings(
           enabled: profile !== undefined,
           reason:
             profile === undefined
-              ? project.replaced === true
-                ? 'Review Current project confinement for this checkout first.'
-                : 'Node setup is unavailable for this Mac or checkout. See /doctor.'
+              ? refreshingSetup
+                ? 'Checking this checkout for confinement.'
+                : project.replaced === true
+                  ? 'Review Current project confinement for this checkout first.'
+                  : 'Node setup is unavailable for this Mac or checkout. See /doctor.'
               : undefined,
           effect:
             profile === undefined
@@ -1341,7 +1344,9 @@ export function openOperatorSettings(
 
   const checkConfinement = (context: PopupContext, fresh = false): void => {
     if (!confinement) return;
+    if (fresh) refreshingSetup = true;
     const redraw = () => {
+      if (fresh) refreshingSetup = false;
       if (!context.signal.aborted && loaded !== undefined) paintSections(context);
     };
     startPopupWork(
@@ -2164,6 +2169,7 @@ export function openOperatorSettings(
                 assertAdmitting: port.assertAdmitting,
                 onReturn: () => {
                   result = undefined;
+                  checkConfinement(context, true);
                   read(context);
                 },
               });
@@ -2311,7 +2317,11 @@ export function openOperatorSettings(
       const current = [...sectionSteps.values()].find((steps) => steps.list === anchor.step);
       if (current) openSection(context, current.section, anchor.selection);
     }
-    if (loadedNow && confinement && (confinement.peek() === undefined || atHome))
+    if (
+      loadedNow &&
+      confinement &&
+      (confinement.peek() === undefined || atHome || confinement.currentProject)
+    )
       checkConfinement(context);
   }
   return opened;

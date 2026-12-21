@@ -85,6 +85,7 @@ export async function downloadNodeArchive(
 ): Promise<Buffer> {
   const { url, bytes, archive } = nodeRelease;
   signal.throwIfAborted();
+  let refusal: NodeSetupError | undefined;
   try {
     lifetime.assertAdmitting?.();
     const verified = await withEgressTimeout(
@@ -97,7 +98,12 @@ export async function downloadNodeArchive(
           {
             resolveHost: deps.resolveHost,
             openConnection(request, stop, owner) {
-              lifetime.assertAdmitting?.();
+              try {
+                lifetime.assertAdmitting?.();
+              } catch (error) {
+                if (error instanceof NodeSetupError) refusal = error;
+                throw error;
+              }
               return deps.openConnection(request, stop, owner);
             },
           },
@@ -140,6 +146,7 @@ export async function downloadNodeArchive(
     return verified;
   } catch (error) {
     signal.throwIfAborted();
+    if (refusal) throw refusal;
     throw error instanceof NodeSetupError ? error : new NodeSetupError('network');
   }
 }

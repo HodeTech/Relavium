@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createCurrentProjectConfinement } from './macos-current-project.js';
 import * as artifacts from './node-artifact.js';
 import {
   destinationAvailable,
@@ -97,6 +98,33 @@ describe.skipIf(process.platform === 'win32')('private install failures stay loc
       expect(await readdir(join(dirname(dirname(offer.path)), remaining))).toEqual([name]);
     },
   );
+  it('reports a missing copy still selected by another project before transferring', async () => {
+    const second = join(base, 'second');
+    await mkdir(join(second, '.git'), { mode: 0o700, recursive: true });
+    const other = createCurrentProjectConfinement(home, second);
+    const initial = other.status();
+    if (initial.kind !== 'off') throw new Error('Expected an unused project');
+    await mkdir(dirname(offer.path), { mode: 0o700, recursive: true });
+    await writeFile(offer.path, 'fixture', { mode: 0o500 });
+    await other.save(initial, false, offer.path, () => {});
+    await rm(dirname(offer.path), { recursive: true });
+    await expect(transfer()).rejects.toMatchObject({ reason: 'referenced' });
+    expect(artifacts.downloadNodeArchive).not.toHaveBeenCalled();
+  });
+  it('rechecks expiry on connection admission', async () => {
+    let current = true;
+    vi.mocked(artifacts.downloadNodeArchive).mockImplementation(
+      (_signal, _progress, _deps, lifetime) => {
+        current = false;
+        lifetime?.assertAdmitting?.();
+        return Promise.resolve(Buffer.of(0));
+      },
+    );
+    await expect(
+      installRuntime(home, project, offer, signal.signal, progress, () => current, probe),
+    ).rejects.toMatchObject({ reason: 'unavailable' });
+    expect(progress).not.toHaveBeenCalled();
+  });
   it('stops a withdrawn or expired offer before any connection', async () => {
     await expect(
       installRuntime(home, project, offer, signal.signal, progress, () => false, probe),

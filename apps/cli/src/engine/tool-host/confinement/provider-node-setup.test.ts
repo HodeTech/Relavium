@@ -14,6 +14,7 @@ import { release, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadNativeMetadataProtocol } from '../fs-native-metadata.js';
+import { createCurrentProjectConfinement, observeChatProject } from './macos-current-project.js';
 import * as local from './node-local.js';
 import { createSessionConfinement, type SessionConfinement } from './provider.js';
 import { confinementDetail } from './state.js';
@@ -23,6 +24,25 @@ const qualified =
   process.arch === 'arm64' &&
   release() === '27.0.0' &&
   execFileSync('/usr/bin/sw_vers', ['-buildVersion'], { encoding: 'utf8' }).trim() === '26A434';
+
+it('keeps both confinement switches on tool or model changes within the same chat only', () => {
+  const opened = observeChatProject('/checkout', 'one', {
+    confinement: 'auto',
+    nodeTestConfinement: true,
+  });
+  opened.observation.granted = true;
+  const changed = { confinement: 'off' as const, nodeTestConfinement: false };
+  const rebuilt = observeChatProject('/checkout', 'one', changed, opened.observation);
+  expect(rebuilt.observation).toBe(opened.observation);
+  expect(rebuilt.preferences).toEqual({ confinement: 'auto', nodeTestConfinement: true });
+  expect(observeChatProject('/checkout', 'two', changed, rebuilt.observation)).toMatchObject({
+    preferences: changed,
+    observation: { granted: false },
+  });
+  expect(observeChatProject('/other', 'one', changed, rebuilt.observation).preferences).toEqual(
+    changed,
+  );
+});
 
 describe.skipIf(!qualified)('Node setup on the qualified current project profile', () => {
   let root: string;
@@ -117,6 +137,39 @@ describe.skipIf(!qualified)('Node setup on the qualified current project profile
       nodeIssue: { kind: 'file' },
       currentProjectRequired: true,
     });
+  });
+
+  it('rereads a changed selection and withdrawal without dropping a stop in an open chat', async () => {
+    await service.detect();
+    const other = createCurrentProjectConfinement(home, workspace);
+    const initial = other.status();
+    if (initial.kind !== 'off') throw new Error('Unexpected project');
+    await writeFile(path, 'fixture', { mode: 0o700 });
+    await other.save(initial, false, path, () => {});
+    await rm(path);
+    expect(await service.detect()).toMatchObject({
+      reason: 'current-project-runtime-required',
+      nodeIssue: { kind: 'file' },
+    });
+    const missing = other.status();
+    if (missing.kind !== 'off') throw new Error('Unexpected grant');
+    await writeFile(path, 'fixture', { mode: 0o700 });
+    await other.save(missing, false, undefined, () => {});
+    const cleared = other.status();
+    if (cleared.kind !== 'off') throw new Error('Unexpected grant');
+    await other.save(cleared, true, path, () => {});
+    expect(await service.detect()).toMatchObject({
+      reason: 'node-test-opt-in',
+      currentProjectRequired: true,
+    });
+    const granted = other.status();
+    if (granted.kind !== 'granted') throw new Error('Expected grant');
+    await other.save(granted, false, path, () => {});
+    expect(await service.detect()).toMatchObject({
+      reason: 'current-project-grant-required',
+      currentProjectRequired: true,
+    });
+    expect(service.currentProject?.requiresConfinement()).toBe(true);
   });
 
   it('reports workspace blockers before investigating the launch runtime', async () => {
