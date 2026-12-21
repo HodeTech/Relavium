@@ -8128,3 +8128,33 @@ and recipient changes. Verify that failures never select a different
 route. Exercise the separate account across review, test, activation,
 interruption, restoration and removal. Check both chat hosts and Home.
 ```
+
+### Paid search activity in chat on 2026-12-21
+
+A paid search took the same foreground as a reply because the service
+preview and every paid outcome selected the warning style. `43e8a4065`
+applies the [routine tool style](../../../reference/cli/chat-session.md#the-speaker-marker)
+to progress and successful responses. The wording, approval flow and
+charge information are unchanged.
+
+Two independent review rounds covered `39b0432cc..43e8a4065`. The
+registry reports throttling as a failed call. Live paid results stay
+outside routine groups. Restoring a chat still recovers structural
+outcomes only. The test without a preview covers the current session.
+Neither round found a defect requiring a code change.
+
+Before the fix, three colour profiles and the wrapped progress case
+reproduced the problem. After it, 24 pseudo-terminal checks passed
+across both renderers and four colour settings. These used simulated
+search events without spending credits. Workspace lint, type checks,
+build, the compiled CLI smoke check and 52,568 tests passed. The test
+run reported 98 skips and reused cached results for six packages.
+
+#### Review of paid search activity
+
+```text
+Review 39b0432cc..development in apps/cli for MVP-12 against ADR-0145
+and ADR-0220. Compare paid progress, results, no matches and rate limits
+in both chat renderers. Check the credit reminder through a line wrap
+and verify that status words survive with colour disabled.
+```
