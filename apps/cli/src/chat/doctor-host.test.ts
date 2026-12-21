@@ -22,6 +22,33 @@ const resolver: ProviderResolver = {
 const ref = (id: string): McpServerRef => ({ id });
 
 describe('assembleDoctorProbes', () => {
+  it('only exposes typed setup evidence to the TUI, preserving the text and machine check', async () => {
+    const state = {
+      kind: 'unavailable',
+      reason: 'node-launch-unverified',
+      nodeIssue: { kind: 'signature', version: '24.16.0' },
+    } as const;
+    const confinement = {
+      peek: () => state,
+      detect: vi.fn(() => Promise.resolve(state)),
+      refresh: vi.fn(() => Promise.resolve(state)),
+    };
+    const inputs = { resolver, cwd: '/tmp/project', confinement };
+    const shell = assembleDoctorProbes({ ...inputs, noticeSurface: 'shell' });
+    const popup = assembleDoctorProbes({ ...inputs, noticeSurface: 'tui' });
+    expect(shell.interactiveConfinement).toBeUndefined();
+    expect(popup.interactiveConfinement).toBe(confinement);
+    expect(await shell.confinement?.(false)).toEqual({
+      id: 'confinement',
+      status: 'warn',
+      label: 'Confinement',
+      detail:
+        'unavailable, the selected Node runtime could not be verified. Review the signed runtime in /settings',
+    });
+    expect(confinement.detect).not.toHaveBeenCalled();
+    expect(confinement.refresh).not.toHaveBeenCalled();
+  });
+
   it('reports portable tool capability separately from the grant in an open chat', () => {
     const modelDeployment = {
       provider: 'example-relay',

@@ -28,7 +28,7 @@ export type DoctorSurface = Exclude<Surface, 'shell'>;
 export type DoctorWorkOwner = PopupWorkOwner &
   Pick<InvocationWorkOwner, 'signal' | 'work' | 'assertAdmitting'>;
 
-/** A remedy a row's detail can offer on a surface that has it. Today one: the provider setup, which is the Home's alone (OD-2). */
+/** Only provider setup uses a Home hand-off. The child for Node setup belongs to the Doctor session (ADR-0263). */
 export interface DoctorRemedy {
   readonly kind: 'providers';
 }
@@ -40,8 +40,7 @@ export interface DoctorRemedy {
  * opening gate, so the two are never open together and `Esc` on the provider popup returns to the Home, not to the doctor. It returns whether
  * the hand-off was made. A host that wires none leaves the detail step naming `/providers` in words (a chat has no provider popup).
  *
- * (`context.openChild` and the popup stack's depth two remain in the host as a mechanism: the channel's flow is a sheet source that would
- * close every open popup unanswered, so the provider popup cannot be a child, and no production caller opens one.)
+ * Provider setup remains a hand-off because it opens a sheet. Local Node setup uses `context.openChild` and returns to the same detail.
  */
 export type DoctorRemedyOpener = (remedy: DoctorRemedy, context: PopupContext) => boolean;
 

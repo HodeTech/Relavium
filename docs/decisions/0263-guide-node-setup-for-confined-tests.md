@@ -1,6 +1,6 @@
 # ADR-0263: Guide Node setup for confined tests
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-21
 - **Related**: [Local first](../standards/architectural-principles.md#3-local-first-by-default), [popup ownership](0148-a-user-started-report-setting-or-flow-is-a-centred-popup.md), [one setting per action](0172-settings-edits-operator-preferences-one-row-at-a-time.md), [current project](0185-confine-eligible-commands-from-the-current-project.md), [qualification](0189-enable-the-first-current-project-node-confinement-profile.md), [design and acceptance](../roadmap/phases/mvp-12/node-test-setup.md)
 
@@ -63,3 +63,13 @@ offline and managed devices.
   and provide explicit file selection and retry.
 - A verified runtime may still be unusable in a given session. Show the
   remaining condition separately and repeat admission at launch.
+
+### Acceptance on 2026-12-21
+
+The maintainer approved implementation of the reviewed design. The decision
+permits acquisition only under the conditions above. The [initial artifact
+review](../roadmap/phases/mvp-12/node-test-setup.md#release-record) covers
+one archive for the [updated current-project profile](0264-qualify-node-22-24-for-guided-current-project-setup.md). Release approval expires
+independently of host qualification. The normal build, chat, Doctor and
+project checkout require no download. A project, workflow, registry,
+provider or environment override cannot choose an artifact.

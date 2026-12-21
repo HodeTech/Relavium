@@ -1951,18 +1951,20 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
     const configFile = join(cwd, 'coupling-config.toml');
     writeFileSync(
       configFile,
-      '[preferences]\ndefault_model = "gpt-4o"\ndefault_provider = "openai"\nnode_test_confinement = false\n',
+      '[preferences]\ndefault_model = "gpt-4o"\ndefault_provider = "openai"\nconfinement = "off"\nnode_test_confinement = false\n',
     );
     let captured: RootAppProps | undefined;
     const builtModels: Array<string | undefined> = [];
     const builtProviders: Array<string | undefined> = [];
     const builtConfinement: Array<boolean | undefined> = [];
+    const builtIsolation: Array<string | undefined> = [];
     const { deps } = makeDeps((p) => (captured = p), {
       global: { ...global, configPath: configFile },
       buildSession: (args) => {
         builtModels.push(args.chat.defaultModel);
         builtProviders.push(args.chat.defaultProvider);
         builtConfinement.push(args.chat.nodeTestConfinement);
+        builtIsolation.push(args.chat.confinement);
         return buildChatSession(args);
       },
     });
@@ -1978,13 +1980,16 @@ describe('driveHome (2.5.B / ADR-0054)', () => {
 
     type(props, 'hello');
     props.controller.handleKey('', ENTER); // submit ⇒ startChat ⇒ buildSession
-    await flush();
+    await vi.waitFor(() => expect(props.controller.getSnapshot().mode).toBe('chat'), {
+      timeout: WAIT_MS,
+    });
 
     expect(builtModels.at(-1)).toBe('claude-sonnet-4-6'); // the fresh model took effect
     // THE FIX: the provider is NOT the stale startup 'openai' — it is undefined (⇒ inferred to anthropic), coupled
     // to the same read that supplied the model. Before M5 this was 'openai' and the turn 404'd.
     expect(builtProviders.at(-1)).toBeUndefined();
     expect(builtConfinement.at(-1)).toBe(true);
+    expect(builtIsolation).toEqual([undefined]);
 
     props.controller.handleKey('c', CTRL_C);
     props.controller.handleKey('c', CTRL_C); // two presses leave: the first arms (ADR-0115 §1)

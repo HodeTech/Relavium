@@ -37,6 +37,7 @@ import {
 } from '../config/operator-settings.js';
 import { globalConfigPath } from '../config/write.js';
 import { preparePermissionState } from '../engine/tool-host/fs-native-metadata.js';
+import type { CurrentProjectConfinementStatus } from '../engine/tool-host/confinement/macos-current-project.js';
 import { withGlyphForm } from '../render/tui/glyphs.js';
 import { fittedLegendItems, popupBody } from './frame-model.js';
 import { popupGeometry, popupInnerWidth } from './geometry.js';
@@ -628,9 +629,13 @@ describe('operator Settings', () => {
     expect(content.rows.find(({ id }) => id === 'project-confinement-grant')?.effect).toContain(
       'this project across chats',
     );
-    expect(
-      content.rows.find(({ id }) => id === 'project-confinement-node')?.effectDetails,
-    ).toContain('Relavium’s Node is the executable that started this Relavium process.');
+    const unavailable = content.rows.find(
+      ({ id }) => id === 'unavailable:project-confinement-node',
+    );
+    expect(unavailable?.effectDetails).toContain(
+      'Relavium’s Node is the executable that started this Relavium process.',
+    );
+    expect(unavailable?.enterVerb).toBe('view reason');
     for (let index = 0; index < 20; index += 1) {
       const selected = available.step().state;
       if (visibleRows(selected)[selected.selected]?.label === 'Current project confinement') break;
@@ -685,11 +690,121 @@ describe('operator Settings', () => {
       available.key('', DOWN);
     }
     available.key('', ENTER);
-    available.key('n');
-    expect(available.step().state.filter).toBe('n');
+    expect(available.step().spec.name).toBe('Why unavailable');
+    expect(available.lines().join(' ')).toContain('Node setup is unavailable');
     available.key('', ESC);
-    available.key('', ENTER);
-    expect(available.step().state.filter).toBe('');
+    expect(available.rows().highlighted).toBe('unavailable:project-confinement-node');
+  });
+
+  function projectSettings(
+    status: CurrentProjectConfinementStatus,
+    eligible: boolean,
+    projectRoot = cwd,
+  ) {
+    const state = { kind: 'unavailable', reason: 'current-project-runtime-required' } as const;
+    const save = vi.fn(() => Promise.resolve());
+    const check = vi.fn(() => Promise.resolve({ kind: 'unknown' } as const));
+    const refresh = vi.fn(() => Promise.resolve(state));
+    const test = rig('safeguards', {
+      surface: 'standalone-chat',
+      permissions: {
+        port: {
+          surface: 'chat',
+          load: () => ({ session: [] }),
+          withdraw: () => ({ tone: 'note', text: 'No approval.' }),
+        },
+        confinement: {
+          peek: () => state,
+          detect: () => Promise.resolve(state),
+          refresh,
+          nodeSetup: {
+            profile: () => (eligible ? { home, versions: ['22.23.1'] } : undefined),
+            check,
+          },
+          currentProject: {
+            root: projectRoot,
+            status: () => status,
+            requiresConfinement: () => false,
+            enterUnconfined: (run) => run(),
+            resolveRuntime: () => {
+              throw new Error('File missing');
+            },
+            save,
+          },
+        },
+      },
+    });
+    const select = (id: string) => {
+      test.key('', { home: true });
+      for (let count = 0; count < 20 && test.rows().highlighted !== id; count++) test.key('', DOWN);
+      expect(test.rows().highlighted).toBe(id);
+      test.key('', ENTER);
+    };
+    return { ...test, save, check, refresh, select };
+  }
+
+  it('keeps setup reachable without access and restores the same tab and row on cancellation', () => {
+    const test = projectSettings({ kind: 'off', identity: 'fixture' }, true);
+    test.key('', { rightArrow: true });
+    test.key('', { rightArrow: true });
+    test.select('project-confinement-node');
+    expect(test.host.getSnapshot().depth).toBe(2);
+    expect(test.step().state.content).toMatchObject({ kind: 'loading', what: 'Checking this Mac' });
+    test.key('', ESC);
+    expect(test.host.getSnapshot().depth).toBe(1);
+    expect(test.step().state.content).toMatchObject({ tabs: { selected: 2 } });
+    expect(test.rows().highlighted).toBe('project-confinement-node');
+    expect(test.check).not.toHaveBeenCalled();
+    expect(test.save).not.toHaveBeenCalled();
+  });
+
+  it('keeps independent reset and withdrawal available when Node is missing', async () => {
+    const seen = { kind: 'granted', identity: 'fixture', runtime: '/missing/node' } as const;
+    const test = projectSettings(seen, false);
+    test.select('project-confinement-grant');
+    expect(test.lines().join(' ')).toContain('may run commands without isolation');
+    test.key('', ENTER);
+    expect(test.step().state.chordArmed).toBe(true);
+    test.key('', ESC);
+    expect(test.lines().join(' ')).toContain('A new chat without a grant');
+    test.key('', ESC);
+    test.select('project-confinement-node-default');
+    expect(test.lines().join(' ')).toContain('open and future chats');
+    expect(test.save).not.toHaveBeenCalled();
+    test.key('', ENTER);
+    test.answer();
+    await vi.waitFor(() => expect(test.refresh).toHaveBeenCalledOnce());
+    expect(test.save).toHaveBeenCalledExactlyOnceWith(seen, true, undefined, expect.any(Function));
+    expect(test.check).not.toHaveBeenCalled();
+  });
+
+  it('offers fresh project access first for a replaced checkout with an unsuitable default', () => {
+    const test = projectSettings({ kind: 'off', identity: 'new', replaced: true }, false);
+    test.select('project-confinement-grant');
+    expect(test.lines().join(' ')).toContain('Neither previous access nor the previous Node');
+    expect(test.lines().join(' ')).toContain('until you finish Node for confined tests');
+    expect(test.save).not.toHaveBeenCalled();
+    expect(test.check).not.toHaveBeenCalled();
+  });
+
+  it('cannot grant access if the exact project identity cannot be displayed', () => {
+    const masked = projectSettings(
+      { kind: 'off', identity: 'new', replaced: true },
+      false,
+      cwd + '/sk-' + 'a'.repeat(62),
+    );
+    masked.select('project-confinement-grant');
+    expect(masked.rows().highlighted).toBe('project-confinement-grant');
+    masked.answer();
+    expect(masked.save).not.toHaveBeenCalled();
+  });
+
+  it('only retries the local check for unreadable project settings', () => {
+    const test = projectSettings({ kind: 'unavailable' }, false);
+    test.select('project-confinement-retry');
+    expect(test.refresh).toHaveBeenCalledOnce();
+    expect(test.save).not.toHaveBeenCalled();
+    expect(test.check).not.toHaveBeenCalled();
   });
 
   it('opens and discards a number without a write, then saves and removes the operator limit', () => {

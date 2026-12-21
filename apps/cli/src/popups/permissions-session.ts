@@ -213,7 +213,8 @@ function openCommands(
   if (!opened.opened) return opened;
   const { context } = opened;
   const confinement = permissions.confinement;
-  if (confinement !== undefined && confinement.peek() === undefined) {
+  // Home follows the current preferences for new chats. A chat keeps its own settings.
+  if (confinement !== undefined && (forHome || confinement.peek() === undefined)) {
     startPopupWork(
       port.workOwner,
       async () => {

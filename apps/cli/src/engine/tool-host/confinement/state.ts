@@ -61,6 +61,18 @@ const UNAVAILABLE = {
   'workspace-extra-roots': 'extra filesystem roots are unavailable inside confinement',
 } as const;
 
+/** Local diagnostic evidence only. Dispatch verifies its own runtime and project grant. */
+export type NodeCheck =
+  | { readonly kind: 'verified'; readonly version: string }
+  | { readonly kind: 'signature' | 'version' | 'file' | 'unknown'; readonly version?: string };
+
+export interface NodeRuntimeProbe {
+  readonly profile: () =>
+    | { readonly versions: readonly string[]; readonly home: string }
+    | undefined;
+  readonly check: (path: string, signal: AbortSignal) => Promise<NodeCheck>;
+}
+
 export type ConfinementState = (
   | {
       readonly kind: 'active';
@@ -75,6 +87,7 @@ export type ConfinementState = (
   | {
       readonly kind: 'unavailable';
       readonly reason: keyof typeof UNAVAILABLE;
+      readonly nodeIssue?: Exclude<NodeCheck, { kind: 'verified' }>;
       readonly nodeTestMajor?: '22' | '24' | undefined;
     }
   | { readonly kind: 'off' }
@@ -85,6 +98,7 @@ export interface ConfinementAvailability {
   readonly peek: () => ConfinementState | undefined;
   readonly commandAvailable?: (executable: string, cwd: string) => Promise<boolean>;
   readonly currentProject?: CurrentProjectConfinement;
+  readonly nodeSetup?: NodeRuntimeProbe;
   readonly requiresCurrentProjectConfinement?: () => boolean | Promise<boolean>;
   readonly refresh?: () => Promise<ConfinementState>;
 }

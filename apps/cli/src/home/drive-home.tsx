@@ -17,6 +17,7 @@ import { homeWebRecipients } from './network-recipients.js';
 import { inferProviderFromModel } from '../chat/default-agent.js';
 import type { ProjectConfinementObservation } from '../engine/tool-host/confinement/macos-current-project.js';
 import { createSessionConfinement } from '../engine/tool-host/confinement/provider.js';
+import { homeConfinementReadiness } from './home-confinement.js';
 import type { NotesExportAttention } from '../notes/notices.js';
 import { ChatNotes } from '../notes/port.js';
 import { openNotes } from '../popups/notes-port.js';
@@ -488,27 +489,34 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
   const fsPolicy = admitChatFsPolicy(grants, deps.global.cwd, config.chat.extraRoots);
   const here = fsPolicyWorkspace(fsPolicy);
   let confinedOutput: ReturnType<typeof createNodeFsCapability> | undefined;
-  const homeConfinement = createSessionConfinement({
-    workspace: here,
-    home: homeDir,
-    operatorConfigPath: deps.global.configPath === undefined ? undefined : globalConfigPath,
-    preference: config.chat.confinement,
-    nodeTestOptIn: config.chat.nodeTestConfinement,
-    currentProject: true,
-    nativeProcesses,
-    hasExtraFilesystemRoots: () => fsPolicyHasExternalRoots(fsPolicy),
-    linuxFs: () =>
-      (confinedOutput ??= createNodeFsCapability({
-        workspaceDir: here,
-        operatorHomeDir: homeDir,
-        ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
-        tier: 'sandboxed',
-        readOnly: false,
-      })),
-  });
+  const startingModes = createStartingModeRuntime(initialConfig, true, undefined, pages);
+  const homeConfinement = homeConfinementReadiness(
+    here,
+    config.chat,
+    () => startingModes.read(checkedPolicyDirectory(fsPolicy, deps.global.cwd)).config.chat,
+    (chat, currentProjectObservation) =>
+      createSessionConfinement({
+        currentProjectObservation,
+        workspace: here,
+        home: homeDir,
+        operatorConfigPath: deps.global.configPath === undefined ? undefined : globalConfigPath,
+        preference: chat.confinement,
+        nodeTestOptIn: chat.nodeTestConfinement,
+        currentProject: true,
+        nativeProcesses,
+        hasExtraFilesystemRoots: () => fsPolicyHasExternalRoots(fsPolicy),
+        linuxFs: () =>
+          (confinedOutput ??= createNodeFsCapability({
+            workspaceDir: here,
+            operatorHomeDir: homeDir,
+            ...(nativeProcesses === undefined ? {} : { nativeProcesses }),
+            tier: 'sandboxed',
+            readOnly: false,
+          })),
+      }),
+  );
   let confinementCheck: ReturnType<typeof setImmediate> | undefined;
   let landingNotes: { config: typeof config.notes; notes: ChatNotes } | undefined;
-  const startingModes = createStartingModeRuntime(initialConfig, true, undefined, pages);
   const configReadObserver = startingModeConfigObserver(startingModes.authority);
   // "This directory", ONCE (MVP-11 unit 7, round 2): the canonical spelling of the directory the Home was opened in, the very root a run
   // records (`projectRootOf`) and the `working_dir` a chat records. Every reader that asks whether a run is this directory's (the lists,
@@ -2133,6 +2141,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             chat: {
               ...config.chat,
               ...chatDriverPreferenceFields(start.loaded.config.chat),
+              confinement: start.loaded.config.chat.confinement,
               defaultMode: start.loaded.config.chat.defaultMode,
               defaultModeSource: start.loaded.config.chat.defaultModeSource,
               promptCache: start.loaded.config.chat.promptCache,
@@ -2377,6 +2386,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
             chat: {
               ...config.chat,
               ...chatDriverPreferenceFields(start.loaded.config.chat),
+              confinement: start.loaded.config.chat.confinement,
               defaultModel: start.loaded.config.chat.defaultModel,
               defaultProvider: start.loaded.config.chat.defaultProvider,
               defaultModelSource: start.loaded.config.chat.defaultModelSource,
@@ -3804,7 +3814,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               },
             )
           : deps.render(props, { alternateScreen, interactive });
-      confinementCheck ??= setImmediate(() => void homeConfinement.detect());
+      confinementCheck ??= setImmediate(() => void homeConfinement.warm());
       instance = ownedMount === undefined ? mount() : ownedMount.acquire(mount);
       void (ownedMount?.exited ?? instance.waitUntilExit()).then(
         () => {

@@ -637,6 +637,140 @@ fn check_runtime_route(graph: &Graph, runtime: &File, deadline: Instant) -> Resu
     graph.recheck(deadline)
 }
 
+fn node_runtime_route(
+    path: &str,
+    runtime: &File,
+    expected: Binding,
+    deadline: Instant,
+) -> Result<Graph> {
+    let parts = path_parts(path, true)?;
+    let (leaf, parents) = parts.split_last().ok_or_else(refused)?;
+    let mut graph = Graph::new()?;
+    let parent = graph.open_path(0, parents, deadline)?;
+    if graph.observe(parent, leaf, deadline)? != Some(expected) {
+        return Err(refused());
+    }
+    check_runtime_route(&graph, runtime, deadline)?;
+    Ok(graph)
+}
+
+// Use the same dependencies, route and Apple requirement as launch, without
+// attaching a volume or opening project files. No launch handle leaves this task.
+fn inspect_node_runtime(
+    path: &str,
+    deadline: Instant,
+) -> Result<checkout_process::SigningIdentity> {
+    check_deadline(deadline)?;
+    path_parts(path, true)?;
+    let executable = CString::new(path).map_err(|_| refused())?;
+    let runtime = ManagedLaunch::runtime(&executable, true)?;
+    let binding = Binding::new(&file_stat(&runtime)?);
+    let route = node_runtime_route(path, &runtime, binding, deadline)?;
+    let version = writer_target_receipt(&runtime)?;
+    check_node_libraries(&runtime)?;
+    let signature = checkout_process::SigningIdentity::read_matching(
+        &executable,
+        Some(OFFICIAL_NODE_SIGNATURE),
+    )?;
+    check_runtime_route(&route, &runtime, deadline)?;
+    if writer_target_receipt(&runtime)? != version
+        || writer_target_receipt(&ManagedLaunch::runtime(&executable, true)?)? != version
+    {
+        return Err(refused());
+    }
+    check_deadline(deadline)?;
+    Ok(signature)
+}
+
+pub struct CheckNodeRuntime {
+    executable: String,
+    image: String,
+    deadline: Instant,
+}
+
+impl Task for CheckNodeRuntime {
+    type Output = bool;
+    type JsValue = bool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let original = inspect_node_runtime(&self.executable, self.deadline)?;
+        let image = inspect_node_runtime(&self.image, self.deadline)?;
+        Ok(original == image)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+#[napi]
+pub fn check_macos_node_runtime(
+    executable: String,
+    image: String,
+    remaining_ms: u32,
+) -> AsyncTask<CheckNodeRuntime> {
+    AsyncTask::new(CheckNodeRuntime {
+        executable,
+        image,
+        deadline: Instant::now()
+            + MAX_WORK_TIME.min(Duration::from_millis(u64::from(remaining_ms))),
+    })
+}
+
+// Keep the directory transition synchronous inside the host's grant/usage
+// barrier. Both names are relative to the same verified, open parent.
+#[napi]
+pub fn move_macos_test_runtime(
+    parent: String,
+    temporary: String,
+    expected: String,
+    publish: bool,
+) -> Result<bool> {
+    let prefix = if publish { ".stage-" } else { ".removing-" };
+    let id = temporary.strip_prefix(prefix).ok_or_else(refused)?;
+    let (base, version) = parent.rsplit_once('/').ok_or_else(refused)?;
+    if !base.ends_with("/Library/Application Support/Relavium/Test Runtimes")
+        || !version.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        || id.len() != 36
+        || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+    {
+        return Err(refused());
+    }
+    let temporary = CString::new(temporary).map_err(|_| refused())?;
+    let installed = CString::new("arm64").map_err(|_| refused())?;
+    let (from, to) = if publish {
+        (temporary, installed)
+    } else {
+        (installed, temporary)
+    };
+    let deadline = Instant::now() + MAX_WORK_TIME;
+    let mut graph = Graph::new()?;
+    let anchor = graph.open_path(0, &path_parts(&parent, true)?, deadline)?;
+    let source = graph.open_directory(anchor, &from, deadline)?;
+    let item = &graph.dirs[source];
+    let owner = unsafe { libc::geteuid() };
+    for directory in [&graph.dirs[anchor], item] {
+        if directory.binding.uid != owner || directory.binding.mode & 0o7777 != 0o700 {
+            return Err(refused());
+        }
+    }
+    let binding = item.binding;
+    let (seconds, nanos) = binding.birth;
+    let birth = i128::from(seconds) * 1_000_000_000 + i128::from(nanos);
+    if format!("{}:{}:{birth}", binding.device, binding.inode) != expected {
+        return Err(refused());
+    }
+    check_runtime_route(&graph, &item.file, deadline)?;
+    let parent = &graph.dirs[anchor].file;
+    let fd = parent.as_raw_fd();
+    if unsafe { libc::renameatx_np(fd, from.as_ptr(), fd, to.as_ptr(), libc::RENAME_EXCL) } != 0 {
+        return Err(refused());
+    }
+    // A post-rename failure is uncertain. Never roll it back by pathname.
+    Ok(parent.sync_all().is_ok()
+        && entry(parent, &to).is_ok_and(|current| current == Some(binding)))
+}
+
 impl ManagedLaunch {
     fn runtime(path: &std::ffi::CStr, node: bool) -> Result<File> {
         let allowed = matches!(
@@ -1430,15 +1564,12 @@ impl Task for PrepareManagedLaunch {
         let runtime = ManagedLaunch::runtime(&executable, self.node)?;
         let executable_binding = Binding::new(&file_stat(&runtime)?);
         let runtime_route = if admission.live_source.is_some() && self.node {
-            let parts = path_parts(&self.executable, true)?;
-            let (leaf, parents) = parts.split_last().ok_or_else(refused)?;
-            let mut graph = Graph::new()?;
-            let parent = graph.open_path(0, parents, self.deadline)?;
-            if graph.observe(parent, leaf, self.deadline)? != Some(executable_binding) {
-                return Err(refused());
-            }
-            check_runtime_route(&graph, &runtime, self.deadline)?;
-            Some(graph)
+            Some(node_runtime_route(
+                &self.executable,
+                &runtime,
+                executable_binding,
+                self.deadline,
+            )?)
         } else {
             None
         };

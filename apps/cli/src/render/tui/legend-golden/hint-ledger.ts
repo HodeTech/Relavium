@@ -73,6 +73,17 @@ export const NOT_A_LEGEND: readonly NotALegend[] = [
   },
 
   {
+    file: 'popups/doctor-confinement.ts',
+    contains: 'Press Esc, then [r] to check again.',
+    reason: 'Recovery text in the local diagnosis report. The Checks list owns the retry control.',
+  },
+  {
+    file: 'popups/node-setup-session.ts',
+    contains: 'Enter completes a unique match or checks the selected file.',
+    reason:
+      'Explanatory prose inside file entry. The popup host draws the current action separately.',
+  },
+  {
     file: 'popups/page-session.ts',
     contains: 'Select new domains with Space, then review the selection.',
     reason:

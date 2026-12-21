@@ -72,11 +72,13 @@ import {
 import { openCatalogSettings } from './catalog-settings-session.js';
 import { openChatHistory } from './chat-history-session.js';
 import { openHistoryMaintenance } from './history-maintenance-session.js';
+import { openNodeSetup } from './node-setup-session.js';
 import type { OperatorSettingsPort, SettingsSection } from './operator-settings-port.js';
 import type { PopupContext, PopupOpenResult } from './popup-host.js';
 import type { PopupStep } from './popup-reducer.js';
 import { startPopupWork } from './popup-work.js';
 import {
+  concisePath,
   exactReviewPath,
   pathLines,
   reviewedPath,
@@ -376,37 +378,25 @@ export function openOperatorSettings(
       closeGivesWay: true,
     });
   }
-  const projectEntry = specs.length;
-  const projectConfirm = projectEntry + 1;
+  const projectConfirm = specs.length;
   const projectReturn = safeguardsList ?? 0;
-  specs.push(
-    {
-      name: 'Node executable',
-      back: projectReturn,
-      content: report([
-        'Choose the Node executable for this project’s confined tests.',
-        'Paste the absolute path to an official signed Node executable.',
-      ]),
-      filter: true,
-      textEntry: true,
-      deliberateEnter: true,
-      enter: 'review',
-    },
-    {
-      name: 'Confirm project setting',
-      back: projectReturn,
-      content: report([]),
-      holds: 'chord',
-      chordOnDemand: true,
-      chord: { verb: 'confirm' },
-    },
-  );
+  specs.push({
+    name: 'Confirm project setting',
+    back: projectReturn,
+    content: report([]),
+    waitForResult: true,
+    holds: 'chord',
+    chordOnDemand: true,
+    deliberateEnter: true,
+    chord: { verb: 'confirm', disarmOnResize: true },
+  });
   type ProjectSetting = {
     readonly seen: Exclude<CurrentProjectConfinementStatus, { kind: 'unavailable' }>;
     readonly granted: boolean;
     readonly runtime: string | undefined;
   };
   let pendingProject: ProjectSetting | undefined;
+  let projectArmed = false;
   let projectReview: readonly string[] = [];
   const maintenance = sectionSteps.get('maintenance')?.list;
   const restore = specs.length;
@@ -726,6 +716,20 @@ export function openOperatorSettings(
   };
 
   const nodeTestConfinementAvailable = () => canEnableNodeTestConfinement(confinement?.peek());
+  const canReviewProject = (
+    project: Exclude<CurrentProjectConfinementStatus, { kind: 'unavailable' }>,
+  ) => {
+    if (project.kind === 'granted' || nodeTestConfinementAvailable()) return true;
+    // A changed checkout has neither a grant nor a selected runtime. Setup
+    // cannot use the old record, so let the operator review this checkout first.
+    const state = confinement?.peek();
+    return (
+      project.replaced === true &&
+      state?.kind === 'unavailable' &&
+      (state.reason === 'current-project-runtime-required' ||
+        state.reason === 'node-launch-unverified')
+    );
+  };
   const nodeTestConfinementBlocker = (state: ConfinementState | undefined): string => {
     if (state?.kind === 'off')
       return 'Confinement is off here. Check [preferences].confinement in the operator config.';
@@ -865,8 +869,19 @@ export function openOperatorSettings(
     );
     const project = projectConfinement?.status();
     if (project !== undefined) {
-      const grantReady =
-        project.kind === 'granted' || canEnableNodeTestConfinement(confinementState);
+      const grantReady = project.kind !== 'unavailable' && canReviewProject(project);
+      if (
+        project.kind === 'unavailable' ||
+        (confinementState?.kind === 'unavailable' &&
+          confinementState.reason === 'current-project-unverified')
+      ) {
+        rows.push({
+          id: 'project-confinement-retry',
+          label: 'Check project access again',
+          effect: 'Relavium couldn’t verify this checkout or its settings. Retry the local check.',
+          enterVerb: 'check again',
+        });
+      }
       rows.push({
         id: 'project-confinement-grant',
         label: 'Current project confinement',
@@ -888,6 +903,7 @@ export function openOperatorSettings(
             : 'Give eligible Auto tests access to a private copy of this checkout. The grant applies to this project across chats.',
         enterVerb: project.kind === 'granted' ? 'review withdrawal' : 'review access',
       });
+      const profile = confinement?.nodeSetup?.profile();
       if (project.kind !== 'unavailable') {
         rows.push({
           id: 'project-confinement-node',
@@ -896,13 +912,22 @@ export function openOperatorSettings(
             project.runtime === undefined
               ? 'Relavium’s Node'
               : flowLine(reviewedPath(project.runtime)),
+          enabled: profile !== undefined,
+          reason:
+            profile === undefined
+              ? project.replaced === true
+                ? 'Review Current project confinement for this checkout first.'
+                : 'Node setup is unavailable for this Mac or checkout. See /doctor.'
+              : undefined,
           effect:
-            'Choose the Node executable that runs confined tests in this project. Relavium checks its signature and version at launch.',
+            profile === undefined
+              ? undefined
+              : 'Check this Mac for a compatible copy. Nothing downloads or changes without review.',
           effectDetails:
             project.runtime === undefined
               ? ['Relavium’s Node is the executable that started this Relavium process.']
               : undefined,
-          enterVerb: 'choose executable',
+          enterVerb: 'find Node',
         });
         if (project.runtime !== undefined)
           rows.push({
@@ -1314,6 +1339,22 @@ export function openOperatorSettings(
     context.goToStep(steps.list);
   };
 
+  const checkConfinement = (context: PopupContext, fresh = false): void => {
+    if (!confinement) return;
+    const redraw = () => {
+      if (!context.signal.aborted && loaded !== undefined) paintSections(context);
+    };
+    startPopupWork(
+      request.port.workOwner,
+      async () => {
+        if (fresh && confinement.refresh) await confinement.refresh();
+        else await confinement.detect(context.signal);
+        redraw();
+      },
+      redraw,
+    );
+  };
+
   const showReceipt = (context: PopupContext, lines: readonly string[]): void => {
     context.setContent(receipt, { ...report(lines), page: true });
     context.goToStep(receipt);
@@ -1331,18 +1372,29 @@ export function openOperatorSettings(
 
   const reviewProject = (context: PopupContext, setting: ProjectSetting): void => {
     if (projectConfinement === undefined) return;
-    pendingProject = setting;
+    projectArmed = false;
+    pendingProject = undefined;
     const grantChanged = (setting.seen.kind === 'granted') !== setting.granted;
+    if (grantChanged && setting.granted && !exactReviewPath(projectConfinement.root)) {
+      context.notify('Can’t show the exact project path. Access was not granted.');
+      return;
+    }
+    pendingProject = setting;
     const heading = grantChanged
       ? setting.granted
         ? 'Allow confined tests to read this project?'
         : 'Withdraw this project’s confinement grant?'
-      : 'Save the Node executable for confined tests?';
+      : 'Use Relavium’s Node for confined tests?';
     projectReview = [
       heading,
       ...pathLines(projectConfinement.root),
       ...(setting.seen.replaced === true
-        ? ['This checkout changed. Consent belongs to the directory shown here.']
+        ? [
+            'This checkout changed. Neither previous access nor the previous Node choice carries over.',
+            ...(!nodeTestConfinementAvailable()
+              ? ['Eligible Auto tests will stop until you finish Node for confined tests.']
+              : []),
+          ]
         : []),
       ...(grantChanged
         ? setting.granted
@@ -1354,13 +1406,12 @@ export function openOperatorSettings(
             ]
           : [
               'New launches and pending writes under this grant stop. A running confined test or an entered checked write can finish.',
+              'Chats that saw this grant still stop covered commands without confinement. A new chat without a grant follows ordinary Auto policy and may run commands without isolation.',
             ]
         : [
-            ...(setting.runtime === undefined
-              ? ['Use the Node executable that started Relavium.']
-              : pathLines(setting.runtime)),
-            'Relavium verifies the official signature and exact Node version at launch.',
-            'Node 22 uses --experimental-test-isolation=none. Node 24 uses --test-isolation=none. Both require node --test.',
+            'Clear this project’s choice across open and future chats. Each will follow the Node that started Relavium.',
+            'Project access and your shell stay unchanged. Pending tests or writes using the previous choice may stop.',
+            'If the default Node fails verification, chats that require confinement stop eligible Auto commands.',
           ]),
     ];
     context.setContent(
@@ -1382,17 +1433,21 @@ export function openOperatorSettings(
         await projectConfinement.save(setting.seen, setting.granted, setting.runtime, () =>
           assertAdmitting(context),
         );
-        await confinement?.refresh?.();
+        let message = 'Project confinement settings saved.';
+        try {
+          await confinement?.refresh?.();
+        } catch {
+          message = 'Saved. Couldn’t verify readiness. Check /doctor.';
+        }
         if (context.signal.aborted) return;
-        read(context, 'Project confinement settings saved.');
+        result = message;
+        read(context, message);
         context.goToStep(projectReturn);
       },
       () => {
         if (context.signal.aborted) return;
-        read(
-          context,
-          'The change could not be confirmed. Review the project setting and try again.',
-        );
+        result = 'The change could not be confirmed. Review the project setting and try again.';
+        read(context, result);
         context.goToStep(projectReturn);
       },
     );
@@ -1609,6 +1664,7 @@ export function openOperatorSettings(
     }
     read(context, result);
     context.goToStep(current.steps.list);
+    if (atHome && current.row.name === 'node_test_confinement') checkConfinement(context, true);
   };
 
   const commit = (context: PopupContext, current: Draft, value: SettingValue | null): void => {
@@ -1937,21 +1993,6 @@ export function openOperatorSettings(
               },
             ],
           });
-        } else if (step === projectEntry && entry !== undefined) {
-          const seen = projectConfinement?.status();
-          const runtime = entry.trim();
-          if (projectConfinement === undefined || seen === undefined || seen.kind === 'unavailable')
-            return;
-          try {
-            if (/[\p{Cc}]/u.test(runtime)) throw new Error('Invalid runtime path');
-            reviewProject(context, {
-              seen,
-              granted: seen.kind === 'granted',
-              runtime: projectConfinement.resolveRuntime(runtime),
-            });
-          } catch {
-            context.notify('Choose the absolute path to a Node executable outside this project.');
-          }
         } else if (step === projectConfirm && pendingProject !== undefined) {
           if (!context.reportRead()) {
             context.notify('Read the full project scope before confirming.');
@@ -1959,11 +2000,16 @@ export function openOperatorSettings(
           }
           context.setContent(
             projectConfirm,
-            report([projectReview[0] ?? 'Confirm project setting.']),
+            report([
+              projectReview[0] ?? 'Confirm project setting.',
+              ...(projectConfinement
+                ? [concisePath(projectConfinement.root, SETTINGS_REPORT_WIDTH)]
+                : []),
+            ]),
             [],
             false,
           );
-          context.armReviewedChord();
+          projectArmed = context.armReviewedChord();
         } else if (pendingRestore !== undefined && step === restore) {
           if (!context.reportRead()) {
             context.notify('Scroll through every change before confirming.');
@@ -2105,17 +2151,37 @@ export function openOperatorSettings(
             return;
           }
           if (selected?.id.startsWith('project-confinement-') === true) {
+            if (selected.id === 'project-confinement-retry') {
+              checkConfinement(context, true);
+              return;
+            }
+            if (selected.id === 'project-confinement-node' && confinement !== undefined) {
+              openNodeSetup({
+                parent: context,
+                origin,
+                confinement,
+                owner: request.port.workOwner,
+                assertAdmitting: port.assertAdmitting,
+                onReturn: () => {
+                  result = undefined;
+                  read(context);
+                },
+              });
+              return;
+            }
             const seen = projectConfinement?.status();
             if (seen === undefined || seen.kind === 'unavailable') return;
-            if (selected.id === 'project-confinement-node') {
-              context.goToStep(projectEntry);
-            } else if (selected.id === 'project-confinement-node-default') {
+            if (selected.id === 'project-confinement-node-default') {
+              if (seen.runtime === undefined) {
+                read(context, 'Already using Relavium’s Node.');
+                return;
+              }
               reviewProject(context, {
                 seen,
                 granted: seen.kind === 'granted',
                 runtime: undefined,
               });
-            } else if (seen.kind === 'granted' || nodeTestConfinementAvailable()) {
+            } else if (selected.id === 'project-confinement-grant' && canReviewProject(seen)) {
               reviewProject(context, {
                 seen,
                 granted: seen.kind !== 'granted',
@@ -2193,6 +2259,7 @@ export function openOperatorSettings(
         if (context.stepIndex() === projectConfirm) {
           const setting = pendingProject;
           pendingProject = undefined;
+          projectArmed = false;
           if (setting !== undefined) publishProject(context, setting);
           return;
         }
@@ -2215,7 +2282,13 @@ export function openOperatorSettings(
           request.returnToSettings();
           return;
         }
-        if (from === projectConfirm) pendingProject = undefined;
+        if (from === projectConfirm) {
+          if (projectArmed && pendingProject !== undefined) {
+            reviewProject(context, pendingProject);
+            return;
+          }
+          pendingProject = undefined;
+        }
         if (from === restore) {
           restorePreparation = undefined;
           pendingRestore = undefined;
@@ -2224,7 +2297,11 @@ export function openOperatorSettings(
         if (from === 1 && searchedFrom !== 0) context.goToStep(searchedFrom);
       },
       chordRefused: (context) =>
-        context.notify('Save was not confirmed. Choose the setting again to retry.'),
+        context.notify(
+          context.stepIndex() === projectConfirm
+            ? 'No confirmation. Review the project details again.'
+            : 'Save was not confirmed. Choose the setting again to retry.',
+        ),
     },
   );
   if (opened.opened) {
@@ -2234,19 +2311,8 @@ export function openOperatorSettings(
       const current = [...sectionSteps.values()].find((steps) => steps.list === anchor.step);
       if (current) openSection(context, current.section, anchor.selection);
     }
-    if (loadedNow && confinement !== undefined && confinement.peek() === undefined) {
-      const redraw = () => {
-        if (!context.signal.aborted && loaded !== undefined) paintSections(context);
-      };
-      startPopupWork(
-        request.port.workOwner,
-        async () => {
-          await confinement.detect(context.signal);
-          redraw();
-        },
-        redraw,
-      );
-    }
+    if (loadedNow && confinement && (confinement.peek() === undefined || atHome))
+      checkConfinement(context);
   }
   return opened;
 }

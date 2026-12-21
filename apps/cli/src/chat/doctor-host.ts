@@ -9,15 +9,12 @@ import { loadResolvedConfig } from '../config/load.js';
 import type { ProviderResolver } from '../engine/providers.js';
 import type { NoticeSurface } from '../render/notice-surface.js';
 import { assembleToolEnv } from '../engine/tool-host/assemble.js';
-import {
-  confinementDoctorDetail,
-  type ConfinementAvailability,
-} from '../engine/tool-host/confinement/state.js';
+import type { ConfinementAvailability } from '../engine/tool-host/confinement/state.js';
 import { createOsKeychainStore } from '../secrets/os-keychain.js';
 import type { KeychainStore } from '../secrets/keychain.js';
 import type { McpAttachmentObservation } from '../mcp/attached-client.js';
 import { buildProviderProbe, mcpSessionChecks } from './doctor-deep.js';
-import { okCheck, warnCheck, type DoctorProbes } from './doctor.js';
+import { confinementCheck, okCheck, warnCheck, type DoctorProbes } from './doctor.js';
 import { reviewerDoctorChecks, type ReviewerFacts } from './reviewer-surfaces.js';
 import type { ResolvedInstructionsConfig } from '../config/resolve.js';
 import type { InstructionSession } from './instruction-session.js';
@@ -164,23 +161,18 @@ export function assembleDoctorProbes(inputs: DoctorHostInputs): DoctorProbes {
     ...(confinement === undefined
       ? {}
       : {
+          ...(inputs.noticeSurface === 'tui' ? { interactiveConfinement: confinement } : {}),
           confinement: async (deep: boolean) => {
             const started = performance.now();
             const state =
               deep && confinement.refresh !== undefined
                 ? await confinement.refresh()
                 : (confinement.peek() ?? (await confinement.detect()));
-            const check =
-              state.kind === 'unavailable' &&
-              state.reason !== 'windows-platform' &&
-              state.reason !== 'platform'
-                ? warnCheck
-                : okCheck;
             const elapsed =
               deep && confinement.refresh !== undefined && state.kind === 'active'
                 ? ` · probe ${Math.round(performance.now() - started)} ms`
                 : '';
-            return check('confinement', 'Confinement', confinementDoctorDetail(state) + elapsed);
+            return confinementCheck(state, elapsed);
           },
         }),
     // The invocation's own operator home when it was handed one (a test, an embedding), never `os.homedir()` behind its back.

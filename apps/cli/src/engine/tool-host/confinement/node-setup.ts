@@ -1,0 +1,359 @@
+import { join } from 'node:path';
+
+import type { CurrentProjectConfinementStatus } from './macos-current-project.js';
+import { privateNodePath, releaseOffer, type NodeTransfer } from './node-artifact.js';
+import {
+  assertRuntimeProof,
+  destinationAvailable,
+  checkRuntimeReceipt,
+  installRuntime,
+  isPrivateRuntime,
+  removeRuntime,
+} from './node-install.js';
+import {
+  completeNodePath,
+  expandNodePath,
+  hasCode,
+  localNodePath,
+  NodeSetupError,
+  runtimeStamp,
+} from './node-local.js';
+export { nodeSetupFailure } from './node-local.js';
+import type { ConfinementAvailability, NodeCheck } from './state.js';
+
+export type NodeIssue = Exclude<NodeCheck, { kind: 'verified' }>;
+
+export interface NodeChoice {
+  readonly path: string;
+  readonly source: string;
+  readonly version: string;
+  readonly current: boolean;
+  readonly privateCopy: boolean;
+}
+
+export interface NodeDownload {
+  readonly url: string;
+  readonly version: string;
+  readonly architecture: string;
+  readonly bytes: number;
+  readonly diskBytes: number;
+  readonly path: string;
+}
+
+export interface NodeScan {
+  readonly project: string;
+  readonly granted: boolean;
+  readonly current: string;
+  readonly currentSource?: string;
+  readonly incompleteSource?: string;
+  readonly issue?: NodeIssue;
+  readonly incomplete: boolean;
+  readonly choices: readonly NodeChoice[];
+  readonly versions: readonly string[];
+  readonly download?: NodeDownload;
+  readonly unavailable?: string;
+  readonly removable?: NodeChoice;
+}
+
+export interface NodeSetup {
+  readonly scan: (signal: AbortSignal) => Promise<NodeScan>;
+  readonly check: (path: string, signal: AbortSignal) => Promise<NodeChoice>;
+  readonly complete: (prefix: string, signal: AbortSignal) => Promise<string | undefined>;
+  readonly save: (
+    choice: NodeChoice,
+    signal: AbortSignal,
+  ) => Promise<'saved' | 'unchanged' | 'uncertain'>;
+  readonly acquire: (
+    download: NodeDownload,
+    signal: AbortSignal,
+    progress: (text: string) => void,
+  ) => Promise<NodeChoice>;
+  readonly remove: (choice: NodeChoice, signal: AbortSignal) => Promise<void>;
+}
+
+type Seen = Exclude<CurrentProjectConfinementStatus, { kind: 'unavailable' }>;
+type Profile = { readonly home: string; readonly versions: readonly string[] };
+interface Review {
+  readonly seen: Seen;
+  readonly profile: Profile;
+  readonly verified: Map<NodeChoice, string>;
+  offer?: NodeDownload;
+}
+
+function candidates(profile: Profile, seen: Seen) {
+  const { home, versions } = profile;
+  const paths = new Map<string, string>();
+  const add = (path: string, source: string) => {
+    if (!paths.has(path) && paths.size < 12) paths.set(path, source);
+  };
+  if (seen.runtime) add(seen.runtime, 'Project selection');
+  add(process.execPath, 'Relavium’s Node');
+  add(privateNodePath(home), 'Private download');
+  add('/usr/local/bin/node', 'System installation');
+  for (const version of versions) {
+    add(join(home, '.nvm', 'versions', 'node', 'v' + version, 'bin/node'), 'nvm');
+    add(join(home, '.volta', 'tools', 'image', 'node', version, 'bin/node'), 'Volta');
+    add(join(home, '.asdf', 'installs', 'nodejs', version, 'bin/node'), 'asdf');
+    add(join(home, '.local', 'share', 'mise', 'installs', 'node', version, 'bin/node'), 'mise');
+    add(
+      join(
+        home,
+        'Library',
+        'Application Support',
+        'fnm',
+        'node-versions',
+        'v' + version,
+        'installation/bin/node',
+      ),
+      'fnm',
+    );
+    add(join(home, 'Library', 'pnpm', 'nodejs', version, 'bin/node'), 'pnpm');
+  }
+  return paths;
+}
+
+function sameRecord(a: Seen, b: CurrentProjectConfinementStatus) {
+  return (
+    b.kind !== 'unavailable' &&
+    b.identity === a.identity &&
+    b.kind === a.kind &&
+    b.runtime === a.runtime &&
+    b.revision === a.revision &&
+    !b.replaced
+  );
+}
+
+export function createNodeSetup(
+  confinement: ConfinementAvailability,
+  lifetime: NodeTransfer = {},
+): NodeSetup {
+  const { currentProject: project, nodeSetup: probe } = confinement;
+  if (!project || !probe) throw new NodeSetupError('unknown');
+  const { root, status, save } = project;
+  let active: Review | undefined;
+  let resumeAt = 0;
+  function requireReview(signal: AbortSignal, r = active): Review {
+    signal.throwIfAborted();
+    const profile = probe?.profile();
+    if (
+      !r ||
+      r !== active ||
+      !profile ||
+      profile.home !== r.profile.home ||
+      profile.versions.join() !== r.profile.versions.join() ||
+      !sameRecord(r.seen, status())
+    )
+      throw new NodeSetupError('stale');
+    return r;
+  }
+
+  async function inspect(
+    r: Review,
+    path: string,
+    source: string,
+    signal: AbortSignal,
+    manual = false,
+  ): Promise<NodeChoice | NodeIssue> {
+    const { home, versions } = r.profile;
+    signal.throwIfAborted();
+    const canonical = await localNodePath(home, root, path);
+    if (isPrivateRuntime(home, canonical) && canonical !== privateNodePath(home))
+      throw new NodeSetupError('file');
+    const stamp = runtimeStamp(canonical);
+    await checkRuntimeReceipt(home, canonical);
+    signal.throwIfAborted();
+    const result = await probe?.check(canonical, signal);
+    signal.throwIfAborted();
+    if (!result) throw new NodeSetupError('unknown');
+    if (result.kind !== 'verified') return result;
+    if (runtimeStamp(canonical) !== stamp || !versions.includes(result.version))
+      throw new NodeSetupError('stale');
+    assertRuntimeProof(home, canonical);
+    const pin = manual && !r.seen.runtime && canonical === process.execPath;
+    const choice = Object.freeze({
+      path: canonical,
+      source: pin ? 'Pin current Node path' : source,
+      version: result.version,
+      current: !pin && canonical === (r.seen.runtime ?? process.execPath),
+      privateCopy: canonical === privateNodePath(home),
+    });
+    r.verified.set(choice, stamp);
+    return choice;
+  }
+
+  async function verify(
+    r: Review,
+    path: string,
+    source: string,
+    signal: AbortSignal,
+    manual = false,
+  ) {
+    let result;
+    try {
+      result = await inspect(r, path, source, signal, manual);
+    } catch (error) {
+      if (hasCode(error, 'ENOENT')) throw new NodeSetupError('file');
+      throw error;
+    }
+    requireReview(signal, r);
+    if ('kind' in result) throw new NodeSetupError(result.kind);
+    return result;
+  }
+
+  async function checkedChoice(r: Review, choice: NodeChoice, signal: AbortSignal) {
+    const stamp = r.verified.get(choice);
+    if (!stamp || stamp !== runtimeStamp(choice.path)) throw new NodeSetupError('stale');
+    const fresh = await verify(r, choice.path, choice.source, signal);
+    if (fresh.version !== choice.version || stamp !== r.verified.get(fresh))
+      throw new NodeSetupError('stale');
+    return stamp;
+  }
+
+  return {
+    async scan(signal) {
+      active = undefined;
+      signal.throwIfAborted();
+      const profile = probe.profile();
+      const seen = status();
+      if (!profile || seen.kind === 'unavailable' || seen.replaced)
+        throw new NodeSetupError('stale');
+      const r: Review = { seen, profile, verified: new Map() };
+      active = r;
+      const current = seen.runtime ?? process.execPath;
+      const entries = [...candidates(profile, seen)];
+      const start = resumeAt % entries.length;
+      const choices: NodeChoice[] = [];
+      let issue: NodeIssue | undefined;
+      let incompleteSource: string | undefined;
+      const timer = AbortSignal.timeout(3000);
+      const cancel = AbortSignal.any([timer, signal]);
+      resumeAt = 0;
+      for (let i = 0; i < entries.length; i++) {
+        const index = (start + i) % entries.length;
+        const pair = entries[index];
+        if (!pair) continue;
+        const [path, source] = pair;
+        try {
+          const result = await inspect(r, path, source, cancel);
+          if ('kind' in result) {
+            if (path === current) issue = result;
+            if (result.kind === 'unknown') incompleteSource ??= source;
+          } else choices.push(result);
+        } catch (error) {
+          signal.throwIfAborted();
+          const missing = hasCode(error, 'ENOENT');
+          const invalid = error instanceof NodeSetupError && error.reason === 'file';
+          if (!missing && !invalid) incompleteSource ??= source;
+          if (path === current) issue = { kind: missing || invalid ? 'file' : 'unknown' };
+        }
+        if (timer.aborted) {
+          resumeAt = index + 1;
+          incompleteSource ??= source;
+          break;
+        }
+      }
+      requireReview(signal, r);
+      const incomplete = incompleteSource !== undefined;
+      const removable = choices.find((choice) => choice.privateCopy && !choice.current);
+      let unavailable = 'No approved download is available. Choose an existing file.';
+      const offer = releaseOffer(profile.home, profile.versions);
+      if (offer && !incomplete && choices.length === 0) {
+        try {
+          if (seen.runtime === offer.path)
+            unavailable = 'Reset the missing project choice before downloading another copy.';
+          else if (destinationAvailable(profile.home, root)) r.offer = offer;
+          else unavailable = 'The private copy couldn’t be verified. Choose another file.';
+        } catch {
+          unavailable = 'Private storage unavailable. Choose an existing file.';
+        }
+      }
+      return {
+        project: root,
+        granted: seen.kind === 'granted',
+        current,
+        currentSource: seen.runtime ? 'Project selection' : 'Relavium’s Node',
+        ...(incompleteSource ? { incompleteSource } : {}),
+        versions: profile.versions,
+        choices,
+        incomplete,
+        ...(issue ? { issue } : {}),
+        ...(removable ? { removable } : {}),
+        ...(r.offer ? { download: r.offer } : { unavailable }),
+      };
+    },
+    async check(value, signal) {
+      const r = requireReview(signal);
+      return verify(r, expandNodePath(r.profile.home, value), 'Selected file', signal, true);
+    },
+    async complete(value, signal) {
+      const r = requireReview(signal);
+      const match = await completeNodePath(r.profile.home, root, value, signal);
+      requireReview(signal, r);
+      return match;
+    },
+    async save(choice, signal) {
+      const r = requireReview(signal);
+      const stamp = await checkedChoice(r, choice, signal);
+      requireReview(signal, r);
+      if (choice.current) return 'unchanged';
+      let entered = false;
+      try {
+        await save(r.seen, r.seen.kind === 'granted', choice.path, () => {
+          signal.throwIfAborted();
+          lifetime.assertAdmitting?.();
+          if (active !== r || runtimeStamp(choice.path) !== stamp)
+            throw new NodeSetupError('stale');
+          assertRuntimeProof(r.profile.home, choice.path);
+          entered = true;
+        });
+      } catch (error) {
+        if (!entered) throw error instanceof NodeSetupError ? error : new NodeSetupError('stale');
+      }
+      const after = status();
+      active = undefined;
+      return after.kind === r.seen.kind &&
+        after.identity === r.seen.identity &&
+        after.runtime === choice.path &&
+        after.revision !== r.seen.revision
+        ? 'saved'
+        : 'uncertain';
+    },
+    async acquire(offer, signal, progress) {
+      const r = requireReview(signal);
+      if (offer !== r.offer) throw new NodeSetupError('stale');
+      delete r.offer;
+      const { home, versions } = r.profile;
+      await installRuntime(
+        home,
+        root,
+        offer,
+        signal,
+        progress,
+        () => {
+          requireReview(signal, r);
+          return releaseOffer(home, versions)?.url === offer.url;
+        },
+        async (path) => {
+          const result = await probe.check(path, signal);
+          if (result.kind !== 'verified' || result.version !== offer.version)
+            throw new NodeSetupError('integrity');
+        },
+        lifetime,
+      );
+      try {
+        return await verify(r, offer.path, 'Private download', signal);
+      } catch {
+        throw new NodeSetupError('retained');
+      }
+    },
+    async remove(choice, signal) {
+      const r = requireReview(signal);
+      if (!choice.privateCopy || choice.current) throw new NodeSetupError('busy');
+      const stamp = await checkedChoice(r, choice, signal);
+      requireReview(signal, r);
+      lifetime.assertAdmitting?.();
+      await removeRuntime(r.profile.home, choice.path, stamp, signal, lifetime.assertAdmitting);
+      active = undefined;
+    },
+  };
+}

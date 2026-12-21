@@ -73,6 +73,17 @@ interface NativeMetadataProtocol {
   linuxOverlayBookkeepingAttributesSupported?: (fd: number, role: number) => unknown;
   macosManagedAdmissionVersion?: () => unknown;
   applyMacosManagedWorkloadProfile?: (profile: string, parameters: readonly string[]) => unknown;
+  moveMacosTestRuntime?: (
+    parent: string,
+    temporary: string,
+    expected: string,
+    publish: boolean,
+  ) => boolean;
+  checkMacosNodeRuntime?: (
+    executable: string,
+    image: string,
+    remainingMs: number,
+  ) => Promise<unknown>;
   checkMacosImageBacking?: (fd: number, pid: number) => Promise<unknown>;
   openMacosManagedAdmission?: (request: MacosManagedAdmissionRequest) => Promise<unknown>;
   recheckMacosManagedAdmission?: (handle: unknown) => unknown;

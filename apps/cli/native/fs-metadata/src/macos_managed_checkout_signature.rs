@@ -71,6 +71,7 @@ impl Drop for Owned {
     }
 }
 
+#[derive(Eq, PartialEq)]
 pub(in super::super) struct SigningIdentity {
     hash: [u8; 20],
 }

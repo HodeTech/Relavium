@@ -2,6 +2,11 @@ import { ToolPreparationError, type ToolHost } from '@relavium/core';
 import type { AbortSignalLike } from '@relavium/shared';
 
 import type { ProviderResolver } from '../engine/providers.js';
+import {
+  confinementDoctorDetail,
+  type ConfinementAvailability,
+  type ConfinementState,
+} from '../engine/tool-host/confinement/state.js';
 import { GitReadConfinementUnavailableError } from '../engine/tool-host/git-read.js';
 import { sanitizeInline } from '../render/sanitize.js';
 import { glyphOf, markWithWord, type StatusGlyphRole } from '../render/tui/glyphs.js';
@@ -101,6 +106,16 @@ export function checkTools(host: ToolHost): DoctorCheck {
   return okCheck('tools', 'wired tools', wired.length > 0 ? wired.join(', ') : 'none');
 }
 
+export function confinementCheck(state: ConfinementState, elapsed = ''): DoctorCheck {
+  const check =
+    state.kind === 'unavailable' &&
+    state.reason !== 'windows-platform' &&
+    state.reason !== 'platform'
+      ? warnCheck
+      : okCheck;
+  return check('confinement', 'Confinement', confinementDoctorDetail(state) + elapsed);
+}
+
 export async function checkGitRead(
   host: ToolHost,
   signal?: AbortSignalLike,
@@ -136,6 +151,8 @@ export interface DoctorProbes {
   readonly globalArtifacts?: () => string | undefined;
   readonly notes?: () => Promise<DoctorCheck>;
   readonly confinement?: (deep: boolean) => Promise<DoctorCheck>;
+  /** The interactive Doctor alone uses typed observations and the local setup port (ADR-0263). */
+  readonly interactiveConfinement?: ConfinementAvailability;
   /** A chat's reviewer rows while it is `shadow` or `on` (ADR-0158 section 12): a local reading, none while it is `off`. */
   readonly renderer?: () => DoctorCheck;
   readonly assignments?: () => DoctorCheck;

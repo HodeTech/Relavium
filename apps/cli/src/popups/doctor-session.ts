@@ -74,6 +74,8 @@ import {
   type DoctorTier,
   type DoctorView,
 } from './doctor-popup.js';
+import { readDoctorConfinement, type DoctorConfinement } from './doctor-confinement.js';
+import { openNodeSetup } from './node-setup-session.js';
 import type { DoctorOpenRequest } from './doctor-port.js';
 import type { PopupContent } from './frame-model.js';
 import { copyPopupText } from './popup-copy.js';
@@ -145,6 +147,8 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
   const pause = request.yieldToLoop ?? macrotask;
   const scope = scopeOf(port.scope);
   const resolver = port.probes.providers;
+  const confinement = port.probes.interactiveConfinement;
+  let readiness: DoctorConfinement | undefined;
   const remedies = port.openRemedy !== undefined && port.surface === 'home';
 
   // What THIS popup holds; nothing of it outlives the popup but the scope's kept result.
@@ -152,6 +156,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
   let quick: readonly DoctorCheck[] | undefined;
   let quickProgress: string = DOCTOR_LOADING.quick;
   let quickGeneration = 0;
+  let retrying = false;
   let deepRunning = false;
   /** Whether the quick tier's last run failed: the checks step then says so (with `[r]`), whatever else lands, until a run is started again. */
   let quickFailed = false;
@@ -251,7 +256,9 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
   };
 
   /** Run the quick tier again (it keeps the kept deep rows). */
-  const runQuick = (context: PopupContext): void => {
+  const runQuick = (context: PopupContext, retry = false): void => {
+    if (retrying) return;
+    retrying = retry;
     quickGeneration += 1;
     const generation = quickGeneration;
     const live = (): boolean => !context.signal.aborted && quickGeneration === generation;
@@ -271,10 +278,22 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       if (port.probes.renderer) checks.push(port.probes.renderer());
       if (port.probes.modelConnection !== undefined) checks.push(...port.probes.modelConnection());
       checks.push(...(port.probes.reviewer?.(false) ?? []));
-      if (port.probes.confinement !== undefined) {
-        const confinement = await port.probes.confinement(false);
+      if (confinement !== undefined) {
+        quickProgress = 'Checking local confinement';
+        refresh(context);
+        const result = await readDoctorConfinement(
+          confinement,
+          port.surface,
+          retry,
+          context.signal,
+        );
         if (!live()) return;
-        checks.push(confinement);
+        readiness = result;
+        checks.push(result.check);
+      } else if (port.probes.confinement !== undefined) {
+        const result = await port.probes.confinement(false);
+        if (!live()) return;
+        checks.push(result);
       }
       const git = await checkGitRead(port.probes.toolHost, context.signal);
       if (!live()) return;
@@ -294,6 +313,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
         port.checkedKeys?.(undefined);
       checks.push(providerKeysCheck(keys.present, keys.unchecked, keys.states));
       quick = checks;
+      retrying = false;
       refresh(context);
     };
     startPopupWork(port.workOwner, operation, (cause) => {
@@ -301,6 +321,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       popupFailure(cause);
       quick = undefined;
       quickFailed = true;
+      retrying = false;
       refresh(context);
     });
   };
@@ -495,39 +516,92 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
     copyPopupText(context, port, 'Doctor', doctorCopyText(view(), port.plainGlyphs === true));
   };
 
+  const showDetail = (context: PopupContext, found: NonNullable<typeof detail>): void => {
+    detail = found;
+    const local = found.check === readiness?.check ? readiness : undefined;
+    const ageMs =
+      found.tier === 'deep' && scope.kept !== undefined ? now() - scope.kept.at : undefined;
+    const remedy = remedies ? remedyOf(found.tier, found.check, port.surface) : undefined;
+    context.setContent(
+      DOCTOR_STEP.detail,
+      local?.content ??
+        detailContent(found.tier, found.check, port.surface, {
+          deepAgeMs: ageMs,
+          offered: remedy !== undefined,
+        }),
+      [],
+      local?.find ? 'find Node' : detailEnter(remedy),
+    );
+  };
+
+  // Keep both steps and the selection. Only the local result changes on
+  // return from setup. Never rerun a provider check or publish to another row.
+  const afterSetup = (context: PopupContext): void => {
+    if (context.signal.aborted || context.stepIndex() !== DOCTOR_STEP.detail || !confinement)
+      return;
+    const generation = quickGeneration;
+    const replace = (result: DoctorConfinement): void => {
+      if (context.signal.aborted || generation !== quickGeneration || !readiness) return;
+      const previous = readiness.check;
+      readiness = result;
+      quick = quick?.map((check) => (check === previous ? result.check : check));
+      if (context.stepIndex() === DOCTOR_STEP.detail && detail?.check === previous)
+        showDetail(context, { tier: 'quick', check: result.check });
+      refresh(context);
+    };
+    const what = 'Checking local confinement';
+    replace({
+      check: warnCheck('confinement', 'Confinement', what),
+      content: { kind: 'loading', what },
+    });
+    startPopupWork(
+      port.workOwner,
+      async () =>
+        replace(await readDoctorConfinement(confinement, port.surface, true, context.signal)),
+      () =>
+        replace({
+          check: warnCheck(
+            'confinement',
+            'Confinement',
+            'Couldn’t check confinement. Return to Checks and press [r].',
+          ),
+        }),
+    );
+  };
+
   const handlers: PopupHandlers = {
     enter: (context, row) => {
       const step = context.stepIndex();
       if (step === DOCTOR_STEP.checks && row !== undefined) {
         const found = checkOf(row.id);
         if (found === undefined) return;
-        detail = found;
-        const ageMs =
-          found.tier === 'deep' && scope.kept !== undefined ? now() - scope.kept.at : undefined;
-        // ONE decision for the row shown: its words say `Press Enter …` and its legend names `Enter` only where a remedy opens from it, and
-        // a healthy row's `Enter` answers nothing (no letter either: `[r]` and `[c]` belong to the checks step).
-        const remedy = remedies ? remedyOf(found.tier, found.check, port.surface) : undefined;
-        context.setContent(
-          DOCTOR_STEP.detail,
-          detailContent(found.tier, found.check, port.surface, {
-            deepAgeMs: ageMs,
-            offered: remedy !== undefined,
-          }),
-          [],
-          detailEnter(remedy),
-        );
+        showDetail(context, found);
         context.goToStep(DOCTOR_STEP.detail);
         return;
       }
-      // The seam for the provider popup: a remedy that exists on this surface is handed to the host (the Home closes the doctor and opens `/providers`).
+      // Setup returns to the same Doctor detail. Providers keep their Home-only hand-off.
       if (step === DOCTOR_STEP.detail && detail !== undefined) {
+        if (confinement && readiness?.find && detail.check === readiness.check) {
+          if (!confinement.currentProject || !confinement.nodeSetup?.profile()) {
+            afterSetup(context);
+            return;
+          }
+          openNodeSetup({
+            parent: context,
+            origin: request.origin,
+            confinement,
+            owner: port.workOwner,
+            onReturn: () => afterSetup(context),
+          });
+          return;
+        }
         const remedy = remedyOf(detail.tier, detail.check, port.surface);
         if (remedy !== undefined) port.openRemedy?.(remedy, context);
       }
     },
     control: (context, key) => {
       if (context.stepIndex() !== DOCTOR_STEP.checks || deepRunning) return;
-      if (key === 'r') runQuick(context);
+      if (key === 'r') runQuick(context, true);
       else if (key === 'd') armLine(context);
       else if (key === 'c') copy(context);
     },
