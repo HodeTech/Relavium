@@ -446,45 +446,51 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
     expect(provider.calls).toHaveLength(1);
   });
 
-  it('redacts only the over-limit Web arguments while retaining the same-provider token and earlier reused ID', async () => {
-    const search = (query: string): StreamChunk[] => [
-      { type: 'tool_call_start', id: 'same', name: 'web_search' },
-      { type: 'tool_call_delta', id: 'same', argsJsonDelta: JSON.stringify({ query }) },
-      { type: 'tool_call_end', id: 'same', signature: 'search-sig' },
-      STOP('tool_use'),
-    ];
-    const provider = recordingProvider('gemini', [
-      search('reviewed'),
-      search('private excess'),
-      [{ type: 'text_delta', text: 'done' }, STOP()],
-    ]);
-    const original = stubRegistry();
-    let sent = false;
-    const params = baseParams(provider, {
-      limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
-      networkRecipientsCurrent: () => true,
-      registry: {
-        ...original,
-        dispatch(call, ctx) {
-          if (sent)
-            throw new ToolDeniedByUserError(call.name, 'user_rejected', 'private reason', {
-              denialClass: 'mode',
-              networkStop: 'search_limit',
-              explanation: 'private explanation',
-            });
-          sent = true;
-          return original.dispatch(call, ctx);
+  it.each(['search_limit', 'search_stopped'] as const)(
+    'redacts only the skipped Web arguments for %s while retaining the same-provider token and earlier reused ID',
+    async (networkStop) => {
+      const search = (query: string): StreamChunk[] => [
+        { type: 'tool_call_start', id: 'same', name: 'web_search' },
+        { type: 'tool_call_delta', id: 'same', argsJsonDelta: JSON.stringify({ query }) },
+        { type: 'tool_call_end', id: 'same', signature: 'search-sig' },
+        STOP('tool_use'),
+      ];
+      const provider = recordingProvider('gemini', [
+        search('reviewed'),
+        search('private excess'),
+        [{ type: 'text_delta', text: 'done' }, STOP()],
+      ]);
+      const original = stubRegistry();
+      let sent = false;
+      const params = baseParams(provider, {
+        limits: { ...DEFAULT_AGENT_TURN_LIMITS, recoverToolFailures: true },
+        networkRecipientsCurrent: () => true,
+        registry: {
+          ...original,
+          dispatch(call, ctx) {
+            if (sent)
+              throw new ToolDeniedByUserError(call.name, 'user_rejected', 'private reason', {
+                denialClass: 'mode',
+                networkStop,
+                explanation: 'private explanation',
+              });
+            sent = true;
+            return original.dispatch(call, ctx);
+          },
         },
-      },
-    });
-    await expect(runAgentTurn(params)).resolves.toMatchObject({ text: 'done' });
-    const final = provider.calls[2]?.messages.flatMap((m) => m.content);
-    expect(final?.filter((part) => part.type === 'tool_call')).toMatchObject([
-      { id: 'same', signature: 'search-sig', args: { query: 'reviewed' } },
-      { id: 'same', signature: 'search-sig', args: {} },
-    ]);
-    expect(JSON.stringify([final, eventsOf(params)])).not.toContain('private');
-  });
+      });
+      await expect(runAgentTurn(params)).resolves.toMatchObject({ text: 'done' });
+      const final = provider.calls[2]?.messages.flatMap((m) => m.content);
+      expect(final?.filter((part) => part.type === 'tool_call')).toMatchObject([
+        { id: 'same', signature: 'search-sig', args: { query: 'reviewed' } },
+        { id: 'same', signature: 'search-sig', args: {} },
+      ]);
+      expect(JSON.stringify(final)).toContain(
+        networkStop === 'search_stopped' ? 'The previous search failed' : 'Search limit reached',
+      );
+      expect(JSON.stringify([final, eventsOf(params)])).not.toContain('private');
+    },
+  );
 
   it.each([
     'fatal',

@@ -18,6 +18,8 @@ import type { ToolDenialClass } from '../tools/types.js';
 /** ADR-0225. The host refused these calls before review or send. */
 export const SEARCH_LIMIT_TEXT =
   'Search limit reached for this turn. This search was not sent. Answer from available results, state any gaps and do not retry.';
+export const SEARCH_STOPPED_TEXT =
+  'The previous search failed. This search was not sent. Answer from available results, state any gaps and do not retry or switch services.';
 export const PAGE_LIMIT_TEXT =
   'Page limit reached for this turn. This page was not requested. Use the available evidence, state any gaps and do not retry.';
 

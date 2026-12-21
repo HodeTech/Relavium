@@ -101,7 +101,11 @@ export class ToolChoice {
     if (!r.announced) {
       r.announced = true;
       try {
-        this.#notify(PAUSE);
+        this.#notify(
+          r.webRefused
+            ? 'Commands and attached tools paused for this turn after a Web request was blocked or failed.'
+            : PAUSE,
+        );
       } catch {
         /* A display failure cannot release the pause. */
       }

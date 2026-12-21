@@ -97,7 +97,6 @@ const reply = z.object({
         })
         .strict(),
     )
-    .min(1)
     .max(256),
   isError: z.literal(false),
 });
@@ -105,15 +104,22 @@ const reply = z.object({
 export function readGuidedReply(result: unknown, signal?: AbortSignalLike) {
   if (signal?.aborted) throw new DOMException('Search cancelled', 'AbortError');
   const wire = reply.safeParse(result);
-  const evidence = wire.success
-    ? guidedEvidence(wire.data.content.map((part) => part.text).join('\n'))
-    : undefined;
-  return (
-    evidence ?? {
-      source: 'Exa MCP · web_search_exa',
-      kind: 'No usable response' as const,
-      notice:
-        'The service refused the request or returned unusable data. Access may be limited. Do not retry or use another service.',
-    }
-  );
+  const text = wire.success ? wire.data.content.map((part) => part.text).join('\n') : undefined;
+  const evidence = text === undefined ? undefined : guidedEvidence(text);
+  if (evidence) return evidence;
+  // Never display or infer a service diagnosis from free-form server text.
+  const reason =
+    result && typeof result === 'object' && 'isError' in result && result.isError === true
+      ? 'Search service error'
+      : text !== undefined
+        ? text.trim()
+          ? 'Response could not be displayed safely'
+          : 'Empty response'
+        : 'Unsupported response format';
+  return {
+    source: 'Exa MCP · web_search_exa',
+    kind: 'No usable response',
+    reason,
+    notice: 'Answer with available evidence and state gaps. Do not retry or use another service.',
+  } as const;
 }

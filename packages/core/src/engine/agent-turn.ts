@@ -142,6 +142,7 @@ import {
   denialResultText,
   REPEATED_DENIAL_TEXT,
   SEARCH_LIMIT_TEXT,
+  SEARCH_STOPPED_TEXT,
   PAGE_LIMIT_TEXT,
 } from './denial-text.js';
 import { sessionJsonBytes } from './session-json-bytes.js';
@@ -1651,9 +1652,9 @@ function sessionToolHistoryEntry(
   return parsed.data;
 }
 
-/** ADR-0225: only the host's explicit local counter can return this fixed result.
+/** ADR-0225/0260: only an explicit local stop before review returns fixed feedback.
  * No argument, target state or host-supplied explanation enters the feedback. */
-function webLimitFeedback(
+function webStopFeedback(
   err: ToolDeniedByUserError,
   toolId: string,
   params: AgentTurnParams,
@@ -1666,13 +1667,13 @@ function webLimitFeedback(
     return undefined;
   if (err.networkStop === 'page_limit' && toolId === 'http_request') return PAGE_LIMIT_TEXT;
   if (
-    err.networkStop === 'search_limit' &&
+    (err.networkStop === 'search_limit' || err.networkStop === 'search_stopped') &&
     (toolId === 'web_search' ||
       (toolId !== 'http_request' &&
         params.networkTool?.(toolId) &&
         params.isGuidedSearch?.(toolId)))
   )
-    return SEARCH_LIMIT_TEXT;
+    return err.networkStop === 'search_stopped' ? SEARCH_STOPPED_TEXT : SEARCH_LIMIT_TEXT;
   return undefined;
 }
 
@@ -1759,7 +1760,7 @@ function toolFailureMessage(
     // free-form error message; every other recoverable failure keeps its own reason-only message.
     const feedback =
       err instanceof ToolDeniedByUserError && toolId === call.name
-        ? webLimitFeedback(err, toolId, params)
+        ? webStopFeedback(err, toolId, params)
         : err instanceof ToolArgsInvalidError &&
             params.networkRecipientsCurrent &&
             toolId === 'web_search' &&
@@ -1774,7 +1775,7 @@ function toolFailureMessage(
       throw handoffError(completedNetworkRequest);
     }
     // A malformed Web call may have failed before disclosure. Only a reviewed
-    // user refusal may continue with the original arguments. A local limit
+    // user refusal may continue with the original arguments. A local stop
     // returns a fixed result paired with an empty argument object.
     if (
       !paused &&
@@ -1821,7 +1822,7 @@ function toolFailureMessage(
         content: [{ type: 'tool_result', toolCallId: call.id, result: text, isError: true }],
       },
       withholdArguments: paused || feedback !== undefined,
-      // Only a local Web limit or a rejected result count can supply this feedback.
+      // Only a local Web stop or a rejected result count can supply this feedback.
       // An error receipt could also mean a server responded and restricts a resumed chat.
       outcome: err.code === 'tool_denied' || feedback !== undefined ? 'denied' : 'error',
     };

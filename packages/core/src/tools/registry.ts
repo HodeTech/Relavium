@@ -287,13 +287,15 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
             error instanceof ToolCancelledError &&
             !progress.dispatchStarted &&
             receipt?.sent === undefined);
-        const currentLimit =
+        const currentStop =
           error instanceof ToolDeniedByUserError &&
-          (error.networkStop === 'search_limit' || error.networkStop === 'page_limit')
+          (error.networkStop === 'search_limit' ||
+            error.networkStop === 'page_limit' ||
+            error.networkStop === 'search_stopped')
             ? ctx.networkRecipientsCurrent?.() !== false
             : undefined;
         const summary = network
-          ? currentLimit === false
+          ? currentStop === false
             ? 'Network access changed. Request not sent.'
             : error instanceof ToolNetworkOutcomeUnknownError && receipt?.sent !== true
               ? 'Network outcome unknown.'
@@ -317,11 +319,13 @@ export function createToolRegistry(options: CreateToolRegistryOptions): ToolRegi
           ...(networkNotSent &&
           error instanceof ToolDeniedByUserError &&
           error.recoverable &&
-          currentLimit === true
-            ? {
-                networkLimit:
-                  error.networkStop === 'page_limit' ? ('page' as const) : ('search' as const),
-              }
+          currentStop === true
+            ? error.networkStop === 'search_stopped'
+              ? { searchSkipped: true as const }
+              : {
+                  networkLimit:
+                    error.networkStop === 'page_limit' ? ('page' as const) : ('search' as const),
+                }
             : {}),
           ...(summary === undefined ? {} : { summary }),
         });

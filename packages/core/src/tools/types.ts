@@ -404,6 +404,8 @@ export type ToolLiveEvent =
       readonly networkNotSent?: true;
       /** Display only. Local exhaustion stopped the request before review. */
       readonly networkLimit?: 'search' | 'page';
+      /** A prior definitive search failure closed this route before review. */
+      readonly searchSkipped?: true;
       readonly summary?: string;
       readonly undoUncovered?: Extract<UndoCoverage, { state: 'uncovered' }>['reason'];
     };

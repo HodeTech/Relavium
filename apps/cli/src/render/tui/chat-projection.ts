@@ -941,7 +941,11 @@ function toolCallRows(
         call.outcome === 'failure' || (call.outcome === undefined && call.success === false),
     ).length;
     const skipped = entry.calls.filter((call) => call.outcome === 'denied' && call.webLimit).length;
-    const denied = entry.calls.filter((call) => call.outcome === 'denied').length - skipped;
+    const stopped = entry.calls.filter(
+      (call) => call.outcome === 'denied' && call.searchSkipped,
+    ).length;
+    const denied =
+      entry.calls.filter((call) => call.outcome === 'denied').length - skipped - stopped;
     const unknown = entry.calls.filter(
       (call) =>
         call.outcome === 'unknown' ||
@@ -957,7 +961,8 @@ function toolCallRows(
     const guided = new Set<string>();
     for (const call of entry.calls) {
       if (call.webLimit) limits.add(webLimitLabel(call.webLimit));
-      if (group.expanded || (call.outcome === 'denied' && call.webLimit)) continue;
+      if (group.expanded || (call.outcome === 'denied' && (call.webLimit || call.searchSkipped)))
+        continue;
       if (call.guidedSearch && call.guidedSearch !== 'Server text') guided.add(call.guidedSearch);
       if (call.pageExcerpt) excerpts++;
       if (call.networkNotSent) unsentRequests++;
@@ -987,6 +992,7 @@ function toolCallRows(
       ...limits,
       failed > 0 ? `${failed} failed` : '',
       skipped > 0 ? `${skipped} skipped at limit` : '',
+      stopped > 0 ? `${stopped} skipped after search failed` : '',
       denied > 0 ? `${denied} denied` : '',
       unknown > 0 ? `${unknown} unresolved` : '',
       (entry.omitted ?? 0) > 0 ? `${entry.omitted} omitted` : '',
@@ -2083,6 +2089,11 @@ export function describeCall(
       return label(glyph('failed') + ' refused');
   }
   const gap = legendSeparator(plainFormInForce());
+  if (call.searchSkipped && outcome === 'denied')
+    return label(
+      glyph('cancelled') + ' skipped',
+      gap + 'Previous search failed' + gap + 'not sent',
+    );
   if (call.webLimit && outcome === 'denied')
     return label(
       marks[outcome],

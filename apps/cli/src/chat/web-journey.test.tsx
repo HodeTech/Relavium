@@ -49,11 +49,7 @@ import {
 } from '../config/write.js';
 import { driveHome } from '../home/drive-home.js';
 import * as stores from '../render/tui/chat-store.js';
-import {
-  errorRecoveryHint,
-  lastAssistantAnswer,
-  toolCallText,
-} from '../render/tui/chat-projection.js';
+import { lastAssistantAnswer, toolCallText } from '../render/tui/chat-projection.js';
 import * as reviewers from './reviewer-port.js';
 import { ChatNotes } from '../notes/port.js';
 import { chatResumeCommand, chatCommand, transcriptBoundFor } from '../commands/chat.js';
@@ -127,6 +123,7 @@ type Access =
   | 'empty'
   | 'unusable'
   | 'third-unusable'
+  | 'second-error'
   | 'withdraw-at-limit'
   | 'offline';
 
@@ -139,7 +136,11 @@ async function setup(
   access: Access,
 ) {
   const fresh =
-    access === 'fresh' || access === 'changed' || access === 'disconnected' || access === 'limited';
+    access === 'fresh' ||
+    access === 'second-error' ||
+    access === 'changed' ||
+    access === 'disconnected' ||
+    access === 'limited';
   const sends: string[] = [];
   const argumentsSent: unknown[] = [];
   let release: () => void = accept;
@@ -155,7 +156,7 @@ async function setup(
       argumentsSent.push(args);
       sends.push(tool);
       if (access === 'disconnected') throw new Error('Offline disconnect after admission.');
-      if (access === 'service-error')
+      if (access === 'service-error' || (access === 'second-error' && sends.length === 2))
         return { isError: true, content: [{ type: 'text', text: 'PRIVATE_SERVICE_DIAGNOSTIC' }] };
       return {
         content: [
@@ -1559,6 +1560,80 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
     });
   }, 20000);
 
+  it.each(['ask', 'auto'] as const)(
+    'keeps the first excerpt after a failed search in %s',
+    async (mode) => {
+      const cards: string[] = [];
+      const batch = ['First', 'Second', 'PRIVATE_UNSENT'].flatMap((query, i) =>
+        call('q' + String(i), 'web_search', { query }).slice(0, -1),
+      );
+      const { deps, f } = await fixture(
+        false,
+        true,
+        [[...batch, stop('tool_use')], textTurn('Partial answer.')],
+        'second-error',
+        (request) => {
+          cards.push(request.toolId);
+          return Promise.resolve({ outcome: 'approve', scope: 'once' } as const);
+        },
+      );
+      const { completion, last, toolRows } = await research(deps, f, mode);
+      expect(f.sends).toEqual(['web_search_exa', 'web_search_exa']);
+      expect(cards).toHaveLength(mode === 'ask' ? 2 : 0);
+      expect(f.requests).toHaveLength(2);
+      const final = f.requests[1];
+      expect(final?.tools?.map((t) => t.name)).not.toContain('web_search');
+      const model = JSON.stringify(final?.messages);
+      expect(model).toContain('Search excerpt 1');
+      expect(model).toContain('The previous search failed');
+      expect(model).not.toMatch(/PRIVATE_SERVICE_DIAGNOSTIC|PRIVATE_UNSENT/u);
+      expect(toolRows[0]).toMatch(/web_search .*completed$/u);
+      expect(toolRows[1]).toContain('Search service error');
+      expect(toolRows[2]).toContain('skipped');
+      expect(toolRows[2]).not.toMatch(/denied|limit|credits/iu);
+      expect(completion).toMatchObject({
+        stopReason: 'stop',
+        toolHistory: ['ok', 'error', 'denied'].map((outcome) => ({
+          call: { argsBytes: 0 },
+          result: { resultBytes: 0, outcome },
+        })),
+      });
+      expect(last).toMatchObject({ role: 'assistant', text: 'Partial answer.' });
+    },
+    20000,
+  );
+
+  it.each(['limited', 'service-error'] as const)(
+    'skips a further search when %s closes the route',
+    async (access) => {
+      const guided = access === 'service-error';
+      const search = guided ? guidedId : 'web_search';
+      const { deps, f } = await fixture(
+        guided,
+        true,
+        [
+          call('first', search, { query }),
+          call('extra', search, { query: 'PRIVATE_UNSENT' }),
+          textTurn('Partial answer.'),
+        ],
+        access,
+      );
+      const { completion, toolRows } = await research(deps, f);
+      expect(completion).toMatchObject({ stopReason: 'stop' });
+      expect(f.requests).toHaveLength(3);
+      expect(f.sends).toEqual(['web_search_exa']);
+      for (const request of f.requests.slice(1)) {
+        expect(request.tools?.map((t) => t.name)).not.toContain(search);
+        expect(JSON.stringify(request.messages)).not.toMatch(
+          /PRIVATE_SERVICE_DIAGNOSTIC|PRIVATE_UNSENT/u,
+        );
+      }
+      expect(toolRows[0]).toContain(guided ? 'Search service error' : 'Rate limited');
+      expect(toolRows[1]).toContain('skipped');
+    },
+    20000,
+  );
+
   it('keeps a stopped service distinct from local exhaustion on the last search', async () => {
     const batch = Array.from({ length: 4 }, (_, i) =>
       call('q' + String(i), 'web_search', { query: query + ' ' + String(i) }).slice(0, -1),
@@ -1566,25 +1641,21 @@ describe.skipIf(process.platform === 'win32')('combined research in Auto', () =>
     const { deps, f, home, cwd } = await fixture(
       false,
       false,
-      [[...batch, stop('tool_use')], textTurn('Unexpected')],
+      [[...batch, stop('tool_use')], textTurn('Partial answer.')],
       'third-unusable',
     );
     prepareOperatorSetting('preferences.web_searches_per_turn', 3, { home, cwd }).publish();
-    const { completion } = await research(deps, f);
+    const { completion, last, toolRows } = await research(deps, f);
     expect(f.sends).toHaveLength(3);
-    expect(f.requests).toHaveLength(1);
-    expect(
-      errorRecoveryHint(
-        'tool_denied',
-        'Search stopped for this turn. Check the previous search before trying again.',
-      ),
-    ).toContain('/details');
-    expect(completion).toMatchObject({
-      error: {
-        code: 'tool_denied',
-        message: 'Search stopped for this turn. Check the previous search before trying again.',
-      },
-    });
+    expect(f.requests).toHaveLength(2);
+    expect(f.requests[1]?.tools?.map((t) => t.name)).not.toContain('web_search');
+    const model = JSON.stringify(f.requests[1]?.messages);
+    expect(model).toContain('The previous search failed');
+    expect(model).not.toContain(query + ' 3');
+    expect(toolRows.at(-1)).toContain('skipped');
+    expect(toolRows.at(-1)).not.toMatch(/credits|limit/iu);
+    expect(completion).toMatchObject({ stopReason: 'stop' });
+    expect(last).toMatchObject({ role: 'assistant', text: 'Partial answer.' });
   }, 20000);
 
   it.each([

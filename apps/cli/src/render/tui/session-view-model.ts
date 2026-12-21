@@ -50,6 +50,7 @@ export interface ToolCallView {
   readonly workflowStatus?: RunWorkflowResult['status'];
   readonly workflowCause?: Extract<ToolLiveEvent, { phase: 'completed' }>['workflowCause'];
   readonly webLimit?: 'search' | 'page';
+  readonly searchSkipped?: true;
   readonly pageExcerpt?: true;
   readonly networkNotSent?: true;
   readonly guidedSearch?: import('../../web/live-sources.js').GuidedSearchStatus;
@@ -1020,7 +1021,11 @@ function failedToolCounts(
 ): readonly { readonly toolId: string; readonly count: number }[] {
   const counts = new Map<string, number>();
   for (const call of calls) {
-    if (!call.resolved || call.success !== false || (call.webLimit && call.outcome === 'denied'))
+    if (
+      !call.resolved ||
+      call.success !== false ||
+      ((call.webLimit || call.searchSkipped) && call.outcome === 'denied')
+    )
       continue;
     if (counts.has(call.toolId) || counts.size < 6)
       counts.set(call.toolId, (counts.get(call.toolId) ?? 0) + 1);
@@ -1218,6 +1223,7 @@ export function reduceToolLiveEvent(
     ...(event.workflowStatus ? { workflowStatus: event.workflowStatus } : {}),
     ...(event.workflowCause ? { workflowCause: event.workflowCause } : {}),
     ...(webLimit ? { webLimit } : {}),
+    ...(event.searchSkipped ? { searchSkipped: true as const } : {}),
     ...(observation?.pageExcerpt ? { pageExcerpt: true as const } : {}),
     ...(observation?.guidedSearch ? { guidedSearch: observation.guidedSearch } : {}),
     ...(keyedSearch ? { keyedSearch } : {}),

@@ -9,6 +9,10 @@ export type KeyedSearchStatus = SearchOutcome | 'not-sent';
 export type GuidedSearchStatus =
   | 'Server text'
   | 'No usable response'
+  | 'Search service error'
+  | 'Empty response'
+  | 'Response could not be displayed safely'
+  | 'Unsupported response format'
   | 'Rate limited'
   | 'Query may have been sent';
 
@@ -287,7 +291,9 @@ export function liveSources() {
       if (first) {
         fields.push({ name: 'Outcome', value: outcomeLabel(first) });
         if (
-          first.guidedSearch === 'Rate limited' ||
+          (first.guidedSearch &&
+            first.guidedSearch !== 'Server text' &&
+            first.guidedSearch !== 'Query may have been sent') ||
           first.keyedSearch === 'throttle' ||
           first.webLimit === 'search'
         ) {
