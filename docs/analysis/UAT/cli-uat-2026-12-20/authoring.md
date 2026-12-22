@@ -63,7 +63,7 @@ Requests 9 and 10 returned deterministic input → transform → output definiti
 
 Five negative controls gave this warning in the isolated chat. They were a missing-nodes workflow, an unmatched brace, an unsupported schema version, an agent missing its instructions and a private agent with a read-file tool. The missing-nodes case repeated in the longer chat. A valid 294-character single-line workflow and a valid explicit tool-free agent both reached private YAML review. All validation actions added zero calls, files or runs.
 
-The [paste flow](../../../../apps/cli/src/authoring/flow.ts#L384) reaches [reviewed-draft validation](../../../../packages/authoring/src/reviewed-draft.ts#L15). The [popup catch](../../../../apps/cli/src/authoring/flow.ts#L1905) passes exceptions to [the general failure mapper](../../../../apps/cli/src/process/errors.ts#L114). Retest all five cases with a safe syntax, definition or policy category and actionable correction, retaining the existing zero-send, zero-write behavior. Confirm both Home and standalone chat. An unexpected infrastructure error still needs its own message.
+The [paste flow](../../../../apps/cli/src/authoring/flow.ts#L386) reaches [reviewed-draft validation](../../../../packages/authoring/src/reviewed-draft.ts#L15). The [popup catch](../../../../apps/cli/src/authoring/flow.ts#L1929) passes exceptions to [the general failure mapper](../../../../apps/cli/src/process/errors.ts#L114). Retest all five cases with a safe syntax, definition or policy category and actionable correction, retaining the existing zero-send, zero-write behavior. Confirm both Home and standalone chat. An unexpected infrastructure error still needs its own message.
 
 ## Standalone exit finding
 

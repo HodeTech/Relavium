@@ -1,8 +1,10 @@
 # CLI acceptance run, 20 December 2026
 
 Read the [report](report.md), [findings](findings.md) and [run log](run-log.md)
-together. Source links open the current tree. For the original line numbers
-use the candidate revision named in the corresponding ledger.
+together with [corrections and retests](../../../roadmap/phases/mvp-12/cli-uat-corrections.md).
+The observations describe the candidate named in each ledger. Source links
+were aligned with `35b155196` and open the current tree. Use the original
+candidate revision to reproduce the reported behaviour.
 
 ## Coverage and evidence
 
