@@ -45,9 +45,11 @@ function seed(
 
 describe('bounded indexed session discovery', () => {
   it('uses revision zero for a predecessor chat and refuses an unsafe stored revision', () => {
-    seed('old');
+    // A predecessor inserts an owner without a corresponding name.
+    client.sqlite.exec(`INSERT INTO agent_sessions
+      (id, agent_slug, working_dir, context_json, created_at, updated_at)
+      VALUES ('old','chat','/workspace','{"workingDir":"/workspace","fsScopeTier":"sandboxed"}',1,2)`);
     seed('bad', '/other');
-    client.sqlite.exec("DELETE FROM session_names WHERE session_id = 'old'");
     expect(store.listSessionPage({ workingDir: '/workspace' }).sessions[0]).toMatchObject({
       id: 'old',
       nameRevision: 0,

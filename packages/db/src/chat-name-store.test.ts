@@ -5,6 +5,7 @@ import { captureChatTitle, chatName, type ChatName } from '@relavium/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, runMigrations, type DbClient } from './client.js';
 import { createSessionStore } from './session-store.js';
+import { createChatHistoryStore } from './chat-history-store.js';
 import { createSessionUsageStore } from './session-usage-store.js';
 import { ChatNameError, createChatNameStore } from './chat-name-store.js';
 
@@ -62,6 +63,57 @@ describe('ADR-0243 · independent names and first publication', () => {
     client = createClient(':memory:');
   });
   afterEach(() => client.sqlite.close());
+  it('rolls back a predecessor title repair if ownership lapses before the rename commits', () => {
+    const { target, write, read } = setup(client);
+    client.sqlite.exec("UPDATE agent_sessions SET title='Earlier choice'");
+    target.verify.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    expect(() => write('New label', 0)).toThrow(ChatNameError);
+    expect(client.sqlite.prepare('SELECT seed FROM session_names').get()).toEqual({
+      seed: 'pending',
+    });
+    expect(read()).toMatchObject({ seed: 'legacy', hidden: true, revision: 0 });
+    expect(write('Retry', 0)).toBe(true);
+  });
+  it.each(['turn', 'rename', 'export', 'manual'])(
+    'recovers a predecessor title during %s without using it as a display name',
+    (first) => {
+      const { read, write, turn, store, usage } = setup(client);
+      const manual = first === 'manual';
+      if (manual) write('My label', 0);
+      client.sqlite.exec("UPDATE agent_sessions SET title='Old writer title'");
+      const before = client.sqlite.prepare('SELECT seed, title_generation FROM session_names');
+      expect(read()).toMatchObject({ seed: 'legacy', hidden: true });
+      expect(read()?.title).toBe(manual ? 'My label' : undefined);
+      expect(store.listSessionPage({ title: 'Old writer' }).sessions).toHaveLength(0);
+      const history = createChatHistoryStore(client.db, workingDir, {
+        uuid: () => 'id',
+        now: () => 1,
+        heldSessions: () => new Set(),
+        writerHeld: () => false,
+      });
+      const page = history.list('move', { limit: 1 });
+      expect(page.rows).toHaveLength(1);
+      expect(page.rows[0]?.title).toBe(manual ? 'My label' : undefined);
+      expect(before.get()).toEqual({ seed: 'pending', title_generation: '' });
+      expect(() => client.sqlite.exec('UPDATE agent_sessions SET title=NULL')).toThrow(
+        'already fixed',
+      );
+      if (first === 'export') {
+        const source = store.readExport(id);
+        if (!source) throw new Error('Missing export owner');
+        expect(store.authorizeExport({ source, verify: undefined })).toEqual(source);
+      } else if (first === 'rename') write('My label', 0);
+      else turn('New subject');
+      expect(before.get()).toEqual({ seed: 'legacy', title_generation: '' });
+      if (first === 'rename' || first === 'export') turn('New subject');
+      expect(store.loadSession(id)?.title).toBe('Old writer title');
+      expect(store.loadFull(id)?.messages).toHaveLength(2);
+      expect(read()?.title).toBe(manual || first === 'rename' ? 'My label' : undefined);
+      expect(write('Final label', manual || first === 'rename' ? 1 : 0)).toBe(true);
+      expect(read()).toMatchObject({ title: 'Final label', source: 'user', hidden: true });
+      expect(usage.loadCoverage(id)?.coverage.unverified).toBe(true);
+    },
+  );
   it.each(['fresh', 'generic'] as const)(
     'rolls back %s creation if name initialization is skipped',
     (kind) => {

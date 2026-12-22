@@ -12,7 +12,7 @@ export const displayNameColumns = {
       and ${sessionNames.source} in ('local','user','model')
       and (${sessionNames.seed}='fixed' or
         (${sessionNames.seed}='legacy' and ${sessionNames.source}<>'model') or
-        (${sessionNames.seed}='pending' and ${sessionNames.source}='user' and ${agentSessions.title} is null))
+        (${sessionNames.seed}='pending' and ${sessionNames.source}='user'))
       and (${sessionNames.source}<>'local' or ${agentSessions.title} is null
         or (${sessionNames.seed}='fixed' and ${agentSessions.title}=${sessionNames.value}))
       and (${sessionNames.clipped}=0 or (${sessionNames.clipped}=1 and ${sessionNames.source}='local'))

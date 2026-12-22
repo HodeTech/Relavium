@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import {
   canonicalJson,
   ChatTitleActivationSchema,
@@ -60,6 +60,12 @@ export function openTitleDatabase(expected: ReturnType<typeof titleDatabase>) {
 function natural(n: number): number {
   return Number.isSafeInteger(n) && n >= 0 ? n : refuse();
 }
+
+function chargeTime(timestamp: number): string {
+  const date = new Date(natural(timestamp));
+  return Number.isFinite(date.valueOf()) ? date.toISOString() : refuse();
+}
+
 function readActivation(db: Db | TxDb, operator: string): ChatTitleActivation | null {
   const row = db
     .select()
@@ -154,11 +160,23 @@ export function titleSubtotals(tx: TxDb, sessionId: string) {
 export type TitleSubtotals = ReturnType<typeof titleSubtotals>;
 
 export function verifyTitleScope(tx: TxDb, sessionId: string, model: string, claim: TitleClaim) {
-  if (!TitleClaimSchema.safeParse(claim).success) return refuse();
+  if (!TitleClaimSchema.safeParse(claim).success || claim.startedAt.length > 64) return refuse();
   const { operator, generation, expectedRevision } = claim;
   const live = readActivation(tx, operator);
   if ((live?.generation ?? null) !== generation) return refuse();
-  const name = tx.select().from(sessionNames).where(eq(sessionNames.sessionId, sessionId)).get();
+  const name = tx
+    .select({
+      revision: sessionNames.revision,
+      source: sessionNames.source,
+      titleGeneration: sessionNames.titleGeneration,
+      // A predecessor's hidden export choice cannot accept automatic publication.
+      legacy: sql<number>`${sessionNames.seed}='legacy' or
+        (${sessionNames.seed}='pending' and ${agentSessions.title} is not null)`,
+    })
+    .from(sessionNames)
+    .innerJoin(agentSessions, eq(agentSessions.id, sessionNames.sessionId))
+    .where(eq(sessionNames.sessionId, sessionId))
+    .get();
   if (!name || name.revision !== natural(expectedRevision)) return refuse();
   if (
     claim.purpose === 'automatic' &&
@@ -166,6 +184,7 @@ export function verifyTitleScope(tx: TxDb, sessionId: string, model: string, cla
       live.grant.process !== claim.process ||
       live.grant.connection !== claim.connection ||
       live.grant.deployment.model !== model ||
+      name.legacy !== 0 ||
       name.titleGeneration !== generation ||
       (name.source !== 'none' && name.source !== 'local'))
   )
@@ -422,7 +441,7 @@ export function settleTitle(
           output: natural(prior.output + natural(result.outputTokens)),
           costMicrocents: natural(prior.costMicrocents + natural(result.costMicrocents)),
           calls: natural(prior.calls + 1),
-          chargedAt: new Date(natural(result.ts)).toISOString(),
+          chargedAt: chargeTime(result.ts),
         };
   if (
     tx.update(sessionTitleUsage).set(change).where(key(receipt, claim.purpose)).run().changes !== 1

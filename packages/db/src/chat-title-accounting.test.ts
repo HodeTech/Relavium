@@ -146,6 +146,36 @@ function fixture() {
   return { generation, claim, authority, usage, sessions, begin, read, handoff, post };
 }
 describe('ADR-0244 root receipt and title subsets', () => {
+  it('does not spend an automatic attempt on a predecessor title even with budgets off', () => {
+    const h = fixture();
+    const claim = { ...h.claim, limits: { tokens: 0, usd: 0 } };
+    client.sqlite.exec("UPDATE agent_sessions SET title='Legacy'");
+    for (const seed of ['pending', 'legacy']) {
+      client.sqlite.prepare('UPDATE session_names SET seed=?').run(seed);
+      expect(() => h.begin(claim)).toThrow(SessionUsageError);
+      expect(h.read().coverage.pendingInvocations).toBe(0);
+    }
+  });
+  it('rejects out-of-range charge timestamps as typed failures without consuming the receipt', () => {
+    const h = fixture();
+    const receipt = h.begin();
+    const before = h.read();
+    expect(() =>
+      h.sessions.recordSessionCost({
+        id: 'charge',
+        sessionId,
+        model,
+        ts: Number.MAX_SAFE_INTEGER,
+        usageReceipt: receipt,
+        inputTokens: 24,
+        outputTokens: 6,
+        costMicrocents: 7,
+        priced: true,
+      }),
+    ).toThrow(SessionUsageError);
+    expect(h.read()).toEqual(before);
+    expect(h.post(receipt)).toBe(true);
+  });
   it.each(['before preparation', 'at handoff'])('refuses inconsistent saved usage %s', (phase) => {
     const h = fixture();
     const receipt = phase === 'at handoff' ? h.begin() : undefined;
@@ -163,6 +193,7 @@ describe('ADR-0244 root receipt and title subsets', () => {
       { limits: { tokens: -1, usd: 20 } },
       { startedAt: 'invalid' },
       { attemptId: '' },
+      { startedAt: '2026-12-15T00:00:00.' + '0'.repeat(64) + 'Z' },
       { operator: 'abc' },
       { purpose: 'unexpected' },
     ]) {

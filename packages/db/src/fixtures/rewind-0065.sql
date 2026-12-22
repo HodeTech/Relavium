@@ -1,4 +1,10 @@
 -- Used to simulate predecessor schemas in 0063 and 0064 rollback fixtures only.
+DROP TRIGGER session_pending_title_fixed;
+DROP TRIGGER session_names_owner_delete;
+DROP TRIGGER session_names_owner_update;
+DROP TRIGGER session_names_owner_insert;
+DROP TRIGGER session_title_usage_bounds_insert;
+DROP TRIGGER session_title_usage_bounds_update;
 DROP TRIGGER session_names_shape_insert;
 DROP TRIGGER session_names_shape_update;
 DROP TRIGGER session_title_usage_shape_insert;

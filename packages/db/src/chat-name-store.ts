@@ -49,7 +49,7 @@ function validate(value: string, comparison: string | null) {
   return checked;
 }
 
-function read(on: Db | TxDb, id: string, workingDir: string): SavedChatName | undefined {
+function readStoredName(on: Db | TxDb, id: string, workingDir: string) {
   const row = on
     .select({
       metadata: sessionNames,
@@ -87,8 +87,7 @@ function read(on: Db | TxDb, id: string, workingDir: string): SavedChatName | un
     !['none', 'local', 'model', 'user'].includes(data.source) ||
     (data.seed === 'legacy' &&
       (data.source === 'model' || (data.source === 'local' && row.seedValue !== null))) ||
-    (data.seed === 'pending' &&
-      (row.seedValue !== null || (data.source !== 'user' && data.source !== 'none'))) ||
+    (data.seed === 'pending' && data.source !== 'user' && data.source !== 'none') ||
     // A non-null fixed seed came from the first retained label. Only an
     // explicit replacement can leave a different display name beside it.
     (data.seed === 'fixed' &&
@@ -114,14 +113,31 @@ function read(on: Db | TxDb, id: string, workingDir: string): SavedChatName | un
   } catch {
     throw new ChatNameError('invalid');
   }
-  return {
-    seed: data.seed,
+  // An older writer can choose a first export title while the current name
+  // is pending. Never promote it to a display name or displace a user edit.
+  const inherited = data.seed === 'pending' && row.seedValue !== null;
+  const name: SavedChatName = {
+    seed: inherited ? 'legacy' : data.seed,
     source: data.source,
     revision: data.revision,
     clipped: data.clipped,
-    hidden: data.seed === 'legacy' && row.seedValue !== null,
+    hidden: inherited || (data.seed === 'legacy' && row.seedValue !== null),
     ...(data.value === null ? {} : { title: data.value }),
   };
+  return { name, inherited };
+}
+
+function read(on: Db | TxDb, id: string, workingDir: string) {
+  return readStoredName(on, id, workingDir)?.name;
+}
+
+/** Fold a predecessor's choice into the existing owner only inside its
+ * write transaction. Leave its generation, revision and accounting intact. */
+function readForWrite(tx: TxDb, id: string, workingDir: string) {
+  const stored = readStoredName(tx, id, workingDir);
+  if (!stored) throw new ChatNameError('unavailable');
+  if (stored.inherited) update(tx, id, { ...stored.name, seed: 'pending' }, { seed: 'legacy' });
+  return stored.name;
 }
 
 /** Only the synchronous BEGIN IMMEDIATE for a manual edit may skip waiting.
@@ -158,9 +174,8 @@ function guarded<T>(
 ): T {
   if (db.$client.inTransaction) throw new ChatNameError('unavailable');
   const write = (tx: TxDb) => {
-    const previous = read(tx, owner.id, owner.workingDir);
-    if (!previous || !verifyDatabaseLocation(db) || !owner.verify())
-      throw new ChatNameError('unavailable');
+    if (!verifyDatabaseLocation(db) || !owner.verify()) throw new ChatNameError('unavailable');
+    const previous = readForWrite(tx, owner.id, owner.workingDir);
     const result = change(tx, previous);
     if (!owner.verify() || !verifyDatabaseLocation(db)) throw new ChatNameError('unavailable');
     return result;
@@ -170,11 +185,19 @@ function guarded<T>(
     : db.transaction(write, { behavior: 'immediate' });
 }
 
+function hasLegacyName(tx: TxDb, id: string) {
+  return !!tx
+    .select({ id: sessionNames.sessionId })
+    .from(sessionNames)
+    .where(and(eq(sessionNames.sessionId, id), eq(sessionNames.seed, 'legacy')))
+    .get();
+}
+
 function update(tx: TxDb, id: string, before: SavedChatName, fields: Partial<Row>) {
   // A first edit materializes an implicit legacy name under this same
   // writer lock. The guarded update below still requires the exact revision.
-  if (before.seed === 'legacy' && before.revision === 0)
-    tx.insert(sessionNames).values({ sessionId: id }).onConflictDoNothing().run();
+  if (before.seed === 'legacy' && before.revision === 0 && !hasLegacyName(tx, id))
+    tx.insert(sessionNames).values({ sessionId: id }).run();
   if (
     tx
       .update(sessionNames)
@@ -284,8 +307,7 @@ export function retainChatName(
   workingDir: string,
   local: LocalChatName | undefined,
 ) {
-  const before = read(tx, id, workingDir);
-  if (!before) throw new ChatNameError('unavailable');
+  const before = readForWrite(tx, id, workingDir);
   const lock = before.seed === 'pending';
   if (!lock && (!local || before.source !== 'none' || before.hidden)) return;
   const checked = local && validate(local.value, local.comparison);
@@ -394,14 +416,7 @@ export function createSessionExportStore(db: Db) {
       if (source.seed !== 'pending') {
         const fixed = db.transaction((tx) => {
           check(tx, publication);
-          return (
-            source.seed !== 'legacy' ||
-            !!tx
-              .select({ id: sessionNames.sessionId })
-              .from(sessionNames)
-              .where(eq(sessionNames.sessionId, source.id))
-              .get()
-          );
+          return source.seed !== 'legacy' || hasLegacyName(tx, source.id);
         });
         if (fixed) return source;
       }

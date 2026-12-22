@@ -249,6 +249,9 @@ export function fromAgentSessionRow(row: AgentSessionRow): AgentSessionRecord {
  * an update overwrites only the mutable columns (status, context, exportedWorkflowPath, deletedAt,
  * updatedAt, …), never the creation timestamp, regardless of what the caller passes.
  *
+ * `title` is an export identity owned by first publication (ADR-0243).
+ * Rename through the name store. Never publish a stale title on a routine flush.
+ *
  * `total_cost_microcents` is ALSO dropped (ADR-0070 §2): it has exactly ONE writer, `recordSessionCost`, which
  * bumps it ADDITIVELY in the same transaction as the `session_costs` row. It used to be SET blindly here from
  * whatever cumulative the caller happened to hold — from four persister call sites and from `chat-export` — so
@@ -507,7 +510,8 @@ export interface SessionTurnWrite {
     readonly message: SessionMessage;
     readonly meta?: SessionMessageMeta;
   }[];
-  /** The session row to flush in the SAME transaction — `undefined` to append without touching it. */
+  /** Flush mutable fields in the same transaction. The title is ignored.
+   * Omit the row to append without touching it. */
   readonly session?: AgentSessionRecord;
   readonly activeContext?: SessionActiveContextCommit;
 }
@@ -522,7 +526,7 @@ export interface SessionStore extends ReturnType<typeof createSessionExportStore
   reserveOneShotEffectTurnKey: (sessionId: string, now: number) => number;
   /** Insert a new `agent_sessions` row. */
   createSession: (record: AgentSessionRecord) => void;
-  /** Overwrite a session's mutable fields by id. Reject an absent or hidden owner. */
+  /** Overwrite mutable fields by id, ignoring title. Reject an absent or hidden owner. */
   updateSession: (record: AgentSessionRecord) => void;
   /** Load a session record by id, or `undefined` if absent. */
   loadSession: (sessionId: string) => AgentSessionRecord | undefined;

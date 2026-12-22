@@ -146,8 +146,8 @@ function page(
         // discovery projection must never become an unnamed selection.
         unnamed: sql<number>`case when ${names.sessionId} is null then 1 when ${names.source}='none' and ${names.revision}=0
         and ${names.value} is null and ${names.comparison} is null and ${names.clipped}=0
-        and (${names.seed}='legacy' or
-          (${names.seed} in ('pending','fixed') and ${sessions.title} is null)) then 1 else 0 end`,
+        and (${names.seed} in ('legacy','pending') or
+          (${names.seed}='fixed' and ${sessions.title} is null)) then 1 else 0 end`,
         usage: sessions.usageMutationRevision,
         ack: sessions.usageAckRevision,
         pending: sessions.usagePendingInvocations,
