@@ -118,6 +118,22 @@ describe('the model-facing workflow author', () => {
     await expect(prepared.publish()).resolves.toMatchObject({ status: 'refused' });
   });
 
+  it('keeps the project policy target and shows the actual destination from a nested folder', () => {
+    const { cwd, home } = project();
+    const nested = join(cwd, 'subdir');
+    mkdirSync(nested);
+    mkdirSync(join(cwd, '.relavium', 'workflows'), { recursive: true });
+    const prepared = createWorkflowAuthorDelegate({ cwd: nested, home }).prepare({
+      slug: 'review-pr',
+      yaml: VALID,
+    });
+    if (prepared.status !== 'ready') throw new Error(prepared.reason);
+    expect(prepared.review.target).toBe('.relavium/workflows/review-pr.relavium.yaml');
+    expect(prepared.review.fields[0]?.value).toContain(
+      join('..', '.relavium', 'workflows', 'review-pr.relavium.yaml'),
+    );
+    expect(workflowReviewDocument(prepared.review).valid).toBe(true);
+  });
   it('checks a selected snapshot again as publication crosses an asynchronous boundary', async () => {
     const { cwd, home } = project();
     const chosen = createWorkflowAuthorDelegate({ cwd, home }).prepare({

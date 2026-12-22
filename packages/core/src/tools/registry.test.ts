@@ -2503,6 +2503,29 @@ describe('workflow outcome reporting', () => {
     await expect(
       registry().dispatch(request, ctx({ ...approval, authorWorkflow: author })),
     ).rejects.toBeInstanceOf(ToolUnavailableError);
+    const mismatch = prepared(author).prepare();
+    mismatch.review.target = '.relavium/workflows/unrelated.relavium.yaml';
+    await expect(
+      registry().dispatch(
+        request,
+        ctx({ ...approval, authorWorkflow: Object.assign(author, { prepare: () => mismatch }) }),
+      ),
+    ).rejects.toBeInstanceOf(ToolUnavailableError);
+    const changed = prepared(author).prepare();
+    await expect(
+      registry().dispatch(
+        request,
+        ctx({
+          approval: {
+            confirm: () => {
+              changed.review.fields[0] = { name: 'YAML', value: 'different content' };
+              return Promise.resolve({ outcome: 'approve' });
+            },
+          },
+          authorWorkflow: Object.assign(author, { prepare: () => changed }),
+        }),
+      ),
+    ).rejects.toBeInstanceOf(ToolUnavailableError);
     const authorWorkflow = prepared(author);
     await expect(registry().dispatch(request, ctx({ authorWorkflow }))).rejects.toBeInstanceOf(
       ToolUnavailableError,
@@ -2532,6 +2555,7 @@ describe('workflow outcome reporting', () => {
         request,
         ctx({
           authorWorkflow: prepared(author),
+          effectAttempt: { providerAttempt: 1, toolCallId: 'session-tool:42:0' },
           onToolLiveEvent: live,
           approval: {
             confirm: (r, _signal, review) => {
@@ -2544,9 +2568,13 @@ describe('workflow outcome reporting', () => {
         }),
       );
     await expect(attempt(false)).rejects.toBeInstanceOf(ToolDeniedByUserError);
+    expect(live).toHaveBeenCalledWith(
+      expect.objectContaining({ phase: 'completed', outcome: 'denied', writeOutcome: 'declined' }),
+    );
     expect(author).not.toHaveBeenCalled();
     const out = await attempt(true);
     expect(author).toHaveBeenCalledOnce();
+    expect(author).toHaveBeenCalledWith(undefined, expect.any(Function));
     expect(JSON.stringify([live.mock.calls, out.events])).not.toContain('private text');
   });
 

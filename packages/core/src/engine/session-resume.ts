@@ -138,10 +138,13 @@ export function reconstructSessionState(
         row.content.some((part) => part.type === 'text' && resemblesLegacyDelivery(part.text))));
   const visibleText = (row: SessionMessage) => {
     const part = row.content[0];
-    if (part?.type === 'session_instruction') return part.instruction;
-    if (!protectedRow(row)) return textOf(row.content);
+    if (!protectedRow(row))
+      return part?.type === 'session_instruction' ? part.instruction : textOf(row.content);
     evidenceWithheld = true;
-    if (part?.type === 'session_evidence' && part.purpose === 'attachment')
+    if (
+      part?.type === 'session_instruction' ||
+      (part?.type === 'session_evidence' && part.purpose === 'attachment')
+    )
       return part.instruction + '\n\n[Earlier evidence withheld. Do not assume its contents.]';
     return '[Earlier evidence withheld. Do not assume its contents.]';
   };

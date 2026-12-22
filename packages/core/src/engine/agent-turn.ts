@@ -2064,7 +2064,15 @@ async function dispatchToolCalls(
   // so the correlation alone cannot tell two effects of one turn apart — the second legitimate effect would
   // collide with the first on the journal's UNIQUE identity. The provider's return order is the ordinal.
   let refusal: ToolStop['refusal'];
-  const batchRefusal = params.dispatchContext.checkToolBatch?.(toolCalls);
+  let batchRefusal: string | undefined;
+  let batchCheckFailed = false;
+  try {
+    batchRefusal = params.dispatchContext.checkToolBatch?.(toolCalls);
+  } catch {
+    // No host diagnostic or partial batch may escape a failed preflight.
+    batchCheckFailed = true;
+    batchRefusal = 'Tool access could not be verified. Continue without these tools.';
+  }
   for (const [slot, call] of toolCalls.entries()) {
     refusal = undefined;
     throwIfAborted(params.signal);
@@ -2077,7 +2085,10 @@ async function dispatchToolCalls(
     try {
       if (batchRefusal !== undefined) {
         if (
-          (call.name === 'write_file' || call.name === 'edit_file') &&
+          !batchCheckFailed &&
+          (call.name === 'write_file' ||
+            call.name === 'edit_file' ||
+            call.name === 'author_workflow') &&
           params.dispatchContext.grantedToolIds.has(call.name) &&
           params.registry.has(call.name) &&
           !call.providerExecuted

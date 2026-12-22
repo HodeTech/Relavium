@@ -103,8 +103,9 @@ export class ToolDeniedByUserError extends ToolDispatchError {
   readonly steer: 'file_ops_use_typed_tools' | undefined;
   /** `true` when no person could answer and the host named the action it refused: the model's text then carries {@link explanation} (ADR-0174 §3.5). */
   readonly unattendedStop: boolean;
-  /** `true` when the engine refused a repeat of an invocation the user already declined this turn (ADR-0117 §3). */
+  /** A required command isolation route was unavailable, or inspection could not verify the launch. */
   readonly isolationBlocked: boolean | 'inspection';
+  /** `true` when the engine refused a repeat of an invocation the user already declined this turn (ADR-0117 §3). */
   readonly repeated: boolean;
 
   constructor(

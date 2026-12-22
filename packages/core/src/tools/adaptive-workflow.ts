@@ -199,6 +199,11 @@ const schema = z.object({ adaptive: AdaptiveOperationSchema }).strict();
 export const linkedWorkflowAction = (action: string) =>
   ['follow', 'observe', 'stop', 'answer', 'skip', 'pause', 'resume'].includes(action);
 
+const openingActions = Object.freeze(['start', 'preview']);
+const activeActions = Object.freeze(
+  fields.action.enum.filter((action) => action !== 'follow' && !openingActions.includes(action)),
+);
+
 function variant(
   preview: boolean,
   linked = false,
@@ -222,11 +227,7 @@ function variant(
           : fields),
         action: {
           type: 'string',
-          enum: fields.action.enum.filter((action) =>
-            linked
-              ? linkedWorkflowAction(action)
-              : !['follow', 'start', 'preview'].includes(action),
-          ),
+          enum: linked ? fields.action.enum.filter(linkedWorkflowAction) : activeActions,
         },
       };
 
@@ -258,9 +259,12 @@ function variant(
       if (
         !live ||
         !!live.linked !== linked ||
-        (linked && !linkedWorkflowAction(adaptive.action)) ||
         live.previewOnly !== preview ||
-        (preview && adaptive.action !== 'preview')
+        (linked
+          ? !linkedWorkflowAction(adaptive.action)
+          : preview
+            ? adaptive.action !== 'preview'
+            : !(live.started ? activeActions : openingActions).includes(adaptive.action))
       )
         return Promise.resolve({ status: 'refused', reason: 'Use the current workflow scope.' });
       return live.run(adaptive, ctx.signal);
@@ -280,7 +284,7 @@ const opening = (role: AdaptiveWorkflowHost['finalRole']) => ({
     'Start or preview with a complete plan. Pass one adaptive object, not encoded text. List the project before defining reviews. Required coverage and reviewer choices cannot be empty.',
   llmVisibleParams: shape({
     adaptive: shape({
-      action: { type: 'string', enum: ['start', 'preview'] },
+      action: { type: 'string', enum: openingActions },
       operation: id,
       plan: plan(role),
     }),

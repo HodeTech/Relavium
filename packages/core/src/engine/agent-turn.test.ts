@@ -289,7 +289,7 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
     };
   }
 
-  it.each(['http_request', 'web_search', 'attached_tool', 'echo'])(
+  it.each(['http_request', 'web_search', 'attached_tool', 'echo', 'throwing_host'])(
     'returns local batch guidance for %s without dispatch or disclosure',
     async (name) => {
       const provider = recordingProvider('anthropic', [
@@ -309,7 +309,13 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
         limits: { ...base.limits, recoverToolFailures: true },
         networkRecipientsCurrent: () => true,
         networkTool: (id) => id === 'attached_tool',
-        dispatchContext: { ...base.dispatchContext, checkToolBatch: () => guidance },
+        dispatchContext: {
+          ...base.dispatchContext,
+          checkToolBatch: () => {
+            if (name === 'throwing_host') throw new Error('private host details');
+            return guidance;
+          },
+        },
         registry: stubRegistry(() => {
           dispatched = true;
           throw new Error('Unexpected dispatch');
@@ -317,7 +323,9 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
       });
       expect(dispatched).toBe(false);
       const retry = JSON.stringify(provider.calls[1]?.messages);
-      expect(retry).toContain(guidance);
+      expect(retry).toContain(
+        name === 'throwing_host' ? 'Tool access could not be verified.' : guidance,
+      );
       expect(retry).not.toContain('private');
     },
   );
@@ -349,9 +357,14 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
     expect(retry).not.toContain('private');
   });
 
-  it.each(['write_file', 'edit_file'])(
-    'records a local batch write refusal for %s',
-    async (name) => {
+  it.each([
+    ['write_file', false],
+    ['edit_file', false],
+    ['author_workflow', false],
+    ['author_workflow', true],
+  ] as const)(
+    'attributes write refusal to mode only after a successful batch check (%s, throws=%s)',
+    async (name, fails) => {
       const provider = recordingProvider('anthropic', [
         [
           { type: 'tool_call_start', id: 'a', name },
@@ -367,13 +380,18 @@ describe('a streamed tool-call continuation token reaches the assembled part (CR
         dispatchContext: {
           ...base.dispatchContext,
           grantedToolIds: new Set([name]),
-          checkToolBatch: () => 'Explain without using tools.',
+          checkToolBatch: () => {
+            if (fails) throw new Error('private host details');
+            return 'Explain without using tools.';
+          },
         },
       });
       expect(outcome).toMatchObject({
         kind: 'failed',
-        toolStop: { limit: 'corrections_disabled', refusal: 'mode' },
+        toolStop: { limit: 'corrections_disabled' },
       });
+      if (fails) expect(outcome).not.toHaveProperty('toolStop.refusal');
+      else expect(outcome).toHaveProperty('toolStop.refusal', 'mode');
     },
   );
 

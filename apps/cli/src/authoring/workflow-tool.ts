@@ -78,10 +78,14 @@ function workflowReview(
         ? prefix
         : `${prefix} and ${items.length - count} more in YAML`;
   };
+  // Keep the policy path project-relative on every platform. Show the
+  // actual cwd-relative destination as well for a nested or linked catalog.
+  const target = `.relavium/workflows/${draft.slug}.relavium.yaml`;
   const fields = [
     {
       name: 'Save',
       value:
+        (destination.display === target ? '' : 'From this folder: ' + destination.display + '. ') +
         'Create one file if the name is available. No overwrite or run. Inspect with /workflows.' +
         (folders.length ? ' Create folders ' + folders.join(', ') + '.' : ''),
     },
@@ -99,7 +103,7 @@ function workflowReview(
   ];
   return Object.freeze({
     kind: 'operation',
-    target: destination.display,
+    target,
     fields: Object.freeze(fields.map((field) => Object.freeze(field))),
   });
 }
@@ -133,7 +137,8 @@ export function createWorkflowAuthorDelegate(
         status: 'ready',
         review,
         publish: async (signal, current) => {
-          if (used) return refused('Review the workflow again before saving.');
+          if (used || review.fields.at(-1)?.value !== draft.content)
+            return refused('Review the workflow again before saving.');
           used = true;
           const active = current
             ? {

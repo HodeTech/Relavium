@@ -752,7 +752,7 @@ async function dispatch(
     def.source === 'builtin' &&
     def.policy.fsWrite &&
     def.prepare &&
-    (def.id === 'write_file' || def.id === 'edit_file')
+    (def.id === 'write_file' || def.id === 'edit_file' || workflowWrite)
   )
     progress.fileWrite = true;
   // Chat worker references and returns belong to the current turn. Even a clipped

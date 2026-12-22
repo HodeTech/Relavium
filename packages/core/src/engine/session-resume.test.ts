@@ -978,6 +978,16 @@ describe('origin checks across whole resumed exchanges', () => {
       expect(state.turnCount).toBe(2);
       expect(JSON.stringify(state)).toContain('What did we find?');
       if (purpose === 'attachment') expect(JSON.stringify(state)).toContain('Inspect this');
+      const mixed = reconstructSessionState(record(), [
+        msg(0, 'user', [
+          { type: 'session_instruction', version: 1, instruction: 'Check the source' },
+          ...source.content,
+        ]),
+        msg(1, 'assistant', [{ type: 'text', text: 'done' }]),
+      ]);
+      expect(mixed.evidenceWithheld).toBe(true);
+      expect(JSON.stringify(mixed)).toContain('Check the source');
+      expect(JSON.stringify(mixed)).not.toContain('Quoted source');
     },
   );
 });

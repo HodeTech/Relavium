@@ -1801,6 +1801,8 @@ const delegationControlTool = defineBuiltin({
  * supplies strict YAML, the host parses it as a generated workflow (read-only tools, no secrets, no MCP) and
  * publishes it once. `run_workflow` executes inline YAML or queues a saved workflow for confirmation.
  */
+const workflowPath = (slug: string) => `.relavium/workflows/${slug}.relavium.yaml`;
+
 const authorWorkflowTool = defineBuiltin({
   id: 'author_workflow',
   description:
@@ -1837,12 +1839,12 @@ const authorWorkflowTool = defineBuiltin({
   policy: { fsScoped: false, fsWrite: true, spawnsProcess: false, requiresGateApproval: false },
   // The approval request must carry the real protected destination. Without this the request's target is `{}`,
   // `isProtectedTarget` cannot see `.relavium`, and `accept-edits`/`auto` can publish a project workflow with no card.
-  policyTarget: (args) => ({ path: `.relavium/workflows/${args.slug}.relavium.yaml` }),
+  policyTarget: (args) => ({ path: workflowPath(args.slug) }),
   // Publication is a native file write, including its inode/security-metadata settlement (ADR-0125).
   effect: () => 3,
   preview: (args) => ({
     kind: 'operation',
-    target: `.relavium/workflows/${args.slug}.relavium.yaml`,
+    target: workflowPath(args.slug),
     fields: [{ name: 'workflow', value: args.slug }],
   }),
   requiresDelegate: 'authorWorkflow',
@@ -1850,20 +1852,30 @@ const authorWorkflowTool = defineBuiltin({
     const prepare = ctx.authorWorkflow?.prepare;
     if (!prepare || !ctx.approval?.confirm)
       throw new ToolUnavailableError('author_workflow', 'interactive workflow review');
+    const target = workflowPath(args.slug);
     const result = prepare(args);
     if (result.status === 'refused') throw new WorkflowPreparationRefusal(result.reason);
     const { review, publish } = result;
-    if (
-      review.kind !== 'operation' ||
-      !review.target ||
-      review.fields.at(-1)?.name !== 'YAML' ||
-      !review.fields.at(-1)?.value
-    )
-      throw new ToolUnavailableError('author_workflow', 'workflow document');
+    const yaml = review.fields.at(-1)?.value;
+    let released = false;
+    const current = () =>
+      !released &&
+      !ctx.signal?.aborted &&
+      ctx.grantedToolIds.has('author_workflow') &&
+      review.kind === 'operation' &&
+      review.target === target &&
+      review.fields.at(-1)?.name === 'YAML' &&
+      review.fields.at(-1)?.value === yaml;
+    if (!yaml || !current()) throw new ToolUnavailableError('author_workflow', 'workflow document');
     return Promise.resolve({
       preview: review,
-      dispatch: (context) => publish(context.signal),
-      release: () => undefined,
+      dispatch: (context) => {
+        if (!current()) throw new ToolUnavailableError('author_workflow', 'workflow review');
+        return publish(context.signal, current);
+      },
+      release: () => {
+        released = true;
+      },
     });
   },
   dispatch: (args, _host, ctx) => {
