@@ -127,7 +127,12 @@ function page(
         restore !== removalCursor))
   )
     refuse();
-  const pattern = '%' + query.replace(/[\\%_]/gu, '\\$&') + '%';
+  const pattern = '%' + query.replace(/[\\%_]/gu, String.raw`\$&`) + '%';
+  const pageBoundary = (anchor: NameBoundary | undefined) => {
+    if (anchor) return sql`(${time}, ${identity}) < (${anchor.time}, ${anchor.id})`;
+    if (cursor) return sql`(${time}, ${identity}) < (${after}, ${cursor.id})`;
+    return undefined;
+  };
   const fetch = (anchor: NameBoundary | undefined, size: number) =>
     on
       .select({
@@ -162,11 +167,7 @@ function page(
           restore && !selected ? eq(removals.workingDir, project) : undefined,
           selected ? inArray(sessions.id, [...selected]) : undefined,
           query ? sql`${names.comparison} like ${pattern} escape '\\'` : undefined,
-          anchor
-            ? sql`(${time}, ${identity}) < (${anchor.time}, ${anchor.id})`
-            : cursor
-              ? sql`(${time}, ${identity}) < (${after}, ${cursor.id})`
-              : undefined,
+          pageBoundary(anchor),
         ),
       )
       .orderBy(...(selected ? [] : [desc(time), desc(identity)]))
@@ -221,14 +222,13 @@ function page(
     // remaining claims need probing and rechecking under the WAL lock.
     const unresolved =
       row.usage !== row.ack || row.pending !== 0 || row.conservative !== 0 || pending.has(row.id);
-    const blocked =
-      held.has(row.id) || !['ended', 'exported'].includes(row.status)
-        ? 'inUse'
-        : unresolved
-          ? 'unsettled'
-          : deps.writerHeld(row.id)
-            ? 'inUse'
-            : undefined;
+    const resolveBlocked = () => {
+      if (held.has(row.id) || !['ended', 'exported'].includes(row.status)) return 'inUse';
+      if (unresolved) return 'unsettled';
+      if (deps.writerHeld(row.id)) return 'inUse';
+      return undefined;
+    };
+    const blocked = resolveBlocked();
     return Object.freeze({
       id: row.id,
       agentSlug: row.agentSlug,
@@ -386,17 +386,23 @@ export function createHistorySelection(
         if (db.$client.inTransaction) refuse();
         checkRevision();
       };
-      if (selection !== 'all') {
-        if (selection.length > CHAT_HISTORY_SELECTION_LIMIT) throw new HistoryArchiveError('limit');
-        if (
-          !selection.length ||
-          selection.some((row) => row.blocked || !row.id || row.id.length > 512)
-        )
-          refuse();
-      }
-      const wanted =
-        selection === 'all' ? undefined : new Map(selection.map((row) => [row.id, row.revision]));
-      if (wanted && selection !== 'all' && wanted.size !== selection.length) refuse();
+      const selectionRevisions = () => {
+        if (selection !== 'all') {
+          if (selection.length > CHAT_HISTORY_SELECTION_LIMIT)
+            throw new HistoryArchiveError('limit');
+          if (
+            !selection.length ||
+            selection.some((row) => row.blocked || !row.id || row.id.length > 512)
+          )
+            refuse();
+        }
+        const wanted =
+          selection === 'all' ? undefined : new Map(selection.map((row) => [row.id, row.revision]));
+        if (wanted && selection !== 'all' && wanted.size !== selection.length) refuse();
+
+        return wanted;
+      };
+      const wanted = selectionRevisions();
       const selectedIds = wanted && Array.from(wanted.keys());
       const excluded = { inUse: 0, unsettled: 0 };
       const rows: ChatHistoryRow[] = [];
@@ -434,27 +440,32 @@ export function createHistorySelection(
           current.rows.filter((row) => !row.blocked).map((row) => row.id),
           check,
         );
-        for (const row of current.rows) {
+        const collectEligible = (row: ChatHistoryRow) => {
           if (++scanned > 20000 && !wanted) throw new HistoryArchiveError('limit');
           if (!wanted && row.leaseUntil !== undefined)
             leaseDeadline = Math.min(leaseDeadline, row.leaseUntil);
           if (row.blocked || blockedByUsage?.has(row.id)) {
             if (wanted && blockedByUsage?.has(row.id)) unsettledPositions.push(scanned - 1);
             excluded[row.blocked ?? 'unsettled']++;
-            continue;
+            return;
           }
           if (wanted && wanted.get(row.id) !== row.revision) refuse();
           rows.push(row);
           if (rows.length > CHAT_HISTORY_SELECTION_LIMIT) throw new HistoryArchiveError('limit');
-        }
+        };
+        for (const row of current.rows) collectEligible(row);
         cursor = current.next;
       } while (selectedIds ? scanned < selectedIds.length : cursor);
       checkHolders();
       check();
-      if (unsettledPositions.length)
-        throw new HistoryArchiveError('unsettled', undefined, unsettledPositions);
-      if (!rows.length && excluded.unsettled && !wanted) throw new HistoryArchiveError('unsettled');
-      if ((wanted && wanted.size !== rows.length) || !rows.length) refuse();
+      const verifySelection = () => {
+        if (unsettledPositions.length)
+          throw new HistoryArchiveError('unsettled', undefined, unsettledPositions);
+        if (!rows.length && excluded.unsettled && !wanted)
+          throw new HistoryArchiveError('unsettled');
+        if ((wanted && wanted.size !== rows.length) || !rows.length) refuse();
+      };
+      verifySelection();
       writable();
       check();
       let used = false;

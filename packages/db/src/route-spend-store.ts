@@ -296,8 +296,7 @@ export function checkTitleSpend(
   const row = lookup(tx, id);
   const owner = spendOwnerSha256({ kind: 'session', id: identity.sessionId });
   if (
-    !row ||
-    row.ownerScopeSha256 !== owner ||
+    row?.ownerScopeSha256 !== owner ||
     row.usageSha256 !== spendUsageSha256(identity.invocation) ||
     row.model !== identity.model ||
     !nonMeteredTitleBasis(basisOf(row)) ||

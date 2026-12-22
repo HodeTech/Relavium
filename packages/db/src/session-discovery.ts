@@ -106,7 +106,20 @@ export function listSessionPage(db: Db, options: SessionPageOptions = {}): Sessi
   const comparison = chatNameQuery(options.title ?? '');
   if (comparison === undefined) throw new SessionDiscoveryBoundaryError();
   const pattern =
-    comparison.length === 0 ? undefined : `%${comparison.replace(/[\\%_]/gu, '\\$&')}%`;
+    comparison.length === 0
+      ? undefined
+      : '%' + comparison.replace(/[\\%_]/gu, String.raw`\$&`) + '%';
+  const timeBoundary = (anchor: NameBoundary | undefined) => {
+    if (anchor) {
+      if (backward)
+        return sql`(${agentSessions.updatedAt}, ${agentSessions.id}) > (${anchor.time}, ${anchor.id})`;
+      return sql`(${agentSessions.updatedAt}, ${agentSessions.id}) < (${anchor.time}, ${anchor.id})`;
+    }
+    if (after === undefined) return undefined;
+    if (backward)
+      return sql`(${agentSessions.updatedAt}, ${agentSessions.id}) > (${isoToEpochMs(after.updatedAt)}, ${after.id})`;
+    return sql`(${agentSessions.updatedAt}, ${agentSessions.id}) < (${isoToEpochMs(after.updatedAt)}, ${after.id})`;
+  };
   const fetch = (on: Db | TxDb, anchor: NameBoundary | undefined, size: number) =>
     on
       .select({
@@ -128,15 +141,7 @@ export function listSessionPage(db: Db, options: SessionPageOptions = {}): Sessi
           pattern === undefined
             ? undefined
             : sql`${sessionNames.comparison} like ${pattern} escape '\\'`,
-          anchor
-            ? backward
-              ? sql`(${agentSessions.updatedAt}, ${agentSessions.id}) > (${anchor.time}, ${anchor.id})`
-              : sql`(${agentSessions.updatedAt}, ${agentSessions.id}) < (${anchor.time}, ${anchor.id})`
-            : after === undefined
-              ? undefined
-              : backward
-                ? sql`(${agentSessions.updatedAt}, ${agentSessions.id}) > (${isoToEpochMs(after.updatedAt)}, ${after.id})`
-                : sql`(${agentSessions.updatedAt}, ${agentSessions.id}) < (${isoToEpochMs(after.updatedAt)}, ${after.id})`,
+          timeBoundary(anchor),
         ),
       )
       .orderBy(
@@ -192,14 +197,12 @@ export function listSessionPage(db: Db, options: SessionPageOptions = {}): Sessi
   });
   const last = sessions.at(-1);
   const first = sessions[0];
-  const next = backward ? (last ?? after) : rows.length > limit ? last : undefined;
-  const previous = backward
-    ? rows.length > limit
-      ? first
-      : undefined
-    : after === undefined
-      ? undefined
-      : (first ?? after);
+  const more = rows.length > limit;
+  const nextPage = more ? last : undefined;
+  const previousPage = more ? first : undefined;
+  const before = after === undefined ? undefined : (first ?? after);
+  const next = backward ? (last ?? after) : nextPage;
+  const previous = backward ? previousPage : before;
   return {
     sessions,
     ...(next === undefined ? {} : { next: { updatedAt: next.updatedAt, id: next.id } }),

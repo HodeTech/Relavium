@@ -135,51 +135,61 @@ export function visitSessionSummaries(db: Db, visit: SummaryVisitor): void {
         .limit(256)
         .all();
       if (rows.length === 0) return;
-      const ids = rows.map((row) => row.id);
-      const usage = typeof visit === 'function' ? undefined : readUsage(tx, ids);
-      const unpriced = usage
-        ? undefined
-        : new Map(
-            tx
-              .select({
-                sessionId: sessionCosts.sessionId,
-                count: sql<number>`sum(${sessionCosts.unpricedCalls})`,
-              })
-              .from(sessionCosts)
-              .where(inArray(sessionCosts.sessionId, ids))
-              .groupBy(sessionCosts.sessionId)
-              .all()
-              .map<[string, number]>((row) => [row.sessionId, row.count]),
-          );
-      for (const row of rows) {
-        validateUsageRevision(row.revision, row.acknowledged);
-        const title = displayName(row);
-        const identity = SummaryIdentitySchema.parse({
-          id: row.id,
-          agentSlug: row.agentSlug,
-          ...(title === null ? {} : { title }),
-          status: row.status,
-          ...(row.modelId === null ? {} : { modelId: row.modelId }),
-          createdAt: epochMsToIso(row.createdAt),
-          updatedAt: epochMsToIso(row.updatedAt),
-          totalCostMicrocents: row.totalCostMicrocents,
-        });
-        const summary = {
-          ...identity,
-          ...(title !== null && row.nameClipped ? { titleClipped: true as const } : {}),
-          usageCoverage: UsageCoverageSchema.parse({
-            unverified: row.unverified || row.revision !== row.acknowledged,
-            pendingInvocations: row.pendingInvocations,
-            unknownCalls: row.unknownCalls,
-          }),
-        };
-        if (typeof visit === 'function') {
-          visit({
-            ...summary,
-            unpricedCalls: UsageCoverageSchema.shape.unknownCalls.parse(unpriced?.get(row.id) ?? 0),
+      const pageUsage = () => {
+        const ids = rows.map((row) => row.id);
+        const usage = typeof visit === 'function' ? undefined : readUsage(tx, ids);
+        const unpriced = usage
+          ? undefined
+          : new Map(
+              tx
+                .select({
+                  sessionId: sessionCosts.sessionId,
+                  count: sql<number>`sum(${sessionCosts.unpricedCalls})`,
+                })
+                .from(sessionCosts)
+                .where(inArray(sessionCosts.sessionId, ids))
+                .groupBy(sessionCosts.sessionId)
+                .all()
+                .map<[string, number]>((row) => [row.sessionId, row.count]),
+            );
+
+        return { usage, unpriced };
+      };
+      const { usage, unpriced } = pageUsage();
+      const visitPage = () => {
+        for (const row of rows) {
+          validateUsageRevision(row.revision, row.acknowledged);
+          const title = displayName(row);
+          const identity = SummaryIdentitySchema.parse({
+            id: row.id,
+            agentSlug: row.agentSlug,
+            ...(title === null ? {} : { title }),
+            status: row.status,
+            ...(row.modelId === null ? {} : { modelId: row.modelId }),
+            createdAt: epochMsToIso(row.createdAt),
+            updatedAt: epochMsToIso(row.updatedAt),
+            totalCostMicrocents: row.totalCostMicrocents,
           });
-        } else visit.row(summary, usage?.get(row.id) ?? []);
-      }
+          const summary = {
+            ...identity,
+            ...(title !== null && row.nameClipped ? { titleClipped: true as const } : {}),
+            usageCoverage: UsageCoverageSchema.parse({
+              unverified: row.unverified || row.revision !== row.acknowledged,
+              pendingInvocations: row.pendingInvocations,
+              unknownCalls: row.unknownCalls,
+            }),
+          };
+          if (typeof visit === 'function') {
+            visit({
+              ...summary,
+              unpricedCalls: UsageCoverageSchema.shape.unknownCalls.parse(
+                unpriced?.get(row.id) ?? 0,
+              ),
+            });
+          } else visit.row(summary, usage?.get(row.id) ?? []);
+        }
+      };
+      visitPage();
       const last = rows.at(-1);
       if (last === undefined || rows.length < 256) return;
       cursor = { updatedAt: last.updatedAt, id: last.id };

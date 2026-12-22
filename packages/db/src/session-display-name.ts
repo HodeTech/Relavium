@@ -31,8 +31,7 @@ export function displayName(
   if (row.title === null || row.nameComparison === null) return null;
   const checked = chatName(row.title, (text) => text);
   if (
-    !checked ||
-    checked.value !== row.title ||
+    checked?.value !== row.title ||
     checked.comparison !== row.nameComparison ||
     acceptTitle?.(checked.value) === false
   )
@@ -70,27 +69,35 @@ export function matchingNamePage<
   for (;;) {
     const size = after ? Math.max(32, limit + 1) : limit + 1;
     const rows = fetch(after, size);
-    for (const row of rows) {
-      const name = displayName(row);
-      if (name === null) return invalid();
-      if (policy.acceptTitle?.(name) === false) {
-        if (!policy.withholdRejectedTitle) return invalid();
-        continue;
+    const includeVisibleRows = () => {
+      for (const row of rows) {
+        const name = displayName(row);
+        if (name === null) return invalid();
+        if (policy.acceptTitle?.(name) === false) {
+          if (!policy.withholdRejectedTitle) return invalid();
+          continue;
+        }
+        visible.push(row);
+        if (visible.length > limit) return true;
       }
-      visible.push(row);
-      if (visible.length > limit) return visible;
-    }
+
+      return false;
+    };
+    if (includeVisibleRows()) return visible;
     const last = rows.at(-1);
     if (!last || rows.length < size) return visible;
-    const time = timeOf(last);
-    if (
-      !Number.isSafeInteger(time) ||
-      typeof last.id !== 'string' ||
-      !last.id ||
-      last.id.includes('\0') ||
-      (after?.time === time && after.id === last.id)
-    )
-      return invalid();
-    after = { time, id: last.id };
+    const nextBoundary = () => {
+      const time = timeOf(last);
+      if (
+        !Number.isSafeInteger(time) ||
+        typeof last.id !== 'string' ||
+        !last.id ||
+        last.id.includes('\0') ||
+        (after?.time === time && after.id === last.id)
+      )
+        return invalid();
+      return { time, id: last.id };
+    };
+    after = nextBoundary();
   }
 }

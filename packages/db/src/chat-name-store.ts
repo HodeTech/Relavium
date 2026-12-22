@@ -44,7 +44,7 @@ interface Owner {
 
 function validate(value: string, comparison: string | null) {
   const checked = chatName(value, (text) => text);
-  if (!checked || checked.value !== value || checked.comparison !== comparison)
+  if (checked?.value !== value || checked.comparison !== comparison)
     throw new ChatNameError('invalid');
   return checked;
 }
@@ -80,25 +80,28 @@ function readStoredName(on: Db | TxDb, id: string, workingDir: string) {
     comparison: null,
     clipped: false,
   };
-  if (
-    !Number.isSafeInteger(data.revision) ||
-    data.revision < 0 ||
-    !['pending', 'legacy', 'fixed'].includes(data.seed) ||
-    !['none', 'local', 'model', 'user'].includes(data.source) ||
-    (data.seed === 'legacy' &&
-      (data.source === 'model' || (data.source === 'local' && row.seedValue !== null))) ||
-    (data.seed === 'pending' && data.source !== 'user' && data.source !== 'none') ||
-    // A non-null fixed seed came from the first retained label. Only an
-    // explicit replacement can leave a different display name beside it.
-    (data.seed === 'fixed' &&
-      row.seedValue !== null &&
-      (data.source === 'none' || (data.source === 'local' && data.value !== row.seedValue))) ||
-    (data.source === 'none') !== (data.revision === 0) ||
-    (data.source === 'none') !== (data.value === null) ||
-    (data.clipped && data.source !== 'local') ||
-    (data.value === null && data.comparison !== null)
-  )
-    throw new ChatNameError('invalid');
+  const verifyNameMetadata = () => {
+    if (
+      !Number.isSafeInteger(data.revision) ||
+      data.revision < 0 ||
+      !['pending', 'legacy', 'fixed'].includes(data.seed) ||
+      !['none', 'local', 'model', 'user'].includes(data.source) ||
+      (data.seed === 'legacy' &&
+        (data.source === 'model' || (data.source === 'local' && row.seedValue !== null))) ||
+      (data.seed === 'pending' && data.source !== 'user' && data.source !== 'none') ||
+      // A non-null fixed seed came from the first retained label. Only an
+      // explicit replacement can leave a different display name beside it.
+      (data.seed === 'fixed' &&
+        row.seedValue !== null &&
+        (data.source === 'none' || (data.source === 'local' && data.value !== row.seedValue))) ||
+      (data.source === 'none') !== (data.revision === 0) ||
+      (data.source === 'none') !== (data.value === null) ||
+      (data.clipped && data.source !== 'local') ||
+      (data.value === null && data.comparison !== null)
+    )
+      throw new ChatNameError('invalid');
+  };
+  verifyNameMetadata();
   if (data.value !== null) validate(data.value, data.comparison);
   // A renamed session no longer has the original comparison alongside its seed.
   if (data.seed === 'fixed' && row.seedValue !== null && data.source !== 'local') {
@@ -106,13 +109,16 @@ function readStoredName(on: Db | TxDb, id: string, workingDir: string) {
       throw new ChatNameError('invalid');
     validate(row.seedValue, row.seedValue.normalize('NFKC'));
   }
-  try {
-    const context: unknown = JSON.parse(row.context);
-    if (AgentSessionSchema.shape.context.parse(context).workingDir !== workingDir)
+  const verifyWorkspace = () => {
+    try {
+      const context: unknown = JSON.parse(row.context);
+      if (AgentSessionSchema.shape.context.parse(context).workingDir !== workingDir)
+        throw new ChatNameError('invalid');
+    } catch {
       throw new ChatNameError('invalid');
-  } catch {
-    throw new ChatNameError('invalid');
-  }
+    }
+  };
+  verifyWorkspace();
   // An older writer can choose a first export title while the current name
   // is pending. Never promote it to a display name or displace a user edit.
   const inherited = data.seed === 'pending' && row.seedValue !== null;

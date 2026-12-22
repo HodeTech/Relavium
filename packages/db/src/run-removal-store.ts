@@ -15,6 +15,7 @@ import {
 } from './chat-history-store.js';
 import {
   ARCHIVABLE_RUNS,
+  isArchivableRun,
   HistoryArchiveError,
   unsettledSessions,
 } from './history-archive-store.js';
@@ -121,6 +122,13 @@ const workflowPage: HistoryPageReader = (on, project, action, options, held, dep
   const { limit, restore, cursor, after } = windowFor(project, action, options);
   const time = restore ? runRemovals.removedAt : runs.createdAt;
   const identity = restore ? runRemovals.runId : runs.id;
+  const projectFilter = () => {
+    if (restore) {
+      if (selected) return eq(sql<string>`+${runRemovals.projectRoot}`, project);
+      return eq(runRemovals.projectRoot, project);
+    }
+    return undefined;
+  };
   const source = on
     .select({
       id: runs.id,
@@ -148,11 +156,7 @@ const workflowPage: HistoryPageReader = (on, project, action, options, held, dep
         selected ? eq(sql<string>`+${runs.projectRoot}`, project) : eq(runs.projectRoot, project),
         isNull(runs.historyArchiveId),
         restore ? isNotNull(runs.deletedAt) : isNull(runs.deletedAt),
-        restore
-          ? selected
-            ? eq(sql<string>`+${runRemovals.projectRoot}`, project)
-            : eq(runRemovals.projectRoot, project)
-          : undefined,
+        projectFilter(),
         selected ? inArray(runs.id, [...selected]) : undefined,
         cursor ? sql`(${time},${identity})<(${after},${cursor.id})` : undefined,
       ),
@@ -171,14 +175,15 @@ const workflowPage: HistoryPageReader = (on, project, action, options, held, dep
     const leased = record.lease !== null && record.lease > deps.now();
     const inUse =
       held.has(record.id) ||
-      !ARCHIVABLE_RUNS.some((status) => status === record.status) ||
+      !isArchivableRun(record.status) ||
       leased ||
       deps.writerHeld(record.id);
-    const blocked = inUse
-      ? 'inUse'
-      : !record.terminal || pending.has(record.id)
-        ? 'unsettled'
-        : undefined;
+    const resolveBlocked = () => {
+      if (inUse) return 'inUse';
+      if (!record.terminal || pending.has(record.id)) return 'unsettled';
+      return undefined;
+    };
+    const blocked = resolveBlocked();
     const title =
       record.slug.length <= 256 && deps.acceptTitle?.(record.slug) !== false
         ? record.slug
@@ -189,7 +194,7 @@ const workflowPage: HistoryPageReader = (on, project, action, options, held, dep
       ...(blocked === 'unsettled' && !record.terminal ? { unverified: 'terminal' as const } : {}),
       agentSlug: 'Workflow',
       status: record.status,
-      ...(leased && record.lease !== null && ARCHIVABLE_RUNS.some((s) => s === record.status)
+      ...(leased && record.lease !== null && isArchivableRun(record.status)
         ? { leaseUntil: record.lease }
         : {}),
       startedAt: record.startedAt ?? record.createdAt,
@@ -360,18 +365,25 @@ function activityPage(
       const label = record.payloadJson ? inspect(record) : undefined;
       if (label && record.kind === 'worker' && !consistent.has(record.sessionId))
         consistent.set(record.sessionId, consistentWorkers(retainedWorkers(on, record.sessionId)));
-      const unverified = !label
-        ? 'summary'
-        : record.kind === 'worker' && consistent.get(record.sessionId) === false
-          ? 'lineage'
-          : undefined;
+      const resolveUnverified = () => {
+        if (!label) return 'summary';
+        if (record.kind === 'worker' && consistent.get(record.sessionId) === false)
+          return 'lineage';
+        return undefined;
+      };
+      const unverified = resolveUnverified();
       const pending =
         record.usage !== record.ack ||
         record.pending !== 0 ||
         record.conservative !== 0 ||
         parents.has(record.sessionId) ||
         unverified !== undefined;
-      const blocked = inUse ? 'inUse' : pending ? 'unsettled' : undefined;
+      const resolveBlocked = () => {
+        if (inUse) return 'inUse';
+        if (pending) return 'unsettled';
+        return undefined;
+      };
+      const blocked = resolveBlocked();
       const title =
         label && label.length <= 256 && deps.acceptTitle?.(label) !== false ? label : undefined;
       return Object.freeze({
@@ -395,9 +407,10 @@ function activityPage(
 
 const changeActivity: SelectionSource['apply'] = (tx, project, action, ids, operationId, now) => {
   const source = action === 'move' ? sessionActivity : removedSessionActivity;
+  const activityId = sql`a.id`;
   // A restore must never prune an unrelated member in a damaged journal.
   if (
-    tx.get(sql`SELECT 1 FROM ${source} AS a WHERE ${inArray(sql`a.id`, ids)}
+    tx.get(sql`SELECT 1 FROM ${source} AS a WHERE ${inArray(activityId, ids)}
      AND ((SELECT count(*) FROM session_activity WHERE session_id=a.session_id)
        + (SELECT count(*) FROM removed_session_activity WHERE session_id=a.session_id)) > ${SESSION_ACTIVITY_LIMIT} LIMIT 1`)
   )

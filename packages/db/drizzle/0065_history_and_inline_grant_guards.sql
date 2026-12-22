@@ -5,7 +5,8 @@ CREATE INDEX `idx_route_unpriced_parent` ON `route_unpriced_grants` (`parent_ses
 -- No title, transcript or usage counters are read or changed.
 INSERT INTO session_names (session_id)
  SELECT a.id FROM agent_sessions a
- WHERE NOT EXISTS (SELECT 1 FROM session_names n WHERE n.session_id = a.id);
+ LEFT JOIN session_names n ON n.session_id = a.id
+ WHERE n.session_id IS NULL;
 --> statement-breakpoint
 -- Keep existing rows intact. SQLite's dynamic typing admits fractional
 -- counts and non-numeric timestamps under plain range checks. Validate all

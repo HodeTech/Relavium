@@ -182,6 +182,10 @@ function exclusive<T>(db: Db, operation: () => T): { value: T; connectionVerifie
 }
 
 export const ARCHIVABLE_RUNS = ['completed', 'failed', 'cancelled'] as const;
+export function isArchivableRun(status: string): boolean {
+  const eligible: readonly string[] = ARCHIVABLE_RUNS;
+  return eligible.includes(status);
+}
 const ARCHIVABLE_SESSIONS = ['ended', 'exported'] as const;
 const OWNER_BATCH_SIZE = 200;
 
@@ -221,18 +225,23 @@ function verifyIncompleteCosts(on: Db | TxDb, owners: Map<string, string>, block
     // An IN plus a three-column cursor rescans the same owner's earlier
     // rows on each page. Seek the tail and subsequent owners separately.
     const key: string | undefined = after?.ownerScopeSha256;
-    const page: RouteSpendAttempt[] =
-      after && owners.has(after.ownerScopeSha256)
-        ? select(
-            and(
-              eq(a.ownerScopeSha256, after.ownerScopeSha256),
-              sql`(${a.createdAt},${a.invocationId}) > (${after.createdAt},${after.invocationId})`,
-            ),
-          )
-            .orderBy(a.createdAt, a.invocationId)
-            .limit(64)
-            .all()
-        : [];
+    const readOwnerPage = () => {
+      const page: RouteSpendAttempt[] =
+        after && owners.has(after.ownerScopeSha256)
+          ? select(
+              and(
+                eq(a.ownerScopeSha256, after.ownerScopeSha256),
+                sql`(${a.createdAt},${a.invocationId}) > (${after.createdAt},${after.invocationId})`,
+              ),
+            )
+              .orderBy(a.createdAt, a.invocationId)
+              .limit(64)
+              .all()
+          : [];
+
+      return page;
+    };
+    const page = readOwnerPage();
     if (page.length < 64) {
       const later = [...owners.keys()].filter((owner) => key === undefined || owner > key);
       if (later.length)
@@ -396,17 +405,18 @@ export function createHistoryArchiveStore(
     // per owner keep each group below SQLite's portable variable limit.
     const sessions: string[] = [];
     const heldChats: string[] = [];
-    for (let offset = 0; offset < candidates.length; offset += OWNER_BATCH_SIZE) {
-      const batch = candidates.slice(offset, offset + OWNER_BATCH_SIZE);
-      const blocked = unsettledSessions(tx, batch);
-      for (const id of batch)
-        if (!blocked.has(id))
-          (sessionHeld(heldSessions, id, 'preview') ? heldChats : sessions).push(id);
-    }
+    const selectIdleSessions = () => {
+      for (let offset = 0; offset < candidates.length; offset += OWNER_BATCH_SIZE) {
+        const batch = candidates.slice(offset, offset + OWNER_BATCH_SIZE);
+        const blocked = unsettledSessions(tx, batch);
+        for (const id of batch)
+          if (!blocked.has(id))
+            (sessionHeld(heldSessions, id, 'preview') ? heldChats : sessions).push(id);
+      }
+    };
+    selectIdleSessions();
     const runCandidates = savedRuns
-      .filter(
-        (row) => ARCHIVABLE_RUNS.some((status) => status === row.status) && row.expiresAt === null,
-      )
+      .filter((row) => isArchivableRun(row.status) && row.expiresAt === null)
       .map(({ id }) => id);
     const pending = unsettledRuns(tx, runCandidates);
     const workflowRuns: string[] = [];
@@ -421,7 +431,7 @@ export function createHistoryArchiveStore(
       // Expiry changes eligibility without writing to SQLite.
       leaseDeadline: savedRuns.reduce(
         (deadline, row) =>
-          row.expiresAt !== null && ARCHIVABLE_RUNS.some((s) => s === row.status)
+          row.expiresAt !== null && isArchivableRun(row.status)
             ? Math.min(deadline, row.expiresAt)
             : deadline,
         Infinity,

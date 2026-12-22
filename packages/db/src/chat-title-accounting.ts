@@ -177,7 +177,7 @@ export function verifyTitleScope(tx: TxDb, sessionId: string, model: string, cla
     .innerJoin(agentSessions, eq(agentSessions.id, sessionNames.sessionId))
     .where(eq(sessionNames.sessionId, sessionId))
     .get();
-  if (!name || name.revision !== natural(expectedRevision)) return refuse();
+  if (name?.revision !== natural(expectedRevision)) return refuse();
   if (
     claim.purpose === 'automatic' &&
     (!live?.grant ||
@@ -200,33 +200,37 @@ function verifyAdmission(
 ) {
   const { sessionId, model } = receipt;
   verifyTitleScope(tx, sessionId, model, claim);
-  const a = agentSessions;
-  const root = tx
-    .select({
-      input: a.totalInputTokens,
-      output: a.totalOutputTokens,
-      cost: a.totalCostMicrocents,
-      conservative: a.totalConservativeMicrocents,
-      pending: a.usagePendingInvocations,
-      unknown: a.usageUnknownCalls,
-      taint: a.usageUnverified,
-      revision: a.usageMutationRevision,
-      ack: a.usageAckRevision,
-      deleted: a.deletedAt,
-      cwd: a.workingDir,
-      status: a.status,
-    })
-    .from(a)
-    .where(eq(a.id, sessionId))
-    .get();
-  if (
-    !root ||
-    root.deleted !== null ||
-    root.cwd !== claim.workingDir ||
-    root.status !== 'active' ||
-    root.pending !== ownPending
-  )
-    return refuse();
+  const admittedSession = () => {
+    const a = agentSessions;
+    const root = tx
+      .select({
+        input: a.totalInputTokens,
+        output: a.totalOutputTokens,
+        cost: a.totalCostMicrocents,
+        conservative: a.totalConservativeMicrocents,
+        pending: a.usagePendingInvocations,
+        unknown: a.usageUnknownCalls,
+        taint: a.usageUnverified,
+        revision: a.usageMutationRevision,
+        ack: a.usageAckRevision,
+        deleted: a.deletedAt,
+        cwd: a.workingDir,
+        status: a.status,
+      })
+      .from(a)
+      .where(eq(a.id, sessionId))
+      .get();
+    if (
+      root?.deleted !== null ||
+      root.cwd !== claim.workingDir ||
+      root.status !== 'active' ||
+      root.pending !== ownPending
+    )
+      return refuse();
+
+    return root;
+  };
+  const root = admittedSession();
   const tokens = natural(claim.limits.tokens);
   const usd = natural(claim.limits.usd);
   const totals = titleSubtotals(tx, sessionId);
@@ -242,52 +246,63 @@ function verifyAdmission(
   )
     throw new SessionUsageError('title_limit');
   if (tokens || usd) {
-    // A managed session update can leave perfectly valid coverage flags while
-    // its saved counters disagree with the model ledger. Compare both axes
-    // separately. Worker and other auxiliary usage may add extra observations.
-    let input = 0,
-      output = 0,
-      cache = 0,
-      calls = 0,
-      cost = 0;
-    const c = sessionCosts;
-    for (const row of tx
-      .select({
-        legacy: c.isLegacy,
-        input: c.inputTokens,
-        output: c.outputTokens,
-        read: c.cacheReadTokens,
-        written: c.cacheWriteTokens,
-        calls: c.callCount,
-        cost: c.costMicrocents,
-        unpriced: c.unpricedCalls,
-      })
-      .from(c)
-      .where(eq(c.sessionId, sessionId))
-      .all()) {
-      if (row.legacy) return refuse();
-      calls = natural(calls + natural(row.calls));
-      if (usd) {
-        if (row.unpriced !== 0) return refuse();
-        cost = natural(cost + natural(row.cost));
+    const recordedCharges = () => {
+      // A managed session update can leave perfectly valid coverage flags while
+      // its saved counters disagree with the model ledger. Compare both axes
+      // separately. Worker and other auxiliary usage may add extra observations.
+      let input = 0,
+        output = 0,
+        cache = 0,
+        calls = 0,
+        cost = 0;
+      const c = sessionCosts;
+      for (const row of tx
+        .select({
+          legacy: c.isLegacy,
+          input: c.inputTokens,
+          output: c.outputTokens,
+          read: c.cacheReadTokens,
+          written: c.cacheWriteTokens,
+          calls: c.callCount,
+          cost: c.costMicrocents,
+          unpriced: c.unpricedCalls,
+        })
+        .from(c)
+        .where(eq(c.sessionId, sessionId))
+        .all()) {
+        if (row.legacy) return refuse();
+        calls = natural(calls + natural(row.calls));
+        if (usd) {
+          if (row.unpriced !== 0) return refuse();
+          cost = natural(cost + natural(row.cost));
+        }
+        if (tokens) {
+          input = natural(input + natural(row.input));
+          output = natural(output + natural(row.output));
+          cache = natural(cache + natural(row.read) + natural(row.written));
+          if (!row.calls && (row.input || row.output || row.read || row.written)) return refuse();
+        }
       }
-      if (tokens) {
-        input = natural(input + natural(row.input));
-        output = natural(output + natural(row.output));
-        cache = natural(cache + natural(row.read) + natural(row.written));
-        if (!row.calls && (row.input || row.output || row.read || row.written)) return refuse();
-      }
-    }
-    if (automatic.calls + suggestion.calls > calls) return refuse();
-    if (usd && (cost !== root.cost || automatic.costMicrocents + suggestion.costMicrocents > cost))
-      return refuse();
-    if (
-      tokens &&
-      (!Number.isSafeInteger(input + output + cache) ||
-        natural(root.input) + automatic.input + suggestion.input > input ||
-        natural(root.output) + automatic.output + suggestion.output > output)
-    )
-      return refuse();
+
+      return { input, output, cache, calls, cost };
+    };
+    const { input, output, cache, calls, cost } = recordedCharges();
+    const verifyTotals = () => {
+      if (automatic.calls + suggestion.calls > calls) return refuse();
+      if (
+        usd &&
+        (cost !== root.cost || automatic.costMicrocents + suggestion.costMicrocents > cost)
+      )
+        return refuse();
+      if (
+        tokens &&
+        (!Number.isSafeInteger(input + output + cache) ||
+          natural(root.input) + automatic.input + suggestion.input > input ||
+          natural(root.output) + automatic.output + suggestion.output > output)
+      )
+        return refuse();
+    };
+    verifyTotals();
   }
   if (
     tokens &&
@@ -382,8 +397,7 @@ export function checkTitleHandoff(tx: TxDb, receipt: SessionUsageReceipt, claim:
     )
     .get();
   if (
-    !pending ||
-    pending.coverageState !== 'pending' ||
+    pending?.coverageState !== 'pending' ||
     pending.model !== receipt.model ||
     pending.dispatchId !== inv.dispatchId ||
     pending.round !== inv.round ||

@@ -73,13 +73,15 @@ async function loadCharges(
       ${tail} ${select} AND ${inArray(sql`owner_scope_sha256`, keys)}
       ${after ? sql`AND owner_scope_sha256>${after.owner}` : sql.empty()}
       ORDER BY owner, usage LIMIT ${OWNER_BATCH_SIZE}`);
-    for (const row of page) {
-      const id = owners.get(row.owner);
-      if (id === undefined) throw new SessionUsageError('history_invalid');
-      if (!row.usage || row.usage.length !== 64 || !Number.isSafeInteger(row.realized))
-        blocked.add(id);
-      else batch.get(id)?.outstanding.set(row.usage, row.realized);
-    }
+    const recordCharges = () => {
+      for (const row of page) {
+        const id = owners.get(row.owner);
+        if (id === undefined) throw new SessionUsageError('history_invalid');
+        if (row.usage?.length !== 64 || !Number.isSafeInteger(row.realized)) blocked.add(id);
+        else batch.get(id)?.outstanding.set(row.usage, row.realized);
+      }
+    };
+    recordCharges();
     if (page.length < OWNER_BATCH_SIZE) break;
     after = page.at(-1);
     await yieldToLoop();
@@ -144,11 +146,15 @@ async function loadEvents(
       ${tail} ${select} WHERE ${inArray(sql`run_id`, ids)}
       ${after ? sql`AND run_id>${after.id}` : sql.empty()}
       ORDER BY id, seq LIMIT ${EVENT_PAGE_SIZE}`);
-    for (const row of page) {
-      if (blocked.has(row.id)) continue;
-      const state = batch.get(row.id);
-      if (!state || !Number.isSafeInteger(row.seq) || !applyEvent(state, row)) blocked.add(row.id);
-    }
+    const applyPage = () => {
+      for (const row of page) {
+        if (blocked.has(row.id)) continue;
+        const state = batch.get(row.id);
+        if (!state || !Number.isSafeInteger(row.seq) || !applyEvent(state, row))
+          blocked.add(row.id);
+      }
+    };
+    applyPage();
     if (page.length < EVENT_PAGE_SIZE) break;
     after = page.at(-1);
   }
