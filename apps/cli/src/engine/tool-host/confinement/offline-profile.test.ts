@@ -129,6 +129,7 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
     expect(review.lines.join(' ')).toContain('even in Standard');
     expect(review.lines.map(scrubPopupText)).toEqual(review.lines);
     expect(review.lines).not.toContain('.env');
+    expect(review.lines).toContain('1 file - 24 bytes');
     expect(service.state()).toBe('off');
     await review.confirm(signal, admit);
     expect(service.state()).toBe('selected');
@@ -142,6 +143,20 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
     expect(execute).toHaveBeenCalledOnce();
     expect(execute.mock.calls[0]?.[0].files.map((item) => item.name)).toEqual(['main.ts']);
     expect(prepared?.execution).toMatchObject({ route: 'isolated', exitCode: 0 });
+  });
+  it('cannot save an enrollment that lost its owner while confirming the image', async () => {
+    const review = await service.review(false, signal);
+    const confirming = review.confirm(signal, admit);
+    service.close();
+    await expect(confirming).rejects.toThrow();
+    expect(build().state()).toBe('off');
+  });
+  it('keeps a pending withdrawal with its original owner', async () => {
+    await grant();
+    const review = await service.review(true, signal);
+    service.close();
+    await expect(review.confirm(signal, admit)).rejects.toThrow();
+    expect(build().state()).toBe('selected');
   });
   it('keeps the enrolled route mandatory across withdrawal and stale approval', async () => {
     await grant();
@@ -393,6 +408,7 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
     expect(fetch).not.toHaveBeenCalled();
     const ready = await service.packages?.('pnpm test', signal);
     await ready?.confirm(signal, admit);
+    expect(service.activity()[0]?.details).toContain('1 verified archive. No command started.');
     service.dropPackages();
     expect(service.activity()[0]?.title).toContain('discarded');
     const again = await service.packages?.('pnpm test', signal);
@@ -441,6 +457,11 @@ describe.skipIf(process.platform === 'win32')('offline project authority', () =>
       changes: [{ name: 'main.ts', text: 'formatted' }],
     });
     await settings().spawn('pnpm', ['run', 'format'], {}, {});
+    expect(service.activity()[0]?.details).toContain(
+      '1 file offered for review. No automatic writes.',
+    );
+    expect(service.activity()[0]?.details).not.toContain('');
+    expect(service.discard().lines).toContain('Discard 1 pending file?');
     const pending = service.change('1');
     await writeFile(join(workspace, 'main.ts'), 'newer');
     await expect(pending.confirm(signal, admit)).rejects.toThrow();

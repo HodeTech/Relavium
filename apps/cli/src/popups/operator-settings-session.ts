@@ -950,7 +950,7 @@ export function openOperatorSettings(
       id: 'check-command',
       label: 'Check a command',
       detail: 'Preview only',
-      enterVerb: 'enter command',
+      enterVerb: 'preview',
       effect: 'Check the saved preference without running a command or granting access.',
       ...(confinementState
         ? {

@@ -120,13 +120,11 @@ export function homeConfinementReadiness(
       return state && forNewChats(state);
     },
     ...(currentProject === undefined ? {} : { currentProject }),
-    ...(probe.offline
-      ? {
-          get offline() {
-            return probe.offline;
-          },
-        }
-      : {}),
+    // Keep this getter on the returned object. Spreading it would capture
+    // the first profile and leave Settings pointing at a retired owner.
+    get offline() {
+      return closed || unavailable ? undefined : probe.offline;
+    },
     ...(nodeSetup === undefined
       ? {}
       : {

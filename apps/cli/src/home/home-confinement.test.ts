@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { offlineProfile } from '../engine/tool-host/confinement/offline-profile.js';
 import type { ConfinementState } from '../engine/tool-host/confinement/state.js';
 import { readDoctorConfinement } from '../popups/doctor-confinement.js';
 import { homeConfinementReadiness } from './home-confinement.js';
@@ -25,6 +26,45 @@ function probe(state: ConfinementState) {
 }
 
 describe('Home confinement readiness for new chats', () => {
+  it('follows the active offline profile when Home applies a saved choice', async () => {
+    let preference: 'standard' | 'protected' | 'isolated' = 'standard';
+    const read = () => ({ commandIsolation: preference });
+    const createProfile = () =>
+      offlineProfile({
+        workspace: '/project',
+        home: '/home',
+        interactive: false,
+        fs: () => {
+          throw new Error('no project reads for a preference change');
+        },
+      });
+    const profiles: ReturnType<typeof createProfile>[] = [];
+    const home = homeConfinementReadiness('/project', read(), read, () => {
+      const offline = createProfile();
+      profiles.push(offline);
+      return {
+        ...probe(disabled),
+        offline,
+        close: async () => {
+          offline.close();
+          await Promise.resolve();
+        },
+      };
+    });
+    try {
+      expect(home.offline).toBe(profiles[0]);
+      preference = 'protected';
+      await home.refresh();
+      expect(home.offline === profiles[1]).toBe(true);
+      preference = 'isolated';
+      await home.refresh();
+      expect(home.offline === profiles[2]).toBe(true);
+    } finally {
+      await home.close();
+    }
+    expect(home.offline).toBeUndefined();
+  });
+
   it('warms once, rechecks both switches and retires replaced probes without losing a prior grant', async () => {
     let prefs: { nodeTestConfinement: boolean; confinement: 'auto' | 'off' } = {
       nodeTestConfinement: false,

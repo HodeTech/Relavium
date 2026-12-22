@@ -45,6 +45,10 @@ export interface OfflineReceipt {
   readonly cleanupMs: number;
 }
 
+function quantity(count: number, unit: string): string {
+  return String(count) + ' ' + unit + (count === 1 ? '' : 's');
+}
+
 // Refreshing tools or changing models cannot clear an unresolved command.
 // Keep the stop and the fact of enrollment, never packages or file proposals.
 const uncertain = new WeakSet<object>();
@@ -74,7 +78,7 @@ export function offlineProfile(options: OfflineOptions) {
   const events: { id: number; title: string; details: string[] }[] = [];
   let eventId = 0;
   function recordEvent(title: string, ...details: string[]) {
-    events.unshift({ id: ++eventId, title, details });
+    events.unshift({ id: ++eventId, title, details: details.filter(Boolean) });
     if (events.length > 32) events.pop();
   }
   function forget(reason?: string) {
@@ -231,13 +235,13 @@ export function offlineProfile(options: OfflineOptions) {
           recordEvent(
             'Packages ready for ' + command,
             'One reviewed batch. Relavium HTTPS GET to registry.npmjs.org on port 443.',
-            String(files.length) + ' verified archives. No command started.',
+            quantity(files.length, 'verified archive') + '. No command started.',
           );
           return 'Packages ready for one ' + command + ' within 5 minutes. Command not started.';
         } catch {
           recordEvent(
             'Package preparation stopped',
-            String(contacted) + ' registry requests attempted. No packages retained.',
+            quantity(contacted, 'registry request') + ' attempted. No packages retained.',
           );
           return contacted
             ? 'Download incomplete. The registry may have received requests. Nothing installed.'
@@ -264,7 +268,9 @@ export function offlineProfile(options: OfflineOptions) {
           'Withdraw offline access for this folder?',
           'New launches and pending transfers will stop. Running jobs can finish privately.',
         ],
-        confirm: async (_signal, admit) => {
+        confirm: async (cancel, admit) => {
+          cancel.throwIfAborted();
+          if (closed) throw refused();
           admit();
           record.save(seen, { ...seen, enabled: false });
           queue.clear();
@@ -309,7 +315,7 @@ export function offlineProfile(options: OfflineOptions) {
         'Private copy - subprocesses allowed - private loopback only. No host mounts. Scripts can read every listed file, including future edits.',
         'Up to 768 MiB and 128 processes. Setup takes extra time. Only the result status goes to the model. Review file changes separately in this chat. Other changes expire.',
         'Withdraw access here at any time. Review the list again if files change.',
-        String(original.files.length) + ' files - ' + String(original.bytes) + ' bytes',
+        quantity(original.files.length, 'file') + ' - ' + quantity(original.bytes, 'byte'),
         ...original.files.map((file) => file.name),
       ],
       confirm: async (cancel, admit) => {
@@ -324,7 +330,13 @@ export function offlineProfile(options: OfflineOptions) {
         )
           throw refused();
         await original.revalidate(cancel, project());
-        if (localEngine(home, root)?.identity !== engine.identity) throw refused();
+        cancel.throwIfAborted();
+        if (
+          closed ||
+          uncertain.has(observation) ||
+          localEngine(home, root)?.identity !== engine.identity
+        )
+          throw refused();
         admit();
         record.save(seen, {
           enabled: true,
@@ -419,8 +431,8 @@ export function offlineProfile(options: OfflineOptions) {
         'Input ' +
           digest(JSON.stringify(original.files)).slice(0, 12) +
           ' - ' +
-          String(original.files.length) +
-          ' files.',
+          quantity(original.files.length, 'file') +
+          '.',
         'Setup ' +
           String(Math.ceil(prepared + result.setupMs)) +
           ' ms, work ' +
@@ -430,7 +442,7 @@ export function offlineProfile(options: OfflineOptions) {
           ' ms.',
         'Private Linux job removed. Project access from Offline tools. Network limited to private loopback.',
         supplied ? 'Reviewed dependencies used once.' : 'Image dependencies only.',
-        String(count) + ' files offered for review. No automatic writes.',
+        quantity(count, 'file') + ' offered for review. No automatic writes.',
         result.omitted || count < result.changes.length ? 'Some files were omitted.' : '',
       );
       return {
@@ -487,7 +499,7 @@ export function offlineProfile(options: OfflineOptions) {
       if (!keys.length) throw refused();
       return {
         lines: [
-          'Discard ' + String(keys.length) + ' pending files?',
+          'Discard ' + quantity(keys.length, 'pending file') + '?',
           'Only the private proposals will be removed. Project files are unchanged.',
         ],
         confirm: async (_signal: AbortSignal, admit: () => void) => {
