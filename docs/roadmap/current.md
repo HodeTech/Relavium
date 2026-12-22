@@ -10,6 +10,11 @@
 > differences between the two are deliberate. `current.md` may override recommended ordering — it may **not**
 > redefine a security boundary, a scope line, or a milestone acceptance criterion.
 
+**Public repository · 2026-12-22.** The repository is public under its
+[existing license](../../LICENSE). The [open source review plan](phases/open-source-review.md)
+starts with the material already visible. D60 remains in effect pending
+a rights-holder decision. The review does not approve publication under D59.
+
 **Parallel planning and development · 2026-12-19.** [ADR-0252](../decisions/0252-allow-isolated-managed-development.md)
 permits [isolated Phase 5 client work](phases/phase-5-managed-inference.md#p00-08-isolated-development).
 The [real integration review](phases/phase-5-managed-inference.md#p00-07-real-integration)

@@ -18,6 +18,9 @@ critical path, and the cross-phase invariants that hold across every phase.
 
 - **[current.md](current.md)** — what is active **right now** and the immediate
   next concrete actions. Read this first to know where the project actually stands.
+- **[Public repository and open source review](phases/open-source-review.md)**
+  covers continued visibility, rights, external contributions and the
+  separate decision to recommend or publish a CLI package.
 - **[phases/](phases/)** — one file per phase; each is a self-contained unit of
   work with an H1, a `> Status:` line, a goal, scope (in / explicitly out), an
   ordered work breakdown with per-workstream acceptance, in-phase milestones,
