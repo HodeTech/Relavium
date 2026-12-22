@@ -117,7 +117,7 @@ def render(source, book, language, anchors):
             result.append(f'<div class="snippet command" dir="ltr"><div>{syntax}'
                           f'<button type="button" class="copy" aria-label="{copy}" title="{copy}">'
                           '<svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div>'
-                          f'<pre tabindex="0"><code>{escape(code)}</code></pre></div>')
+                          f'<pre><code>{escape(code)}</code></pre></div>')
             continue
         if block.startswith("## ") and "\n" not in block:
             if headings >= len(anchors):

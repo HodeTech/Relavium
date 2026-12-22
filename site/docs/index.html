@@ -131,7 +131,7 @@
 <article id="installation" data-page="installation" data-source="en/getting-started/installation.md"><div class="chapter">Getting started</div><h1 tabindex="-1">Install the CLI</h1>
 <p>Use <a href="https://nodejs.org/">Node.js</a> 22 or newer with npm. Install from a terminal under your usual user account. Shell examples use Bash or Zsh unless stated otherwise.</p>
 <h2 data-anchor="install-with-npm" tabindex="-1">Install with npm</h2>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>node --version
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>node --version
 npm --version
 npm install -g relavium
 relavium --version
@@ -139,10 +139,10 @@ relavium --help</code></pre></div>
 <p>Both installation methods use the <a href="https://www.npmjs.com/package/relavium">published npm package</a>. This guide follows development. Until the next release, some commands are available only in a <a href="#source">source build</a>. Look for <code>models</code> and <code>mcp</code> in help to check which interface you have.</p>
 <h2 data-anchor="install-with-bash" tabindex="-1">Install with Bash</h2>
 <p>If you have Bash and curl, you can use the website installer instead. The pipeline executes downloaded code. <a href="/install.sh">Review the script</a> before using it. It checks Node.js and npm and runs the same global installation. It never installs Node.js or asks for administrator access.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>curl -fsSL https://relavium.ai/install.sh | bash</code></pre></div>
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>curl -fsSL https://relavium.ai/install.sh | bash</code></pre></div>
 <p>On Windows with PowerShell, use the npm command above. If the shell cannot find <code>relavium</code>, reopen your terminal and check that npm&#x27;s global executable directory is on PATH. Use <code>command -v relavium</code> in Bash or <code>Get-Command relavium</code> in PowerShell.</p>
 <h2 data-anchor="open-a-practice-folder" tabindex="-1">Open a practice folder</h2>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>mkdir relavium-lab
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>mkdir relavium-lab
 cd relavium-lab
 relavium</code></pre></div>
 <p>Use a new folder outside an existing project. The development CLI opens <a href="#home">Home</a> in an interactive terminal. Exit with <code>/exit</code> before typing a shell command. The <a href="#first-run">sample</a> checks the engine. Run a saved example to check history too.</p>
@@ -157,7 +157,7 @@ relavium</code></pre></div>
 <ol><li>From Home type <code>/create</code> and use the arrows and Enter to choose <strong>First workflow</strong>.</li><li>Choose <strong>Inspect YAML</strong> and use <strong>Next page</strong> to look through the definition. Three steps carry the <code>text</code> input into a <code>message</code> field. Choose <strong>Back to review</strong>.</li><li>Select <strong>Save to project</strong>. Check the path <code>.relavium/workflows/first-workflow.relavium.yaml</code>. When the wait indicator clears, press Ctrl+Y to save. This creates missing project directories.</li><li>Select <strong>Run workflow</strong> on the saved screen. If you closed the popup, choose <strong>First workflow</strong> in <code>/run</code> on Home. Type <code>Hello</code> for <code>text</code> and press Enter. Review the summary and press Ctrl+Y to start.</li><li>On Home press Down at the empty prompt. Under <strong>Runs</strong> select <code>first-workflow</code> and press Enter. In <strong>History</strong>, move to the <code>output</code> row under <strong>Nodes</strong> and press Enter. Under <strong>Output</strong> check that <code>message</code> says <code>Hello</code>. Use Esc to return to Home and <code>/run</code> to try another input.</li></ol>
 <h2 data-anchor="save-a-second-example" tabindex="-1">Save a second example</h2>
 <p>In your <a href="#installation">practice folder</a>, save <a href="/hello.relavium.yaml" download>hello.relavium.yaml</a> or copy this text into a file with that exact name. Keep the indentation and the final <code>.yaml</code> extension.</p>
-<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>schema_version: &#x27;1.0&#x27;
+<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>schema_version: &#x27;1.0&#x27;
 workflow:
   id: hello-pipeline
   name: Hello pipeline
@@ -183,7 +183,7 @@ workflow:
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
 <p>You can run the file directly without importing it. Look for <code>outputs.out</code> in <code>run:completed</code>. Replace <code>RUN_ID</code> with the full <code>runId</code> from that line.</p>
 <p>Supply both inputs. Use a number from -999999 to 999999 for <code>times</code>. An explicit blank name (<code>who=</code>) on the command line gives <code>Hello, world!</code>. A value of <code>times=0</code> gives a count of <code>0</code>.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json
 relavium logs RUN_ID
 relavium list --runs</code></pre></div>
 <div class="adjacent"><a href="#installation"><small>← Previous</small>Install the CLI</a><a href="#home"><small>Next →</small>Navigate Home</a></div></article>
@@ -224,7 +224,7 @@ relavium list --runs</code></pre></div>
 <p>Use this path to try the development CLI before the next npm release. Install Git, Node.js (the repository pins Node 24 and requires at least 22.13.0), pnpm 9.12.3 and the <a href="https://github.com/HodeTech/Relavium/blob/main/apps/cli/native/fs-metadata/rust-toolchain.toml">pinned Rust toolchain</a> with your platform&#x27;s native build tools. See <a href="https://github.com/HodeTech/Relavium/blob/main/docs/runbooks/local-dev-setup.md">local setup</a>.</p>
 <h2 data-anchor="build-the-current-checkout" tabindex="-1">Build the current checkout</h2>
 <p>Start in the parent of the <a href="#installation">practice folder</a>. If you already have the source, start with the install step at its root. Review the code before running build scripts.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>git clone --branch development https://github.com/HodeTech/Relavium.git
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>git clone --branch development https://github.com/HodeTech/Relavium.git
 cd Relavium
 pnpm install --frozen-lockfile
 pnpm turbo run build --filter=relavium
@@ -232,12 +232,12 @@ node apps/cli/dist/index.js --help</code></pre></div>
 <p>Expect <code>models</code> and <code>mcp</code> in help. After updating the checkout, repeat the dependency installation and build.</p>
 <h2 data-anchor="use-the-same-commands-as-the-guide" tabindex="-1">Use the same commands as the guide</h2>
 <p>Create <code>relavium-lab</code> next to the repository if needed. From the repository root, define a temporary shortcut for this shell. In Bash or Zsh use the following.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>export RELAVIUM_CLI=&quot;$PWD/apps/cli/dist/index.js&quot;
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>export RELAVIUM_CLI=&quot;$PWD/apps/cli/dist/index.js&quot;
 relavium() { node &quot;$RELAVIUM_CLI&quot; &quot;$@&quot;; }
 cd ../relavium-lab
 relavium</code></pre></div>
 <p>For PowerShell use the equivalent below.</p>
-<div class="snippet command" dir="ltr"><div>powershell<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>$env:RELAVIUM_CLI = (Resolve-Path .\apps\cli\dist\index.js).Path
+<div class="snippet command" dir="ltr"><div>powershell<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>$env:RELAVIUM_CLI = (Resolve-Path .\apps\cli\dist\index.js).Path
 function relavium { node $env:RELAVIUM_CLI @args }
 Set-Location ..\relavium-lab
 relavium</code></pre></div>
@@ -253,10 +253,10 @@ relavium</code></pre></div>
 <p>A custom connection needs separate destination review. An imported draft can stay inactive until binding and credential requirements are met. See <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/provider-and-model-management.md">provider management</a>.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
 <p>For a fresh built-in Anthropic connection, if your secret manager already supplied <code>ANTHROPIC_API_KEY</code> in this shell, pipe it to standard input. Turn off shell tracing first. The variable here is read by your shell.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium provider add anthropic
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium provider add anthropic
 printf &#x27;%s\n&#x27; &quot;$ANTHROPIC_API_KEY&quot; | relavium provider set-key anthropic</code></pre></div>
 <p>Check the local registration and previous checks without requesting a paid test.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium provider list
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium provider list
 relavium provider checks
 relavium models</code></pre></div>
 <p>The OS keychain stores the key. If the keychain is unavailable, repair or unlock it. Keep the key out of prompts, configuration files and command arguments.</p>
@@ -277,7 +277,7 @@ relavium models</code></pre></div>
 <p>See <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/provider-and-model-management.md">model selection</a> and the <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/shared-core/signed-model-catalog.md">signed catalog</a>.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
 <p>Replace the uppercase names with exact IDs from your connection. Local inspection does not prove the endpoint works.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium models explain MODEL_ID --provider PROVIDER_ID
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium models explain MODEL_ID --provider PROVIDER_ID
 relavium catalog status --json
 relavium catalog verify</code></pre></div>
 <p>Use <code>relavium models refresh</code> for account listings. Use <code>relavium catalog update</code> for signed updates and <code>relavium catalog diff</code> to inspect differences. To clear the project default, run <code>relavium models default inherit --scope project</code> in that project.</p>
@@ -303,7 +303,7 @@ relavium catalog verify</code></pre></div>
 <p>On Home press Down. Under <strong>Attention required</strong>, open the budget row with Enter. Check the additional amount and node. Ctrl+Y approves the displayed amount for this execution. Ctrl+N aborts and fails the run. Esc leaves it pending. To override a built-in model price use <code>/pricing</code> on Home. Verify the unit rate against your account first.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
 <p>For a paused run inspect its recorded allowance. Only if you accept that precise charge allowance, replace each placeholder below. The CLI expects the recorded integer in microcents, unlike the chat settings field.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium status RUN_ID
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium status RUN_ID
 relavium budget resume RUN_ID --gate GATE_ID --approve-amount AMOUNT_IN_MICROCENTS</code></pre></div>
 <p>To decline, use <code>relavium budget resume RUN_ID --gate GATE_ID --abort</code> instead. This fails the run. Approval covers the recorded allowance and leaves the overall cap in force. If the quote is stale or unpriced, do not guess an amount. A <a href="#approvals">human approval</a> uses a different command.</p>
 <p>See <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/settings.md">settings</a> and <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/contracts/workflow-yaml-spec.md">workflow budgets</a>.</p>
@@ -356,7 +356,7 @@ relavium budget resume RUN_ID --gate GATE_ID --approve-amount AMOUNT_IN_MICROCEN
 <p>See <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/chat-session.md">chat behavior</a> and <a href="#privacy">local history</a>.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
 <p>At the shell replace <code>SESSION_ID</code> with the complete value from the list.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium chat list
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium chat list
 relavium chat resume SESSION_ID</code></pre></div>
 <p><code>relavium chat --continue</code> targets the latest session for this directory.</p>
 <div class="adjacent"><a href="#chat"><small>← Previous</small>Start a conversation</a><a href="#permissions"><small>Next →</small>Permissions and undo</a></div></article>
@@ -381,7 +381,7 @@ relavium chat resume SESSION_ID</code></pre></div>
 <p>A repository can suggest behavior through <code>AGENTS.md</code>, <code>AGENTS.local.md</code> or scoped rules. Read them as you would someone else&#x27;s code. Their text can reach the model. They cannot directly grant command access.</p>
 <h2 data-anchor="save-a-preference" tabindex="-1">Save a preference</h2>
 <p>Enter one of these in chat. The first is for this project. The second is available across projects.</p>
-<div class="snippet command" dir="ltr"><div>text<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>/remember Release notes here use British spelling.
+<div class="snippet command" dir="ltr"><div>text<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>/remember Release notes here use British spelling.
 /remember --global I prefer short summaries.</code></pre></div>
 <p>Open <code>/notes</code> to inspect project notes, global notes and proposed entries. Check the scope and source before accepting a suggestion. Compare any <strong>From your words</strong> quote with what you meant. Global proposals from the model wait for review. Delete outdated notes and start a fresh chat if previous context still contains the old guidance.</p>
 <h2 data-anchor="decide-what-belongs-where" tabindex="-1">Decide what belongs where</h2>
@@ -397,7 +397,7 @@ relavium chat resume SESSION_ID</code></pre></div>
 <p>In chat open <code>/skills</code>. Use Left and Right to browse <strong>Skills</strong>, <strong>Rules</strong>, <strong>Built-in</strong> and <strong>Import</strong>. Read the description and source. Enter uses a ready skill or starts its review. On Home, Enter inspects the source. In chat, use <code>d</code> to deactivate an active skill.</p>
 <h2 data-anchor="write-a-project-skill" tabindex="-1">Write a project skill</h2>
 <p>Save the following as <code>.agents/skills/release-check/SKILL.md</code> under the project. Match the folder name and the <code>name</code> field. The directory is <code>.agents</code>, separate from the agent YAML catalog.</p>
-<div class="snippet command" dir="ltr"><div>text<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>---
+<div class="snippet command" dir="ltr"><div>text<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>---
 name: release-check
 description: Check a release note against the supplied changes.
 ---
@@ -416,7 +416,7 @@ description: Check a release note against the supplied changes.
 <p>For a ready-made editor, choose <strong>Text reviewer agent</strong> when offered in <code>/create</code>. To try the file-based method below check that the same ID is not already in use before importing.</p>
 <h2 data-anchor="define-the-editor-in-a-file" tabindex="-1">Define the editor in a file</h2>
 <p>Save <code>editor.agent.yaml</code> in the practice folder. Use a short unique ID. The model ID is an example for replay. Check live availability in <a href="#models">Models</a>.</p>
-<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>id: editor
+<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>id: editor
 name: Release editor
 provider: anthropic
 model: claude-sonnet-4-6
@@ -429,7 +429,7 @@ tools: []</code></pre></div>
 <p>After verifying access to the model and account, press <code>c</code> on the agent detail. Check <code>/agent</code> and send “We added CSV export.” Verify the reply sticks to that fact. A live request may cost money. Before adding tools, review <a href="#permissions">permissions</a>. See the <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/contracts/agent-yaml-spec.md">agent YAML reference</a> for valid fields.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
 <p>To open the interactive wizard from the shell use <code>relavium create</code>. For a keyless test with the file above, save the following <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/agent-run-fixture.md">fixture</a> as <code>reply.json</code>. It supplies the model&#x27;s answer to the CLI.</p>
-<div class="snippet command" dir="ltr"><div>json<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>{
+<div class="snippet command" dir="ltr"><div>json<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>{
   &quot;schema_version&quot;: &quot;2.0&quot;,
   &quot;provider&quot;: &quot;anthropic&quot;,
   &quot;calls&quot;: [[
@@ -438,7 +438,7 @@ tools: []</code></pre></div>
   ]]
 }</code></pre></div>
 <p>Skip the first command if you imported from Home.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium import ./editor.agent.yaml
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium import ./editor.agent.yaml
 relavium list --agents
 printf &#x27;%s\n&#x27; &#x27;We added CSV export.&#x27; | relavium agent run editor --fixture ./reply.json</code></pre></div>
 <p>Expect <code>You can now export CSV files.</code> This verifies loading, the ID and response handling. Change the prompt and the recorded answer stays the same. The fixture cannot tell you how well a live model follows instructions.</p>
@@ -484,7 +484,7 @@ printf &#x27;%s\n&#x27; &#x27;We added CSV export.&#x27; | relavium agent run ed
 <p>Open <code>/library</code> to browse bundled, personal and temporary definitions. Selecting a bundled template prepares a private copy. <strong>Keep a copy in library</strong> is a separate decision. For saved project items use <code>/workflows</code> or <code>/agents</code> on Home. See <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/artifact-custody.md">draft handling</a> and <a href="#workflows">workflow examples</a>.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
 <p>To export a saved session to a separate working file, replace <code>SESSION_ID</code> with the complete ID.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium chat list
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium chat list
 relavium chat export SESSION_ID --out ./draft.relavium.yaml</code></pre></div>
 <div class="adjacent"><a href="#delegation"><small>← Previous</small>Delegate work to agents</a><a href="#projects"><small>Next →</small>Projects and files</a></div></article>
 <article id="projects" data-page="projects" data-source="en/workflows/projects.md"><div class="chapter">Workflows</div><h1 tabindex="-1">Projects and files</h1>
@@ -500,7 +500,7 @@ relavium chat export SESSION_ID --out ./draft.relavium.yaml</code></pre></div>
 <p>User preferences live in <code>~/.relavium/config.toml</code>. A project can have <code>.relavium/workspace.toml</code> and <code>.relavium/project.toml</code>. Some settings belong only to the operator. Check <code>/settings install</code> and the <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/contracts/config-spec.md">configuration reference</a> before editing. Keep credentials out of these files.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
 <p>For a fresh project you can also use these commands.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium init
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium init
 relavium import ./hello.relavium.yaml
 relavium list
 relavium run hello-pipeline --input who=Ada --input times=3 --json
@@ -511,7 +511,7 @@ relavium export hello-pipeline --out ./copy.relavium.yaml</code></pre></div>
 <p>A workflow connects nodes with directed edges. For release notes, give the writer the facts and the reviewer both the facts and the draft. That way the second agent has evidence it can check independently.</p>
 <h2 data-anchor="save-the-definition" tabindex="-1">Save the definition</h2>
 <p>Save <code>release-note.relavium.yaml</code>. The two agents are defined inside this file. The model IDs are examples. Choose <a href="#models">available models and providers</a> for both roles before running. Each agent may use a different model.</p>
-<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>schema_version: &#x27;1.0&#x27;
+<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>schema_version: &#x27;1.0&#x27;
 workflow:
   id: release-note
   name: Release note
@@ -552,12 +552,12 @@ workflow:
 <p>In Home open <code>/import</code>, enter <code>./release-note.relavium.yaml</code> and approve the destination. Use <code>/run</code> and select <strong>Release note</strong>. For <code>changes</code> enter <code>CSV export and persistent filters</code>. Review before starting with Ctrl+Y. The workflow contacts the configured providers and can incur charges. For a model-free exercise use <a href="#parallel">parallel transforms</a>.</p>
 <p>Read the final output. Does it mention both changes without inventing a speed increase? Use <code>/workflows</code> then <code>h</code> to locate the first step that introduced a mistake. A successful run proves the steps completed. Review factual accuracy separately. Add <a href="#approvals">an approval gate</a> before relying on a draft.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium run ./release-note.relavium.yaml --input &#x27;changes=CSV export and persistent filters&#x27; --json</code></pre></div>
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium run ./release-note.relavium.yaml --input &#x27;changes=CSV export and persistent filters&#x27; --json</code></pre></div>
 <div class="adjacent"><a href="#projects"><small>← Previous</small>Projects and files</a><a href="#parallel"><small>Next →</small>Parallel steps and branching</a></div></article>
 <article id="parallel" data-page="parallel" data-source="en/workflows/parallel.md"><div class="chapter">Workflows</div><h1 tabindex="-1">Parallel steps and branching</h1>
 <p>Use parallel paths for independent work over the same inputs. To see how merging works without a model, calculate a regular and discounted price. Save this file as <code>compare.relavium.yaml</code>.</p>
 <h2 data-anchor="split-and-merge" tabindex="-1">Split and merge</h2>
-<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>schema_version: &#x27;1.0&#x27;
+<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>schema_version: &#x27;1.0&#x27;
 workflow:
   id: compare
   name: Compare prices
@@ -581,7 +581,7 @@ workflow:
 <p>Look for <code>regular</code> equal to 50 and <code>sale</code> equal to 40 in the result. Change the multiplier to <code>0.9</code>. The same input should now produce 45 for the sale. A merge using <code>first</code> selects the first declared branch, independent of completion order.</p>
 <h2 data-anchor="when-only-one-path-should-run" tabindex="-1">When only one path should run</h2>
 <p>Use a <code>condition</code> to apply a discount only to prices of 50 or more. Save this definition as <code>pricing.relavium.yaml</code>. The expression returns a boolean, so the matching <code>when</code> value is an unquoted <code>true</code>. If nothing matches, the <code>default</code> branch runs.</p>
-<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>schema_version: &#x27;1.0&#x27;
+<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>schema_version: &#x27;1.0&#x27;
 workflow:
   id: pricing
   name: Apply discount
@@ -612,7 +612,7 @@ workflow:
 <p><strong>Run from the brief again</strong> opens a report. Read or copy the brief. Return to chat, edit the brief there and submit it as a new request.</p>
 <p>To save a fixed team, wait for the chat to be idle outside Plan mode. In Activity open the revision you want, press Esc once and choose <strong>Save a fixed workflow</strong> if available. Return to the same chat and type <code>Save fixed workflow</code> as the next message. Check the proposed file before approving it. From Home use <code>/run</code> with a fresh goal and task instructions. Confirm separately. The saved team is fixed and skips discovery.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium run ./compare.relavium.yaml --input price=50 --json
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium run ./compare.relavium.yaml --input price=50 --json
 relavium run ./pricing.relavium.yaml --input price=49 --json
 relavium run ./pricing.relavium.yaml --input price=50 --json</code></pre></div>
 <div class="adjacent"><a href="#workflows"><small>← Previous</small>Write a multi-agent workflow</a><a href="#approvals"><small>Next →</small>Pause for human approval</a></div></article>
@@ -620,7 +620,7 @@ relavium run ./pricing.relavium.yaml --input price=50 --json</code></pre></div>
 <p>A human gate is a checkpoint in a workflow. The following exercise records a decision about a note. It makes no model request and publishes nothing.</p>
 <h2 data-anchor="save-an-approval-step" tabindex="-1">Save an approval step</h2>
 <p>Save <code>review.relavium.yaml</code> in your practice folder.</p>
-<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>schema_version: &#x27;1.0&#x27;
+<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>schema_version: &#x27;1.0&#x27;
 workflow:
   id: review-note
   name: Review a release note
@@ -642,12 +642,12 @@ workflow:
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
 <p>To find a pending decision, follow these steps.</p>
 <p>Run the commands separately in a shell. The first exits with code <code>3</code> on purpose. Scripts using automatic exit on error must handle it.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium run ./review.relavium.yaml --input &#x27;note=CSV export&#x27; --json
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium run ./review.relavium.yaml --input &#x27;note=CSV export&#x27; --json
 relavium gate list --json</code></pre></div>
 <p>Find <code>human_gate:paused</code>, check the text and copy both <code>runId</code> and <code>gateId</code>. The later <code>run:paused</code> records the suspension. In an interactive run without <code>--json</code> you can answer inline. Home also surfaces pending decisions for this directory.</p>
 <p><strong>Resolve exactly one gate</strong></p>
 <p>Use the same local history. Replace both identifiers. Only approve after checking the displayed request.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium gate RUN_ID --gate GATE_ID --approve --json</code></pre></div>
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium gate RUN_ID --gate GATE_ID --approve --json</code></pre></div>
 <p>Expect <code>run:completed</code> with <code>decision</code> equal to <code>approved</code> in the result. To practice rejection, start a new run and use its new IDs with <code>--reject --comment &quot;Needs evidence&quot;</code> in place of <code>--approve</code>. If several gates are pending, specify which one. Keep the gate ID even on retries so a later question cannot be answered accidentally.</p>
 <p>For an input gate, use <code>--input</code> with nonsecret data. For an allowance, follow <a href="#costs">budget recovery</a>. See <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/commands.md">gate commands</a>.</p>
 <div class="adjacent"><a href="#parallel"><small>← Previous</small>Parallel steps and branching</a><a href="#runs"><small>Next →</small>Monitor and recover runs</a></div></article>
@@ -667,7 +667,7 @@ relavium gate list --json</code></pre></div>
 <p>Read the earliest failure and inspect any file changes or remote work. An uncertain tool result, pending media job or unconfirmed cost can mean work already happened. Check the destination or original account first. A new run can repeat effects. A gate decision resumes recorded work, even if the YAML has since been edited.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
 <p>Replace <code>RUN_ID</code> with a full identifier. Use the last command to watch an active run. <code>relavium status</code> without an ID lists active and paused work.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium list --runs
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium list --runs
 relavium status RUN_ID
 relavium logs RUN_ID --failed
 relavium logs RUN_ID --follow</code></pre></div>
@@ -701,7 +701,7 @@ relavium logs RUN_ID --follow</code></pre></div>
 <p>Auto use of network tools needs separate approval and can change remote data. Open <code>/permissions</code>, press <code>m</code> and choose <strong>Manage in /mcp</strong>. <strong>Stop Auto use</strong> leaves the attachment. <strong>Detach tools</strong> blocks future use through that attachment. Disabling, removing the registration and deleting a credential are separate. To withdraw a local launch approval, use <strong>This device</strong> → <strong>Local program approvals</strong>, open the entry and choose <strong>Forget approval on this device</strong>. Check the exact program and confirm. This affects future matching starts across projects.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
 <p>The example URL is a placeholder for a dry run. Use your own registered <code>SERVER</code> and discovered <code>TOOL_ID</code> for the last two commands in an interactive terminal.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium mcp list
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium mcp list
 relavium mcp add docs-demo --transport http --url https://docs.example.com/mcp --dry-run
 relavium mcp test SERVER
 relavium mcp attach SERVER --scope project --tool TOOL_ID</code></pre></div>
@@ -717,7 +717,7 @@ relavium mcp attach SERVER --scope project --tool TOOL_ID</code></pre></div>
 <p>Both Home and chat offer <code>/permissions</code>, <code>/models</code>, <code>/mode</code>, <code>/workflows</code>, <code>/notes</code>, <code>/skills</code>, <code>/mcp</code>, <code>/doctor</code>, <code>/create</code>, <code>/author</code>, <code>/library</code> and <code>/settings</code>. Actions depend on the current screen. For example, <code>/mode</code> on Home sets the starting mode. In chat, <code>/mode plan</code> switches the current conversation to Plan. Use <code>/resume</code> on Home or inside a chat started there.</p>
 <p>To search for a preference open <a href="#settings">settings</a> and press <code>/</code>. For keys see <a href="#home">Home</a> and <a href="#chat">chat</a>.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium --help
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium --help
 relavium chat --help
 relavium provider --help
 relavium models --help
@@ -730,7 +730,7 @@ relavium gate --help</code></pre></div>
 <p>First inspect the workflow from <code>/workflows</code> on Home and run it with sample data. For unattended jobs use explicit commands. A CI runner needs the intended CLI build, workflow files and any referenced agents.</p>
 <h2 data-anchor="capture-structured-results" tabindex="-1">Capture structured results</h2>
 <p>Use the saved <a href="#first-run">hello.relavium.yaml example</a> in your practice folder. Choose a fresh output path each time. For <code>run --json</code>, parse each stdout line as a JSON record and keep stderr separate. Help and version requests still print text. Redirection or CI selects plain output for human commands. <code>--quiet</code> can hide progress while keeping warnings and results. Combining it with <code>--verbose</code> exits with code <code>2</code>.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>result=0
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>result=0
 relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json &gt; events.ndjson || result=$?
 case &quot;$result&quot; in
   0) tail -n 1 events.ndjson ;;
@@ -742,7 +742,7 @@ esac</code></pre></div>
 <h2 data-anchor="choose-a-single-turn-command" tabindex="-1">Choose a single-turn command</h2>
 <p>The first example can contact a provider and stores a resumable chat. The second uses the <a href="#agents">editor and fixture</a> and does not save a chat transcript. In <code>-p</code> a leading slash, <code>@</code> or <code>!</code> is literal text.</p>
 <p><code>chat -p</code> treats <code>/rename</code> literally, disables MCP and refuses agent-declared stdio servers. A token limit can stop it before sending with exit <code>2</code>. <code>--allow-mcp-stdio</code> is for eligible commands such as <code>agent run</code>.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>printf &#x27;%s\n&#x27; &#x27;Summarize this fact: CSV export is available.&#x27; | relavium chat -p -
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>printf &#x27;%s\n&#x27; &#x27;Summarize this fact: CSV export is available.&#x27; | relavium chat -p -
 printf &#x27;%s\n&#x27; &#x27;We added CSV export.&#x27; | relavium agent run editor --fixture ./reply.json</code></pre></div>
 <h2 data-anchor="protect-inputs-and-handle-failures" tabindex="-1">Protect inputs and handle failures</h2>
 <p>When <a href="#diagnose-mode">Diagnose mode</a> is active, new commands under the same operator home can write private local records, including commands started by a script. Check the scope before sharing a machine. When finished, open <code>/settings diagnostics</code> and choose <strong>Stop and save</strong>.</p>
@@ -773,14 +773,14 @@ printf &#x27;%s\n&#x27; &#x27;We added CSV export.&#x27; | relavium agent run ed
 <ol><li>On Home or between chat turns, press Ctrl+P to open <a href="#settings">Settings</a> without losing your draft. Choose <strong>Diagnostics</strong>. You can also press <code>/</code> inside Settings and search for <code>logs</code>. From an empty prompt use <code>/settings diagnostics</code>.</li><li>Open <strong>Log folder</strong> and <strong>Show full location</strong>. The default is <code>~/.relavium/diagnostics/</code>. To change it, choose <strong>Choose local parent</strong> and enter the absolute path of an existing private folder. New logs go in its <code>.relavium-diagnostics/</code> subfolder. If verification fails, correct the path or press Esc and choose <strong>Use default folder</strong>.</li><li><strong>Write every</strong> defaults to 10 seconds. Choose another interval from 1 to 300 seconds if needed. <strong>Stop after</strong> defaults to 30 minutes. You can also choose 15 or 60 minutes or <strong>Until stopped</strong>. Review each change. Read all pages with Page Down, press Enter and use Ctrl+Y once the confirmation is ready. Changing preferences while Off leaves recording off.</li><li>Select <strong>Diagnose mode</strong>. Check the full destination, deadline and scope. This CLI and new commands under your operator home, including scripts and other projects, can record. Other commands already running stay out. Confirm only if that scope is appropriate.</li><li>Look for <strong>Stop and save</strong> and the recording status. Esc returns to the previous screen. Close Settings to resume editing your draft. A restart keeps the same deadline. A shorter limit counts from the original start and can stop recording immediately. <strong>Until stopped</strong> continues across restarts.</li></ol>
 <h2 data-anchor="try-a-safe-example" tabindex="-1">Try a safe example</h2>
 <p>Use another terminal with the same development build and operator home. In a new empty folder, make sure the example file is absent. Run this command once.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium --json run FAILED_SAMPLE.yaml</code></pre></div>
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium --json run FAILED_SAMPLE.yaml</code></pre></div>
 <p>Expect exit code 2. The CLI cannot start the missing workflow. Return to <strong>Diagnostics</strong> in your first terminal. The second command saved its own event on exit. The first terminal can still show zero pending events.</p>
 <p>A pending count means this CLI has events waiting to be saved. Choose <strong>Save now</strong> to write them sooner. <strong>Retry write</strong> retries only the local save. Before repeating an actual request, check whether it was delivered, charged or changed files. An unknown outcome may mean it already took effect.</p>
 <p>Select <strong>Stop and save</strong>. Check the local counts for saved, lost and unconfirmed events and the separate message about stopping for the operator home. Other commands may lose pending events. If stopping is unconfirmed, press Enter or Esc to return to Diagnostics. The state refreshes. If <strong>Stop and save</strong> is still available, try it again.</p>
 <h2 data-anchor="review-one-incident-while-off" tabindex="-1">Review one incident while Off</h2>
 <ol><li>Open <strong>Review logs</strong>. Select the recording by time. Use <strong>Other folders</strong> for an earlier destination. Look for the last error or choose an event. For the example, look for <strong>Start command</strong>.</li><li>Leave <strong>Include environment</strong> at <strong>No</strong> to omit CLI version, Node version and operating system. Choose <strong>Preview this incident</strong> for one event. For more context, choose <strong>Include related attempts</strong> when available to see events linked to that operation. <strong>Include nearby events</strong> shows up to 12 events from this recording within 30 seconds on either side. Some may be unrelated.</li><li>Check the number of events, gaps, omitted items, exact local path and byte count. <strong>Time unknown</strong> means the report could not establish the elapsed time. <strong>Delivery unknown</strong> means the request may have reached its destination. Page through the entire report. Press Esc to cancel. To save a separate private copy, press Enter and confirm with a fresh Ctrl+Y. Check the receipt for the saved path.</li></ol>
 <p>A sample with one event looks like this.</p>
-<div class="snippet command" dir="ltr"><div>text<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>Relavium support report
+<div class="snippet command" dir="ltr"><div>text<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>Relavium support report
 Environment omitted
 1 event · 0 other valid events omitted
 No known gaps in the saved rows.
@@ -813,7 +813,7 @@ Check existing work before repeating an operation.</code></pre></div>
 <p>Open <code>/workflows</code> and inspect invalid files. Check UTF-8, indentation, IDs, references and input types. Import a file saved outside the catalog. For an unfinished run check <strong>Attention required</strong>, then History. Inspect pending decisions, media jobs and their original account.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">From the shell</h2>
 <p>If you can reproduce the failure safely, <a href="#diagnose-mode">record the problem</a> and inspect one incident. Review any existing effects before repeating a command.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium --help
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Copy code" title="Copy code"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium --help
 relavium status
 relavium gate list
 relavium logs RUN_ID --failed</code></pre></div>
@@ -871,7 +871,7 @@ relavium logs RUN_ID --failed</code></pre></div>
 <article id="tr-installation" data-page="installation" data-source="tr/getting-started/installation.md"><div class="chapter">Başlarken</div><h1 tabindex="-1">CLI kurulumu</h1>
 <p>npm ile birlikte <a href="https://nodejs.org/">Node.js</a> 22 veya daha yeni bir sürüm kullanın. Terminali kendi kullanıcı hesabınızla açın. Aksi belirtilmedikçe kabuk örnekleri Bash veya Zsh içindir.</p>
 <h2 data-anchor="install-with-npm" tabindex="-1">npm ile kurun</h2>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>node --version
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>node --version
 npm --version
 npm install -g relavium
 relavium --version
@@ -879,10 +879,10 @@ relavium --help</code></pre></div>
 <p>İki kurulum yöntemi de <a href="https://www.npmjs.com/package/relavium">npm&#x27;de yayımlanan paketi</a> kullanır. Bu kılavuz güncel geliştirme sürümünü anlatır. Bir sonraki yayına kadar bazı komutlar yalnızca <a href="#source">kaynaktan derlediğiniz sürümde</a> bulunur. Hangi arayüzü kullandığınızı anlamak için yardımda <code>models</code> ve <code>mcp</code> komutlarını arayın.</p>
 <h2 data-anchor="install-with-bash" tabindex="-1">Bash ile kurun</h2>
 <p>Bash ve curl varsa sitenin kurulum betiğini de kullanabilirsiniz. Aşağıdaki komut indirdiği kodu çalıştırır. Kullanmadan önce <a href="/install.sh">betiği inceleyin</a>. Betik Node.js ve npm&#x27;i kontrol eder ve aynı genel kurulumu yapar. Node.js kurmaz ve yönetici yetkisi istemez.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>curl -fsSL https://relavium.ai/install.sh | bash</code></pre></div>
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>curl -fsSL https://relavium.ai/install.sh | bash</code></pre></div>
 <p>Windows&#x27;ta PowerShell kullanıyorsanız yukarıdaki npm komutunu seçin. Kabuk <code>relavium</code> komutunu bulamıyorsa terminali yeniden açın ve npm&#x27;in genel komut dizininin PATH içinde olduğunu doğrulayın. Bash&#x27;te <code>command -v relavium</code>, PowerShell&#x27;de <code>Get-Command relavium</code> kullanın.</p>
 <h2 data-anchor="open-a-practice-folder" tabindex="-1">Deneme klasörü açın</h2>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>mkdir relavium-lab
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>mkdir relavium-lab
 cd relavium-lab
 relavium</code></pre></div>
 <p>Mevcut projelerin dışında yeni bir klasör kullanın. Geliştirme sürümü etkileşimli terminalde <a href="#home">Home</a> ekranını açar. Kabuk komutu yazmadan önce <code>/exit</code> ile çıkın. <a href="#first-run">Örnek</a> motoru sınar. Geçmişi de sınamak için kaydettiğiniz bir iş akışını çalıştırın.</p>
@@ -897,7 +897,7 @@ relavium</code></pre></div>
 <ol><li>Home’da <code>/create</code> yazın. Yön tuşları ve Enter ile <strong>First workflow</strong> seçin.</li><li><strong>Inspect YAML</strong> ile tanımı açın. <strong>Next page</strong> ile ilerleyin. Üç adım <code>text</code> girdisini bir <code>message</code> alanına aktarır. <strong>Back to review</strong> ile geri dönün.</li><li><strong>Save to project</strong> seçin. <code>.relavium/workflows/first-workflow.relavium.yaml</code> yolunu kontrol edin. Onay satırında bekleme uyarısı kalkınca Ctrl+Y ile kaydedin. Eksik proje dizinleri oluşturulur.</li><li>Kayıt ekranında <strong>Run workflow</strong> seçin. Pencereyi kapattıysanız Home’da <code>/run</code> ile <strong>First workflow</strong> seçin. <code>text</code> alanına <code>Merhaba</code> yazıp Enter’a basın. Özeti okuyup Ctrl+Y ile başlatın.</li><li>Home’da boş giriş alanında aşağı oka basın. <strong>Runs</strong> altında <code>first-workflow</code> satırını seçip Enter’a basın. <strong>History</strong> ekranında <strong>Nodes</strong> altında <code>output</code> satırına inip Enter’a basın. <strong>Output</strong> bölümünde <code>message</code> alanının değeri <code>Merhaba</code> olmalı. Tekrar çalıştırmak için Esc ile geri dönüp Home’da <code>/run</code> kullanın.</li></ol>
 <h2 data-anchor="save-a-second-example" tabindex="-1">İkinci örneği kaydedin</h2>
 <p><a href="#installation">Deneme klasörünüze</a> <a href="/hello.relavium.yaml" download>hello.relavium.yaml</a> dosyasını kaydedin veya aşağıdaki metni aynı adlı bir dosyaya kopyalayın. Girintileri ve <code>.yaml</code> uzantısını koruyun.</p>
-<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>schema_version: &#x27;1.0&#x27;
+<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>schema_version: &#x27;1.0&#x27;
 workflow:
   id: hello-pipeline
   name: Hello pipeline
@@ -923,7 +923,7 @@ workflow:
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
 <p>Dosyayı içe aktarmadan da çalıştırabilirsiniz. <code>run:completed</code> satırında <code>outputs.out</code> değerine bakın. <code>RUN_ID</code> yerine aynı satırdaki tam <code>runId</code> değerini yazın.</p>
 <p>Her iki girdiyi de belirtin. <code>times</code> için -999999 ile 999999 arasında bir sayı girin. Komut satırında boş bir ad (<code>who=</code>) için <code>Hello, world!</code> yazılır. <code>times=0</code> geçerlidir ve sonuç <code>0</code> olur.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json
 relavium logs RUN_ID
 relavium list --runs</code></pre></div>
 <div class="adjacent"><a href="#installation"><small>← Önceki</small>CLI kurulumu</a><a href="#home"><small>Sonraki →</small>Ana ekranı kullanma</a></div></article>
@@ -964,7 +964,7 @@ relavium list --runs</code></pre></div>
 <p>Bir sonraki npm yayınından önce güncel CLI’yi denemek için bu yolu kullanın. Git, Node.js (depo Node 24&#x27;ü sabitler, alt sınır 22.13.0), pnpm 9.12.3, <a href="https://github.com/HodeTech/Relavium/blob/main/apps/cli/native/fs-metadata/rust-toolchain.toml">depoda belirtilen Rust araç zinciri</a> ve platformunuzun derleme araçlarını kurun. Ayrıntılar <a href="https://github.com/HodeTech/Relavium/blob/main/docs/runbooks/local-dev-setup.md">yerel kurulum rehberindedir</a>.</p>
 <h2 data-anchor="build-the-current-checkout" tabindex="-1">Güncel kodu derleyin</h2>
 <p><a href="#installation">Deneme klasörünün</a> bir üst dizininde başlayın. Kaynak zaten elinizdeyse depo kökünde bağımlılık kurulumundan devam edin. Derleme betiklerini çalıştırmadan önce kodu inceleyin.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>git clone --branch development https://github.com/HodeTech/Relavium.git
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>git clone --branch development https://github.com/HodeTech/Relavium.git
 cd Relavium
 pnpm install --frozen-lockfile
 pnpm turbo run build --filter=relavium
@@ -972,12 +972,12 @@ node apps/cli/dist/index.js --help</code></pre></div>
 <p>Yardımda <code>models</code> ve <code>mcp</code> komutlarını görmelisiniz. Kaynak kodu güncellediğinizde bağımlılık kurulumunu ve derlemeyi tekrarlayın.</p>
 <h2 data-anchor="use-the-same-commands-as-the-guide" tabindex="-1">Kılavuzdaki komutları kullanın</h2>
 <p>Gerekirse deponun yanında <code>relavium-lab</code> klasörünü oluşturun. Depo kökünden, açık olan kabuk için geçici bir kısayol tanımlayın. Bash veya Zsh kullanıyorsanız şu komutları çalıştırın.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>export RELAVIUM_CLI=&quot;$PWD/apps/cli/dist/index.js&quot;
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>export RELAVIUM_CLI=&quot;$PWD/apps/cli/dist/index.js&quot;
 relavium() { node &quot;$RELAVIUM_CLI&quot; &quot;$@&quot;; }
 cd ../relavium-lab
 relavium</code></pre></div>
 <p>PowerShell kullanıyorsanız aşağıdaki karşılığını çalıştırın.</p>
-<div class="snippet command" dir="ltr"><div>powershell<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>$env:RELAVIUM_CLI = (Resolve-Path .\apps\cli\dist\index.js).Path
+<div class="snippet command" dir="ltr"><div>powershell<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>$env:RELAVIUM_CLI = (Resolve-Path .\apps\cli\dist\index.js).Path
 function relavium { node $env:RELAVIUM_CLI @args }
 Set-Location ..\relavium-lab
 relavium</code></pre></div>
@@ -993,10 +993,10 @@ relavium</code></pre></div>
 <p>Özel bağlantı için hedefi ayrıca inceleyin. İçe aktarılan taslak, bağlantı onayı ve kimlik bilgileri tamamlanana kadar etkinleşmeyebilir. <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/provider-and-model-management.md">Sağlayıcı yönetimine</a> bakın.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
 <p>Yeni bir yerleşik Anthropic bağlantısı için gizli bilgi yöneticiniz bu kabukta <code>ANTHROPIC_API_KEY</code> değişkenini ayarladıysa değerini standart girdiden iletin. Önce kabukta komut izlemeyi kapatın. Bu örnekte değişkeni kabuk okur.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium provider add anthropic
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium provider add anthropic
 printf &#x27;%s\n&#x27; &quot;$ANTHROPIC_API_KEY&quot; | relavium provider set-key anthropic</code></pre></div>
 <p>Ücretli test istemeden yerel kaydı ve önceki kontrolleri inceleyin.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium provider list
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium provider list
 relavium provider checks
 relavium models</code></pre></div>
 <p>Anahtar işletim sisteminin anahtarlığında tutulur. Anahtarlığa erişilemiyorsa kilidini açın veya erişimi düzeltin. Anahtarı mesajlara, ayar dosyalarına veya komut argümanlarına yazmayın.</p>
@@ -1017,7 +1017,7 @@ relavium models</code></pre></div>
 <p><a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/provider-and-model-management.md">Model seçimi</a> ve <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/shared-core/signed-model-catalog.md">imzalı katalog</a> başvurularına bakın.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
 <p>Büyük harfli alanlara bağlantınızdaki tam kimlikleri girin. Yerel inceleme sunucunun çalıştığını kanıtlamaz.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium models explain MODEL_ID --provider PROVIDER_ID
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium models explain MODEL_ID --provider PROVIDER_ID
 relavium catalog status --json
 relavium catalog verify</code></pre></div>
 <p>Hesap listelerini yenilemek için <code>relavium models refresh</code> kullanın. İmzalı kataloğu güncellemek için <code>relavium catalog update</code>, farkları görmek için <code>relavium catalog diff</code> kullanın. Projenin model tercihini kaldırmak istiyorsanız proje dizininde <code>relavium models default inherit --scope project</code> çalıştırın.</p>
@@ -1043,7 +1043,7 @@ relavium catalog verify</code></pre></div>
 <p>Home’da aşağı oka basın. <strong>Attention required</strong> bölümünden bütçe bekleyen çalıştırmayı Enter ile açın. Ek tutarı ve düğümü inceleyin. Ctrl+Y bu yürütme için gösterilen tutarı onaylar. Ctrl+N çalıştırmayı iptal ederek başarısız sonlandırır. Esc kararı beklemede bırakır. Yerleşik bir modelin fiyatını değiştirmek için Home’da <code>/pricing</code> açın. Önce hesabınızdaki birim fiyatı doğrulayın.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
 <p>Kaydedilmiş ek harcama iznini inceleyin. Yalnızca tam olarak bu tutarı kabul ediyorsanız aşağıdaki alanları doldurun. Sohbet ayarlarında dolar girilirken bu komut kayıtta görünen mikro sent cinsinden tam sayıyı bekler.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium status RUN_ID
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium status RUN_ID
 relavium budget resume RUN_ID --gate GATE_ID --approve-amount AMOUNT_IN_MICROCENTS</code></pre></div>
 <p>Reddetmek için ikinci komut yerine <code>relavium budget resume RUN_ID --gate GATE_ID --abort</code> kullanın. Çalıştırma başarısız olarak sonlanır. Onay kayıtlı tutarı kapsar ve toplam sınır geçerli kalır. Fiyat güncel değilse veya bilinmiyorsa tutar tahmin etmeyin. <a href="#approvals">İnsan onayı</a> için farklı bir komut kullanılır.</p>
 <p><a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/settings.md">Ayarlara</a> ve <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/contracts/workflow-yaml-spec.md">iş akışı bütçelerine</a> bakın.</p>
@@ -1096,7 +1096,7 @@ relavium budget resume RUN_ID --gate GATE_ID --approve-amount AMOUNT_IN_MICROCEN
 <p><a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/chat-session.md">Sohbet davranışı</a> ve <a href="#privacy">yerel geçmiş</a> bölümlerine bakın.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
 <p>Kabukta <code>SESSION_ID</code> yerine listedeki tam kimliği yazın.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium chat list
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium chat list
 relavium chat resume SESSION_ID</code></pre></div>
 <p><code>relavium chat --continue</code> bu dizinin son oturumunu hedefler.</p>
 <div class="adjacent"><a href="#chat"><small>← Önceki</small>Sohbet başlatma</a><a href="#permissions"><small>Sonraki →</small>İzinler ve geri alma</a></div></article>
@@ -1121,7 +1121,7 @@ relavium chat resume SESSION_ID</code></pre></div>
 <p>Depo, <code>AGENTS.md</code>, <code>AGENTS.local.md</code> veya belirli yollar için kurallar aracılığıyla davranış önerebilir. Bu metinleri başkasının kodunu inceler gibi okuyun. İçerikleri modele gidebilir. Doğrudan komut çalıştırma yetkisi veremezler.</p>
 <h2 data-anchor="save-a-preference" tabindex="-1">Tercih kaydedin</h2>
 <p>Sohbete aşağıdaki komutlardan birini yazın. İlki bu projeye özeldir. İkincisi projeler arasında geçerlidir.</p>
-<div class="snippet command" dir="ltr"><div>text<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>/remember Bu projede sürüm notlarını Türkçe yaz.
+<div class="snippet command" dir="ltr"><div>text<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>/remember Bu projede sürüm notlarını Türkçe yaz.
 /remember --global Kısa özetleri tercih ederim.</code></pre></div>
 <p><code>/notes</code> ile proje notlarını, genel notları ve önerileri inceleyin. Öneriyi kabul etmeden önce kapsamına ve kaynağına bakın. <strong>From your words</strong> altında alıntı varsa söylemek istediğinizi yansıtıp yansıtmadığını kontrol edin. Modelin genel not önerileri inceleme bekler. Geçersiz notları silin. Önceki bağlamda hâlâ eski bilgi varsa yeni sohbet açın.</p>
 <h2 data-anchor="decide-what-belongs-where" tabindex="-1">Bilgiyi doğru yere koyun</h2>
@@ -1137,7 +1137,7 @@ relavium chat resume SESSION_ID</code></pre></div>
 <p>Sohbette <code>/skills</code> açın. Sağ ve sol oklarla <strong>Skills</strong>, <strong>Rules</strong>, <strong>Built-in</strong> ve <strong>Import</strong> sekmelerine bakın. Açıklama ve kaynağı okuyun. Enter hazır beceriyi kullanır veya incelemeyi başlatır. Home&#x27;da Enter kaynağı gösterir. Sohbette etkin bir beceriyi <code>d</code> ile devre dışı bırakabilirsiniz.</p>
 <h2 data-anchor="write-a-project-skill" tabindex="-1">Proje becerisi yazın</h2>
 <p>Aşağıdaki örneği proje içinde <code>.agents/skills/release-check/SKILL.md</code> olarak kaydedin. Klasör adıyla <code>name</code> alanı eşleşmelidir. Buradaki <code>.agents</code> dizini, ajan YAML kataloğundan ayrıdır.</p>
-<div class="snippet command" dir="ltr"><div>text<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>---
+<div class="snippet command" dir="ltr"><div>text<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>---
 name: release-check
 description: Check a release note against the supplied changes.
 ---
@@ -1156,7 +1156,7 @@ description: Check a release note against the supplied changes.
 <p>Hazır bir editörden başlamak için <code>/create</code> menüsünde sunuluyorsa <strong>Text reviewer agent</strong> seçin. Aşağıda aynı işi bir dosyadan kurmayı öğreneceksiniz. Dosyayı içe aktarmadan önce aynı kimliğin kullanımda olmadığını doğrulayın.</p>
 <h2 data-anchor="define-the-editor-in-a-file" tabindex="-1">Dosyadan editör tanımlayın</h2>
 <p>Deneme klasörüne <code>editor.agent.yaml</code> dosyasını kaydedin. Kısa ve benzersiz bir kimlik kullanın. Buradaki model kimliği kayıtlı yanıt örneği içindir. Canlı erişimi <a href="#models">Modeller</a> bölümünden kontrol edin.</p>
-<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>id: editor
+<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>id: editor
 name: Release editor
 provider: anthropic
 model: claude-sonnet-4-6
@@ -1169,7 +1169,7 @@ tools: []</code></pre></div>
 <p>Erişiminiz olan modeli ve hesabı doğruladıktan sonra ajanın ayrıntılarında <code>c</code> tuşuna basın. <code>/agent</code> ile tanımı kontrol edin. “CSV dışa aktarımı eklendi” yazın. Yanıtın yalnızca bu bilgiyi kullandığını doğrulayın. Canlı çağrılar ücret doğurabilir. Araç eklemeden önce <a href="#permissions">izinleri</a> inceleyin. Alanlar için <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/contracts/agent-yaml-spec.md">ajan YAML başvurusuna</a> bakın.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
 <p>Sihirbazı kabuktan açmak için <code>relavium create</code> kullanın. Yukarıdaki dosyayla anahtarsız test için aşağıdaki <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/agent-run-fixture.md">örnek yanıt kaydını</a> <code>reply.json</code> olarak kaydedin. Bu dosya modelin CLI’ye döndüreceği yanıtı sağlar.</p>
-<div class="snippet command" dir="ltr"><div>json<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>{
+<div class="snippet command" dir="ltr"><div>json<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>{
   &quot;schema_version&quot;: &quot;2.0&quot;,
   &quot;provider&quot;: &quot;anthropic&quot;,
   &quot;calls&quot;: [[
@@ -1178,7 +1178,7 @@ tools: []</code></pre></div>
   ]]
 }</code></pre></div>
 <p>Home’dan içe aktardıysanız ilk komutu atlayın.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium import ./editor.agent.yaml
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium import ./editor.agent.yaml
 relavium list --agents
 printf &#x27;%s\n&#x27; &#x27;We added CSV export.&#x27; | relavium agent run editor --fixture ./reply.json</code></pre></div>
 <p><code>You can now export CSV files.</code> çıktısını bekleyin. Bu deneme yüklemeyi, kimliği ve yanıtın işlenmesini doğrular. İstemi değiştirseniz de kayıtlı yanıt aynı kalır. Kaydın çalışması gerçek modelin talimatlara ne kadar uyacağını göstermez.</p>
@@ -1224,7 +1224,7 @@ printf &#x27;%s\n&#x27; &#x27;We added CSV export.&#x27; | relavium agent run ed
 <p><code>/library</code> ile yerleşik, kişisel ve geçici tanımlara bakın. Yerleşik şablon seçilince özel bir kopya hazırlanır. <strong>Keep a copy in library</strong> ayrıca onay gerektirir. Kayıtlı proje öğeleri için Home&#x27;da <code>/workflows</code> veya <code>/agents</code> kullanın. <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/artifact-custody.md">Taslak yönetimine</a> ve <a href="#workflows">iş akışı örneklerine</a> bakın.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
 <p>Kayıtlı bir oturumu ayrı dosyaya çıkarmak için <code>SESSION_ID</code> yerine tam kimliği yazın.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium chat list
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium chat list
 relavium chat export SESSION_ID --out ./draft.relavium.yaml</code></pre></div>
 <div class="adjacent"><a href="#delegation"><small>← Önceki</small>Ajanlara görev verme</a><a href="#projects"><small>Sonraki →</small>Projeler ve dosyalar</a></div></article>
 <article id="tr-projects" data-page="projects" data-source="tr/workflows/projects.md"><div class="chapter">İş akışları</div><h1 tabindex="-1">Projeler ve dosyalar</h1>
@@ -1240,7 +1240,7 @@ relavium chat export SESSION_ID --out ./draft.relavium.yaml</code></pre></div>
 <p>Kullanıcı tercihleri <code>~/.relavium/config.toml</code> içindedir. Projede <code>.relavium/workspace.toml</code> ve <code>.relavium/project.toml</code> bulunabilir. Bazı ayarları yalnızca kullanıcı belirleyebilir. Düzenlemeden önce <code>/settings install</code> ekranını ve <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/contracts/config-spec.md">yapılandırma başvurusunu</a> inceleyin. Bu dosyalara kimlik bilgisi yazmayın.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
 <p>Yeni bir proje için eşdeğer komutlar aşağıdadır.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium init
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium init
 relavium import ./hello.relavium.yaml
 relavium list
 relavium run hello-pipeline --input who=Ada --input times=3 --json
@@ -1251,7 +1251,7 @@ relavium export hello-pipeline --out ./copy.relavium.yaml</code></pre></div>
 <p>İş akışı, düğümleri yönlü bağlantılarla birbirine bağlar. Sürüm notlarında yazara gerçekleri, inceleyene hem gerçekleri hem taslağı verin. Böylece ikinci ajan metni bağımsız olarak kontrol edebilir.</p>
 <h2 data-anchor="save-the-definition" tabindex="-1">Tanımı kaydedin</h2>
 <p>Dosyayı <code>release-note.relavium.yaml</code> adıyla kaydedin. İki ajan bu dosyanın içinde tanımlanmıştır. Model kimlikleri örnektir. Çalıştırmadan önce iki rol için de <a href="#models">erişebildiğiniz model ve sağlayıcıları</a> seçin. Ajanlar farklı modeller kullanabilir.</p>
-<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>schema_version: &#x27;1.0&#x27;
+<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>schema_version: &#x27;1.0&#x27;
 workflow:
   id: release-note
   name: Release note
@@ -1292,12 +1292,12 @@ workflow:
 <p>Home’da <code>/import</code> ile <code>./release-note.relavium.yaml</code> dosyasını seçip hedefi onaylayın. <code>/run</code> ile <strong>Release note</strong> seçin. <code>changes</code> alanına <code>CSV export and persistent filters</code> yazın. Ctrl+Y ile başlatmadan önce seçimi kontrol edin. İş akışı yapılandırılan sağlayıcılara bağlanır ve ücret doğurabilir. Modelsiz alıştırma için <a href="#parallel">paralel dönüşümleri</a> kullanın.</p>
 <p>Son çıktıyı okuyun. İki değişiklik de var mı? Dayanaksız bir hız artışı iddiası eklenmiş mi? <code>/workflows</code> içinde <code>h</code> ile geçmişi açıp hatanın ilk oluştuğu adımı bulun. Başarılı çalıştırma adımların tamamlandığını gösterir. Bilgilerin doğruluğunu ayrıca denetleyin. Taslağa güvenmeden önce <a href="#approvals">onay adımı</a> ekleyin.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium run ./release-note.relavium.yaml --input &#x27;changes=CSV export and persistent filters&#x27; --json</code></pre></div>
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium run ./release-note.relavium.yaml --input &#x27;changes=CSV export and persistent filters&#x27; --json</code></pre></div>
 <div class="adjacent"><a href="#projects"><small>← Önceki</small>Projeler ve dosyalar</a><a href="#parallel"><small>Sonraki →</small>Paralel adımlar ve dallanma</a></div></article>
 <article id="tr-parallel" data-page="parallel" data-source="tr/workflows/parallel.md"><div class="chapter">İş akışları</div><h1 tabindex="-1">Paralel adımlar ve dallanma</h1>
 <p>Aynı girdiler üzerinde birbirinden bağımsız işler için paralel yollar kullanın. Birleştirmeyi model olmadan görmek için normal ve indirimli fiyatı hesaplayın. Dosyayı <code>compare.relavium.yaml</code> olarak kaydedin.</p>
 <h2 data-anchor="split-and-merge" tabindex="-1">Ayırın ve birleştirin</h2>
-<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>schema_version: &#x27;1.0&#x27;
+<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>schema_version: &#x27;1.0&#x27;
 workflow:
   id: compare
   name: Compare prices
@@ -1321,7 +1321,7 @@ workflow:
 <p>Sonuçta <code>regular</code> değerinin 50, <code>sale</code> değerinin 40 olduğunu doğrulayın. Çarpanı <code>0.9</code> yapın. Aynı girdiyle indirimli fiyat 45 olmalıdır. <code>first</code> ile birleştirme, tamamlanma sırasından bağımsız olarak tanımda ilk sıradaki dalı seçer.</p>
 <h2 data-anchor="when-only-one-path-should-run" tabindex="-1">Yalnızca bir yol çalışacaksa</h2>
 <p>Yalnızca 50 ve üzeri fiyatlara indirim uygulamak için <code>condition</code> kullanın. Aşağıdaki tanımı <code>pricing.relavium.yaml</code> adıyla kaydedin. Koşulun sonucu mantıksal bir değerdir. Bu nedenle <code>when</code> alanına tırnaksız <code>true</code> yazılır. Eşleşme yoksa <code>default</code> ile belirtilen dal çalışır.</p>
-<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>schema_version: &#x27;1.0&#x27;
+<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>schema_version: &#x27;1.0&#x27;
 workflow:
   id: pricing
   name: Apply discount
@@ -1352,7 +1352,7 @@ workflow:
 <p><strong>Run from the brief again</strong> bir rapor açar. Görev tanımını okuyun veya kopyalayın. Sohbete dönüp tanımı orada düzenleyin ve yeni bir istek olarak gönderin.</p>
 <p>Ekibi sabitlemek için sohbetin boşta ve Plan modu dışında olduğundan emin olun. Activity’de istediğiniz sürümü açın. Esc’ye bir kez basıp varsa <strong>Save a fixed workflow</strong> seçeneğini seçin. Aynı sohbete dönüp sonraki mesaj olarak <code>Sabit iş akışını kaydet</code> yazın. Onaylamadan önce önerilen dosyayı inceleyin. Home’da <code>/run</code> ile yeni hedef ve görev talimatlarını girin. Ayrıca onaylayın. Kayıtlı ekip sabittir ve keşif adımını atlar.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium run ./compare.relavium.yaml --input price=50 --json
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium run ./compare.relavium.yaml --input price=50 --json
 relavium run ./pricing.relavium.yaml --input price=49 --json
 relavium run ./pricing.relavium.yaml --input price=50 --json</code></pre></div>
 <div class="adjacent"><a href="#workflows"><small>← Önceki</small>Birden fazla ajanla iş akışı yazma</a><a href="#approvals"><small>Sonraki →</small>İnsan onayı için duraklatma</a></div></article>
@@ -1360,7 +1360,7 @@ relavium run ./pricing.relavium.yaml --input price=50 --json</code></pre></div>
 <p>İnsan onayı, iş akışında bir karar noktasıdır. Bu alıştırma bir metin hakkındaki kararı kaydeder. Model çağırmaz ve hiçbir şey yayımlamaz.</p>
 <h2 data-anchor="save-an-approval-step" tabindex="-1">Onay adımını kaydedin</h2>
 <p>Deneme klasöründe <code>review.relavium.yaml</code> dosyasını oluşturun.</p>
-<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>schema_version: &#x27;1.0&#x27;
+<div class="snippet command" dir="ltr"><div>yaml<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>schema_version: &#x27;1.0&#x27;
 workflow:
   id: review-note
   name: Review a release note
@@ -1382,12 +1382,12 @@ workflow:
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
 <p>Bekleyen kararı bulmak için şu adımları izleyin.</p>
 <p>Komutları kabukta ayrı ayrı çalıştırın. İlk komut beklenen şekilde <code>3</code> koduyla çıkar. Hata halinde otomatik duran betiklerde bu kodu ele alın.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium run ./review.relavium.yaml --input &#x27;note=CSV export&#x27; --json
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium run ./review.relavium.yaml --input &#x27;note=CSV export&#x27; --json
 relavium gate list --json</code></pre></div>
 <p><code>human_gate:paused</code> satırında metni kontrol edip <code>runId</code> ve <code>gateId</code> değerlerini kopyalayın. Daha sonra gelen <code>run:paused</code> olayı duraklamayı kaydeder. <code>--json</code> kullanmadığınız etkileşimli çalıştırmada doğrudan yanıt verebilirsiniz. Home da bu dizinde bekleyen kararları gösterir.</p>
 <p><strong>Tek bir kararı yanıtlayın</strong></p>
 <p>Aynı yerel geçmişi kullanın. İki kimliği de değiştirin. Gösterilen isteği kontrol ettikten sonra uygun bulursanız onaylayın.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium gate RUN_ID --gate GATE_ID --approve --json</code></pre></div>
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium gate RUN_ID --gate GATE_ID --approve --json</code></pre></div>
 <p><code>run:completed</code> sonucunda <code>decision</code> değeri <code>approved</code> olmalıdır. Reddetmeyi denemek için yeni çalıştırma başlatıp yeni kimliklerle <code>--approve</code> yerine <code>--reject --comment &quot;Needs evidence&quot;</code> kullanın. Birden fazla karar bekliyorsa hangisini yanıtladığınızı belirtin. Daha sonraki bir soruyu yanlışlıkla yanıtlamamak için tekrar denemelerde de aynı onay kimliğini kullanın.</p>
 <p>Girdi isteyen bir adımda <code>--input</code> ile gizli olmayan veri girin. Ek harcama izni için <a href="#costs">bütçe adımlarını</a> izleyin. <a href="https://github.com/HodeTech/Relavium/blob/main/docs/reference/cli/commands.md">Onay komutlarına</a> bakın.</p>
 <div class="adjacent"><a href="#parallel"><small>← Önceki</small>Paralel adımlar ve dallanma</a><a href="#runs"><small>Sonraki →</small>Çalıştırmaları izleme ve kurtarma</a></div></article>
@@ -1407,7 +1407,7 @@ relavium gate list --json</code></pre></div>
 <p>İlk hatayı okuyup dosya değişikliklerini ve uzak işlemleri kontrol edin. Sonucu belirsiz bir araç, bekleyen medya işi veya doğrulanmamış maliyet, işlemin gerçekleşmiş olabileceğini gösterir. Önce hedefi veya asıl hesabı kontrol edin. Yeni çalıştırma etkileri tekrarlayabilir. Onay kararı, YAML sonradan düzenlenmiş olsa bile kayıtlı işi sürdürür.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
 <p><code>RUN_ID</code> yerine tam kimliği yazın. Son komut etkin bir işi izler. Kimlik vermeden <code>relavium status</code> çalıştırırsanız etkin ve duraklatılmış işleri görürsünüz.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium list --runs
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium list --runs
 relavium status RUN_ID
 relavium logs RUN_ID --failed
 relavium logs RUN_ID --follow</code></pre></div>
@@ -1441,7 +1441,7 @@ relavium logs RUN_ID --follow</code></pre></div>
 <p>Ağ araçlarını Auto’da kullanmak ayrı onay gerektirir ve uzaktaki verileri değiştirebilir. <code>/permissions</code> içinde <code>m</code> tuşuna basıp <strong>Manage in /mcp</strong> seçin. <strong>Stop Auto use</strong> araç bağlantısını korur. <strong>Detach tools</strong> bu bağlantı üzerinden sonraki kullanımları engeller. Devre dışı bırakma, kaydı kaldırma ve kimlik bilgisini silme ayrı işlemlerdir. Yerel başlatma iznini geri çekmek için <strong>This device</strong> → <strong>Local program approvals</strong> altında kaydı açıp <strong>Forget approval on this device</strong> seçin. Programı kontrol edip onaylayın. Bu işlem tüm projelerdeki sonraki eşleşen başlatmaları etkiler.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
 <p>Örnek adres yalnızca değişiklik önizlemesi içindir. Son iki komutta kayıtlı sunucunuzu <code>SERVER</code> ve keşfedilen aracın kimliğini <code>TOOL_ID</code> yerine yazıp etkileşimli terminalde çalıştırın.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium mcp list
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium mcp list
 relavium mcp add docs-demo --transport http --url https://docs.example.com/mcp --dry-run
 relavium mcp test SERVER
 relavium mcp attach SERVER --scope project --tool TOOL_ID</code></pre></div>
@@ -1457,7 +1457,7 @@ relavium mcp attach SERVER --scope project --tool TOOL_ID</code></pre></div>
 <p>Home’da ve sohbette <code>/permissions</code>, <code>/models</code>, <code>/mode</code>, <code>/workflows</code>, <code>/notes</code>, <code>/skills</code>, <code>/mcp</code>, <code>/doctor</code>, <code>/create</code>, <code>/author</code>, <code>/library</code> ve <code>/settings</code> bulunur. İşlemler bulunduğunuz ekrana göre değişebilir. Örneğin Home’da <code>/mode</code> başlangıç modunu seçer. Sohbette <code>/mode plan</code> geçerli sohbeti Plan moduna geçirir. <code>/resume</code> Home’da ve orada başlattığınız sohbette bulunur.</p>
 <p>Tercihleri aramak için <a href="#settings">ayarları</a> açıp <code>/</code> tuşuna basın. Tuşlar için <a href="#home">Home</a> ve <a href="#chat">sohbet</a> bölümlerine bakın.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium --help
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium --help
 relavium chat --help
 relavium provider --help
 relavium models --help
@@ -1470,7 +1470,7 @@ relavium gate --help</code></pre></div>
 <p>Önce Home&#x27;daki <code>/workflows</code> üzerinden tanımı inceleyin ve örnek veriyle çalıştırın. Gözetimsiz işlerde açık komutları kullanın. CI ortamında istediğiniz CLI derlemesi, iş akışı dosyaları ve başvurulan ajanlar bulunmalıdır.</p>
 <h2 data-anchor="capture-structured-results" tabindex="-1">Yapılandırılmış sonuçları alın</h2>
 <p>Deneme klasörünüze kaydettiğiniz <a href="#first-run">hello.relavium.yaml örneğini</a> kullanın. Her seferinde yeni bir çıktı yolu seçin. <code>run --json</code> için stdout satırlarını ayrı JSON kayıtları olarak okuyun. stderr akışını ayrı tutun. Yardım ve sürüm istekleri metin döndürür. Yönlendirme veya CI insanlara yönelik komutlarda sade çıktı seçer. <code>--quiet</code> ilerlemeyi gizleyebilir, uyarılar ve sonuçlar kalır. <code>--verbose</code> ile birlikte kullanılırsa çıkış kodu <code>2</code> olur.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>result=0
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>result=0
 relavium run ./hello.relavium.yaml --input who=Ada --input times=3 --json &gt; events.ndjson || result=$?
 case &quot;$result&quot; in
   0) tail -n 1 events.ndjson ;;
@@ -1482,7 +1482,7 @@ esac</code></pre></div>
 <h2 data-anchor="choose-a-single-turn-command" tabindex="-1">Tek turluk komut seçin</h2>
 <p>İlk örnek sağlayıcıya istek gönderebilir ve sürdürülebilir bir sohbet kaydeder. İkinci örnek <a href="#agents">editörü ve yanıt kaydını</a> kullanır, konuşma dökümü kaydetmez. <code>-p</code> ile baştaki eğik çizgi, <code>@</code> ve <code>!</code> düz metin sayılır.</p>
 <p><code>chat -p</code> içinde <code>/rename</code> düz metindir. MCP kapalıdır ve ajanın tanımladığı stdio sunucuları reddedilir. Token sınırı gönderimden önce <code>2</code> ile çıkışa neden olabilir. <code>--allow-mcp-stdio</code>, <code>agent run</code> gibi destekleyen komutlar içindir.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>printf &#x27;%s\n&#x27; &#x27;Summarize this fact: CSV export is available.&#x27; | relavium chat -p -
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>printf &#x27;%s\n&#x27; &#x27;Summarize this fact: CSV export is available.&#x27; | relavium chat -p -
 printf &#x27;%s\n&#x27; &#x27;We added CSV export.&#x27; | relavium agent run editor --fixture ./reply.json</code></pre></div>
 <h2 data-anchor="protect-inputs-and-handle-failures" tabindex="-1">Girdileri koruyun ve hataları yönetin</h2>
 <p><a href="#diagnose-mode">Tanılama modu</a> açıkken aynı kullanıcı dizininde başlatılan yeni komutlar özel yerel kayıtlar yazabilir. Betiklerin başlattığı komutlar da kapsama girer. Cihazı paylaşmadan önce kapsamı kontrol edin. İşiniz bitince <code>/settings diagnostics</code> içinde <strong>Stop and save</strong> seçin.</p>
@@ -1513,14 +1513,14 @@ printf &#x27;%s\n&#x27; &#x27;We added CSV export.&#x27; | relavium agent run ed
 <ol><li>Home’da veya sohbet turları arasında taslağı koruyarak <a href="#settings">ayarları</a> açmak için Ctrl+P’ye basın. <strong>Diagnostics</strong> bölümünü seçin. Ayarlarda <code>/</code> tuşuna basıp <code>logs</code> sözcüğünü de arayabilirsiniz. Giriş satırı boşsa <code>/settings diagnostics</code> yazın.</li><li><strong>Log folder</strong> altında <strong>Show full location</strong> ile tam yolu görün. Varsayılan klasör <code>~/.relavium/diagnostics/</code>. Değiştirmek için <strong>Choose local parent</strong> seçeneğine girip mevcut özel bir klasörün mutlak yolunu yazın. Yeni günlükler buradaki <code>.relavium-diagnostics/</code> alt klasörüne kaydedilir. Doğrulama başarısız olursa yolu düzeltin veya Esc ile dönüp <strong>Use default folder</strong> seçeneğini kullanın.</li><li><strong>Write every</strong> varsayılan olarak 10 saniyedir. Gerekirse 1 ile 300 saniye arasında bir süre seçin. <strong>Stop after</strong> varsayılan olarak 30 dakikadır. 15 veya 60 dakikayı ya da siz durdurana kadar kayıt için <strong>Until stopped</strong> seçeneğini kullanabilirsiniz. Her değişikliği inceleyin. Page Down ile tüm sayfaları okuyun, Enter’a basın ve onay hazır olduğunda Ctrl+Y kullanın. Kayıt kapalıyken tercih değiştirmek kaydı başlatmaz.</li><li><strong>Diagnose mode</strong> satırını seçin. Klasörün tam yolunu, bitiş zamanını ve kapsamı kontrol edin. Bu CLI ve aynı kullanıcı diziniyle başlatılan yeni komutlar kayıt tutabilir. Betikler ve diğer projeler de kapsama girer. Hâlihazırda çalışan diğer komutlar kayda katılmaz. Yalnızca bu kapsam uygunsa onaylayın.</li><li><strong>Stop and save</strong> satırını ve kayıt durumunu kontrol edin. Esc ile önceki ekrana dönün. Ayarları kapatıp taslağınıza devam edebilirsiniz. Yeniden başlatmak bitiş zamanını değiştirmez. Daha kısa bir süre seçerseniz süre ilk başlangıçtan itibaren hesaplanır ve kayıt hemen durabilir. <strong>Until stopped</strong> seçtiyseniz yeniden başlattığınızda kayıt devam eder.</li></ol>
 <h2 data-anchor="try-a-safe-example" tabindex="-1">Güvenli bir örnek deneyin</h2>
 <p>Aynı geliştirme sürümü ve kullanıcı diziniyle ikinci bir terminal açın. Yeni ve boş bir klasörde örnek dosyanın bulunmadığını kontrol edin. Aşağıdaki komutu bir kez çalıştırın.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium --json run FAILED_SAMPLE.yaml</code></pre></div>
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium --json run FAILED_SAMPLE.yaml</code></pre></div>
 <p>Beklenen çıkış kodu 2’dir. Dosya bulunmadığı için iş akışı başlamaz. İlk terminalde <strong>Diagnostics</strong> bölümüne dönün. İkinci komut kendi olayını çıkarken kaydetti. İlk terminalde bekleyen olay sayısı hâlâ sıfır olabilir.</p>
 <p>Bekleyen olay sayısı, bu CLI’de diske yazılmayı bekleyen olayları gösterir. Hemen kaydetmek için <strong>Save now</strong> seçin. <strong>Retry write</strong> yalnızca yerel kayıt işlemini tekrarlar. Gerçek bir isteği yinelemeden önce iletilip iletilmediğini, ücret alınıp alınmadığını ve dosyaların değişip değişmediğini kontrol edin. Sonuç belirsizse işlem gerçekleşmiş olabilir.</p>
 <p><strong>Stop and save</strong> seçeneğini kullanın. Yerel olarak kaydedilen, kaybolan ve kaydedildiği doğrulanamayan olay sayılarını inceleyin. Kullanıcı dizininin tamamı için kaydın durduğunu ayrıca kontrol edin. Diğer komutlar bekleyen olaylarını kaybedebilir. Durdurma doğrulanamazsa Enter veya Esc ile Diagnostics ekranına dönün. Durum yenilenir. <strong>Stop and save</strong> hâlâ görünüyorsa yeniden deneyin.</p>
 <h2 data-anchor="review-one-incident-while-off" tabindex="-1">Kayıt kapalıyken bir olayı inceleyin</h2>
 <ol><li><strong>Review logs</strong> bölümünü açın. Zamana göre kaydı seçin. Önceki bir konuma bakmak için <strong>Other folders</strong> seçeneğini kullanın. Son hatayı veya bir olayı seçin. Örnekte <strong>Start command</strong> satırını arayın.</li><li>CLI ve Node sürümlerini ve işletim sistemini rapora eklememek için <strong>Include environment</strong> satırını <strong>No</strong> konumunda bırakın. Tek olay için <strong>Preview this incident</strong> seçin. Aynı işleme bağlı olayları görmek için varsa <strong>Include related attempts</strong> seçin. <strong>Include nearby events</strong> aynı kayıtta 30 saniye öncesi ile 30 saniye sonrası arasından en fazla 12 olayı gösterir. Bazıları sorunla ilgisiz olabilir.</li><li>Olay sayısını, eksikleri, dışarıda kalanları, dosyanın tam yolunu ve bayt sayısını kontrol edin. <strong>Time unknown</strong> geçen sürenin belirlenemediğini gösterir. <strong>Delivery unknown</strong> yazıyorsa istek hedefine ulaşmış olabilir. Raporun tamamını okuyun. İptal etmek için Esc kullanın. Ayrı bir özel kopya kaydetmek için Enter’a basıp onay hazır olduğunda Ctrl+Y’ye basın. Sonuç ekranında kayıt yolunu doğrulayın.</li></ol>
 <p>Tek olay içeren örnek bir rapor aşağıdaki gibi görünür.</p>
-<div class="snippet command" dir="ltr"><div>text<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>Relavium support report
+<div class="snippet command" dir="ltr"><div>text<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>Relavium support report
 Environment omitted
 1 event · 0 other valid events omitted
 No known gaps in the saved rows.
@@ -1553,7 +1553,7 @@ Check existing work before repeating an operation.</code></pre></div>
 <p><code>/workflows</code> içinde geçersiz dosyaları inceleyin. UTF-8 kodlamasını, girintileri, kimlikleri, başvuruları ve girdi türlerini kontrol edin. Katalog dışında kaydedilmiş dosyayı içe aktarın. Tamamlanmamış işlerde önce <strong>Attention required</strong>, sonra History bölümüne bakın. Bekleyen kararları, medya işlerini ve asıl hesabı inceleyin.</p>
 <h2 data-anchor="from-the-shell" tabindex="-1">Kabuk komutlarıyla</h2>
 <p>Hatayı güvenle tekrarlayabiliyorsanız <a href="#diagnose-mode">sorunu kaydedin</a> ve tek bir olayı inceleyin. Komutu yinelemeden önce gerçekleşmiş olabilecek işlemleri kontrol edin.</p>
-<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre tabindex="0"><code>relavium --help
+<div class="snippet command" dir="ltr"><div>bash<button type="button" class="copy" aria-label="Kodu kopyala" title="Kodu kopyala"><svg aria-hidden="true" class="icon"><use href="#copy"/></svg></button></div><pre><code>relavium --help
 relavium status
 relavium gate list
 relavium logs RUN_ID --failed</code></pre></div>

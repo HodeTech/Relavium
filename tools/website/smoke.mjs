@@ -248,7 +248,7 @@ function exerciseManual({ document, Event, localStorage, scrollY }) {
 async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth }, locale) {
   const find = (selector) => document.querySelector(selector);
   function check(ok, message) {
-    if (!ok) throw Error(locale + ' Diagnostics: ' + message);
+    if (!ok) throw new Error(locale + ' Diagnostics: ' + message);
   }
   function topic() {
     return find('.edition:not([hidden]) article:not([hidden])');
@@ -276,14 +276,17 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
   );
   check(document.documentElement.scrollWidth <= innerWidth, 'horizontal overflow');
   const select = find('#language');
-  for (const lang of [locale === 'tr' ? 'en' : 'tr', locale]) {
-    select.value = lang;
-    select.dispatchEvent(new Event('change'));
-    check(
-      topic().dataset.page === 'diagnose-mode' && topic().closest('.edition').lang === lang,
-      'language switch',
-    );
+  function verifyLanguageSwitch(slug) {
+    for (const lang of [locale === 'tr' ? 'en' : 'tr', locale]) {
+      select.value = lang;
+      select.dispatchEvent(new Event('change'));
+      check(
+        topic().dataset.page === slug && topic().closest('.edition').lang === lang,
+        'lost topic ' + slug,
+      );
+    }
   }
+  verifyLanguageSwitch('diagnose-mode');
   async function open(slug, parent = topic()) {
     const link = parent.querySelector('a[href="#' + slug + '"]');
     check(link, 'missing link to ' + slug);
@@ -318,6 +321,16 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
     pages.length > 0 && pages.length === topics.querySelectorAll('a').length,
     'topic inventory',
   );
+  function checkSnippets(article) {
+    for (const snippet of article.querySelectorAll('.snippet pre')) {
+      check(snippet.tabIndex < 0, 'passive example should not receive focus');
+      check(
+        snippet.scrollHeight <= snippet.clientHeight + 1 &&
+          snippet.scrollWidth <= snippet.clientWidth + 1,
+        'example needs an inner scroll area',
+      );
+    }
+  }
   for (const article of pages) {
     const slug = article.dataset.page;
     if (topic() !== article) {
@@ -325,6 +338,7 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
       await open(slug, topics);
     }
     check(document.documentElement.scrollWidth <= innerWidth, 'horizontal overflow in ' + slug);
+    checkSnippets(article);
     if (slug === 'approvals') {
       const steps = article.querySelector('[data-anchor="answer-from-home"] + ol');
       check(
@@ -336,14 +350,7 @@ async function exerciseDiagnostics({ document, Event, KeyboardEvent, innerWidth 
       check(inputGuide.includes('PgUp') && inputGuide.includes('PgDn'), 'page through input gates');
     }
     check(find('#source-link').href.endsWith('/' + slug + '.md'), 'source at ' + slug);
-    for (const lang of [locale === 'tr' ? 'en' : 'tr', locale]) {
-      select.value = lang;
-      select.dispatchEvent(new Event('change'));
-      check(
-        topic().dataset.page === slug && topic().closest('.edition').lang === lang,
-        'lost topic ' + slug,
-      );
-    }
+    verifyLanguageSwitch(slug);
     document.dispatchEvent(
       new KeyboardEvent('keydown', { ctrlKey: true, key: 'k', bubbles: true }),
     );
