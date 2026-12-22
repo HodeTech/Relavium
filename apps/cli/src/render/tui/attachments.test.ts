@@ -10,6 +10,7 @@ import {
   fileAttachmentWarning,
   MAX_PENDING_ATTACHMENTS,
   PICK_ENTER_LOCKOUT_MS,
+  instructionText,
   mentionMarker,
   mentionPresent,
   type PendingAttachment,
@@ -31,6 +32,18 @@ const cmd = (command: string, args: string[] = [], exitCode = 0): PendingAttachm
 });
 
 describe('@/! pending-attachment model (2.5.D chip redesign)', () => {
+  it('strips only the picked occurrence from routing, preserving typed lookalikes', () => {
+    const line = '  Compare adaptive@v2 workflow syntax with @v2 and @v2';
+    const item = file('v2');
+    if (item.kind !== 'file') throw new Error('Expected a file');
+    expect(instructionText(line, [{ ...item, markerStarts: [line.lastIndexOf('@v2')] }])).toBe(
+      'Compare adaptive@v2 workflow syntax with @v2 and',
+    );
+    expect(instructionText('Compare adaptive@v2 workflow syntax with @v2', [item])).toBe(
+      'Compare adaptive@v2 workflow syntax with',
+    );
+    expect(instructionText(' @one file.md ', [file('one'), file('one file.md')])).toBe('');
+  });
   it('mentionPresent matches a whitespace-bounded @path token, not a mid-word / substring @', () => {
     expect(mentionMarker('src/a.ts')).toBe('@src/a.ts');
     expect(mentionPresent('look at @src/a.ts please', 'src/a.ts')).toBe(true);

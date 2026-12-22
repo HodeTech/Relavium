@@ -54,10 +54,7 @@ export function mentionMarker(path: string): string {
 export function mentionPresent(line: string, path: string): boolean {
   const marker = mentionMarker(path);
   for (let i = line.indexOf(marker); i >= 0; i = line.indexOf(marker, i + 1)) {
-    const before = i === 0 ? ' ' : line.charAt(i - 1);
-    const afterIdx = i + marker.length;
-    const after = afterIdx >= line.length ? ' ' : line.charAt(afterIdx);
-    if (/\s/.test(before) && /\s/.test(after)) return true;
+    if (markerAt(line, marker, i)) return true;
   }
   return false;
 }
@@ -227,14 +224,30 @@ export function hasInstruction(line: string, consumed: readonly PendingAttachmen
 }
 
 export function instructionText(line: string, consumed: readonly PendingAttachment[]): string {
-  let prose = line;
-  const files = consumed.flatMap((item) =>
-    item.kind === 'file' ? [mentionMarker(item.path)] : [],
-  );
-  // Long markers first for paths with spaces and shared prefixes.
-  for (const marker of files.sort((a, b) => b.length - a.length))
-    prose = prose.replaceAll(marker, ' ');
-  return prose.trim();
+  // Keep offsets in the original draft. Typed lookalikes, including
+  // email addresses, must not join two words into a routing phrase.
+  const ranges: { start: number; end: number }[] = [];
+  for (const item of consumed) {
+    if (item.kind !== 'file') continue;
+    const marker = mentionMarker(item.path);
+    const pick = (start: number) => {
+      if (markerAt(line, marker, start)) ranges.push({ start, end: start + marker.length });
+    };
+    if (item.markerStarts) item.markerStarts.forEach(pick);
+    else {
+      // Legacy drafts have no selection offsets.
+      for (let i = line.indexOf(marker); i >= 0; i = line.indexOf(marker, i + 1)) pick(i);
+    }
+  }
+  if (ranges.length === 0) return line.trim();
+  const prose: string[] = [];
+  let at = 0;
+  for (const { start, end } of ranges.sort((a, b) => a.start - b.start || b.end - a.end)) {
+    if (start >= at) prose.push(line.slice(at, start));
+    at = Math.max(at, end);
+  }
+  prose.push(line.slice(at));
+  return prose.join(' ').trim();
 }
 
 export function withSubmittedFileTouches(

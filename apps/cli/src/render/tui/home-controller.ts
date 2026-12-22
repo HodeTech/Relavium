@@ -4615,7 +4615,7 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
       reviewerBulkInput =
         draftSource?.reviewerEligible === false && draftSource.literalEligible !== true;
     };
-    const source = withSubmittedFileTouches(draftSource, consumed, trimmed);
+    const source = withSubmittedFileTouches(draftSource, consumed, draft);
     submitEpoch += 1; // the draft is consumed: a `@` read still on its way must not splice its marker into the empty prompt
     // `palette: undefined` makes the loading-state invariant explicit (the palette is never open during a build)
     // rather than only implied by the key-routing order — mirroring the `endChat` reset.
