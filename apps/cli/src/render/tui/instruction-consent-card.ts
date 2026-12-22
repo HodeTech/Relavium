@@ -467,10 +467,11 @@ export function projectInstructionCard(
   if (card.screen === 'text' && card.textReview !== undefined) {
     const page = toolReviewPage(card.textReview, width, bodyRows + 3, 3);
     const position = page?.position;
-    const shown =
-      position === undefined
-        ? ''
-        : `${separator}${COUNT.format(position.above + 1)}${plain ? '-' : '–'}${COUNT.format(position.total - position.below)} of ${COUNT.format(position.total)}`;
+    const pagePosition = () => {
+      if (position === undefined) return '';
+      return `${separator}${COUNT.format(position.above + 1)}${plain ? '-' : '–'}${COUNT.format(position.total - position.below)} of ${COUNT.format(position.total)}`;
+    };
+    const shown = pagePosition();
     return {
       rows: [
         `Instruction ${card.textKind === 'changes' ? 'changes' : 'text'}${separator}${COUNT.format(card.selected + 1)}/${COUNT.format(questions.length)}${shown}`,
@@ -532,17 +533,19 @@ export function projectInstructionCard(
   const required: string[] = [];
   const only = questions.length === 1 ? questions[0] : undefined;
   const previouslyApproved = only?.previouslyApproved === true;
-  const title = questions.some((question) => question.origin !== 'Project')
-    ? 'Read these instructions?'
-    : only === undefined
-      ? `Read ${COUNT.format(questions.length)} instruction files from this project?`
-      : previouslyApproved
-        ? only.renewal
-          ? 'Approval is due for renewal. Read this file again?'
-          : only.approvedAt === undefined
-            ? 'Read this instruction file again?'
-            : `File changed since approval on ${only.approvedAt.slice(0, 10)}. Read it again?`
-        : 'Read this instruction file from this project?';
+  const consentTitle = () => {
+    if (questions.some((question) => question.origin !== 'Project'))
+      return 'Read these instructions?';
+    if (only === undefined)
+      return `Read ${COUNT.format(questions.length)} instruction files from this project?`;
+    if (previouslyApproved) {
+      if (only.renewal) return 'Approval is due for renewal. Read this file again?';
+      if (only.approvedAt === undefined) return 'Read this instruction file again?';
+      return `File changed since approval on ${only.approvedAt.slice(0, 10)}. Read it again?`;
+    }
+    return 'Read this instruction file from this project?';
+  };
+  const title = consentTitle();
   const rows = [
     ...wrapWords(title, width),
     'Files give advice to your model. They grant no permissions.',
@@ -649,26 +652,27 @@ export function projectInstructionCard(
   // A stable negative row keeps Skip and the consequence of Escape together,
   // regardless of the label or wait marker on the affirmative.
   const keyRows: LegendRender[] = [];
-  if (!pending)
+  if (!pending) {
+    const approvalVerb = () => {
+      if (hidden) return 'Approve anyway';
+      if (only?.renewal) return 'Renew approval';
+      if (previouslyApproved) return 'Approve changed text';
+      return 'Approve this text';
+    };
     keyRows.push(
       legendItems(
         [
           {
             keys: 'Ctrl+Y',
             role: 'ok',
-            verb: hidden
-              ? 'Approve anyway'
-              : only?.renewal
-                ? 'Renew approval'
-                : previouslyApproved
-                  ? 'Approve changed text'
-                  : 'Approve this text',
+            verb: approvalVerb(),
             ...waitMark(locked),
           },
         ],
         plain,
       ),
     );
+  }
   keyRows.push(
     ...renderedLegendRows(
       [
@@ -712,8 +716,7 @@ export function reduceInstructionKey(
     if (key.ctrl && input === 'y')
       return key.eventType !== 'repeat' &&
         !key.shift &&
-        frame &&
-        frame.required.length &&
+        frame?.required.length &&
         frame.required.every((id) => card.inspected.has(id))
         ? { kind: 'approve' }
         : { kind: 'foreign' };

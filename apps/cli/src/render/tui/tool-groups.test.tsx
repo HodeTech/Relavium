@@ -751,7 +751,7 @@ describe('interactive tool groups in both chat hosts', () => {
       const first = lines.findIndex((line) => line.trimStart().startsWith('tool tool_'));
       expect(first).toBeGreaterThanOrEqual(0);
       const head = lines[first]?.trim() ?? '';
-      expect(head.length).toBe(132);
+      expect(head).toHaveLength(132);
       expect(head + lines[first + 1]?.trim()).toBe('tool ' + toolId);
       expect(lines[first + 2]?.trim()).toBe('outcome success');
       expect(chat.text()).not.toContain('cannot be shown');

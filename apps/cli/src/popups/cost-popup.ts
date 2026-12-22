@@ -156,7 +156,7 @@ export function costReportContent(reading: CostReading, columns = POPUP_TEXT_COL
   };
   const models: CostLine[] = [];
   const budgets: CostLine[] = [];
-  for (const note of parts.notes) {
+  const collectNote = (note: CostLine) => {
     switch (note.group) {
       case 'model':
         models.push(note);
@@ -174,7 +174,8 @@ export function costReportContent(reading: CostReading, columns = POPUP_TEXT_COL
           for (const pair of note.tokenPairs) lines.push(...wrapUsage(pair, columns, 4));
         else print(note);
     }
-  }
+  };
+  for (const note of parts.notes) collectNote(note);
   if (models.length || parts.rows.length) {
     section('Models');
     for (const model of [...models, ...parts.rows]) print(model);
@@ -183,7 +184,8 @@ export function costReportContent(reading: CostReading, columns = POPUP_TEXT_COL
     section('Context');
     for (const text of parts.context) lines.push(...wrapHanging(text, columns));
   }
-  if (budgets.length) {
+  const printBudgets = () => {
+    if (!budgets.length) return;
     section('Budgets');
     const inactive = limitsOff(reading);
     if (inactive)
@@ -193,7 +195,8 @@ export function costReportContent(reading: CostReading, columns = POPUP_TEXT_COL
         lines.push(...wrapPopupText('/settings delegation · /cost to refresh', columns));
       else if (note.group !== 'limit' || !inactive) print(note);
     }
-  }
+  };
+  printBudgets();
   const rates = parts.notes.some((note) => note.group === 'rates');
   const billing = (rates ? 'Rates may vary. ' : '') + 'Check your provider for usage and billing.';
   for (const line of wrapPopupText(billing, columns)) {

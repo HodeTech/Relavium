@@ -150,21 +150,34 @@ export function inspectWorker(
   const detail = () => {
     const live = op?.worker(id);
     const evidence = live ?? saved?.activity;
-    const read = historical ? recorded : op ? op.result(id) : host?.result(id);
+    const workerResult = () => {
+      if (historical) return recorded;
+      if (op) return op.result(id);
+      return host?.result(id);
+    };
+    const read = workerResult();
     const ok = read?.status === 'ok' && read.worker.id === id ? read : undefined;
     const shown = live
       ? { ...live, elapsedMs: liveWorkerElapsed(live) }
       : (saved?.activity ?? ok?.worker ?? worker);
     const result = ok?.result === undefined ? undefined : displayText(ok.result);
-    const transcript = historical ? undefined : op ? op.transcript(id) : host?.transcript?.(id);
+    const workerTranscript = () => {
+      if (historical) return undefined;
+      if (op) return op.transcript(id);
+      return host?.transcript?.(id);
+    };
+    const transcript = workerTranscript();
     const assignment = op?.inspect(id);
-    const parent =
-      evidence === undefined
-        ? 'Parent unavailable'
-        : historical && evidence.parentId !== undefined
-          ? (port.history?.workerEvidence?.get(evidence.parentId)?.activity?.name ??
-            'Parent unavailable')
-          : workerParent(op, evidence);
+    const parentName = () => {
+      if (evidence === undefined) return 'Parent unavailable';
+      if (historical && evidence.parentId !== undefined)
+        return (
+          port.history?.workerEvidence?.get(evidence.parentId)?.activity?.name ??
+          'Parent unavailable'
+        );
+      return workerParent(op, evidence);
+    };
+    const parent = parentName();
     const delivery = live ? op?.delivery?.(id, live.revision) : saved?.delivery;
     const status = workerStatus(shown);
     const task = clipLine(flowLine(shown.task), 48);
@@ -174,45 +187,54 @@ export function inspectWorker(
     const attempts = op?.attempts?.(id) ?? [];
     const omittedRequests = (attempts[0]?.ordinal ?? 1) - 1;
     const availability = op?.contextStatus?.(id);
-    const context =
-      availability &&
-      (op?.continuationRefusal?.(id) ??
-        {
-          idle: 'Same agent available',
-          partial: 'Earlier conversation trimmed',
-          summary: 'Earlier conversation summarized',
-          pending: 'Report delivery pending',
-          released: 'Earlier context unavailable',
-          'no-history': 'Same agent · no earlier conversation',
-        }[availability]);
-    const lead = [
-      historical ? 'Recorded earlier · read-only' : status,
-      ...(context ? [context] : []),
-      ...(evidence
-        ? ['Level ' + String(evidence.depth), 'from ' + clipLine(flowLine(parent), 21)]
-        : []),
-      source,
-      ...(evidence
-        ? [clipLine(flowLine(evidence.model), 22), 'Launch effort ' + (evidence.effort ?? 'unset')]
-        : []),
-      'Task · ' + task,
-      ...(availability && shown.status === 'completed'
-        ? ['Earlier findings are historical. Recheck current inputs.']
-        : []),
-      ...(shown.question && !historical
-        ? ['Awaiting relay through ' + clipLine(flowLine(parent), 20)]
-        : []),
-    ].join(' · ');
+    const describeWorker = () => {
+      const context =
+        availability &&
+        (op?.continuationRefusal?.(id) ??
+          {
+            idle: 'Same agent available',
+            partial: 'Earlier conversation trimmed',
+            summary: 'Earlier conversation summarized',
+            pending: 'Report delivery pending',
+            released: 'Earlier context unavailable',
+            'no-history': 'Same agent · no earlier conversation',
+          }[availability]);
+      return [
+        historical ? 'Recorded earlier · read-only' : status,
+        ...(context ? [context] : []),
+        ...(evidence
+          ? ['Level ' + String(evidence.depth), 'from ' + clipLine(flowLine(parent), 21)]
+          : []),
+        source,
+        ...(evidence
+          ? [
+              clipLine(flowLine(evidence.model), 22),
+              'Launch effort ' + (evidence.effort ?? 'unset'),
+            ]
+          : []),
+        'Task · ' + task,
+        ...(availability && shown.status === 'completed'
+          ? ['Earlier findings are historical. Recheck current inputs.']
+          : []),
+        ...(shown.question && !historical
+          ? ['Awaiting relay through ' + clipLine(flowLine(parent), 20)]
+          : []),
+      ].join(' · ');
+    };
+    const lead = describeWorker();
     const rows: PopupListRow[] = [];
+    const assignmentStatus = () => {
+      if (assignment) {
+        if (assignment.sent) return 'Sent to worker session';
+        return 'Submitted · not sent';
+      }
+      return 'Live copy unavailable';
+    };
     if (op)
       rows.push({
         id: 'assignment',
         label: 'Assignment',
-        detail: assignment
-          ? assignment.sent
-            ? 'Sent to worker session'
-            : 'Submitted · not sent'
-          : 'Live copy unavailable',
+        detail: assignmentStatus(),
       });
     if (transcript !== undefined)
       rows.push({
@@ -233,107 +255,100 @@ export function inspectWorker(
       });
     if (op?.previewForget?.(id))
       rows.push({ id: 'forget', label: 'Forget context', detail: 'Review scope and consequences' });
-    const offer = attachment && idle() ? attachmentOffer(op, live) : undefined;
-    if (offer?.review)
-      rows.push({
-        id: 'reuse',
-        label: 'Use result in next message',
-        detail: 'Review revision ' + String(offer.review.revision),
-      });
-    else if (offer?.reason)
-      rows.push({
-        id: 'unavailable',
-        label: 'Reuse unavailable',
-        enabled: false,
-        reason: offer.reason,
-      });
-    if (
-      (offer?.review ||
-        (attachment && idle() && attachmentOffer(op, live, 'independent')?.review)) &&
-      attachment &&
-      op?.contextStatus
-    ) {
-      for (const intent of ['continue', 'independent', 'handoff'] as const) {
-        const label = intentLabels[intent];
-        const reason =
-          intent === 'handoff'
-            ? op.shareRefusal?.(id)
-            : intent === 'continue'
-              ? (op.continuationRefusal?.(id) ??
+    const addReuseRows = () => {
+      const offer = attachment && idle() ? attachmentOffer(op, live) : undefined;
+      if (offer?.review)
+        rows.push({
+          id: 'reuse',
+          label: 'Use result in next message',
+          detail: 'Review revision ' + String(offer.review.revision),
+        });
+      else if (offer?.reason)
+        rows.push({
+          id: 'unavailable',
+          label: 'Reuse unavailable',
+          enabled: false,
+          reason: offer.reason,
+        });
+      if (
+        (offer?.review ||
+          (attachment && idle() && attachmentOffer(op, live, 'independent')?.review)) &&
+        attachment &&
+        op?.contextStatus
+      ) {
+        for (const intent of ['continue', 'independent', 'handoff'] as const) {
+          const label = intentLabels[intent];
+          const refusalReason = () => {
+            if (intent === 'handoff') return op.shareRefusal?.(id);
+            if (intent === 'continue')
+              return (
+                op.continuationRefusal?.(id) ??
                 (availability === 'released' || availability === 'no-history'
                   ? 'Earlier conversation unavailable. Start fresh or use a handoff.'
-                  : undefined))
-              : undefined;
-        rows.push({
-          id: intent,
-          label,
-          ...(reason ? { enabled: false, reason } : { detail: 'Review and prepare a draft' }),
-        });
+                  : undefined)
+              );
+            return undefined;
+          };
+          const reason = refusalReason();
+          rows.push({
+            id: intent,
+            label,
+            ...(reason ? { enabled: false, reason } : { detail: 'Review and prepare a draft' }),
+          });
+        }
       }
-    }
-    if (live?.descendants.current && op?.branch)
-      rows.push(
-        {
-          id: 'children',
-          label: 'Children',
-          detail: String(live.descendants.current) + ' descendants',
-        },
-        { id: 'fold', label: 'Fold or expand branch' },
-      );
-    const canStop = op?.previewStop(id) !== undefined;
-    if (canStop) rows.push({ id: 'stop', label: 'Stop worker', detail: 'Review affected work' });
-    const alert = op?.alert?.(id);
-    if (alert)
-      rows.push({
-        id: 'acknowledge',
-        label: 'Mark alert seen',
-        detail: alert.reason,
-        deliberateEnter: true,
-      });
-    if (op) rows.push({ id: 'refresh', label: 'Refresh' });
-    rows.push({ id: 'close', label: 'Back to Activity' });
+      return offer;
+    };
+    const offer = addReuseRows();
+    const addControlRows = () => {
+      if (live?.descendants.current && op?.branch)
+        rows.push(
+          {
+            id: 'children',
+            label: 'Children',
+            detail: String(live.descendants.current) + ' descendants',
+          },
+          { id: 'fold', label: 'Fold or expand branch' },
+        );
+      const canStop = op?.previewStop(id) !== undefined;
+      if (canStop) rows.push({ id: 'stop', label: 'Stop worker', detail: 'Review affected work' });
+      const alert = op?.alert?.(id);
+      if (alert)
+        rows.push({
+          id: 'acknowledge',
+          label: 'Mark alert seen',
+          detail: alert.reason,
+          deliberateEnter: true,
+        });
+      if (op) rows.push({ id: 'refresh', label: 'Refresh' });
+      rows.push({ id: 'close', label: 'Back to Activity' });
+      return { canStop, alert };
+    };
+    const { canStop, alert } = addControlRows();
+    const workerState = (): 'failed' | 'completed' | 'cancelled' | 'pending' => {
+      if (status === 'failed') return 'failed';
+      if (status === 'completed') return 'completed';
+      if (status === 'stopped') return 'cancelled';
+      return 'pending';
+    };
     const summary: PopupContent = {
       kind: 'list',
       lead,
       heading: {
-        status:
-          status === 'failed'
-            ? 'failed'
-            : status === 'completed'
-              ? 'completed'
-              : status === 'stopped'
-                ? 'cancelled'
-                : 'pending',
+        status: workerState(),
         statusWord: status,
         text: flowLine(shown.name),
       },
       rows,
     };
-    const report = (section: string): readonly string[] => {
-      if (section === 'history')
-        return history.length
-          ? history.flatMap((item) => [
-              'Earlier report ' + String(item.revision) + ' · Historical',
-              ...block('Completed', formatTimestamp(item.endedAt)),
-              ...block('Assignment', item.task),
-              ...block('Delivery', item.delivery),
-              ...block(item.truncated ? 'Excerpt' : 'Report', item.result),
-              '',
-            ])
-          : ['Earlier reports are no longer available.'];
-      if (section === 'assignment')
-        return assignment
-          ? [...block('Worker', shown.name), ...assignmentLines(assignment)]
-          : ['Assignment unavailable. The live copy was not retained.'];
-      if (section === 'chat' && transcript === undefined) return ['Live chat flow unavailable.'];
-      if (section === 'chat' && transcript !== undefined)
-        return [
-          ...workerSummaryLines(shown, status),
-          '',
-          ...(transcript.length === 0
-            ? ['No messages recorded yet.']
-            : workerChatLines(transcript)),
-        ];
+    const readResult = () => {
+      const resultHeading = () => {
+        if (result === undefined) return ['Result unavailable'];
+        if (result === '') return ['Empty result'];
+        if (shown.status === 'stopped') return ['Previous result · worker stopped'];
+        if (shown.status === 'completed') return ['Final result'];
+        return ['Partial result'];
+      };
       return [
         ...(historical
           ? [
@@ -376,18 +391,37 @@ export function inspectWorker(
         ...(evidence
           ? facts(evidence, parent, attempts.length > 0, op?.launchEffort?.(id))
           : ['Parent unavailable', 'Model and effort unavailable.']),
-        ...(result === undefined
-          ? ['Result unavailable']
-          : result === ''
-            ? ['Empty result']
-            : shown.status === 'stopped'
-              ? ['Previous result · worker stopped']
-              : shown.status === 'completed'
-                ? ['Final result']
-                : ['Partial result']),
+        ...resultHeading(),
         ...(ok?.truncated ? ['Result truncated at capture'] : []),
         ...workerReportLines(shown, result, status),
       ];
+    };
+    const report = (section: string): readonly string[] => {
+      if (section === 'history')
+        return history.length
+          ? history.flatMap((item) => [
+              'Earlier report ' + String(item.revision) + ' · Historical',
+              ...block('Completed', formatTimestamp(item.endedAt)),
+              ...block('Assignment', item.task),
+              ...block('Delivery', item.delivery),
+              ...block(item.truncated ? 'Excerpt' : 'Report', item.result),
+              '',
+            ])
+          : ['Earlier reports are no longer available.'];
+      if (section === 'assignment')
+        return assignment
+          ? [...block('Worker', shown.name), ...assignmentLines(assignment)]
+          : ['Assignment unavailable. The live copy was not retained.'];
+      if (section === 'chat' && transcript === undefined) return ['Live chat flow unavailable.'];
+      if (section === 'chat' && transcript !== undefined)
+        return [
+          ...workerSummaryLines(shown, status),
+          '',
+          ...(transcript.length === 0
+            ? ['No messages recorded yet.']
+            : workerChatLines(transcript)),
+        ];
+      return readResult();
     };
     return { summary, report, canStop, transcript, offer, alert };
   };
@@ -498,6 +532,12 @@ export function inspectWorker(
     child.setContent(SUMMARY, view.summary, controls());
     if (child.stepIndex() === REPORT) show(child);
   }
+  function acknowledgeAlert(child: PopupContext) {
+    if (view.alert && op?.acknowledge?.(view.alert))
+      child.notify('Alert seen. Result and delivery unchanged.');
+    else child.notify('This alert changed. Review it again.');
+    return refresh(child);
+  }
   function confirm(child: PopupContext, changed = false): void {
     preview = op?.previewStop(id);
     if (!preview) {
@@ -576,12 +616,7 @@ export function inspectWorker(
         if (row?.id === 'forget') return reviewForget(child);
         if (row?.id === 'reuse') return reviewResult(child);
         if (row?.id === 'stop') return confirm(child);
-        if (row?.id === 'acknowledge') {
-          if (view.alert && op?.acknowledge?.(view.alert))
-            child.notify('Alert seen. Result and delivery unchanged.');
-          else child.notify('This alert changed. Review it again.');
-          return refresh(child);
-        }
+        if (row?.id === 'acknowledge') return acknowledgeAlert(child);
         if (row?.id === 'refresh') return refresh(child);
         if (row?.id === 'children' || row?.id === 'fold') {
           child.close();

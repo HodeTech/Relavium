@@ -49,6 +49,11 @@ export function openMcpAttachmentEditor(
   let selectedScope: McpAttachmentScope | undefined;
   let observed = false;
   const showTools = (context: PopupContext, selected?: string) => {
+    const selectionTag = (id: string) => {
+      if (chosen.has(id)) return 'selected';
+      if (prepared?.previousIds.includes(id)) return 'saved before';
+      return undefined;
+    };
     context.setContent(
       TOOLS,
       {
@@ -62,11 +67,7 @@ export function openMcpAttachmentEditor(
             id,
             label: id,
             detail: prepared?.summary(id),
-            tag: chosen.has(id)
-              ? 'selected'
-              : prepared?.previousIds.includes(id)
-                ? 'saved before'
-                : undefined,
+            tag: selectionTag(id),
           })),
           { id: NEXT, label: 'Review selected tools', pinned: true },
         ],

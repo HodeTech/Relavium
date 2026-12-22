@@ -286,10 +286,7 @@ const questionModel: Recorder = () => {
 
 const instructionConsent: Recorder = () => {
   const states: Record<string, readonly string[]> = {};
-  for (const size of [
-    { cols: 80, rows: 24 },
-    { cols: 100, rows: 30 },
-  ]) {
+  const recordReviews = (size: { cols: number; rows: number }) => {
     for (const review of ['model-review', 'project-review'] as const) {
       const card = openInstructionCard(reviewRequest(review));
       for (const plain of [true, false]) {
@@ -304,6 +301,8 @@ const instructionConsent: Recorder = () => {
         ).keys;
       }
     }
+  };
+  const recordFiles = (size: { cols: number; rows: number }) => {
     for (const hidden of [false, true]) {
       const card = openInstructionCard(instructionRequest(hidden));
       for (const held of [false, true]) {
@@ -331,6 +330,13 @@ const instructionConsent: Recorder = () => {
         }
       }
     }
+  };
+  for (const size of [
+    { cols: 80, rows: 24 },
+    { cols: 100, rows: 30 },
+  ]) {
+    recordReviews(size);
+    recordFiles(size);
   }
   return states;
 };

@@ -148,31 +148,38 @@ export function fieldLine(
     parts.reduce((n, part) => n + part.width, 0) + 1 > available
       ? '  ' + String(at + 1) + '/' + String(parts.length + 1)
       : '';
-  const caret = cell?.width
-    ? cell.width > available - position.length - 2
-      ? '?'
-      : cell.segment
-    : ' ';
-  let room = available - position.length - displayWidth(caret);
-  let start = at,
-    end = at + 1;
-  // Prefer the preceding text, with room for content following the caret.
-  const leftCost = () => parts[start - 1]?.width ?? 0;
-  const rightCost = () => parts[end]?.width ?? 0;
-  const fits = (cost: number, left: boolean, right: boolean) =>
-    cost + Number(left) + Number(right) <= room;
-  while (start > 0 || end < parts.length) {
-    const left = start > 0 && fits(leftCost(), start > 1, end < parts.length);
-    const right = end < parts.length && fits(rightCost(), start > 0, end + 1 < parts.length);
-    if (!left && !right) break;
-    if (left && (!right || at - start <= end - at)) {
-      room -= leftCost();
-      start--;
-    } else {
-      room -= rightCost();
-      end++;
+  const caretText = () => {
+    if (cell?.width) {
+      if (cell.width > available - position.length - 2) return '?';
+      return cell.segment;
     }
-  }
+    return ' ';
+  };
+  const caret = caretText();
+  const visibleWindow = () => {
+    let room = available - position.length - displayWidth(caret);
+    let start = at,
+      end = at + 1;
+    // Prefer the preceding text, with room for content following the caret.
+    const leftCost = () => parts[start - 1]?.width ?? 0;
+    const rightCost = () => parts[end]?.width ?? 0;
+    const fits = (cost: number, left: boolean, right: boolean) =>
+      cost + Number(left) + Number(right) <= room;
+    while (start > 0 || end < parts.length) {
+      const left = start > 0 && fits(leftCost(), start > 1, end < parts.length);
+      const right = end < parts.length && fits(rightCost(), start > 0, end + 1 < parts.length);
+      if (!left && !right) break;
+      if (left && (!right || at - start <= end - at)) {
+        room -= leftCost();
+        start--;
+      } else {
+        room -= rightCost();
+        end++;
+      }
+    }
+    return { start, end };
+  };
+  const { start, end } = visibleWindow();
   const slice = (from: number, to: number) =>
     parts
       .slice(from, to)

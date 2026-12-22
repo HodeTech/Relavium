@@ -650,12 +650,12 @@ function tooSmallEscape(state: TabHostState): LegendExit {
  */
 function tooSmallLines(state: TabHostState, columns: number): readonly SheetLine[] {
   const full = tooSmallEscape(state);
-  const exit =
-    displayWidth(legend([], full)) <= columns
-      ? full
-      : full.class === 'close'
-        ? TAB_HOST_KEYS.close
-        : exitKey.step('Esc', state.history?.detail?.node === undefined ? 'to list' : 'to run');
+  const fittingExit = () => {
+    if (displayWidth(legend([], full)) <= columns) return full;
+    if (full.class === 'close') return TAB_HOST_KEYS.close;
+    return exitKey.step('Esc', state.history?.detail?.node === undefined ? 'to list' : 'to run');
+  };
+  const exit = fittingExit();
   return [
     { kind: 'text', text: TAB_HOST_TOO_SMALL },
     { kind: 'legend', text: legend([], exit), spans: legendSpans([], exit) },

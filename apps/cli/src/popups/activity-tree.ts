@@ -267,8 +267,9 @@ export class ActivityTree {
       const state = workerStatus(worker);
       const condition = priority(worker);
       const name = clipLine(flowLine(worker.name), 16);
+      const marker = open ? '-' : '+';
       const label = [
-        branch ? (open ? '-' : '+') : '',
+        branch ? marker : '',
         'L' + String(worker.depth),
         duplicates.has(name) ? '#' + activityReference('worker', worker.id) : '',
         name,

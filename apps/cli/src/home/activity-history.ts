@@ -76,12 +76,11 @@ export function activityWithHistory(
         ...(workerEvidence.get(id)?.truncated ? { truncated: true } : {}),
       };
     },
-    transcript: (id) =>
-      operator !== undefined
-        ? operator.transcript(id)
-        : current(id)
-          ? delegations?.transcript?.(id)
-          : undefined,
+    transcript: (id) => {
+      if (operator !== undefined) return operator.transcript(id);
+      if (current(id)) return delegations?.transcript?.(id);
+      return undefined;
+    },
     stop: (id) => {
       if (!operator) return current(id) && delegations?.stop(id) === true;
       // A lead requires the inspector's explicit confirmation.
@@ -92,36 +91,41 @@ export function activityWithHistory(
   };
   const earlierRuns = new Set(historyInline.map((run) => run.id));
   const historyDisplays = new Set<() => void>();
-  const mergedInline: InlineWorkflowActivityView | undefined =
-    inline === undefined && historyInline.length === 0 && !historyWorkers.length && !restored.note
-      ? undefined
-      : {
-          ...(inline?.projectUsage ? { projectUsage: inline.projectUsage } : {}),
-          ...(inline?.actions ? { actions: inline.actions } : {}),
-          ...(inline?.liveCount ? { liveCount: inline.liveCount } : {}),
-          ...(inline?.omitted ? { omitted: inline.omitted } : {}),
-          subscribe: (listener) => {
-            historyDisplays.add(listener);
-            const detach = inline?.subscribe?.(listener) ?? inline?.observe?.(listener);
-            return () => {
-              historyDisplays.delete(listener);
-              detach?.();
-            };
-          },
-          ...(inline?.observe === undefined ? {} : { observe: inline.observe }),
-          list: () => {
-            const live = inline?.list() ?? [];
-            for (const run of live) earlierRuns.delete(run.id);
-            return [...live, ...historyInline.filter((run) => earlierRuns.has(run.id))];
-          },
-          detail: (id) =>
-            inline?.detail(id) ??
-            (earlierRuns.has(id) ? historyInline.find((run) => run.id === id) : undefined),
-          stop: (id) =>
-            inline?.list().some((run) => run.id === id) === true
-              ? (inline.stop(id) ?? false)
-              : false,
+  const mergeInline = (): InlineWorkflowActivityView | undefined => {
+    if (
+      inline === undefined &&
+      historyInline.length === 0 &&
+      !historyWorkers.length &&
+      !restored.note
+    )
+      return undefined;
+    return {
+      ...(inline?.projectUsage ? { projectUsage: inline.projectUsage } : {}),
+      ...(inline?.actions ? { actions: inline.actions } : {}),
+      ...(inline?.liveCount ? { liveCount: inline.liveCount } : {}),
+      ...(inline?.omitted ? { omitted: inline.omitted } : {}),
+      subscribe: (listener) => {
+        historyDisplays.add(listener);
+        const detach = inline?.subscribe?.(listener) ?? inline?.observe?.(listener);
+        return () => {
+          historyDisplays.delete(listener);
+          detach?.();
         };
+      },
+      ...(inline?.observe === undefined ? {} : { observe: inline.observe }),
+      list: () => {
+        const live = inline?.list() ?? [];
+        for (const run of live) earlierRuns.delete(run.id);
+        return [...live, ...historyInline.filter((run) => earlierRuns.has(run.id))];
+      },
+      detail: (id) =>
+        inline?.detail(id) ??
+        (earlierRuns.has(id) ? historyInline.find((run) => run.id === id) : undefined),
+      stop: (id) =>
+        inline?.list().some((run) => run.id === id) === true ? (inline.stop(id) ?? false) : false,
+    };
+  };
+  const mergedInline = mergeInline();
   const history = {
     workers: earlierIds,
     earlier: historyWorkers,

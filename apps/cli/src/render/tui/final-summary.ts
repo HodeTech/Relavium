@@ -57,14 +57,17 @@ export function runFooter(state: RunViewState, width: number, plain: boolean): s
   const separator = plain ? ' | ' : ' · ';
   const full = parts.join(separator);
   if (displayWidth(full) <= width) {
-    const id = state.runId;
-    if (!id || !/^[a-zA-Z0-9_.:-]+$/u.test(id)) return full;
-    for (const label of [id, shortId(id)]) {
-      if (label.length > width) continue; // ASCII only
-      const row = 'run ' + label + separator + full;
-      if (displayWidth(row) <= width) return row;
-    }
-    return full;
+    const withRunId = () => {
+      const id = state.runId;
+      if (!id || !/^[a-zA-Z0-9_.:-]+$/u.test(id)) return full;
+      for (const label of [id, shortId(id)]) {
+        if (label.length > width) continue; // ASCII only
+        const row = 'run ' + label + separator + full;
+        if (displayWidth(row) <= width) return row;
+      }
+      return full;
+    };
+    return withRunId();
   }
   const coverage = state.usageCoverage;
   const warnings = [];
@@ -142,24 +145,27 @@ export function renderFinalSummary(state: RunViewState, notice?: RecordingNotice
     lines.push(`  ${sanitizeUntrustedInline(summary.errorMessage)}`);
   }
 
-  for (const id of state.nodeOrder) {
-    const node = state.nodes[id];
-    if (node === undefined) {
-      continue;
+  const appendNodeResults = () => {
+    for (const id of state.nodeOrder) {
+      const node = state.nodes[id];
+      if (node === undefined) {
+        continue;
+      }
+      lines.push(finalNodeRow(id, node, summary, plain));
     }
-    lines.push(finalNodeRow(id, node, summary, plain));
-  }
 
-  // The run's media deliverables — the durable handle per produced artifact (never bytes), attributed to its
-  // node, so they survive in the scrollback after the live frames clear (the cross-surface handle acceptance).
-  if (state.producedMedia.length > 0) {
-    lines.push('  produced media:');
-    for (const media of state.producedMedia) {
-      lines.push(
-        `    ${sanitizeInline(formatProducedMedia(media))} (${sanitizeInline(media.nodeId)})`,
-      );
+    // The run's media deliverables — the durable handle per produced artifact (never bytes), attributed to its
+    // node, so they survive in the scrollback after the live frames clear (the cross-surface handle acceptance).
+    if (state.producedMedia.length > 0) {
+      lines.push('  produced media:');
+      for (const media of state.producedMedia) {
+        lines.push(
+          `    ${sanitizeInline(formatProducedMedia(media))} (${sanitizeInline(media.nodeId)})`,
+        );
+      }
     }
-  }
+  };
+  appendNodeResults();
 
   // The workflow's outputs (MVP-A1) — bounded and sanitized by the shared formatter, last so they read as the
   // run's result rather than as one more node row.

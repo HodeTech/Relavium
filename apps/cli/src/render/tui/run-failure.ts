@@ -57,22 +57,25 @@ export function runFailureRows(state: RunViewState, plain: boolean): string[] {
   const node = state.nodes[id];
   const failure = node?.status === 'failed' && node.errorCode === code ? node.failure : undefined;
   if (node && failure) {
-    const { evidence, retryable, lastTool } = failure;
-    const attempt = Number.isSafeInteger(node.attempt) ? String(node.attempt) : 'unknown';
-    rows.push(
-      [
-        'Attempt ' + attempt,
-        evidence.stage,
-        retryable ? 'error marked retryable' : 'not retryable',
-      ].join(separator),
-      SEND[evidence.send] + separator + attemptUsage(evidence),
-    );
-    if (evidence.cause) rows.push('Stopped at ' + evidence.cause.replaceAll('_', ' '));
-    if (lastTool) rows.push('Last tool ' + label(lastTool));
-    const output = [];
-    if (evidence.delivery) output.push('Output ' + evidence.delivery);
-    if (evidence.stopReason) output.push('Stop reason ' + evidence.stopReason);
-    if (output.length) rows.push(output.join(separator));
+    const appendFailureDetails = () => {
+      const { evidence, retryable, lastTool } = failure;
+      const attempt = Number.isSafeInteger(node.attempt) ? String(node.attempt) : 'unknown';
+      rows.push(
+        [
+          'Attempt ' + attempt,
+          evidence.stage,
+          retryable ? 'error marked retryable' : 'not retryable',
+        ].join(separator),
+        SEND[evidence.send] + separator + attemptUsage(evidence),
+      );
+      if (evidence.cause) rows.push('Stopped at ' + evidence.cause.replaceAll('_', ' '));
+      if (lastTool) rows.push('Last tool ' + label(lastTool));
+      const output = [];
+      if (evidence.delivery) output.push('Output ' + evidence.delivery);
+      if (evidence.stopReason) output.push('Stop reason ' + evidence.stopReason);
+      if (output.length) rows.push(output.join(separator));
+    };
+    appendFailureDetails();
   }
   rows.push(nextAction(code, failure?.evidence));
   return rows;

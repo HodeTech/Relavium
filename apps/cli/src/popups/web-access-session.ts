@@ -280,6 +280,24 @@ export function openWebAccess(
     // The failed read already names the layer to repair.
     if (list(context)) context.notify(repair(error));
   };
+  const allowanceEffect = (action: 'add' | 'remove') => {
+    if (action === 'add')
+      return [
+        'Starts next launch. Copy unsent drafts before restart.',
+        ...restart(),
+        'Per-call review covers paths, queries, headers and bodies.',
+        'Authored HTTP is off in Auto. Page access stays separate.',
+        olderVersion,
+      ];
+    return [
+      'Blocks new authored HTTP requests here now. Other sessions must refresh. Already sent requests may finish.',
+      (port.standardFile ?? !port.explicit)
+        ? 'Retires page selections in restricted lists across projects. Public reads stay separate. Turn them off under Read pages.'
+        : 'Only this file changes. Standard project page selections stay in place.',
+      'Manual edits take effect on observation. Removal and restoration between reads cannot be detected.',
+      'Adding it again requires a new launch.',
+    ];
+  };
   const review = (
     context: PopupContext,
     action: 'add' | 'remove',
@@ -313,22 +331,7 @@ export function openWebAccess(
             ? [effective.includes(domain) ? 'In scope this launch.' : 'Saved for next launch only.']
             : []),
           ...(port.explicit ? ['To keep file formatting, edit --config manually.'] : []),
-          ...(action === 'add'
-            ? [
-                'Starts next launch. Copy unsent drafts before restart.',
-                ...restart(),
-                'Per-call review covers paths, queries, headers and bodies.',
-                'Authored HTTP is off in Auto. Page access stays separate.',
-                olderVersion,
-              ]
-            : [
-                'Blocks new authored HTTP requests here now. Other sessions must refresh. Already sent requests may finish.',
-                (port.standardFile ?? !port.explicit)
-                  ? 'Retires page selections in restricted lists across projects. Public reads stay separate. Turn them off under Read pages.'
-                  : 'Only this file changes. Standard project page selections stay in place.',
-                'Manual edits take effect on observation. Removal and restoration between reads cannot be detected.',
-                'Adding it again requires a new launch.',
-              ]),
+          ...allowanceEffect(action),
           ...(showPages ? ['Built-in page access uses separate project settings.'] : []),
           'A domain alone cannot grant an authored HTTP tool.',
           ...(edit.rewrite ? ['Saving removes TOML comments and ordering.'] : []),
@@ -416,14 +419,15 @@ export function openWebAccess(
     }
     if (id === 'help') {
       const mode = refreshTools?.mode?.();
+      const surfaceSummary = () => {
+        if (mode) return 'This chat · ' + mode;
+        if (surface === 'home') return 'Home · Check the mode at chat start.';
+        return 'This chat · Mode unknown.';
+      };
       context.setContent(
         HELP,
         report([
-          mode
-            ? 'This chat · ' + mode
-            : surface === 'home'
-              ? 'Home · Check the mode at chat start.'
-              : 'This chat · Mode unknown.',
+          surfaceSummary(),
           'This project · Search sends a phrase to one selected service. A result does not authorize a page read or other MCP tools.',
           'Read pages sends a URL. Plan can review host-owned reads, including a paid API search. Independent servers stay off in Plan.',
           'Auto needs version 6 acceptance. Saved connections also need separate unattended permission.',
@@ -496,10 +500,16 @@ export function openWebAccess(
     {
       control(context, key, row) {
         if (context.stepIndex() === TASKS) {
-          if (key === 'r') tasks(context, row?.id);
-          if (key === 's') task(context, 'search');
-          if (key === 'p') task(context, 'pages');
-          return;
+          switch (key) {
+            case 'r':
+              return tasks(context, row?.id);
+            case 's':
+              return task(context, 'search');
+            case 'p':
+              return task(context, 'pages');
+            default:
+              return;
+          }
         }
         if (context.stepIndex() !== LIST) return pages?.control(context, key, row);
         if (key === 'p' && showPages) pages?.pages(context);

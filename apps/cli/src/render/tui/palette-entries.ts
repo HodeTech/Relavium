@@ -66,14 +66,16 @@ export function buildPaletteEntries(
       },
     ];
   });
-  const lead =
-    surface === 'home' && context.hasKey === false
-      ? built.findIndex((entry) => entry.command.name === 'providers')
-      : surface === 'home' && context.hasSavedSessions === false
-        ? built.findIndex(
-            (entry) => entry.command.name === (context.hasWorkflows === false ? 'create' : 'run'),
-          )
-        : -1;
+  const leadingEntry = () => {
+    if (surface === 'home' && context.hasKey === false)
+      return built.findIndex((entry) => entry.command.name === 'providers');
+    if (surface === 'home' && context.hasSavedSessions === false)
+      return built.findIndex(
+        (entry) => entry.command.name === (context.hasWorkflows === false ? 'create' : 'run'),
+      );
+    return -1;
+  };
+  const lead = leadingEntry();
   const ordered =
     lead > 0
       ? [...built.slice(lead, lead + 1), ...built.slice(0, lead), ...built.slice(lead + 1)]

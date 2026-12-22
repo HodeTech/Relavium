@@ -225,7 +225,7 @@ describe('a value the field could not show as it is, is refused whole', () => {
         f.ui.input('', correction);
         expect(f.ui.getSnapshot().error).toBe('');
         f.ui.input('', enter);
-        expect((await f.answer) === (edge === 'start' ? 'b' : 'a')).toBe(true);
+        expect(await f.answer).toBe(edge === 'start' ? 'b' : 'a');
       },
     );
     it('keeps a refused draft on return and an ineffective deletion at the ' + edge, async () => {

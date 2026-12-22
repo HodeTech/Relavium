@@ -653,20 +653,23 @@ export function openNotesPopup(request: NotesOpenRequest): PopupOpenResult {
           (action === 'move' || (action === 'accept' && row.note.record.scope === 'global')))
       ) {
         pending = { row, action };
-        const text =
-          action === 'adopt'
-            ? 'Adopt these notes into this project?'
-            : action === 'delete'
-              ? row.kind === 'note'
-                ? 'Delete this ' +
-                  (row.note.record.scope === 'global' ? 'Global' : 'Project') +
-                  ' note?'
-                : 'Delete this entry?'
-              : action === 'accept'
-                ? 'Accept this global proposal?'
-                : row.kind === 'note' && row.note.record.scope === 'global'
-                  ? 'Move this note to Project?'
-                  : 'Move this note to Global?';
+        const reviewQuestion = () => {
+          if (action === 'adopt') return 'Adopt these notes into this project?';
+          if (action === 'delete') {
+            if (row.kind === 'note')
+              return (
+                'Delete this ' +
+                (row.note.record.scope === 'global' ? 'Global' : 'Project') +
+                ' note?'
+              );
+            return 'Delete this entry?';
+          }
+          if (action === 'accept') return 'Accept this global proposal?';
+          if (row.kind === 'note' && row.note.record.scope === 'global')
+            return 'Move this note to Project?';
+          return 'Move this note to Global?';
+        };
+        const text = reviewQuestion();
         context.setContent(STEP.confirm, {
           kind: 'report',
           lines: [

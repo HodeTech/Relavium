@@ -450,6 +450,22 @@ export function openModels(
     );
   };
 
+  const showFailedRead = (context: PopupContext, preserve: boolean) => {
+    chosen = undefined;
+    context.goToStep(MODELS_STEP.model);
+    if (preserve && view.entries.length > 0) {
+      const previous = listed({ kind: 'idle' });
+      if (previous.kind === 'list') {
+        context.setContent(MODELS_STEP.model, {
+          ...previous,
+          preserveChoice: true,
+          lead: 'Local read failed · last known list. Reopen /models to retry.',
+        });
+        return;
+      }
+    }
+    context.setContent(MODELS_STEP.model, MODELS_READ_FAILED);
+  };
   /** The first step drawn again from the catalog as it is read now, the line above it saying `status`; a read that fails is the error state. */
   const reload = (
     context: PopupContext,
@@ -461,23 +477,7 @@ export function openModels(
     if (context.signal.aborted || inForce === undefined) return;
     refreshStatus = status;
     const read = snapshot ?? readView();
-    if (read === undefined) {
-      chosen = undefined;
-      context.goToStep(MODELS_STEP.model);
-      if (preserve && view.entries.length > 0) {
-        const previous = listed({ kind: 'idle' });
-        if (previous.kind === 'list') {
-          context.setContent(MODELS_STEP.model, {
-            ...previous,
-            preserveChoice: true,
-            lead: 'Local read failed · last known list. Reopen /models to retry.',
-          });
-          return;
-        }
-      }
-      context.setContent(MODELS_STEP.model, MODELS_READ_FAILED);
-      return;
-    }
+    if (read === undefined) return showFailedRead(context, preserve);
     const refreshedAt =
       lastNativeCheck === undefined
         ? read.refreshedAt

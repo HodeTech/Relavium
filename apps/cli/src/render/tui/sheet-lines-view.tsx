@@ -130,16 +130,17 @@ function segmentLook(
     ...(segment.role === undefined ? {} : roleStyle(segment.role, color)),
   };
   const own = kindEmphasis(line.kind);
-  const emphasis =
-    segment.role === undefined
-      ? mergeEmphasis(own, segment.selected ? SELECTED_ROW : undefined)
-      : segment.role === 'dim' || segment.role === 'body'
-        ? withoutEmphasis(own, 'bold')
-        : mergeEmphasis(
-            own,
-            roleEmphasis(segment.role),
-            segment.selected ? SELECTED_ROW : undefined,
-          );
+  const segmentEmphasis = () => {
+    if (segment.role === undefined)
+      return mergeEmphasis(own, segment.selected ? SELECTED_ROW : undefined);
+    if (segment.role === 'dim' || segment.role === 'body') return withoutEmphasis(own, 'bold');
+    return mergeEmphasis(
+      own,
+      roleEmphasis(segment.role),
+      segment.selected ? SELECTED_ROW : undefined,
+    );
+  };
+  const emphasis = segmentEmphasis();
   return { props, emphasis };
 }
 

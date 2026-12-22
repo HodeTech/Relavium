@@ -59,9 +59,13 @@ export function runContinuation(
   const lines = [prefix + 'check it with ' + status];
   const ids = end?.pausedGateIds;
   if (!ids?.length) return lines;
-  const lookup = new Map<string, GateNotice | null>();
-  for (const gate of notices)
-    if (gate.runId === runId) lookup.set(gate.gateId, lookup.has(gate.gateId) ? null : gate);
+  const indexNotices = () => {
+    const lookup = new Map<string, GateNotice | null>();
+    for (const gate of notices)
+      if (gate.runId === runId) lookup.set(gate.gateId, lookup.has(gate.gateId) ? null : gate);
+    return lookup;
+  };
+  const lookup = indexNotices();
   for (const id of ids.slice(0, shown)) {
     const gate = lookup.get(id);
     const label = '    ' + budgetIdentifier(id) + ' - ';
@@ -85,9 +89,40 @@ export function runContinuation(
   return lines;
 }
 
+interface ShellPark {
+  readonly label: string;
+  readonly ids: ReadonlySet<string>;
+  readonly sequence?: number;
+  readonly timedOut?: boolean;
+  readonly wait?: string;
+}
+
+function parkedRun(
+  event: Extract<RunEvent, { type: 'run:paused' }>,
+  advanced: boolean,
+  liveLease: boolean,
+): ShellPark {
+  // A parked media sibling may have completed and released work.
+  if (advanced)
+    return { label: event.gateIds.length ? 'gate open' : 'running', ids: new Set<string>() };
+  if (liveLease && event.gateIds.length) {
+    // Resume rejects any gate decision until the owner releases its lease.
+    // Keep the exact gate set for follow's replay check, but withhold actions.
+    return {
+      label: 'gate open',
+      ids: new Set(event.gateIds),
+      sequence: event.sequenceNumber,
+      wait: event.pendingMediaJobNodeIds?.length
+        ? 'Media work is still in progress. Check status again before deciding.'
+        : 'Another process is still working. Check status again before deciding.',
+    };
+  }
+  return { label: 'paused', ids: new Set(event.gateIds), sequence: event.sequenceNumber };
+}
+
 /** The persisted run row can say paused on the first gate even while
  * siblings execute. Only the aggregate park lists actionable gates. */
-export function shellPark(events: readonly RunEvent[], liveLease = false) {
+export function shellPark(events: readonly RunEvent[], liveLease = false): ShellPark | undefined {
   let advanced = false;
   for (let index = events.length - 1; index >= 0; index--) {
     const event = events[index];
@@ -101,22 +136,7 @@ export function shellPark(events: readonly RunEvent[], liveLease = false) {
           ids: new Set<string>(),
         };
       case 'run:paused':
-        // A parked media sibling may have completed and released work.
-        if (advanced)
-          return { label: event.gateIds.length ? 'gate open' : 'running', ids: new Set<string>() };
-        if (liveLease && event.gateIds.length) {
-          // Resume rejects any gate decision until the owner releases its lease.
-          // Keep the exact gate set for follow's replay check, but withhold actions.
-          return {
-            label: 'gate open',
-            ids: new Set(event.gateIds),
-            sequence: event.sequenceNumber,
-            wait: event.pendingMediaJobNodeIds?.length
-              ? 'Media work is still in progress. Check status again before deciding.'
-              : 'Another process is still working. Check status again before deciding.',
-          };
-        }
-        return { label: 'paused', ids: new Set(event.gateIds), sequence: event.sequenceNumber };
+        return parkedRun(event, advanced, liveLease);
       case 'human_gate:paused':
       case 'budget:paused':
         return { label: 'gate open', ids: new Set<string>() };

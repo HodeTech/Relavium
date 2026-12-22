@@ -363,14 +363,16 @@ export function openHomeWorkflows(request: HomePopupOpenRequest): PopupOpenResul
     } else if (content.kind === 'empty' && !workflows.sample) {
       content = { ...content, next: `Use /create or /author. ${keyToken('h')} Runs and history.` };
     }
+    const workflowControls = () => {
+      if (!data.model.hasRunnable && workflows.sample !== undefined)
+        return [{ key: 's', verb: 'Try sample' }, RUNS_CONTROL];
+      if (content.kind === 'list') return LIST_CONTROLS;
+      return [RUNS_CONTROL];
+    };
     context.setContent(
       WORKFLOWS_STEP.list,
       content,
-      !data.model.hasRunnable && workflows.sample !== undefined
-        ? [{ key: 's', verb: 'Try sample' }, RUNS_CONTROL]
-        : content.kind === 'list'
-          ? LIST_CONTROLS
-          : [RUNS_CONTROL],
+      workflowControls(),
       content.kind === 'list' ? LIST_ENTER : false,
     );
   };

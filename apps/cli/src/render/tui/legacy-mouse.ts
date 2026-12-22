@@ -19,43 +19,51 @@ export function legacyMouseFilter() {
   let forwarded = '';
   let expiry: ReturnType<typeof setTimeout> | undefined;
 
-  function push(chunk: string, previouslyDecoded = false): string {
-    // Remember a flushed prefix only for matching, never return it twice.
+  const currentDelimiter = () => (pasting ? END : PASTE);
+  function continuesDelimiter(chunk: string) {
     if (forwarded) {
       const suffix = (pasting ? END : PASTE).slice(forwarded.length);
       if (chunk.startsWith(suffix)) pasting = !pasting;
       else if (suffix.startsWith(chunk)) {
         forwarded += chunk;
-        return chunk;
+        return true;
       }
       forwarded = '';
     }
+    return false;
+  }
+  function packetEnd(text: string, index: number, previouslyDecoded: boolean) {
+    // The button is offset by 32 and both coordinates start at one.
+    let end = index + LEGACY.length;
+
+    for (const minimum of [32, 33, 33]) {
+      if ((text.codePointAt(end) ?? minimum) < minimum) {
+        return undefined;
+      }
+      // A prior UTF-8 reader turns an isolated high coordinate byte
+      // into U+FFFD. Its three re-encoded bytes occupy one slot.
+      // Never apply this heuristic to raw input or bracketed paste.
+      end += previouslyDecoded && text.startsWith('\xef\xbf\xbd', end) ? 3 : 1;
+    }
+    return end;
+  }
+  function push(chunk: string, previouslyDecoded = false): string {
+    // Remember a flushed prefix only for matching, never return it twice.
+    if (continuesDelimiter(chunk)) return chunk;
     const text = partial + chunk;
     partial = '';
     let result = '';
     let start = 0;
     let index = text.indexOf(ESC);
     while (index >= 0) {
-      const delimiter = pasting ? END : PASTE;
+      const delimiter = currentDelimiter();
       const remaining = text.length - index;
       if (text.startsWith(delimiter, index)) {
         pasting = !pasting;
         index += delimiter.length;
       } else if (!pasting && text.startsWith(LEGACY, index)) {
-        // The button is offset by 32 and both coordinates start at one.
-        let end = index + LEGACY.length;
-        let invalid = false;
-        for (const minimum of [32, 33, 33]) {
-          if (text.charCodeAt(end) < minimum) {
-            invalid = true;
-            break;
-          }
-          // A prior UTF-8 reader turns an isolated high coordinate byte
-          // into U+FFFD. Its three re-encoded bytes occupy one slot.
-          // Never apply this heuristic to raw input or bracketed paste.
-          end += previouslyDecoded && text.startsWith('\xef\xbf\xbd', end) ? 3 : 1;
-        }
-        if (invalid) {
+        const end = packetEnd(text, index, previouslyDecoded);
+        if (end === undefined) {
           index += LEGACY.length;
         } else if (end > text.length) {
           partial = text.slice(index);
@@ -75,7 +83,11 @@ export function legacyMouseFilter() {
   }
   return {
     push,
-    flushDelay: () => (!partial ? undefined : partial === ESC ? 20 : 200),
+    flushDelay: () => {
+      if (!partial) return undefined;
+      if (partial === ESC) return 20;
+      return 200;
+    },
     flush: () => {
       const key = partial;
       if (pasting || PASTE.startsWith(key)) forwarded = key;

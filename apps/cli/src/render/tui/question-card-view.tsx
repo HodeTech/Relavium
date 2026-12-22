@@ -1,3 +1,4 @@
+import { withRowKeys } from './row-keys.js';
 import { ROLE_COLOUR } from './display-colours.js';
 import { DecisionLegend } from './decision-legend.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
@@ -184,8 +185,8 @@ export function QuestionCardHost(
           {sanitizeInline(row.text) || ' '}
         </EmphText>
       ))}
-      {view.keyRows.map((row, index) => (
-        <DecisionLegend key={index} row={row} color={color} />
+      {withRowKeys(view.keyRows, (row) => row.text).map(({ row, key }) => (
+        <DecisionLegend key={key} row={row} color={color} />
       ))}
     </Box>
   );

@@ -179,27 +179,30 @@ export function useToolGroups(
       }
       const action = frame === undefined ? undefined : toolActionAt(frame, geometry, event);
       if (event.kind === 'press') {
-        if (event.row <= geometry.top || event.row > geometry.top + geometry.height) {
-          pressed.current = undefined;
+        const pressRow = (): undefined => {
+          if (event.row <= geometry.top || event.row > geometry.top + geometry.height) {
+            pressed.current = undefined;
+            return undefined;
+          }
+          const pinned = liveFrame() ?? frame;
+          anchor.current =
+            owner !== undefined && frame !== undefined && event.button === 'left'
+              ? { owner, frame: pinned ?? frame }
+              : undefined;
+          pressed.current =
+            owner !== undefined &&
+            frame !== undefined &&
+            frame.source === owner.getSnapshot().state.transcript &&
+            event.button === 'left' &&
+            action !== undefined &&
+            !event.modifiers.shift &&
+            !event.modifiers.alt &&
+            !event.modifiers.ctrl
+              ? { owner, action, frame, row: event.row, column: event.column }
+              : undefined;
           return undefined;
-        }
-        const pinned = liveFrame() ?? frame;
-        anchor.current =
-          owner !== undefined && frame !== undefined && event.button === 'left'
-            ? { owner, frame: pinned ?? frame }
-            : undefined;
-        pressed.current =
-          owner !== undefined &&
-          frame !== undefined &&
-          frame.source === owner.getSnapshot().state.transcript &&
-          event.button === 'left' &&
-          action !== undefined &&
-          !event.modifiers.shift &&
-          !event.modifiers.alt &&
-          !event.modifiers.ctrl
-            ? { owner, action, frame, row: event.row, column: event.column }
-            : undefined;
-        return undefined;
+        };
+        return pressRow();
       }
       const press = pressed.current;
       pressed.current = undefined;
@@ -222,32 +225,35 @@ export function useToolGroups(
         owner.openDetails(action.id);
         return undefined;
       }
-      const opening = !currentExpanded().has(action.id);
-      openedByClick.current = opening ? action.id : undefined;
-      owner.toggleToolGroup(action.id);
-      const pause = { offset: frame.firstRow, following: false, noteAnchor: {} };
-      const row = event.row - 1 - geometry.top + frame.firstRow;
-      if (frame.lines[row]?.margin === 'notice') {
-        // A click already restored the pre-gesture follow state. Keep it for
-        // notes unless following the new tail would scroll the heading away.
-        // onFrame still reflows a reader who deliberately scrolled up.
-        const after = liveFrame();
-        // Other notes may be inspected during this pause. Only user
-        // navigation cancels it. Closing the last obstructing note restores it.
-        const pausedForNotes = !!scroll.noteAnchor && notePause.current === scroll.noteAnchor;
-        if (
-          !opening &&
-          pausedForNotes &&
-          after &&
-          after.lines.length - frame.firstRow <= geometry.height
-        ) {
-          notePause.current = undefined;
-          return { offset: frame.firstRow, following: true };
+      const toggleGroup = (): ScrollState | undefined => {
+        const opening = !currentExpanded().has(action.id);
+        openedByClick.current = opening ? action.id : undefined;
+        owner.toggleToolGroup(action.id);
+        const pause = { offset: frame.firstRow, following: false, noteAnchor: {} };
+        const row = event.row - 1 - geometry.top + frame.firstRow;
+        if (frame.lines[row]?.margin === 'notice') {
+          // A click already restored the pre-gesture follow state. Keep it for
+          // notes unless following the new tail would scroll the heading away.
+          // onFrame still reflows a reader who deliberately scrolled up.
+          const after = liveFrame();
+          // Other notes may be inspected during this pause. Only user
+          // navigation cancels it. Closing the last obstructing note restores it.
+          const pausedForNotes = !!scroll.noteAnchor && notePause.current === scroll.noteAnchor;
+          if (
+            !opening &&
+            pausedForNotes &&
+            after &&
+            after.lines.length - frame.firstRow <= geometry.height
+          ) {
+            notePause.current = undefined;
+            return { offset: frame.firstRow, following: true };
+          }
+          if (after && after.lines.length - row <= geometry.height) return undefined;
+          if (scroll.following || pausedForNotes) notePause.current = pause.noteAnchor;
         }
-        if (after && after.lines.length - row <= geometry.height) return undefined;
-        if (scroll.following || pausedForNotes) notePause.current = pause.noteAnchor;
-      }
-      return pause;
+        return pause;
+      };
+      return toggleGroup();
     },
   };
 }

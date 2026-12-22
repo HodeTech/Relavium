@@ -136,6 +136,10 @@ function stoppedTurn(
   else for (const call of live) add(call.toolId);
   const labels = [...counts].map(([name, count]) => name + ' x' + count);
   if (omitted) labels.push(omitted + ' calls omitted');
+  const callsLabel = () => {
+    if (labels.length === 0) return 'No call records available.';
+    return (pairs ? 'Recorded calls' : 'Recent calls only') + '  ' + labels.join(', ');
+  };
   return {
     mode,
     activity: stage.activity,
@@ -143,10 +147,7 @@ function stoppedTurn(
     history,
     retained,
     records: pairs?.length ?? 0,
-    calls:
-      labels.length === 0
-        ? 'No call records available.'
-        : (pairs ? 'Recorded calls' : 'Recent calls only') + '  ' + labels.join(', '),
+    calls: callsLabel(),
   };
 }
 
@@ -662,12 +663,12 @@ export function appendNotice(
   hostLead?: 'yourTurn' | 'modelSwitch',
   heading?: NoticeHeading,
 ): SessionViewState {
-  const label =
-    typeof heading === 'string'
-      ? { summary: heading }
-      : heading && 'summary' in heading
-        ? heading
-        : undefined;
+  const noticeLabel = () => {
+    if (typeof heading === 'string') return { summary: heading };
+    if (heading && 'summary' in heading) return heading;
+    return undefined;
+  };
+  const label = noticeLabel();
   // The full-screen transcript is append-only, including across model switches.
   // Inline scrollback cannot be expanded, so it always gets the original notice.
   const fold =
@@ -948,22 +949,24 @@ export function reduceSessionEvent(
       const incomplete =
         event.summaryUsageCoverage === undefined ||
         !isUsageCoverageComplete(event.summaryUsageCoverage);
-      const noticed =
-        event.reason !== 'manual'
-          ? appendNotice(
-              base,
-              `⟳ Context auto-compacted to fit the window — ~${grouped(event.tokensBefore)} → ` +
-                `~${grouped(event.tokensAfter)} tokens (summary usage: ${grouped(event.tokensUsed.input)} in / ` +
-                `${grouped(event.tokensUsed.output)} out${incomplete ? '; known observations, usage incomplete' : ''}).`,
-              undefined,
-              incomplete
-                ? {
-                    summary: 'Context auto-compacted · Usage incomplete',
-                    compact: 'Compacted · Usage incomplete',
-                  }
-                : `Context auto-compacted · ~${grouped(event.tokensAfter)} tokens`,
-            )
-          : base;
+      const compactionNotice = () => {
+        if (event.reason !== 'manual')
+          return appendNotice(
+            base,
+            `⟳ Context auto-compacted to fit the window — ~${grouped(event.tokensBefore)} → ` +
+              `~${grouped(event.tokensAfter)} tokens (summary usage: ${grouped(event.tokensUsed.input)} in / ` +
+              `${grouped(event.tokensUsed.output)} out${incomplete ? '; known observations, usage incomplete' : ''}).`,
+            undefined,
+            incomplete
+              ? {
+                  summary: 'Context auto-compacted · Usage incomplete',
+                  compact: 'Compacted · Usage incomplete',
+                }
+              : `Context auto-compacted · ~${grouped(event.tokensAfter)} tokens`,
+          );
+        return base;
+      };
+      const noticed = compactionNotice();
       return { ...noticed, compacting: false };
     }
 
@@ -1063,75 +1066,90 @@ function reduceTurnCompleted(
       ? /^session reached its hard cap of ([1-9]\d{0,2}|1000) turns$/u.exec(event.error.message)
       : null;
   const sessionTurnCap = capMatch === null ? undefined : Number(capMatch[1]);
-  // A finite, non-negative duration only — guard against a NaN from an unparseable timestamp so a NaN can
-  // never reach `durationMs` (and `formatDuration`), keeping the `durationMs?: number` contract strict.
-  const rawDuration =
-    base.turnStartedAtMs === undefined
-      ? Number.NaN
-      : Date.parse(event.timestamp) - base.turnStartedAtMs;
-  const durationMs = Number.isFinite(rawDuration) && rawDuration >= 0 ? rawDuration : undefined;
-  // A completed turn identifies its producer even if incomplete usage
-  // suppressed cost:updated. Older events fall back to the latest recorded call.
-  const producer =
-    event.error === undefined && event.stopReason !== 'aborted'
-      ? (event.tokensUsed.model ?? base.activeTurnModel)
-      : base.activeTurnModel;
-  const attributedModel = producer !== base.model ? producer : undefined;
-  const failedTools = failedToolCounts(base.liveToolCalls);
-  // A mandate may deny a batch before any live dispatch. Keep only counts.
-  const denied =
-    event.toolHistory?.reduce(
-      (count, pair) => count + Number(pair.result.outcome === 'denied'),
-      0,
-    ) ?? 0;
-  const visibleDenied = denied
-    ? base.liveToolCalls.reduce((count, call) => count + Number(call.outcome === 'denied'), 0)
-    : 0;
-  const skipped =
-    denied > visibleDenied
-      ? base.liveToolCalls.filter(
-          (call) => call.outcome === 'denied' && (call.searchSkipped || call.webLimit),
-        ).length
-      : 0;
-  const lastCall = base.liveToolCalls.at(-1);
-  const exhaustedWeb =
-    event.error?.code === 'tool_failed' &&
-    (event.toolStop?.limit === 'corrections_disabled' ||
-      event.toolStop?.limit === 'correction_limit') &&
-    event.toolStop.refusal === undefined &&
-    lastCall?.outcome === 'denied'
-      ? lastCall.webLimit
-      : undefined;
-  const summary: TurnSummary = {
-    ...(event.error && advice ? { advice } : {}),
-    ...(stage && (event.error || event.stopReason === 'aborted')
-      ? { recovery: stoppedTurn(event, stage, base.liveToolCalls) }
-      : {}),
-    ...(event.incomplete ? { incomplete: event.incomplete } : {}),
-    ...(base.memoryPolicy === undefined ? {} : { memoryPolicy: base.memoryPolicy }),
-    ...(denied > visibleDenied ? { deniedCalls: denied - skipped } : {}),
-    toolsRan: base.liveToolCalls.length > 0 || (event.toolHistory?.length ?? 0) > 0,
-    ...(failedTools.length === 0 ? {} : { failedTools }),
-    ...(exhaustedWeb ? { exhaustedWeb } : {}),
-    ...(event.toolStop && (event.error || event.stopReason === 'aborted')
-      ? { toolStop: event.toolStop }
-      : {}),
-    ...(base.approvalWaitMs >= 1000 ? { waitedMs: base.approvalWaitMs } : {}),
-    stopReason: event.stopReason,
-    tokensUsed: { input: event.tokensUsed.input, output: event.tokensUsed.output },
-    ...(base.turnCacheUsage.read > 0 || base.turnCacheUsage.written > 0
-      ? { cache: base.turnCacheUsage }
-      : {}),
-    ...(durationMs === undefined ? {} : { durationMs }),
-    ...(attributedModel === undefined ? {} : { model: attributedModel }),
-    ...(event.error?.code === 'turn_limit' && base.checkpointStopRounds !== undefined
-      ? { stoppedAtCheckpoint: base.checkpointStopRounds }
-      : {}),
-    ...(sessionTurnCap === undefined ? {} : { sessionTurnCap }),
-    ...(event.error === undefined
-      ? {}
-      : { errorCode: event.error.code, errorMessage: event.error.message }),
+  const turnMetadata = () => {
+    // A finite, non-negative duration only — guard against a NaN from an unparseable timestamp so a NaN can
+    // never reach `durationMs` (and `formatDuration`), keeping the `durationMs?: number` contract strict.
+    const rawDuration =
+      base.turnStartedAtMs === undefined
+        ? Number.NaN
+        : Date.parse(event.timestamp) - base.turnStartedAtMs;
+    const durationMs = Number.isFinite(rawDuration) && rawDuration >= 0 ? rawDuration : undefined;
+    // A completed turn identifies its producer even if incomplete usage
+    // suppressed cost:updated. Older events fall back to the latest recorded call.
+    const producer =
+      event.error === undefined && event.stopReason !== 'aborted'
+        ? (event.tokensUsed.model ?? base.activeTurnModel)
+        : base.activeTurnModel;
+    const attributedModel = producer !== base.model ? producer : undefined;
+    return { durationMs, attributedModel };
   };
+  const { durationMs, attributedModel } = turnMetadata();
+  const toolHistory = () => {
+    const failedTools = failedToolCounts(base.liveToolCalls);
+    // A mandate may deny a batch before any live dispatch. Keep only counts.
+    const denied =
+      event.toolHistory?.reduce(
+        (count, pair) => count + Number(pair.result.outcome === 'denied'),
+        0,
+      ) ?? 0;
+    const visibleDenied = denied
+      ? base.liveToolCalls.reduce((count, call) => count + Number(call.outcome === 'denied'), 0)
+      : 0;
+    const skipped =
+      denied > visibleDenied
+        ? base.liveToolCalls.filter(
+            (call) => call.outcome === 'denied' && (call.searchSkipped || call.webLimit),
+          ).length
+        : 0;
+    const lastCall = base.liveToolCalls.at(-1);
+    const exhaustedWeb =
+      event.error?.code === 'tool_failed' &&
+      (event.toolStop?.limit === 'corrections_disabled' ||
+        event.toolStop?.limit === 'correction_limit') &&
+      event.toolStop.refusal === undefined &&
+      lastCall?.outcome === 'denied'
+        ? lastCall.webLimit
+        : undefined;
+    return { failedTools, denied, visibleDenied, skipped, exhaustedWeb };
+  };
+  const { failedTools, denied, visibleDenied, skipped, exhaustedWeb } = toolHistory();
+  const turnSummary = (): TurnSummary => {
+    const receipt = () => ({
+      ...(base.turnCacheUsage.read > 0 || base.turnCacheUsage.written > 0
+        ? { cache: base.turnCacheUsage }
+        : {}),
+      ...(durationMs === undefined ? {} : { durationMs }),
+      ...(attributedModel === undefined ? {} : { model: attributedModel }),
+      ...(event.error?.code === 'turn_limit' && base.checkpointStopRounds !== undefined
+        ? { stoppedAtCheckpoint: base.checkpointStopRounds }
+        : {}),
+      ...(sessionTurnCap === undefined ? {} : { sessionTurnCap }),
+      ...(event.error === undefined
+        ? {}
+        : { errorCode: event.error.code, errorMessage: event.error.message }),
+    });
+    const summary: TurnSummary = {
+      ...(event.error && advice ? { advice } : {}),
+      ...(stage && (event.error || event.stopReason === 'aborted')
+        ? { recovery: stoppedTurn(event, stage, base.liveToolCalls) }
+        : {}),
+      ...(event.incomplete ? { incomplete: event.incomplete } : {}),
+      ...(base.memoryPolicy === undefined ? {} : { memoryPolicy: base.memoryPolicy }),
+      ...(denied > visibleDenied ? { deniedCalls: denied - skipped } : {}),
+      toolsRan: base.liveToolCalls.length > 0 || (event.toolHistory?.length ?? 0) > 0,
+      ...(failedTools.length === 0 ? {} : { failedTools }),
+      ...(exhaustedWeb ? { exhaustedWeb } : {}),
+      ...(event.toolStop && (event.error || event.stopReason === 'aborted')
+        ? { toolStop: event.toolStop }
+        : {}),
+      ...(base.approvalWaitMs >= 1000 ? { waitedMs: base.approvalWaitMs } : {}),
+      stopReason: event.stopReason,
+      tokensUsed: { input: event.tokensUsed.input, output: event.tokensUsed.output },
+      ...receipt(),
+    };
+    return summary;
+  };
+  const summary = turnSummary();
   // Bake from `turnText`, NOT `liveTokens`: the latter is the live region's 4000-char render budget, and baking from
   // it is what clipped every long answer before 2.6.F Step 6g. `turnText` carries the renderer's own bound — none, in
   // the full-screen viewport.
@@ -1151,20 +1169,24 @@ function reduceTurnCompleted(
     !summary.toolsRan &&
     !base.turnTextTruncated &&
     rawText.trim().length === 0;
-  const transcript = blankReply
-    ? appendTranscript(base.transcript, {
+  const blankReplyText = () => {
+    if (event.stopReason === 'length') return 'No reply text. The output limit was reached.';
+    return event.stopReason === 'content_filter'
+      ? 'No reply text. The provider applied a content filter.'
+      : 'The model finished without reply text.';
+  };
+  const completedTranscript = () => {
+    if (blankReply)
+      return appendTranscript(base.transcript, {
         role: 'notice',
-        text:
-          event.stopReason === 'length'
-            ? 'No reply text. The output limit was reached.'
-            : event.stopReason === 'content_filter'
-              ? 'No reply text. The provider applied a content filter.'
-              : 'The model finished without reply text.',
+        text: blankReplyText(),
         turn: summary,
-      })
-    : rawText.length > 0 || event.error !== undefined || event.stopReason === 'aborted'
-      ? appendTranscript(base.transcript, { role: 'assistant', text, summary })
-      : base.transcript;
+      });
+    if (rawText.length > 0 || event.error !== undefined || event.stopReason === 'aborted')
+      return appendTranscript(base.transcript, { role: 'assistant', text, summary });
+    return base.transcript;
+  };
+  const transcript = completedTranscript();
   return {
     ...base,
     status: 'idle',

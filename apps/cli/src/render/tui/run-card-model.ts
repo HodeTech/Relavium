@@ -323,14 +323,15 @@ export function createRunCard(deps: RunCardDeps): RunCard {
   const lock = createLockDisplay({
     now,
     schedule: deps.schedule ?? unrefTimeout,
-    until: () =>
-      snapshot.phase === 'open'
-        ? Math.max(
-            guard.lockedUntil(),
-            guard.lockedUntil({ lastResolvedAt: openedAt }),
-            onInputGate() ? guard.inputReadyAt() : Number.NEGATIVE_INFINITY,
-          )
-        : Number.NEGATIVE_INFINITY,
+    until: () => {
+      if (snapshot.phase === 'open')
+        return Math.max(
+          guard.lockedUntil(),
+          guard.lockedUntil({ lastResolvedAt: openedAt }),
+          onInputGate() ? guard.inputReadyAt() : Number.NEGATIVE_INFINITY,
+        );
+      return Number.NEGATIVE_INFINITY;
+    },
   });
   const listeners = new Set<() => void>();
   let disposed = false;
@@ -420,7 +421,12 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     if (lastDenialAt !== undefined) lastDenialAt = now();
     if (next && (reason !== 'settled' || !fallback.some((gate) => sameGate(gate, next))))
       openedAt = now();
-    const empty = reason === 'refused' ? 'unverified' : reason === 'paused' ? 'empty' : 'settled';
+    const emptyState = () => {
+      if (reason === 'refused') return 'unverified';
+      if (reason === 'paused') return 'empty';
+      return 'settled';
+    };
+    const empty = emptyState();
     publish({
       gates,
       cursor,
@@ -600,6 +606,93 @@ export function createRunCard(deps: RunCardDeps): RunCard {
     return { kind: 'moved' };
   };
 
+  function moveMessage(gate: RunGate, key: ChordKey, stamp: ChordStamp): RunCardKeyOutcome {
+    foreign(stamp);
+    const page = snapshot.messagePage ?? 0;
+    const last = Math.ceil(inputMessage(gate).length / RUN_CARD_MESSAGE_ROWS) - 1;
+    const next = Math.max(0, Math.min(last, page + (key.pageUp ? -1 : 1)));
+    if (next === page) return { kind: 'ignored' };
+    guard.begin();
+    publish({ ...snapshot, messagePage: next });
+    return { kind: 'moved' };
+  }
+
+  function confirmField(gate: RunGate, stamp: ChordStamp): RunCardKeyOutcome {
+    const field = snapshot.field;
+    if (!field) {
+      foreign(stamp);
+      if (!painted(snapshot)) return { kind: 'refused' };
+      openedAt = stamp.now;
+      guard.begin();
+      publish({
+        ...snapshot,
+        field: openGateInput(deadlinePassed(gate.expiresAt, wallClock())),
+        notice: undefined,
+        refused: false,
+      });
+      return { kind: 'moved' };
+    }
+    if (field.problem || !hasVisibleValue(field)) {
+      foreign(stamp);
+      publish({
+        ...snapshot,
+        notice: field.problem ?? 'Enter a non-empty text value.',
+        refused: true,
+      });
+      return { kind: 'refused' };
+    }
+    if (guard.decide(fromOpening(stamp), 'allow', painted(snapshot, true), true) !== 'allow')
+      return refusedFieldAnswer(stamp);
+    const decision = inputDecision(field.editor.text);
+    send(gate, decision);
+    return { kind: 'answered', gateId: gate.gateId, decision };
+  }
+
+  function handleTextGate(
+    gate: RunGate,
+    input: string,
+    key: ChordKey,
+    stamp: ChordStamp,
+  ): RunCardKeyOutcome | undefined {
+    if ((key.pageDown || key.pageUp) && !key.meta && !key.ctrl) {
+      return moveMessage(gate, key, stamp);
+    }
+    if (isBareEnter(input, key)) {
+      return confirmField(gate, stamp);
+    }
+    if (snapshot.field && reduceChordKey(input, key) !== 'deny') {
+      foreign(stamp);
+      edit(snapshot.field, input, key);
+      return { kind: 'ignored' };
+    }
+    return undefined;
+  }
+
+  function handleDecision(
+    gate: RunCardGate,
+    input: string,
+    key: ChordKey,
+    stamp: ChordStamp,
+    heldDenial: boolean,
+  ): RunCardKeyOutcome {
+    const chord = reduceChordKey(input, key);
+    const decision = chord === undefined ? undefined : decisionFor(chord, gate);
+    if (chord === undefined || decision === undefined) {
+      foreign(stamp);
+      return { kind: 'ignored' };
+    }
+    // An automatic handoff can turn Reject into Abort under a held
+    // Ctrl+N. Only a fresh press on the new frame may abort the run.
+    const strict = chord === 'allow' || !isBudgetGate(gate);
+    const visible = painted(snapshot, acceptsText(gate));
+    if (!strict && refreshed && (!visible || heldDenial)) return { kind: 'refused' };
+    // A refused press inside the lockout moves its end: the lock display's timer reads the end again when it fires, and holds on.
+    if (guard.decide(fromOpening(stamp), chord, visible, strict) === undefined)
+      return acceptsText(gate) ? refusedFieldAnswer(stamp) : { kind: 'refused' };
+    send(gate, decision);
+    return { kind: 'answered', gateId: gate.gateId, decision };
+  }
+
   return {
     subscribe: (listener) => {
       listeners.add(listener);
@@ -610,13 +703,7 @@ export function createRunCard(deps: RunCardDeps): RunCard {
       const stamp = guard.stamp();
       const heldDenial = observeDenial(input, key, stamp);
       const gate = focused();
-      if (
-        disposed ||
-        snapshot.phase !== 'open' ||
-        gate === undefined ||
-        gate.runId !== deps.runId ||
-        expired(gate)
-      ) {
+      if (disposed || snapshot.phase !== 'open' || gate?.runId !== deps.runId || expired(gate)) {
         dropped(input, key, stamp);
         return { kind: 'ignored' };
       }
@@ -630,70 +717,12 @@ export function createRunCard(deps: RunCardDeps): RunCard {
         return { kind: 'ignored' };
       }
       if (acceptsText(gate)) {
-        if ((key.pageDown || key.pageUp) && !key.meta && !key.ctrl) {
-          foreign(stamp);
-          const page = snapshot.messagePage ?? 0;
-          const last = Math.ceil(inputMessage(gate).length / RUN_CARD_MESSAGE_ROWS) - 1;
-          const next = Math.max(0, Math.min(last, page + (key.pageUp ? -1 : 1)));
-          if (next === page) return { kind: 'ignored' };
-          guard.begin();
-          publish({ ...snapshot, messagePage: next });
-          return { kind: 'moved' };
-        }
-        if (isBareEnter(input, key)) {
-          const field = snapshot.field;
-          if (!field) {
-            foreign(stamp);
-            if (!painted(snapshot)) return { kind: 'refused' };
-            openedAt = stamp.now;
-            guard.begin();
-            publish({
-              ...snapshot,
-              field: openGateInput(deadlinePassed(gate.expiresAt, wallClock())),
-              notice: undefined,
-              refused: false,
-            });
-            return { kind: 'moved' };
-          }
-          if (field.problem || !hasVisibleValue(field)) {
-            foreign(stamp);
-            publish({
-              ...snapshot,
-              notice: field.problem ?? 'Enter a non-empty text value.',
-              refused: true,
-            });
-            return { kind: 'refused' };
-          }
-          if (guard.decide(fromOpening(stamp), 'allow', painted(snapshot, true), true) !== 'allow')
-            return refusedFieldAnswer(stamp);
-          const decision = inputDecision(field.editor.text);
-          send(gate, decision);
-          return { kind: 'answered', gateId: gate.gateId, decision };
-        }
-        if (snapshot.field && reduceChordKey(input, key) !== 'deny') {
-          foreign(stamp);
-          edit(snapshot.field, input, key);
-          return { kind: 'ignored' };
-        }
+        const result = handleTextGate(gate, input, key, stamp);
+        if (result) return result;
       }
       if (key.upArrow === true && key.ctrl !== true && key.meta !== true) return move(-1, stamp);
       if (key.downArrow === true && key.ctrl !== true && key.meta !== true) return move(1, stamp);
-      const chord = reduceChordKey(input, key);
-      const decision = chord === undefined ? undefined : decisionFor(chord, gate);
-      if (chord === undefined || decision === undefined) {
-        foreign(stamp);
-        return { kind: 'ignored' };
-      }
-      // An automatic handoff can turn Reject into Abort under a held
-      // Ctrl+N. Only a fresh press on the new frame may abort the run.
-      const strict = chord === 'allow' || !isBudgetGate(gate);
-      const visible = painted(snapshot, acceptsText(gate));
-      if (!strict && refreshed && (!visible || heldDenial)) return { kind: 'refused' };
-      // A refused press inside the lockout moves its end: the lock display's timer reads the end again when it fires, and holds on.
-      if (guard.decide(fromOpening(stamp), chord, visible, strict) === undefined)
-        return acceptsText(gate) ? refusedFieldAnswer(stamp) : { kind: 'refused' };
-      send(gate, decision);
-      return { kind: 'answered', gateId: gate.gateId, decision };
+      return handleDecision(gate, input, key, stamp, heldDenial);
     },
     paste: (text) => {
       lastDenialAt = undefined;
@@ -743,6 +772,11 @@ export function createRunCard(deps: RunCardDeps): RunCard {
       if (snapshot.phase === 'open' && sameGates(gates, snapshot.gates)) return;
       const same = snapshot.phase === 'open' && previous && next && sameGate(previous, next);
       guard.begin();
+      const gateNotice = () => {
+        if (same) return snapshot.notice;
+        if (snapshot.field) return 'The gate changed. No text sent.';
+        return undefined;
+      };
       publish({
         gates,
         cursor,
@@ -750,11 +784,7 @@ export function createRunCard(deps: RunCardDeps): RunCard {
         field: same ? snapshot.field : undefined,
         messagePage: same ? snapshot.messagePage : 0,
         // What the last answer said belongs to the card it answered: it stays while the card stays open, and goes with a new one.
-        notice: same
-          ? snapshot.notice
-          : snapshot.field
-            ? 'The gate changed. No text sent.'
-            : undefined,
+        notice: gateNotice(),
         refused: same ? snapshot.refused : snapshot.field !== undefined,
       });
     },
@@ -1169,39 +1199,42 @@ function keysFor(
     case 'empty':
       return exitRow([], exitKey.close());
     case 'open': {
-      const pending = exitKey.leave('leaves it pending');
-      // Below the minimum the Home delivers no answer key and no cursor key (only its way out is live), so the line offers none.
-      if (!fits)
-        return exitRow(
-          [],
-          width < exitRow([], pending).text.length ? exitKey.leave('keep pending') : pending,
-        );
-      if (gate && acceptsText(gate)) {
-        const value: LegendItem = !snapshot.field
-          ? { keys: 'Enter', verb: 'type value' }
-          : snapshot.field.problem
-            ? { text: 'Correct the value' }
-            : !hasVisibleValue(snapshot.field)
-              ? { text: 'Type a value' }
-              : { keys: 'Enter', verb: 'send value', ...waitMark(locked) };
-        const items = [value, ...answerItems(gate, locked)];
-        const exit = pending;
-        const choices =
-          !snapshot.field && snapshot.gates.length > 1
-            ? [{ keys: '↑/↓', verb: 'choose gate' }]
+      const openGateKeys = (): LegendRender => {
+        const pending = exitKey.leave('leaves it pending');
+        // Below the minimum the Home delivers no answer key and no cursor key (only its way out is live), so the line offers none.
+        if (!fits)
+          return exitRow(
+            [],
+            width < exitRow([], pending).text.length ? exitKey.leave('keep pending') : pending,
+          );
+        if (gate && acceptsText(gate)) {
+          const valueKey = (): LegendItem => {
+            if (!snapshot.field) return { keys: 'Enter', verb: 'type value' };
+            if (snapshot.field.problem) return { text: 'Correct the value' };
+            if (!hasVisibleValue(snapshot.field)) return { text: 'Type a value' };
+            return { keys: 'Enter', verb: 'send value', ...waitMark(locked) };
+          };
+          const value: LegendItem = valueKey();
+          const items = [value, ...answerItems(gate, locked)];
+          const exit = pending;
+          const choices =
+            !snapshot.field && snapshot.gates.length > 1
+              ? [{ keys: '↑/↓', verb: 'choose gate' }]
+              : [];
+          const full = exitRow([...choices, ...items], exit);
+          return displayWidth(full.text) <= width ? full : exitRow(items, exit);
+        }
+        const items = answerItems(gate, locked);
+        // `↑/↓ choose a gate` is the one item that gives way when the line does not fit (a `(wait)` makes it longer): the answers and the way
+        // back are never the part a narrow line cuts (ADR-0145 §2, the fit rule unit 6 built).
+        const choose: LegendItem[] =
+          snapshot.gates.length > 1
+            ? [{ keys: '↑/↓', verb: plain ? 'choose' : 'choose a gate' }]
             : [];
-        const full = exitRow([...choices, ...items], exit);
-        return displayWidth(full.text) <= width ? full : exitRow(items, exit);
-      }
-      const items = answerItems(gate, locked);
-      // `↑/↓ choose a gate` is the one item that gives way when the line does not fit (a `(wait)` makes it longer): the answers and the way
-      // back are never the part a narrow line cuts (ADR-0145 §2, the fit rule unit 6 built).
-      const choose: LegendItem[] =
-        snapshot.gates.length > 1
-          ? [{ keys: '↑/↓', verb: plain ? 'choose' : 'choose a gate' }]
-          : [];
-      const whole = exitRow([...choose, ...items], pending);
-      return displayWidth(whole.text) <= width ? whole : exitRow(items, pending);
+        const whole = exitRow([...choose, ...items], pending);
+        return displayWidth(whole.text) <= width ? whole : exitRow(items, pending);
+      };
+      return openGateKeys();
     }
   }
 }
@@ -1515,12 +1548,12 @@ export function projectRunCard(
         ];
   const notice = noticeRows(snapshot, width);
   // A budget gate has no author text: what it shows is the host's own words and the structured allowance.
-  const message =
-    open === undefined || isBudgetGate(open)
-      ? []
-      : acceptsText(open)
-        ? inputRows(open, snapshot)
-        : messageBlock(open, width, messageRoom(input.rows, 3 + facts.length + notice.length));
+  const gateMessage = () => {
+    if (open === undefined || isBudgetGate(open)) return [];
+    if (acceptsText(open)) return inputRows(open, snapshot);
+    return messageBlock(open, width, messageRoom(input.rows, 3 + facts.length + notice.length));
+  };
+  const message = gateMessage();
   const title: RunCardRow = {
     role: 'title',
     text: titleText(

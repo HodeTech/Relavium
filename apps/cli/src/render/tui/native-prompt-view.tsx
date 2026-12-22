@@ -1,3 +1,4 @@
+import { withRowKeys } from './row-keys.js';
 import { tooSmallMessage } from './home-floor.js';
 import { SheetLineText } from './sheet-lines-view.js';
 import { fieldLine } from './field-line.js';
@@ -341,8 +342,8 @@ export function NativePromptView({
         inkRows(snapshot.error, size.cols, 'wrap').map((row, at) => (
           <Text key={`error-${String(at)}`}>{row}</Text>
         ))}
-      {hints.map((row, index) => (
-        <SheetLineText key={index} line={{ kind: 'legend', ...row }} color={color} />
+      {withRowKeys(hints, (row) => row.text).map(({ row, key }) => (
+        <SheetLineText key={key} line={{ kind: 'legend', ...row }} color={color} />
       ))}
     </Box>
   );

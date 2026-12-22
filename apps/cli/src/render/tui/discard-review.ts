@@ -66,27 +66,33 @@ function describe(
   const { editor, attachments, queue } = work;
   const waiting = queue?.items.length ?? 0;
   const losses: string[] = [];
-  if (action !== 'queue') {
-    if (
-      editor.text.length > 0 &&
-      navigationAction(editor.text) !== action &&
-      !(action === 'resume' && editor.text.trim() === '/resume')
-    )
-      losses.push('this draft');
-    if (work.reports?.labels.length) losses.push(count(work.reports.labels.length, 'report'));
-    if (attachments.length > 0) losses.push(count(attachments.length, 'attachment'));
-  }
-  if (action !== 'draft' && waiting > 0) {
-    losses.push(count(waiting, 'waiting message'));
-    const linked = queue?.items.reduce((n, item) => n + item.attachments.length, 0) ?? 0;
-    if (linked > 0) losses.push(count(linked, 'queued attachment'));
-  }
-  if (action === 'exit' && work.recovery?.length) {
-    const { drafts, messages, files } = recoveryCounts(work.recovery);
-    if (drafts) losses.push(count(drafts, 'saved draft'));
-    if (messages) losses.push(count(messages, 'paused message'));
-    if (files) losses.push(count(files, 'saved attachment'));
-  }
+  const collectDraftLosses = () => {
+    if (action !== 'queue') {
+      if (
+        editor.text.length > 0 &&
+        navigationAction(editor.text) !== action &&
+        !(action === 'resume' && editor.text.trim() === '/resume')
+      )
+        losses.push('this draft');
+      if (work.reports?.labels.length) losses.push(count(work.reports.labels.length, 'report'));
+      if (attachments.length > 0) losses.push(count(attachments.length, 'attachment'));
+    }
+  };
+  collectDraftLosses();
+  const collectWaitingLosses = () => {
+    if (action !== 'draft' && waiting > 0) {
+      losses.push(count(waiting, 'waiting message'));
+      const linked = queue?.items.reduce((n, item) => n + item.attachments.length, 0) ?? 0;
+      if (linked > 0) losses.push(count(linked, 'queued attachment'));
+    }
+    if (action === 'exit' && work.recovery?.length) {
+      const { drafts, messages, files } = recoveryCounts(work.recovery);
+      if (drafts) losses.push(count(drafts, 'saved draft'));
+      if (messages) losses.push(count(messages, 'paused message'));
+      if (files) losses.push(count(files, 'saved attachment'));
+    }
+  };
+  collectWaitingLosses();
   const fresh = 'The current chat will end. Saved messages remain in history.';
   if (!losses.length)
     return action === 'clear'
@@ -102,32 +108,29 @@ function describe(
           : undefined,
       verb: action === 'draft' ? 'Discard draft' : 'Discard waiting messages',
     };
-  const destination =
-    action === 'clear'
-      ? 'Start a new chat'
-      : action === 'resume'
-        ? 'Switch chats'
-        : action === 'cancel'
-          ? 'End this chat'
-          : home
-            ? 'Return Home'
-            : 'Exit Relavium';
+  const actionLabel = () => {
+    if (action === 'clear') return 'Start a new chat';
+    if (action === 'resume') return 'Switch chats';
+    if (action === 'cancel') return 'End this chat';
+    if (home) return 'Return Home';
+    return 'Exit Relavium';
+  };
+  const destination = actionLabel();
+  const discardDetail = () => {
+    if (action === 'clear') return fresh;
+    if (action === 'cancel') return 'End this chat and stop its turn.';
+    return undefined;
+  };
   return {
     question: destination + ' and discard ' + loss + '?',
-    detail:
-      action === 'clear'
-        ? fresh
-        : action === 'cancel'
-          ? 'End this chat and stop its turn.'
-          : undefined,
+    detail: discardDetail(),
     verb: 'Discard and continue',
   };
 }
 
 export function sameWork(original: UnsentWork, current: UnsentWork | undefined): boolean {
   return (
-    current !== undefined &&
-    original.owner === current.owner &&
+    original.owner === current?.owner &&
     original.editor === current.editor &&
     original.attachments === current.attachments &&
     original.reports === current.reports &&
@@ -228,17 +231,20 @@ export function createDiscardReview(options: {
         return false;
       }
       if (!decision) {
-        if (
-          key.return &&
-          ((key.eventType === 'repeat' && reportedEnter) ||
-            (key.eventType === undefined && heldEnter.holds(now())))
-        ) {
-          chord.foreign(chord.stamp());
-          return true;
-        }
-        if (key.return && key.eventType === 'press') reportedEnter = false;
-        heldEnter.typed();
-        return false;
+        const consumeHeldEnter = () => {
+          if (
+            key.return &&
+            ((key.eventType === 'repeat' && reportedEnter) ||
+              (key.eventType === undefined && heldEnter.holds(now())))
+          ) {
+            chord.foreign(chord.stamp());
+            return true;
+          }
+          if (key.return && key.eventType === 'press') reportedEnter = false;
+          heldEnter.typed();
+          return false;
+        };
+        return consumeHeldEnter();
       }
       if (key.return) claimEnter();
       const stamp = chord.stamp();

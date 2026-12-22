@@ -98,17 +98,18 @@ function nodeProblem(
       reason = 'The selected Node file is missing or unsuitable for isolated tests.';
       break;
   }
+  const nodeSetupNote = () => {
+    if (state.homeAccessWithdrawn) return HOME_ACCESS_WITHDRAWN;
+    if (accessOff) return 'Chat still works. Review project access after choosing Node.';
+    return 'Chat still works. You can keep your current Node setup.';
+  };
   return explanation(
     'Auto can’t run isolated Node tests in this project',
     reason,
     find ? 'Check this Mac first. Nothing will be downloaded.' : SAFEGUARDS,
     {
       find,
-      note: state.homeAccessWithdrawn
-        ? HOME_ACCESS_WITHDRAWN
-        : accessOff
-          ? 'Chat still works. Review project access after choosing Node.'
-          : 'Chat still works. You can keep your current Node setup.',
+      note: nodeSetupNote(),
     },
   );
 }
@@ -121,11 +122,12 @@ function describe(
 ): DoctorConfinement {
   if (optionalIsolation(state)) return { check: confinementCheck(state) };
   const again = confinement.currentProject && confinement.refresh ? CHECK_AGAIN : RESTART;
-  const stop = state.homeAccessWithdrawn
-    ? ' ' + HOME_ACCESS_WITHDRAWN
-    : state.currentProjectRequired
-      ? ' ' + STOP
-      : '';
+  const stopNotice = () => {
+    if (state.homeAccessWithdrawn) return ' ' + HOME_ACCESS_WITHDRAWN;
+    if (state.currentProjectRequired) return ' ' + STOP;
+    return '';
+  };
+  const stop = stopNotice();
   if (state.kind === 'off')
     return explanation(
       'Confinement is off',
@@ -147,6 +149,16 @@ function describe(
       'You can keep chatting. Changing Node won’t enable isolation.',
       { off: confinementCheck(state).status === 'ok' },
     );
+  const project = projectProblem(state, confinement, stop, again);
+  if (project) return project;
+  return unavailableCheck(state, surface, stop, again);
+}
+function projectProblem(
+  state: Extract<ConfinementState, { kind: 'unavailable' }>,
+  confinement: ConfinementAvailability,
+  stop: string,
+  again: string,
+): DoctorConfinement | undefined {
   if (
     state.reason === 'current-project-runtime-required' ||
     state.reason === 'current-project-unverified' ||
@@ -174,6 +186,14 @@ function describe(
     )
       return nodeProblem(state, confinement, again, access.kind === 'off');
   }
+  return undefined;
+}
+function unavailableCheck(
+  state: Extract<ConfinementState, { kind: 'unavailable' }>,
+  surface: DoctorSurface,
+  stop: string,
+  again: string,
+): DoctorConfinement {
   switch (state.reason) {
     case 'current-project-grant-required':
     case 'current-project-grant-changed':

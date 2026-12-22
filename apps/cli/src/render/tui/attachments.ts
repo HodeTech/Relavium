@@ -166,9 +166,8 @@ export function createPickEnterLock(): PickEnterLock {
   let since: number | undefined;
   return {
     observe: (key, overlay, now) => {
-      if (overlay) {
-        if (key.return) since = now();
-      } else if (!key.return || key.eventType === 'press') since = undefined;
+      if (key.return && overlay) since = now();
+      else if (!overlay && (!key.return || key.eventType === 'press')) since = undefined;
     },
     chosen: (at) => {
       since = at;

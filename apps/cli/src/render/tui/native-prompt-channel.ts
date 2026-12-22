@@ -419,10 +419,10 @@ function withoutPopup(snapshot: NativePromptSnapshot): NativePromptSnapshot {
 
 /** The snapshot as the next prompt starts from it: every field but the last step's mark, which belongs to the select that set it. */
 function withoutFinal(snapshot: NativePromptSnapshot): NativePromptSnapshot {
-  const { final, chatNameField, titleSuggestion, ...rest } = snapshot;
-  void titleSuggestion;
-  void chatNameField;
-  void final;
+  const rest = { ...snapshot };
+  delete rest.final;
+  delete rest.chatNameField;
+  delete rest.titleSuggestion;
   return rest;
 }
 
@@ -723,69 +723,75 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     validate = check;
     saveDraft = extras?.onBack;
     invalid = kind === 'text' && extras?.needsEdit === true;
-    if (kind === 'text' && initialValue !== undefined) {
-      if (
-        initialValue.length > fieldLimit ||
-        fieldRefuses(initialValue) ||
-        !fieldFits(initialValue)
-      )
-        throw new Error('The previous field value cannot be restored.');
-      secret = initialValue;
-      const position = extras?.initialCursor;
-      cursor =
-        extras?.chatNameField &&
-        position !== undefined &&
-        Number.isSafeInteger(position) &&
-        position >= 0 &&
-        position <= secret.length
-          ? alignField({ text: secret, cursor: position }, 'right').cursor
-          : initialValue.length;
-    }
+    const restoreInitialValue = () => {
+      if (kind === 'text' && initialValue !== undefined) {
+        if (
+          initialValue.length > fieldLimit ||
+          fieldRefuses(initialValue) ||
+          !fieldFits(initialValue)
+        )
+          throw new Error('The previous field value cannot be restored.');
+        secret = initialValue;
+        const position = extras?.initialCursor;
+        cursor =
+          extras?.chatNameField &&
+          position !== undefined &&
+          Number.isSafeInteger(position) &&
+          position >= 0 &&
+          position <= secret.length
+            ? alignField({ text: secret, cursor: position }, 'right').cursor
+            : initialValue.length;
+      }
+    };
+    restoreInitialValue();
     const selected = Math.max(
       0,
       options.findIndex((option) => option.value === initialValue),
     );
-    publish({
-      ...withoutFinal(snapshot),
-      // A chord card is a decision about what the text on it says, and nothing the flow stored earlier may sit above it: a note (the
-      // skipped workflow files a launch lists, say) carries text the card's author did not write and the person cannot tell from the card.
-      ...(fallback === undefined ? {} : { note: sanitizeInline(fallback) }),
-      ...(kind === 'chord' ? { note: '' } : {}),
-      kind,
-      message: sanitizeInline(message),
-      options: options.map((option) => ({
-        value: option.value,
-        label: sanitizeInline(option.label),
-        ...(option.hint === undefined ? {} : { hint: sanitizeInline(option.hint) }),
-        ...(option.section === undefined ? {} : { section: sanitizeInline(option.section) }),
-        ...(option.guarded === true ? { guarded: true as const } : {}),
-      })),
-      selected,
-      ...(extras?.chatNameField ? { chatNameField: true } : {}),
-      ...(kind === 'text' && extras?.chatNameField && extras.titleSuggestion
-        ? { titleSuggestion: true }
-        : {}),
-      ...(kind === 'text' && extras?.chatNameField && secret.trim() && check?.(secret)
-        ? { display: '[Name hidden]', fieldCursor: 0 }
-        : { display: kind === 'text' ? secret : '', fieldCursor: cursor }),
-      error: invalid
-        ? 'Previous edit refused. Press ' + keyLabel(correctionKeys) + ' to edit.'
-        : '',
-      escape: extras?.escape ?? 'cancel',
-      details: extras?.details === undefined ? NO_DETAILS : extras.details.map(sanitizeInline),
-      ...(extras?.final === undefined ? {} : { final: extras.final }),
-    });
+    const publishPrompt = () => {
+      publish({
+        ...withoutFinal(snapshot),
+        // A chord card is a decision about what the text on it says, and nothing the flow stored earlier may sit above it: a note (the
+        // skipped workflow files a launch lists, say) carries text the card's author did not write and the person cannot tell from the card.
+        ...(fallback === undefined ? {} : { note: sanitizeInline(fallback) }),
+        ...(kind === 'chord' ? { note: '' } : {}),
+        kind,
+        message: sanitizeInline(message),
+        options: options.map((option) => ({
+          value: option.value,
+          label: sanitizeInline(option.label),
+          ...(option.hint === undefined ? {} : { hint: sanitizeInline(option.hint) }),
+          ...(option.section === undefined ? {} : { section: sanitizeInline(option.section) }),
+          ...(option.guarded === true ? { guarded: true as const } : {}),
+        })),
+        selected,
+        ...(extras?.chatNameField ? { chatNameField: true } : {}),
+        ...(kind === 'text' && extras?.chatNameField && extras.titleSuggestion
+          ? { titleSuggestion: true }
+          : {}),
+        ...(kind === 'text' && extras?.chatNameField && secret.trim() && check?.(secret)
+          ? { display: '[Name hidden]', fieldCursor: 0 }
+          : { display: kind === 'text' ? secret : '', fieldCursor: cursor }),
+        error: invalid
+          ? 'Previous edit refused. Press ' + keyLabel(correctionKeys) + ' to edit.'
+          : '',
+        escape: extras?.escape ?? 'cancel',
+        details: extras?.details === undefined ? NO_DETAILS : extras.details.map(sanitizeInline),
+        ...(extras?.final === undefined ? {} : { final: extras.final }),
+      });
+    };
+    publishPrompt();
     return new Promise((resolve) => {
       settle = resolve;
     });
   };
   /** What a text or password prompt shows of what is typed: bullets (at most 32) for a secret, the sanitized text otherwise. */
-  const shownField = () =>
-    snapshot.chatNameField && secret.trim() && validate?.(secret)
-      ? { display: '[Name hidden]', fieldCursor: 0 }
-      : snapshot.kind === 'password'
-        ? maskedField({ text: secret, cursor })
-        : { display: sanitizeInline(secret), fieldCursor: cursor };
+  const shownField = () => {
+    if (snapshot.chatNameField && secret.trim() && validate?.(secret))
+      return { display: '[Name hidden]', fieldCursor: 0 };
+    if (snapshot.kind === 'password') return maskedField({ text: secret, cursor });
+    return { display: sanitizeInline(secret), fieldCursor: cursor };
+  };
   /**
    * The one character a held opener key typed before its second repeat showed it was held (`held-opener.ts`) taken back, when it is the whole of
    * an open text or masked field (a masked one then shows no bullet: its bullets are only what the person typed). A field with anything else in
@@ -847,19 +853,22 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     // the confirmation removes or folds ({@link fieldRefuses}). A value is then shown, here and on the confirmation, as the very
     // string that is started (round 2 sitting #2, F6: `a<CSI>2Jb<NEL>c<RLO>d` was shown `a2Jbcd`).
     if (fieldRefuses(text)) {
-      invalid = true;
-      // Never classify or echo a password character in a diagnostic.
-      let reason = 'Use one line without special spaces or controls.';
-      if (snapshot.kind === 'text') {
-        const space = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/u.exec(text)?.[0]?.codePointAt(0);
-        reason =
-          space === undefined
-            ? 'Input contains unsupported control characters'
-            : 'Unsupported space U+' +
-              space.toString(16).toUpperCase().padStart(4, '0') +
-              '. Use a regular space.';
-      }
-      publish({ ...snapshot, error: refused(reason) });
+      const rejectFieldCharacters = () => {
+        invalid = true;
+        // Never classify or echo a password character in a diagnostic.
+        let reason = 'Use one line without special spaces or controls.';
+        if (snapshot.kind === 'text') {
+          const space = /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/u.exec(text)?.[0]?.codePointAt(0);
+          reason =
+            space === undefined
+              ? 'Input contains unsupported control characters'
+              : 'Unsupported space U+' +
+                space.toString(16).toUpperCase().padStart(4, '0') +
+                '. Use a regular space.';
+        }
+        publish({ ...snapshot, error: refused(reason) });
+      };
+      rejectFieldCharacters();
       return;
     }
     const next = insertField({ text: secret, cursor }, text);
@@ -964,16 +973,19 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     }
     const next = fieldEdit({ text: secret, cursor }, key);
     if (next) {
-      const correcting = key.backspace || key.delete;
-      // A boundary key is no correction to a retained prefix. An empty
-      // field still needs its explicit Backspace recovery after a refusal.
-      if (correcting && secret.length > 0 && next.text === secret) return;
-      if (correcting && tooWide(next.text)) return;
-      if (!correcting && next.cursor === cursor) return;
-      cursor = next.cursor;
-      secret = next.text;
-      if (correcting) invalid = false;
-      publish({ ...snapshot, ...shownField(), error: correcting ? '' : snapshot.error });
+      const applyEdit = () => {
+        const correcting = key.backspace || key.delete;
+        // A boundary key is no correction to a retained prefix. An empty
+        // field still needs its explicit Backspace recovery after a refusal.
+        if (correcting && secret.length > 0 && next.text === secret) return;
+        if (correcting && tooWide(next.text)) return;
+        if (!correcting && next.cursor === cursor) return;
+        cursor = next.cursor;
+        secret = next.text;
+        if (correcting) invalid = false;
+        publish({ ...snapshot, ...shownField(), error: correcting ? '' : snapshot.error });
+      };
+      applyEdit();
       return;
     }
     if (input && !key.ctrl && !key.meta) append(input);
@@ -987,61 +999,70 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
     stamp: ChordStamp,
   ): void => {
     if (snapshot.kind === 'picker') {
-      if (
-        snapshot.picker?.purpose !== 'choose' &&
-        (submitted || (key.ctrl && /^[xr]$/iu.test(input))) &&
-        ((boundary >= 0 && input !== '\r') || visibility?.(snapshot) !== true)
-      )
-        return;
-      const previous = snapshot;
-      picker?.input(boundary >= 0 ? '' : input, submitted ? { ...key, return: true } : key);
-      // Only an edit or navigation the picker acted on ends the hold.
-      if (!submitted && previous !== snapshot) resumeEnterUntil = Number.NEGATIVE_INFINITY;
+      const routePicker = () => {
+        if (
+          snapshot.picker?.purpose !== 'choose' &&
+          (submitted || (key.ctrl && /^[xr]$/iu.test(input))) &&
+          ((boundary >= 0 && input !== '\r') || visibility?.(snapshot) !== true)
+        )
+          return;
+        const previous = snapshot;
+        picker?.input(boundary >= 0 ? '' : input, submitted ? { ...key, return: true } : key);
+        // Only an edit or navigation the picker acted on ends the hold.
+        if (!submitted && previous !== snapshot) resumeEnterUntil = Number.NEGATIVE_INFINITY;
+      };
+      routePicker();
     } else if (snapshot.kind === 'select') {
-      if (snapshot.chatNameField) {
-        if (submitted && !isBareEnter(input, key)) {
-          guarded.refuse(stamp);
-          return;
+      const selectOption = () => {
+        if (snapshot.chatNameField) {
+          if (submitted && !isBareEnter(input, key)) {
+            guarded.refuse(stamp);
+            return;
+          }
+          if (!submitted && !navigates(key) && (input || key.tab || key.delete || key.backspace)) {
+            finish('edit');
+            return;
+          }
         }
-        if (!submitted && !navigates(key) && (input || key.tab || key.delete || key.backspace)) {
-          finish('edit');
-          return;
-        }
-      }
-      routeSelect(key, submitted, stamp);
+        routeSelect(key, submitted, stamp);
+      };
+      selectOption();
     } else if (snapshot.chatNameField) {
-      if (
-        snapshot.titleSuggestion &&
-        input === 'g' &&
-        key.ctrl &&
-        !key.shift &&
-        !key.meta &&
-        !key.super &&
-        !key.hyper &&
-        !submitted &&
-        key.eventType !== 'repeat' &&
-        key.eventType !== 'release' &&
-        visibility?.(snapshot) === true
-      ) {
-        saveDraft?.({ value: secret, needsEdit: invalid, cursor });
-        finish(NATIVE_TITLE_SUGGEST);
-        return;
-      }
-      if (
-        key.tab &&
-        !key.shift &&
-        !key.ctrl &&
-        !key.meta &&
-        !key.super &&
-        !key.hyper &&
-        !submitted &&
-        (!input || input === '\t') &&
-        key.eventType !== 'repeat' &&
-        key.eventType !== 'release' &&
-        visibility?.(snapshot) === true
-      )
-        submitEditor();
-      else if (!submitted && !key.tab) routeEditor(input, key, false);
+      const editChatName = () => {
+        if (
+          snapshot.titleSuggestion &&
+          input === 'g' &&
+          key.ctrl &&
+          !key.shift &&
+          !key.meta &&
+          !key.super &&
+          !key.hyper &&
+          !submitted &&
+          key.eventType !== 'repeat' &&
+          key.eventType !== 'release' &&
+          visibility?.(snapshot) === true
+        ) {
+          saveDraft?.({ value: secret, needsEdit: invalid, cursor });
+          finish(NATIVE_TITLE_SUGGEST);
+          return;
+        }
+        if (
+          key.tab &&
+          !key.shift &&
+          !key.ctrl &&
+          !key.meta &&
+          !key.super &&
+          !key.hyper &&
+          !submitted &&
+          (!input || input === '\t') &&
+          key.eventType !== 'repeat' &&
+          key.eventType !== 'release' &&
+          visibility?.(snapshot) === true
+        )
+          submitEditor();
+        else if (!submitted && !key.tab) routeEditor(input, key, false);
+      };
+      editChatName();
     } else routeEditor(input, key, submitted);
   };
   /**
@@ -1058,25 +1079,29 @@ export function createNativePromptChannel(options?: NativePromptChannelOptions):
       return true;
     }
     const boundary = firstBoundary(input);
-    if (
-      (snapshot.kind === 'text' || snapshot.kind === 'password') &&
-      settle &&
-      !key.escape &&
-      (input[boundary] === '\r' || input[boundary] === '\n') &&
-      input.length > 1 &&
-      !input.includes('\x03') &&
-      !input.includes('\x1b')
-    ) {
-      chord.foreign(stamp);
-      // A single trailing Enter is a transport boundary. Embedded returns
-      // remain invalid. Masked fields retain the full rejection rule.
-      append(
-        snapshot.kind === 'text' && !snapshot.chatNameField
-          ? input.replace(/(?:\r\n?|\n)$/u, '')
-          : input,
-      );
-      return true;
-    }
+    const appendBulk = () => {
+      if (
+        (snapshot.kind === 'text' || snapshot.kind === 'password') &&
+        settle &&
+        !key.escape &&
+        (input[boundary] === '\r' || input[boundary] === '\n') &&
+        input.length > 1 &&
+        !input.includes('\x03') &&
+        !input.includes('\x1b')
+      ) {
+        chord.foreign(stamp);
+        // A single trailing Enter is a transport boundary. Embedded returns
+        // remain invalid. Masked fields retain the full rejection rule.
+        append(
+          snapshot.kind === 'text' && !snapshot.chatNameField
+            ? input.replace(/(?:\r\n?|\n)$/u, '')
+            : input,
+        );
+        return true;
+      }
+      return false;
+    };
+    if (appendBulk()) return true;
     if (boundary >= 0 && takeBoundary(input, key, boundary, stamp.now)) return true;
     if (cancelsPrompt(input, key)) {
       dismiss(input, key, stamp.now);

@@ -236,6 +236,11 @@ function tabs(state: QuestionCardState): string {
   return `${dots.join(' ')}${legendSeparator(plain)}${isReview(state) ? '[Review]' : 'Review'}`;
 }
 
+function answerTone(focused: boolean, chosen: boolean, base: 'own' | 'option'): QuestionRowTone {
+  if (focused) return 'highlight';
+  return chosen ? 'chosen' : base;
+}
+
 function optionRow(
   state: QuestionCardState,
   entry: QuestionEntry,
@@ -251,7 +256,7 @@ function optionRow(
   const label = option === undefined ? '' : (drawnLabels(question, width)[index] ?? '');
   // one row: a label the escapes made wider than the row is cut with an ellipsis, never silently
   const text = head(`${prefix}${label}`, width);
-  return { text, tone: focused ? 'highlight' : chosen ? 'chosen' : 'option' };
+  return { text, tone: answerTone(focused, chosen, 'option') };
 }
 
 /** An own answer can contain a single grapheme wider than a row. Keep the
@@ -290,7 +295,7 @@ function ownRow(state: QuestionCardState, entry: QuestionEntry, width: number): 
       : (wideAnswerTokens(entry.own) ?? entry.own);
   return {
     text: `${prefix}${head(label, room)}`,
-    tone: focused ? 'highlight' : chosen ? 'chosen' : 'own',
+    tone: answerTone(focused, chosen, 'own'),
   };
 }
 
@@ -377,44 +382,53 @@ function keyRows(
       width,
     );
   } else {
-    const question = currentQuestion(state);
-    const entry = currentEntry(state);
-    const effect = several ? 'continue' : 'send';
-    if (state.field !== undefined) {
-      const verb = !ownTextOf(state.field.text)
-        ? entry.own === undefined
-          ? 'close empty field'
-          : 'clear text'
-        : question.multiSelect
-          ? 'save extra text'
-          : effect;
-      first = answerRow(
-        [{ keys: 'Enter', verb }, { keys: '↑', verb: 'back to the list' }, skip],
-        [],
-        width,
-      );
-    } else {
-      const own = entry.highlight === question.options.length;
-      const opens = opensOwnField(state);
-      const digits = (plainFormInForce() ? '1-' : '1–') + String(question.options.length);
-      const choice = question.multiSelect && !own ? [{ keys: 'Space', verb: 'toggle' }] : [];
-      const select = opens ? 'edit text' : effect;
-      const pick =
-        question.multiSelect && !opens && !isAnswered(state, state.index)
-          ? { text: 'pick one or more' }
-          : { keys: own || question.multiSelect ? 'Enter' : ['Enter', digits], verb: select };
-      const essentials: LegendItem[] = [{ keys: '↑/↓', verb: 'move' }, ...choice, pick];
-      if (own && !question.multiSelect) essentials.push({ keys: digits, verb: effect });
-      essentials.push(several ? questions : tab);
-      first = answerRow(
-        essentials,
-        [
-          { item: skip, priority: 2 },
-          { item: { text: 'type your own' }, priority: 1 },
-        ],
-        width,
-      );
-    }
+    const entryHints = () => {
+      const question = currentQuestion(state);
+      const entry = currentEntry(state);
+      const effect = several ? 'continue' : 'send';
+      if (state.field !== undefined) {
+        const field = state.field;
+        const fieldAction = () => {
+          if (!ownTextOf(field.text)) {
+            if (entry.own === undefined) return 'close empty field';
+            return 'clear text';
+          }
+          if (question.multiSelect) return 'save extra text';
+          return effect;
+        };
+        const verb = fieldAction();
+        return answerRow(
+          [{ keys: 'Enter', verb }, { keys: '↑', verb: 'back to the list' }, skip],
+          [],
+          width,
+        );
+      } else {
+        const choiceHints = () => {
+          const own = entry.highlight === question.options.length;
+          const opens = opensOwnField(state);
+          const digits = (plainFormInForce() ? '1-' : '1–') + String(question.options.length);
+          const choice = question.multiSelect && !own ? [{ keys: 'Space', verb: 'toggle' }] : [];
+          const select = opens ? 'edit text' : effect;
+          const pick =
+            question.multiSelect && !opens && !isAnswered(state, state.index)
+              ? { text: 'pick one or more' }
+              : { keys: own || question.multiSelect ? 'Enter' : ['Enter', digits], verb: select };
+          const essentials: LegendItem[] = [{ keys: '↑/↓', verb: 'move' }, ...choice, pick];
+          if (own && !question.multiSelect) essentials.push({ keys: digits, verb: effect });
+          essentials.push(several ? questions : tab);
+          return answerRow(
+            essentials,
+            [
+              { item: skip, priority: 2 },
+              { item: { text: 'type your own' }, priority: 1 },
+            ],
+            width,
+          );
+        };
+        return choiceHints();
+      }
+    };
+    first = entryHints();
   }
   return [first, stopRow(state, guideNote, width)];
 }
@@ -426,11 +440,8 @@ function keyRows(
  */
 export function questionExit(state: QuestionCardState) {
   const inField = state.field !== undefined && !isReview(state);
-  const exit = state.skipFocused
-    ? exitKey.close('Esc', 'back')
-    : inField
-      ? FIELD_EXIT
-      : QUESTION_STOP;
+  const normalExit = inField ? FIELD_EXIT : QUESTION_STOP;
+  const exit = state.skipFocused ? exitKey.close('Esc', 'back') : normalExit;
   const required = inField || state.skipFocused ? [FIELD_STOP_KEY] : [];
   return { required, exit };
 }
@@ -536,26 +547,34 @@ function projectReview(
   });
   let reviewPages = 0;
   if (shortened || rewritten) {
-    const content: QuestionCardRow[] = [];
-    const exact = (text: string) =>
-      blankHostMarks(screenText(text)) === text ? text : escapeScreenText(text, isHostMark);
-    for (const [i, q] of state.request.questions.entries()) {
-      const entry = state.entries[i];
-      const selected = [...(entry?.ticked ?? [])]
-        .sort((a, b) => a - b)
-        .flatMap((k) => {
-          const label = q.options[k]?.label;
-          return label === undefined ? [] : [String(k + 1) + '. ' + exact(label)];
-        });
-      if (entry?.own !== undefined)
-        selected.push('“' + (answers[i]?.ownTokens ?? exact(entry.own)) + '”');
-      const values = selected.length ? selected : ['not answered yet'];
-      for (const [index, value] of values.entries()) {
-        const line = (index === 0 ? String(i + 1) + ' ' + exact(q.header) + arrow() : '') + value;
-        for (const row of hardWrap(line, width - displayWidth(gutter())))
-          content.push({ text: gutter() + row, tone: selected.length ? 'chosen' : 'pending' });
+    const fullAnswers = () => {
+      const content: QuestionCardRow[] = [];
+      const exact = (text: string) =>
+        blankHostMarks(screenText(text)) === text ? text : escapeScreenText(text, isHostMark);
+      for (const [i, q] of state.request.questions.entries()) {
+        const entry = state.entries[i];
+        const selected = [...(entry?.ticked ?? [])]
+          .sort((a, b) => a - b)
+          .flatMap((k) => {
+            const label = q.options[k]?.label;
+            return label === undefined ? [] : [String(k + 1) + '. ' + exact(label)];
+          });
+        if (entry?.own !== undefined)
+          selected.push('“' + (answers[i]?.ownTokens ?? exact(entry.own)) + '”');
+        const values = selected.length ? selected : ['not answered yet'];
+        const appendAnswers = () => {
+          for (const [index, value] of values.entries()) {
+            const line =
+              (index === 0 ? String(i + 1) + ' ' + exact(q.header) + arrow() : '') + value;
+            for (const row of hardWrap(line, width - displayWidth(gutter())))
+              content.push({ text: gutter() + row, tone: selected.length ? 'chosen' : 'pending' });
+          }
+        };
+        appendAnswers();
       }
-    }
+      return content;
+    };
+    const content = fullAnswers();
     reviewPages = Math.ceil(content.length / REVIEW_ANSWER_ROWS);
     const page = Math.min(state.reviewPage ?? 0, reviewPages);
     if (page > 0) {
@@ -604,7 +623,7 @@ function headerRow(state: QuestionCardState, header: string, width: number): str
   const left = `${gutter()}${header}`;
   const gap = width - displayWidth(left) - displayWidth(strip);
   if (gap >= 2) return `${left}${' '.repeat(gap)}${strip}`;
-  return `${gutter()}${hardWrap(`${header}  ${strip}`, width - gutterWidth)[0] ?? ''}`;
+  return `${gutter()}${hardWrap(header + '  ' + strip, width - gutterWidth)[0] ?? ''}`;
 }
 
 const RELEASE_KEY = 'Release the key. Wait 2 seconds, then press again.';

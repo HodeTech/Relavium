@@ -266,6 +266,21 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
     quickFailed = false;
     quickProgress = DOCTOR_LOADING.quick;
     refresh(context);
+    const localChecks = (): DoctorCheck[] => {
+      const checks: DoctorCheck[] = [
+        checkConfig(port.probes.config),
+        checkTools(port.probes.toolHost),
+      ];
+      if (port.probes.renderer) checks.push(port.probes.renderer());
+      if (port.probes.modelConnection !== undefined) checks.push(...port.probes.modelConnection());
+      checks.push(...(port.probes.reviewer?.(false) ?? []));
+      return checks;
+    };
+    const publishKeys = (keys: NonNullable<Awaited<ReturnType<typeof readPresence>>>) => {
+      if (keys.observed.length === KNOWN_PROVIDER_IDS.length) port.checkedKeys?.(keys.observed);
+      else if (keys.unchecked.length && ![...keys.present.values()].some(Boolean))
+        port.checkedKeys?.(undefined);
+    };
     const operation = async (): Promise<void> => {
       const checks: DoctorCheck[] = [];
       await pause();
@@ -273,11 +288,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
       checks.push(checkKeychain(port.probes.keychain));
       await pause();
       if (!live()) return;
-      checks.push(checkConfig(port.probes.config));
-      checks.push(checkTools(port.probes.toolHost));
-      if (port.probes.renderer) checks.push(port.probes.renderer());
-      if (port.probes.modelConnection !== undefined) checks.push(...port.probes.modelConnection());
-      checks.push(...(port.probes.reviewer?.(false) ?? []));
+      checks.push(...localChecks());
       if (confinement !== undefined) {
         quickProgress = 'Checking local confinement';
         refresh(context);
@@ -308,9 +319,7 @@ export function openDoctorPopup(request: DoctorOpenRequest): PopupOpenResult {
         if (live()) refresh(context);
       });
       if (keys === undefined || !live()) return;
-      if (keys.observed.length === KNOWN_PROVIDER_IDS.length) port.checkedKeys?.(keys.observed);
-      else if (keys.unchecked.length && ![...keys.present.values()].some(Boolean))
-        port.checkedKeys?.(undefined);
+      publishKeys(keys);
       checks.push(providerKeysCheck(keys.present, keys.unchecked, keys.states));
       quick = checks;
       retrying = false;

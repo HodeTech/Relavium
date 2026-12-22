@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import { decisionsForGateType } from '@relavium/core';
 import type { RunHistoryReader } from '@relavium/db';
-import type { GateDecision, HumanGatePausedEvent, RunEvent } from '@relavium/shared';
+import {
+  compareCodeUnits,
+  type GateDecision,
+  type HumanGatePausedEvent,
+  type RunEvent,
+} from '@relavium/shared';
 
 import type { BudgetPromptContext } from '../gate/budget.js';
 import {
@@ -85,7 +90,7 @@ export function createGateAnnouncementKeys(): (gate: RunCardGate) => object {
         JSON.stringify([
           gate.nodeId,
           gate.expiresAt,
-          [...gate.accepts].sort(),
+          [...gate.accepts].sort(compareCodeUnits),
           isBudgetGate(gate) ? gate.allowance : [gate.gateType, gate.message, gate.timeoutAction],
         ]),
       )

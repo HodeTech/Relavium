@@ -340,26 +340,8 @@ function nextStep(node: InlineWorkflowNodeReceipt): string {
   return 'Review the task and any completed work before continuing.';
 }
 
-function nodeLines(node: InlineWorkflowNodeReceipt, width: number): string[] {
-  const {
-    status,
-    failure,
-    attemptNumber,
-    stoppedBy,
-    waitingFor,
-    moreDependencies,
-    lastTool,
-    retryable,
-    evidence,
-    code,
-  } = node;
-  const words = status === 'not-started' ? 'not started' : status;
-  const lead = INDENT + words.padEnd(9) + ' ';
-  const rows = wrapHanging(
-    lead + receiptLabel(node.nodeId),
-    width,
-    Math.min(lead.length, width - 1),
-  );
+function failureDetails(node: InlineWorkflowNodeReceipt): string[] {
+  const { attemptNumber, failure, status, code, stoppedBy } = node;
   const details: string[] = [];
   if (attemptNumber) details.push('attempt ' + String(attemptNumber));
   if (failure === 'independent') details.push('Independent failure');
@@ -399,6 +381,18 @@ function nodeLines(node: InlineWorkflowNodeReceipt, width: number): string[] {
     };
     details.push(stops[stoppedBy]);
   }
+  return details;
+}
+function nodeLines(node: InlineWorkflowNodeReceipt, width: number): string[] {
+  const { status, waitingFor, moreDependencies, lastTool, retryable, evidence } = node;
+  const words = status === 'not-started' ? 'not started' : status;
+  const lead = INDENT + words.padEnd(9) + ' ';
+  const rows = wrapHanging(
+    lead + receiptLabel(node.nodeId),
+    width,
+    Math.min(lead.length, width - 1),
+  );
+  const details = failureDetails(node);
   if (waitingFor?.length) details.push('Waiting for ' + waitingFor.map(receiptLabel).join(', '));
   if (moreDependencies)
     details.push(

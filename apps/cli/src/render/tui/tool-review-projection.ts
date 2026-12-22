@@ -1210,16 +1210,20 @@ function validPreviewBounds(
   // Only read-only, host-added evidence can occupy one complete page
   // field. Keep the ordinary preview and approval limits unchanged.
   if (preview.fields.length > 64) return false;
-  let remaining = 32 * 1024;
-  for (const field of preview.fields) {
-    if (field.name.length > 256) return false;
-    if (workflow && field === preview.fields.at(-1)) {
-      if (field.value.length > MAX_DRAFT_CHARS) return false;
-    } else if (evidence?.has(field)) {
-      remaining -= field.value.length;
-      if (remaining < 0 || field.value.length > 16 * 1024) return false;
-    } else if (field.value.length > 4096) return false;
-  }
+  const validFields = () => {
+    let remaining = 32 * 1024;
+    for (const field of preview.fields) {
+      if (field.name.length > 256) return false;
+      if (workflow && field === preview.fields.at(-1)) {
+        if (field.value.length > MAX_DRAFT_CHARS) return false;
+      } else if (evidence?.has(field)) {
+        remaining -= field.value.length;
+        if (remaining < 0 || field.value.length > 16 * 1024) return false;
+      } else if (field.value.length > 4096) return false;
+    }
+    return true;
+  };
+  if (!validFields()) return false;
   return (
     (preview.target?.length ?? 0) <= 4096 &&
     (preview.diff?.before?.length ?? 0) <= 8 * 1024 * 1024 &&

@@ -67,7 +67,8 @@ function countOf(kind: HistoryKind, count: number): string {
 
 function name(row: ChatHistoryRow): string {
   const title = safeChatTitle(row.title);
-  return title ? title + (row.clipped ? '…' : '') : 'Untitled';
+  if (title) return title + (row.clipped ? '…' : '');
+  return 'Untitled';
 }
 
 function agent(row: ChatHistoryRow): string {
@@ -91,11 +92,9 @@ function runIdentity(row: ChatHistoryRow): string | undefined {
   if (row.kind !== 'workflow') return;
   // Normal run IDs match the History tab. Keep the reference fallback
   // for private or arbitrary legacy values instead of showing a prefix.
-  return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id)
-    ? row.id
-    : /^[a-zA-Z0-9_-]{1,8}$/.test(row.id)
-      ? safeChatTitle(row.id)
-      : undefined;
+  if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id)) return row.id;
+  if (/^[a-zA-Z0-9_-]{1,8}$/.test(row.id)) return safeChatTitle(row.id);
+  return undefined;
 }
 
 export function exactIdentity(row: ChatHistoryRow): string {
@@ -197,14 +196,15 @@ export function historyList({
     kind: 'list',
     lead: scope + ' · ' + navigation,
     rows: data.rows.map((row, index): PopupListRow => {
-      const blocked =
-        row.blocked === 'inUse'
-          ? 'In use · kept'
-          : row.blocked === 'unsettled'
-            ? row.unverified
-              ? 'Unverified · kept'
-              : 'Unsettled · kept'
-            : undefined;
+      const holdLabel = () => {
+        if (row.blocked === 'inUse') return 'In use · kept';
+        if (row.blocked === 'unsettled') {
+          if (row.unverified) return 'Unverified · kept';
+          return 'Unsettled · kept';
+        }
+        return undefined;
+      };
+      const blocked = holdLabel();
       const verb = action === 'move' ? 'move' : 'restore';
       const reason = holdReason(row, kind);
       const help = reason ? reason + refresh : undefined;
@@ -215,13 +215,19 @@ export function historyList({
         const parent = row.parentId ? 'Chat #' + chatReference(row.parentId) + ' · ' : '';
         effectDetails.push(parent + date(row));
       }
+      const reviewVerb = (): string | false => {
+        if (selected.size) return 'review ' + verb + ' (' + selected.size + ')';
+        if (blocked) return false;
+        return 'review ' + verb;
+      };
+      const selectionMark = () => {
+        if (blocked) return '    ';
+        if (selected.has(row.id)) return '[x] ';
+        return '[ ] ';
+      };
       return {
         id: String(index),
-        label:
-          (blocked ? '    ' : selected.has(row.id) ? '[x] ' : '[ ] ') +
-          identity(row) +
-          '  ' +
-          name(row),
+        label: selectionMark() + identity(row) + '  ' + name(row),
         tag: blocked ?? date(row),
         effectDetails,
         effect:
@@ -229,11 +235,7 @@ export function historyList({
           agent(row) +
             ' · ' +
             (action === 'move' ? 'Move to ' + copy.deleted : 'Restore from ' + copy.deleted),
-        enterVerb: selected.size
-          ? 'review ' + verb + ' (' + selected.size + ')'
-          : blocked
-            ? false
-            : 'review ' + verb,
+        enterVerb: reviewVerb(),
       };
     }),
   };
@@ -258,7 +260,7 @@ export function selectionActions(
                 (action === 'move' ? 'Review move to ' + copy.deleted : 'Review restore') +
                 ' · ' +
                 countOf(kind, selected.size || 1),
-              detail: selected.size ? '' : target ? identity(target) : '',
+              detail: !selected.size && target ? identity(target) : '',
             },
           ]
         : []),
@@ -344,6 +346,11 @@ export function confirmChats(
 ): PopupContent {
   const copy = HISTORY[kind];
   const [first, second] = review.rows;
+  const reviewEffect = () => {
+    if (action === 'move') return recovery(kind);
+    if (kind === 'chats') return 'No chat opens automatically.';
+    return copy.restore;
+  };
   return {
     kind: 'report',
     lines: [
@@ -359,11 +366,7 @@ export function confirmChats(
       copy.impact,
       excluded(review, kind),
       copy.retained,
-      action === 'move'
-        ? recovery(kind)
-        : kind === 'chats'
-          ? 'No chat opens automatically.'
-          : copy.restore,
+      reviewEffect(),
     ],
   };
 }
@@ -378,6 +381,24 @@ export function chatReceipt(
   claimReleaseUnverified = false,
 ): PopupContent {
   const copy = HISTORY[kind];
+  const saveNotice = () => {
+    if (claimReleaseUnverified)
+      return [
+        'Saved, but a history lock may still be held.',
+        'Reopen Relavium. Do not repeat the change.',
+      ];
+    if (!refreshed)
+      return [
+        'Saved, but local history could not be rechecked.',
+        'Reread history or reopen Relavium. Do not repeat the change.',
+      ];
+    return [];
+  };
+  const restoreEffect = () => {
+    if (action === 'move') return recovery(kind);
+    if (kind === 'chats') return 'No chat was opened.';
+    return copy.restore;
+  };
   return {
     kind: 'report',
     page: true,
@@ -385,21 +406,11 @@ export function chatReceipt(
       action === 'move'
         ? 'Moved ' + countOf(kind, count) + ' to ' + copy.deleted + '.'
         : 'Restored ' + countOf(kind, count) + '.',
-      ...(claimReleaseUnverified
-        ? [
-            'Saved, but a history lock may still be held.',
-            'Reopen Relavium. Do not repeat the change.',
-          ]
-        : !refreshed
-          ? [
-              'Saved, but local history could not be rechecked.',
-              'Reread history or reopen Relavium. Do not repeat the change.',
-            ]
-          : []),
+      ...saveNotice(),
       copy.impact,
       excluded(review, kind),
       copy.retained,
-      action === 'move' ? recovery(kind) : kind === 'chats' ? 'No chat was opened.' : copy.restore,
+      restoreEffect(),
       'Project',
       ...pathLines(project),
     ],

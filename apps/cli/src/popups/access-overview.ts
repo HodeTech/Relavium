@@ -62,14 +62,24 @@ export function openAccessOverview(
   const overview = (context: PopupContext) => {
     const grants = local?.session;
     const decisions = local?.decisions;
-    const counts = grants
-      ? grants.length +
-        ' exact · ' +
-        (local?.kindGrant ? 1 : 0) +
-        ' kind · ' +
-        (local?.toolGrants?.length ?? 0) +
-        ' tools'
-      : unreadable;
+    const grantCounts = () => {
+      if (grants)
+        return (
+          grants.length +
+          ' exact · ' +
+          (local?.kindGrant ? 1 : 0) +
+          ' kind · ' +
+          (local?.toolGrants?.length ?? 0) +
+          ' tools'
+        );
+      return unreadable;
+    };
+    const counts = grantCounts();
+    const decisionWarning = () => {
+      if (!decisions || decisions.unavailable) return 'Recent decisions could not be read.';
+      if (decisions.dropped) return 'Some decisions could not be recorded.';
+      return 'History only. Review current approvals separately.';
+    };
     const rows: PopupListRow[] = [
       ...(!home
         ? [
@@ -84,12 +94,7 @@ export function openAccessOverview(
               id: 'decisions',
               label: 'Recent decisions',
               tag: decisions && !decisions.unavailable ? decisions.total + ' recorded' : unreadable,
-              effect:
-                !decisions || decisions.unavailable
-                  ? 'Recent decisions could not be read.'
-                  : decisions.dropped
-                    ? 'Some decisions could not be recorded.'
-                    : 'History only. Review current approvals separately.',
+              effect: decisionWarning(),
             },
           ]
         : []),
@@ -225,6 +230,25 @@ export function openAccessOverview(
       fail,
     );
   };
+  const showDecisions = (context: PopupContext) => {
+    const decisions = local?.decisions;
+    if (!decisions || decisions.unavailable)
+      context.setContent(1, {
+        kind: 'report',
+        lines: ['Cannot read recent decisions. Reload local status.'],
+      });
+    else if (decisions.rows.length) context.setContent(1, recentDecisionsContent(decisions));
+    else
+      context.setContent(1, {
+        kind: 'report',
+        lines: [
+          decisions.dropped
+            ? 'Some approval decisions could not be recorded.'
+            : 'No decisions recorded.',
+        ],
+      });
+    context.goToStep(1);
+  };
   const select = (context: PopupContext, id?: string) => {
     // A masked field or full manager replaces the root. Its returning child
     // must refresh the new overview, including its own read generation.
@@ -239,27 +263,8 @@ export function openAccessOverview(
     switch (id) {
       case 'commands':
         return commands(context, back);
-      case 'decisions': {
-        const decisions = local?.decisions;
-        context.setContent(
-          1,
-          decisions?.rows.length && !decisions.unavailable
-            ? recentDecisionsContent(decisions)
-            : {
-                kind: 'report',
-                lines:
-                  decisions && !decisions.unavailable
-                    ? [
-                        decisions.dropped
-                          ? 'Some approval decisions could not be recorded.'
-                          : 'No decisions recorded.',
-                      ]
-                    : ['Cannot read recent decisions. Reload local status.'],
-              },
-        );
-        context.goToStep(1);
-        return;
-      }
+      case 'decisions':
+        return showDecisions(context);
       case 'repository': {
         const snapshot = home
           ? local
@@ -363,19 +368,14 @@ export function openAccessOverview(
         }
       },
       control(context, key) {
-        if (context.stepIndex() === 0)
-          select(
-            context,
-            key === 'w'
-              ? 'web'
-              : key === 'm'
-                ? 'mcp'
-                : key === 'r'
-                  ? 'decisions'
-                  : key === 't'
-                    ? 'refresh'
-                    : undefined,
-          );
+        const shortcut = () => {
+          if (key === 'w') return 'web';
+          if (key === 'm') return 'mcp';
+          if (key === 'r') return 'decisions';
+          if (key === 't') return 'refresh';
+          return undefined;
+        };
+        if (context.stepIndex() === 0) select(context, shortcut());
       },
       stepChanged(context, _from, to) {
         if (to === 0) reload(context);

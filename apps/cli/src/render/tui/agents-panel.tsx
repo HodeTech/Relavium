@@ -2,7 +2,7 @@ import { countWorkers, workerCountsText } from '../../delegation/worker-counts.j
 import { Box } from 'ink';
 import type { WorkerPage } from '../../delegation/worker-activity.js';
 import type { HostedActivityPort } from '../../home/hosted-activity.js';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useReducer, useSyncExternalStore } from 'react';
 import type { ReactElement } from 'react';
 import type { DelegationSnapshot } from '@relavium/shared';
 
@@ -72,8 +72,13 @@ function dockWorkers(
   const waiting: DelegationSnapshot[] = [];
   const live: DelegationSnapshot[] = [];
   const older: DelegationSnapshot[] = [];
+  const bucketForWorker = (worker: DelegationSnapshot) => {
+    if (worker.question !== undefined) return waiting;
+    if (isLive(worker)) return live;
+    return older;
+  };
   for (const worker of workers) {
-    const rows = worker.question !== undefined ? waiting : isLive(worker) ? live : older;
+    const rows = bucketForWorker(worker);
     if (rows.length < AGENTS_PANEL_MAX_ROWS) rows.push(worker);
   }
   const dock = [...waiting, ...live, ...older].slice(0, AGENTS_PANEL_MAX_ROWS);
@@ -122,7 +127,7 @@ const noPage = () => undefined;
 export function useWorkerDock(port: HostedActivityPort | undefined): WorkerPage | undefined {
   const op = port?.delegations?.operator;
   const page = useSyncExternalStore(op?.subscribe ?? noSubscription, op?.snapshot ?? noPage);
-  const [, wake] = useState(0);
+  const [, wake] = useReducer((revision: number) => revision + 1, 0);
   // The dock uses just the current count. A node update may repaint the inspector, never an idle dock.
   useSyncExternalStore(port?.subscribe ?? noSubscription, () => workflowCount(port));
   useSyncExternalStore(port?.inline?.subscribe ?? port?.inline?.observe ?? noSubscription, () =>
@@ -131,7 +136,7 @@ export function useWorkerDock(port: HostedActivityPort | undefined): WorkerPage 
   const expiry = page && dockExpiresAt(page);
   useEffect(() => {
     if (!expiry) return;
-    const timeout = setTimeout(() => wake((value) => value + 1), Math.max(0, expiry - Date.now()));
+    const timeout = setTimeout(wake, Math.max(0, expiry - Date.now()));
     timeout.unref();
     return () => clearTimeout(timeout);
   }, [expiry]);
@@ -200,11 +205,11 @@ export function visibleWorkerCount(
   fallback: readonly DelegationSnapshot[],
   now: number,
 ): number {
-  return page
-    ? visiblePage(page, now)
-      ? page.counts.current
-      : 0
-    : visibleAgents(fallback, now).length;
+  if (page) {
+    if (visiblePage(page, now)) return page.counts.current;
+    return 0;
+  }
+  return visibleAgents(fallback, now).length;
 }
 
 /** One status line above the composer. Down opens the Activity popup. */
@@ -224,43 +229,54 @@ export function AgentsPanel(
 ): ReactElement | undefined {
   const plain = usePlainGlyphs(props.color);
   const separator = legendSeparator(plain);
-  const visible = props.page
-    ? visiblePage(props.page, props.nowMs)
-      ? props.page.workers
-      : []
-    : visibleAgents(props.workers, props.nowMs);
+  const visibleWorkers = () => {
+    if (props.page) {
+      if (visiblePage(props.page, props.nowMs)) return props.page.workers;
+      return [];
+    }
+    return visibleAgents(props.workers, props.nowMs);
+  };
+  const visible = visibleWorkers();
   const workflows = props.workflows ?? 0;
   if (visible.length === 0 && workflows === 0) return undefined;
   const counts = (visible.length ? props.page?.counts : undefined) ?? countWorkers(visible);
   const summary = workerCountsText(counts, separator);
   const selected = visible[Math.max(0, Math.min(props.state.selected, visible.length - 1))];
-  const workflowWords = `${String(workflows)} workflow${workflows === 1 ? '' : 's'}`;
-  const alerts = (n: number) => String(n) + ' alert' + (n === 1 ? '' : 's');
-  const unresolved = props.page?.unresolved ?? 0;
-  const detailed =
-    visible.length === 0
-      ? `Activity${separator}${workflowWords}`
-      : [
-          'Activity',
-          summary,
-          ...(unresolved ? [alerts(unresolved)] : []),
-          ...(workflows ? [workflowWords] : []),
-        ].join(separator);
-  const attention =
-    props.page?.attention ?? counts.waiting + (props.page?.unresolved ?? counts.failed);
-  const compact = [
-    'Activity',
-    ...(attention ? [alerts(attention)] : []),
-    String(counts.current) + (counts.current === 1 ? ' worker' : ' workers'),
-    ...(workflows ? [workflowWords] : []),
-  ].join(attention ? ' ' : separator);
+  const workerHeadings = () => {
+    const workflowWords = `${String(workflows)} workflow${workflows === 1 ? '' : 's'}`;
+    const alerts = (n: number) => String(n) + ' alert' + (n === 1 ? '' : 's');
+    const unresolved = props.page?.unresolved ?? 0;
+    const detailed =
+      visible.length === 0
+        ? `Activity${separator}${workflowWords}`
+        : [
+            'Activity',
+            summary,
+            ...(unresolved ? [alerts(unresolved)] : []),
+            ...(workflows ? [workflowWords] : []),
+          ].join(separator);
+    const attention =
+      props.page?.attention ?? counts.waiting + (props.page?.unresolved ?? counts.failed);
+    const compact = [
+      'Activity',
+      ...(attention ? [alerts(attention)] : []),
+      String(counts.current) + (counts.current === 1 ? ' worker' : ' workers'),
+      ...(workflows ? [workflowWords] : []),
+    ].join(attention ? ' ' : separator);
+    return { detailed, compact };
+  };
+  const { detailed, compact } = workerHeadings();
   // Counts and labels above are fixed single-cell text. Keep the opener on the same line.
-  const header =
-    visible.length &&
-    !props.state.open &&
-    detailed.length + (plain ? 12 : 9) > (props.columns ?? 80)
-      ? compact
-      : detailed;
+  const activityHeader = () => {
+    if (
+      visible.length &&
+      !props.state.open &&
+      detailed.length + (plain ? 12 : 9) > (props.columns ?? 80)
+    )
+      return compact;
+    return detailed;
+  };
+  const header = activityHeader();
   const hint = props.state.open
     ? legendItems(
         [

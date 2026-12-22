@@ -142,12 +142,13 @@ export function openWorkflowNames(
         if (context.stepIndex() === REVIEW && pending !== undefined) {
           if (!context.reportRead())
             return context.notify('Read the whole selection before confirming.');
+          const noun = pending.length === 1 ? 'name' : 'names';
           context.setContent(REVIEW, {
             kind: 'report',
             lines: [
               pending.length === 0
                 ? 'Withdraw all shared workflow names from this chat?'
-                : `Share only the ${pending.length} reviewed workflow ${pending.length === 1 ? 'name' : 'names'} with this chat?`,
+                : `Share only the ${pending.length} reviewed workflow ${noun} with this chat?`,
               'Names already seen may remain in chat history.',
             ],
           });

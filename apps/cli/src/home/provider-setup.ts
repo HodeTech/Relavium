@@ -369,20 +369,20 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
    * The popup frame of one run (its title and origin, the rail, the Done step), or none for a card. Every step's `Ctrl+C` closes it. The
    * automatic first run is titled for what it is and its top edge says `first run` (OB-5a); a `/providers` the person opened is `from Home`.
    */
-  const frameFor = (firstRun: boolean): FramedFlow | undefined =>
-    popup
-      ? framedFlow(deps.flow, {
-          title: firstRun
-            ? deps.sample
-              ? 'Get started'
-              : FIRST_RUN_POPUP_TITLE
-            : PROVIDERS_POPUP_TITLE,
-          origin: firstRun ? 'first-run' : 'home',
-          stepNames: deps.sample ? ['Setup'] : PROVIDER_STEP_NAMES,
-          progress: 'manual',
-          exitLabel: 'close',
-        })
-      : undefined;
+  const frameFor = (firstRun: boolean): FramedFlow | undefined => {
+    if (!popup) return undefined;
+    const title = () => {
+      if (!firstRun) return PROVIDERS_POPUP_TITLE;
+      return deps.sample ? 'Get started' : FIRST_RUN_POPUP_TITLE;
+    };
+    return framedFlow(deps.flow, {
+      title: title(),
+      origin: firstRun ? 'first-run' : 'home',
+      stepNames: deps.sample ? ['Setup'] : PROVIDER_STEP_NAMES,
+      progress: 'manual',
+      exitLabel: 'close',
+    });
+  };
 
   /**
    * Remember an `Esc` skip (ADR-0146 §6) after the setup's own flow has ended, as the one line the host shows. Only a person with NO global
@@ -445,6 +445,21 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       ),
   });
 
+  async function openingFailure(
+    error: unknown,
+    mode: 'automatic' | 'explicit',
+  ): Promise<ProviderSetupOutcome> {
+    const remedy = setupRemedy(error);
+    const frame = frameFor(mode === 'automatic');
+    if (remedy === undefined || frame === undefined) throw error;
+    frame.begin();
+    try {
+      await frame.fail(0, 'Setup could not finish.', remedy);
+      return { status: 'incomplete', changed: false };
+    } finally {
+      await frame.end();
+    }
+  }
   async function run(
     mode: 'automatic' | 'explicit',
     intro?: string,
@@ -465,16 +480,7 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
           : sampleProviderSetup(deps.resolver);
       firstUsable = !hasUsableConnection();
     } catch (error) {
-      const remedy = setupRemedy(error);
-      const frame = frameFor(mode === 'automatic');
-      if (remedy === undefined || frame === undefined) throw error;
-      frame.begin();
-      try {
-        await frame.fail(0, 'Setup could not finish.', remedy);
-        return { status: 'incomplete', changed: false };
-      } finally {
-        await frame.end();
-      }
+      return openingFailure(error, mode);
     }
     if (mode === 'automatic' && !firstUsable) return { status: 'ready', changed: false };
     /**
@@ -502,9 +508,13 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
     const showDone = async (done: FramedDone): Promise<void> => {
       await framed?.done(withRewriteLine(done, runWrites.rewrote()));
     };
-    const signal = flow.begin();
-    if (intro !== undefined) flow.note(intro);
-    else if (surface === 'standalone-chat') flow.note(STANDALONE_SAMPLE, FIRST_RUN_NOTE_TITLE);
+    const startFlow = () => {
+      const signal = flow.begin();
+      if (intro !== undefined) flow.note(intro);
+      else if (surface === 'standalone-chat') flow.note(STANDALONE_SAMPLE, FIRST_RUN_NOTE_TITLE);
+      return signal;
+    };
+    const signal = startFlow();
 
     let assertCatalogSetup: (() => void) | undefined;
     const assertAdmitting = (): void => {
@@ -769,14 +779,14 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
         offer === undefined
           ? FIRST_RUN_SENTENCE
           : `${keyToken('Esc')} skips setup. Saved only for a new config. Setup may reopen.`;
+      const setupPrompt = () => {
+        if (offer !== undefined && sample.length) return 'Try a workflow or connect a provider';
+        if (popup) return 'Which provider?';
+        return 'Providers';
+      };
       return prompts.select({
         ...(firstRun ? { fallbackNote: FIRST_RUN_NOTE_TITLE, details: [disclosure] } : {}),
-        message:
-          offer !== undefined && sample.length
-            ? 'Try a workflow or connect a provider'
-            : popup
-              ? 'Which provider?'
-              : 'Providers',
+        message: setupPrompt(),
         options: showSections
           ? [
               ...sample,
@@ -1026,14 +1036,16 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       id: BuiltInProviderId,
       availability: Parameters<typeof providerKeyAvailabilityMessage>[1],
     ): Promise<ProviderSetupOutcome | Back> => {
-      const instruction =
-        availability.status === 'usable'
-          ? providerKeyAvailabilityMessage(id, availability, deps.credentialSurface ?? 'home')
-          : availability.status === 'unavailable'
-            ? 'Unlock the OS keychain, then choose this connection again.'
-            : availability.status === 'repair-required'
-              ? 'Interrupted key change. Replace the key to reconnect.'
-              : providerRowHint(availability);
+      const resolveInstruction = () => {
+        if (availability.status === 'usable')
+          return providerKeyAvailabilityMessage(id, availability, deps.credentialSurface ?? 'home');
+        if (availability.status === 'unavailable')
+          return 'Unlock the OS keychain, then choose this connection again.';
+        if (availability.status === 'repair-required')
+          return 'Interrupted key change. Replace the key to reconnect.';
+        return providerRowHint(availability);
+      };
+      const instruction = resolveInstruction();
       flow.note(
         `${KNOWN_PROVIDERS[id].displayName}: ${instruction} ${scrubSetupText(deps.endpointContext(id))}`,
       );
@@ -1323,15 +1335,18 @@ export function createProviderSetupCoordinator(deps: ProviderSetupDeps): {
       if (firstRun) personSkipped = true;
       return CANCELLED;
     };
+    const showFailure = (err: unknown) => {
+      const remedy = setupRemedy(err);
+      if (!framed || signal.aborted || !remedy) throw err;
+      return framed.fail(0, 'Setup could not finish.', remedy);
+    };
     let outcome: ProviderSetupOutcome;
     try {
       outcome = await attempt();
     } catch (err) {
       if (signal.aborted && err === signal.reason) outcome = CANCELLED;
       else {
-        const remedy = setupRemedy(err);
-        if (!framed || signal.aborted || !remedy) throw err;
-        await framed.fail(0, 'Setup could not finish.', remedy);
+        await showFailure(err);
         outcome = { status: 'incomplete', changed: false };
       }
     } finally {

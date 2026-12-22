@@ -1210,12 +1210,10 @@ export function popupLegend(
   const width = (): number => innerWidth ?? floorInnerWidth(frame);
   if (spec.chord !== undefined) return chordLegend(spec, state, back, page, width, locked);
   const boundary = activityBoundary(frame, '', { upArrow: true });
-  const items = [
-    ...(boundary === undefined
-      ? []
-      : [{ keys: '↑', verb: boundary === 'previous' ? 'previous page' : 'return to chat' }]),
-    ...stepItems(spec, state, page, width, locked),
-  ];
+  const items: LegendItem[] = [];
+  if (boundary !== undefined)
+    items.push({ keys: '↑', verb: boundary === 'previous' ? 'previous page' : 'return to chat' });
+  items.push(...stepItems(spec, state, page, width, locked));
   const keep =
     spec.legendKeep ??
     (spec.integerEntry === true ? [POPUP_KEYS.enter, POPUP_KEYS.select] : undefined);
@@ -1229,14 +1227,11 @@ export function popupLegend(
   // §2). With a filter typed `Esc` clears it first; otherwise it goes back.
   const filtered = state.filter.length > 0 && spec.integerEntry !== true && spec.textEntry !== true;
   if (filtered || back) {
-    const exit = exitKey.step(
-      POPUP_KEYS.leave,
-      spec.integerEntry === true || spec.textEntry === true
-        ? 'discard'
-        : filtered
-          ? 'clear the filter'
-          : 'back',
-    );
+    const backVerb = () => {
+      if (spec.integerEntry === true || spec.textEntry === true) return 'discard';
+      return filtered ? 'clear the filter' : 'back';
+    };
+    const exit = exitKey.step(POPUP_KEYS.leave, backVerb());
     const close: LegendItem = { keys: POPUP_KEYS.closeAll, verb: 'close' };
     const holds = displayWidth(legend([...items, close], exit, plainFormInForce())) <= width();
     if (spec.closeGivesWay !== true || holds) items.push(close);

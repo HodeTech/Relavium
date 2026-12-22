@@ -307,8 +307,8 @@ export function createNativePicker(
         if (loading || count === 0) return;
         const dismissed = !!current?.notice;
         if (current && dismissed) {
-          const { notice, ...pageWithoutNotice } = current;
-          void notice;
+          const pageWithoutNotice = { ...current };
+          delete pageWithoutNotice.notice;
           current = pageWithoutNotice;
         }
         if (chooseAgain) {

@@ -17,7 +17,9 @@ export function liveTerminal(cols: number, rows: number) {
     resize: (m: Pick<InkMount, 'resize'>, next: { cols: number; rows: number }): void => {
       size = next;
       m.resize(next.cols, next.rows);
-      for (const listener of [...listeners]) listener();
+      // Resubscriptions during a resize belong to the next frame.
+      const current = Array.from(listeners);
+      for (const listener of current) listener();
     },
   };
 }

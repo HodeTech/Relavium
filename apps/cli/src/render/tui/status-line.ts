@@ -534,6 +534,19 @@ function chatStatus(input: ChatStatusInput, budget: number): StatusLine {
   const cost = costForms(input.cost);
   const sources = input.instructionSources ?? 0;
   const partial = input.instructionsPartial === true;
+  const instructionCount = () => {
+    if (sources > 0) {
+      if (partial || input.instructionsPending)
+        return String(sources) + (sources === 1 ? ' source' : ' sources');
+      return 'instr ' + String(sources);
+    }
+    return undefined;
+  };
+  const instructionWarning = () => {
+    if (partial) return 'instr partial';
+    if (input.instructionsPending) return 'instr pending';
+    return undefined;
+  };
   const start: ChatShape = {
     provider: isText(input.provider) ? clean(input.provider) : undefined,
     model: clean(input.model),
@@ -549,17 +562,8 @@ function chatStatus(input: ChatStatusInput, budget: number): StatusLine {
       input.notesInbox !== undefined && input.notesInbox > 0
         ? `notes +${input.notesInbox}`
         : undefined,
-    instructionWarning: partial
-      ? 'instr partial'
-      : input.instructionsPending
-        ? 'instr pending'
-        : undefined,
-    instr:
-      sources > 0
-        ? partial || input.instructionsPending
-          ? String(sources) + (sources === 1 ? ' source' : ' sources')
-          : 'instr ' + String(sources)
-        : undefined,
+    instructionWarning: instructionWarning(),
+    instr: instructionCount(),
     instrTokens:
       input.instructionTokens === undefined || sources === 0
         ? undefined

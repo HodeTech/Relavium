@@ -721,16 +721,14 @@ export function nativeLegendParts(
     case 'text':
     case 'password': {
       const { before, exit } = nativeLeave(back);
-      if (snapshot.chatNameField)
-        return {
-          items: [
-            { keys: 'Tab', verb: snapshot.titleSuggestion ? 'review' : 'select save action' },
-            ...(snapshot.titleSuggestion ? [{ keys: 'Ctrl+G', verb: 'suggest' }] : []),
-            ...before,
-          ],
-          exit,
-        };
-      return { items: [{ keys: 'Enter', verb: enterVerbOf(snapshot) }, ...before], exit };
+      if (!snapshot.chatNameField)
+        return { items: [{ keys: 'Enter', verb: enterVerbOf(snapshot) }, ...before], exit };
+      const namingActions = (): LegendItem[] => [
+        { keys: 'Tab', verb: snapshot.titleSuggestion ? 'review' : 'select save action' },
+        ...(snapshot.titleSuggestion ? [{ keys: 'Ctrl+G', verb: 'suggest' }] : []),
+        ...before,
+      ];
+      return { items: namingActions(), exit };
     }
     case 'chord': {
       // The answers, named on the legend row: the affirmative first (it is kept longest), then the refusal, then the way back (which refuses).

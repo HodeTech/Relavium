@@ -212,14 +212,15 @@ async function settleConsent(
   if (answer !== 'use') {
     run.policy.defer(id);
     // `Not now` is remembered for the process only (OD-23): the automatic first run says it opens again next launch.
+    const cancellationNotice = () => {
+      if (run.popup) return { notice: 'Key not enabled · review in /providers' };
+      if (run.firstRun) return { notice: setupClosedNotice(run.surface) };
+      return {};
+    };
     return {
       status: 'deferred',
       changed: false,
-      ...(run.popup
-        ? { notice: 'Key not enabled · review in /providers' }
-        : run.firstRun
-          ? { notice: setupClosedNotice(run.surface) }
-          : {}),
+      ...cancellationNotice(),
     };
   }
   return await publishConsent(run, id, source);

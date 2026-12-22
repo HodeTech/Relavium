@@ -102,7 +102,7 @@ it('keeps only a bounded relative mask when editing a long value', async () => {
   ui.input('', { ...none, home: true });
   expect(ui.getSnapshot().fieldCursor).toBe(0);
   ui.input('', enter);
-  expect((await field) === 'ab'.repeat(33) + 'Cb' + 'ab'.repeat(19)).toBe(true);
+  expect(await field).toBe('ab'.repeat(33) + 'Cb' + 'ab'.repeat(19));
 });
 
 describe('escape: back', () => {

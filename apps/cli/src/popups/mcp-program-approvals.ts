@@ -36,15 +36,16 @@ export function openMcpProgramApprovals(
   let entries: ReturnType<typeof readProgramApprovals>;
   let selected: NonNullable<typeof entries>[number] | undefined;
   const display = (context: PopupContext) => {
+    const programsLead = () => {
+      if (!entries) return 'Cannot read the approval log. Check its size and permissions.';
+      if (entries.length) return 'This device · All matching declarations';
+      return 'No remembered local programs on this device.';
+    };
     context.setContent(
       0,
       {
         kind: 'list',
-        lead: !entries
-          ? 'Cannot read the approval log. Check its size and permissions.'
-          : entries.length
-            ? 'This device · All matching declarations'
-            : 'No remembered local programs on this device.',
+        lead: programsLead(),
         rows: [
           ...(entries ?? []).map((item) => ({
             id: item.digest,

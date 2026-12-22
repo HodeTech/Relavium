@@ -67,24 +67,25 @@ export function catalogSettingsSummary({
   const digest = (field: string) => ProviderDigestSchema.safeParse(record[field]).data;
   const active = digest('activeManifestSha256');
   const pin = digest('pinnedManifestSha256');
+  const verificationNotes = () => {
+    if (record['reason'] === 'verification_failed') return ['Verification failed'];
+    if (record['verified'] === false) return ['Selection withdrawn'];
+    return [];
+  };
   const holds = [
     ...(record['clockRewound'] === true ? ['Check the system clock'] : []),
     ...(record['downloadPending'] === true ? ['Installation pending'] : []),
-    ...(record['reason'] === 'verification_failed'
-      ? ['Verification failed']
-      : record['verified'] === false
-        ? ['Selection withdrawn']
-        : []),
+    ...verificationNotes(),
   ];
-  const base = active
-    ? 'Active ' + active.slice(0, 12)
-    : record['reason'] === 'empty'
-      ? 'Bundled models · manual signed updates'
-      : record['reason'] === 'unconfigured'
-        ? 'Shipped model list · signed updates unavailable'
-        : pin
-          ? 'No active generation'
-          : scrubPopupText(message.split('\n')[0] ?? 'Catalog');
+  const catalogStatus = () => {
+    if (active) return 'Active ' + active.slice(0, 12);
+    if (record['reason'] === 'empty') return 'Bundled models · manual signed updates';
+    if (record['reason'] === 'unconfigured')
+      return 'Shipped model list · signed updates unavailable';
+    if (pin) return 'No active generation';
+    return scrubPopupText(message.split('\n')[0] ?? 'Catalog');
+  };
+  const base = catalogStatus();
   const lead = [base, ...(pin ? ['Pin ' + pin.slice(0, 12)] : []), ...holds].join(' · ');
   const detail = [
     ...(active ? ['Active generation ' + active] : []),

@@ -769,32 +769,34 @@ export function callListView(input: {
 }): CallListView {
   const width = usableColumns(input.columns);
   const current = input.calls[input.selected];
-  const hint =
-    current?.group || (!current?.callId && !current?.stop)
-      ? exitRow(
-          [
-            { keys: '↑/↓', verb: 'select' },
-            ...(current?.group
-              ? [{ keys: 't', verb: current.group.expanded ? 'Collapse' : 'Expand' }]
-              : []),
-            ...(current?.callId
-              ? [{ keys: 'Enter', verb: 'open' }]
-              : current?.disclosure?.note
-                ? []
-                : [{ text: 'Details expired' }]),
-          ],
-          exitKey.close(),
-          plainFormInForce(),
-        )
-      : exitRow(
-          [
-            { keys: ['↑/↓', 'PgUp/PgDn'], verb: 'select' },
-            { keys: 'Enter', verb: 'open' },
-            { keys: 'Home/End', verb: 'oldest/newest' },
-          ],
-          exitKey.close(),
-          plainFormInForce(),
-        );
+  const inspectItem = () => {
+    if (current?.callId) return [{ keys: 'Enter', verb: 'open' }];
+    return current?.disclosure?.note ? [] : [{ text: 'Details expired' }];
+  };
+  const selectionHint = () => {
+    if (current?.group || (!current?.callId && !current?.stop))
+      return exitRow(
+        [
+          { keys: '↑/↓', verb: 'select' },
+          ...(current?.group
+            ? [{ keys: 't', verb: current.group.expanded ? 'Collapse' : 'Expand' }]
+            : []),
+          ...inspectItem(),
+        ],
+        exitKey.close(),
+        plainFormInForce(),
+      );
+    return exitRow(
+      [
+        { keys: ['↑/↓', 'PgUp/PgDn'], verb: 'select' },
+        { keys: 'Enter', verb: 'open' },
+        { keys: 'Home/End', verb: 'oldest/newest' },
+      ],
+      exitKey.close(),
+      plainFormInForce(),
+    );
+  };
+  const hint = selectionHint();
   const count = input.calls.length;
   if (count === 0)
     return {
@@ -838,23 +840,34 @@ export function callListView(input: {
   );
   const rows = visible.map((call, index): CallListRow => {
     if (call.disclosure) {
-      const selectedRow = start + index === selected;
-      return {
-        text: escapedFit(
-          (selectedRow ? glyph('selection') : ' ') +
-            (call.group ? (call.group.expanded ? ' [-] ' : ' [+] ') : '   ') +
-            sanitizeUntrustedInline(call.disclosure.summary).replaceAll(' · ', separator()) +
-            (!call.callId && !call.disclosure.note ? separator() + 'Details expired' : '') +
-            (call.target ? separator() + sanitizeUntrustedInline(call.target) : ''),
-          width,
-        ),
-        selected: selectedRow,
-        tone: call.disclosure.note
-          ? 'dim'
-          : call.disclosure.accepted && call.outcome === 'success'
-            ? 'warn'
-            : outcomeMark(call.outcome).tone,
+      const disclosureRow = (disclosure: NonNullable<typeof call.disclosure>): CallListRow => {
+        const selectedRow = start + index === selected;
+        const disclosureTone = () => {
+          if (disclosure.note) return 'dim' as const;
+          if (disclosure.accepted && call.outcome === 'success') return 'warn' as const;
+          return outcomeMark(call.outcome).tone;
+        };
+        const expandMarker = () => {
+          if (call.group) {
+            if (call.group.expanded) return ' [-] ';
+            return ' [+] ';
+          }
+          return '   ';
+        };
+        return {
+          text: escapedFit(
+            (selectedRow ? glyph('selection') : ' ') +
+              expandMarker() +
+              sanitizeUntrustedInline(disclosure.summary).replaceAll(' · ', separator()) +
+              (!call.callId && !disclosure.note ? separator() + 'Details expired' : '') +
+              (call.target ? separator() + sanitizeUntrustedInline(call.target) : ''),
+            width,
+          ),
+          selected: selectedRow,
+          tone: disclosureTone(),
+        };
       };
+      return disclosureRow(call.disclosure);
     }
     if (call.stop) {
       const selectedRow = start + index === selected;
@@ -904,12 +917,13 @@ export function callListView(input: {
   ]
     .filter((part) => part.length > 0)
     .join(separator());
+  const listTitle = () => {
+    if (input.calls.some((call) => call.disclosure?.note)) return 'Chat notes and tool calls';
+    if (stops) return 'Tool calls and stopped turns';
+    return 'Tool calls';
+  };
   return {
-    title: input.calls.some((call) => call.disclosure?.note)
-      ? 'Chat notes and tool calls'
-      : stops
-        ? 'Tool calls and stopped turns'
-        : 'Tool calls',
+    title: listTitle(),
     rows,
     empty: undefined,
     status,

@@ -2693,7 +2693,7 @@ export class MarkdownStream {
   private proseRows(columns: number, rows: number): readonly MarkdownDisplayLine[] | undefined {
     const previous = this.flow;
     const state =
-      previous && previous.columns === columns && previous.rows === rows
+      previous?.columns === columns && previous.rows === rows
         ? previous
         : { columns, rows, chunks: 0, closed: [], raw: '' };
     const source = state.raw + this.source.slice(state.chunks).join('');
@@ -3431,33 +3431,124 @@ export class MarkdownStream {
     this.inline.reset();
   }
 
-  tail(columns: number, maxRows: number, viewport = false): readonly MarkdownDisplayLine[] {
-    if (!Number.isFinite(columns) || columns < 1 || !Number.isFinite(maxRows) || maxRows < 1)
-      return [];
-    const rows = Math.floor(maxRows);
-    if (
-      this.cached?.generation === this.generation &&
-      this.cached.viewport === viewport &&
-      this.cached.columns === columns &&
-      this.cached.rows === rows
-    )
-      return this.cached.lines;
-    const pending = this.pendingSize
-      ? this.visibleSource(viewport && this.pendingSize > LIVE_SOURCE_LIMIT).slice(
-          -Math.min(this.pendingSize, LIVE_SOURCE_LIMIT),
-        )
-      : '';
-    const cutOffset = this.sourceLength - pending.length;
-    const current =
-      this.pendingFence && this.lineLength
-        ? this.columns.blockAt(this.sourceLength - this.lineLength)
-        : undefined;
-    // A possible raw parent header delays stabilization until the next line
-    // commits. Its current canonical owner still controls the live projection.
-    const pendingFence =
-      current && (current.block.kind !== 'code' || current.fenceBoundary === 'open')
-        ? undefined
-        : this.pendingFence;
+  private headingRange(line: SourceLine): { start: number; end: number } {
+    const pending = this.headingContent;
+    return pending?.offset === line.start
+      ? {
+          start: line.start + pending.body + pending.content.start,
+          end: line.start + pending.body + pending.content.end,
+        }
+      : this.columns.headingRange(line);
+  }
+  private headingFragment(source: string, offset: number, line: SourceLine): string {
+    const range = this.headingRange(line);
+    const start = Math.max(offset, range.start);
+    return this.columns.originalSource(
+      start,
+      Math.max(start, Math.min(offset + source.length, range.end)),
+    );
+  }
+
+  private parsePending(source: string, offset: number): MarkdownBlock[] {
+    const original = this.columns.blockAt(offset);
+    if (original?.start !== offset) return [...parseMarkdown(source)];
+    // This bounded window can begin after a literal owner has been peeled
+    // away. Its remaining lines still belong to their classified containers.
+    const projected: MarkdownBlock[] = [];
+    let code: { block: MarkdownBlock; source: string[]; body: string[] } | undefined;
+    const flushCode = (): void => {
+      if (code)
+        projected.push({
+          ...code.block,
+          source: code.source.join('\n'),
+          text: code.body.join('\n'),
+        });
+      code = undefined;
+    };
+    const appendCode = (
+      line: string,
+      block: MarkdownBlock,
+      boundary: SourceLine['fenceBoundary'],
+    ) => {
+      if (boundary === 'open' || !code) {
+        flushCode();
+        const marker = /`{3,}|~{3,}/.exec(line);
+        const info =
+          marker && boundary === 'open'
+            ? parseMarkdown(line.slice(marker.index))[0]?.info
+            : block.info;
+        code = {
+          block: { ...block, ...(info !== undefined ? { info } : {}) },
+          source: [line],
+          body: boundary === 'open' ? [] : [block.text],
+        };
+      } else {
+        code.source.push(line);
+        if (boundary !== 'close') code.body.push(block.text);
+      }
+      if (boundary === 'close') flushCode();
+    };
+    const appendParagraph = (
+      line: string,
+      block: MarkdownBlock,
+      continues: boolean | undefined,
+    ) => {
+      flushCode();
+      const previous = projected.at(-1);
+      if (continues && previous?.kind === 'paragraph')
+        projected[projected.length - 1] = {
+          ...previous,
+          source: previous.source + '\n' + line,
+          text: previous.text + '\n' + block.text,
+        };
+      else projected.push(block);
+    };
+    let position = offset;
+    for (const line of source.split('\n')) {
+      const metadata = this.columns.blockAt(position);
+      const isImplicit = (line: string) => position === this.sourceLength && !line;
+      const implicit = isImplicit(line);
+      const classified = implicit ? this.blockClassifier.preview('') : metadata;
+      if (!classified || (!implicit && metadata?.start !== position)) {
+        flushCode();
+        projected.push(...parseMarkdown(source.slice(position - offset)));
+        break;
+      }
+      const template = classified.block;
+      let block: MarkdownBlock = {
+        ...template,
+        source: line,
+        text: this.columns.renderSource(position, position + line.length).replace(/\0/g, ''),
+      };
+      if (template.kind === 'heading') {
+        block = {
+          ...block,
+          text: metadata ? this.headingFragment(line, position, metadata) : template.text,
+        };
+      }
+      if (template.kind === 'code') {
+        appendCode(line, block, classified.fenceBoundary);
+      } else {
+        appendParagraph(line, block, classified.continuesParagraph);
+      }
+      position += line.length + 1;
+    }
+    flushCode();
+    return projected;
+  }
+
+  private projectFirst(block: MarkdownBlock, cutOffset: number): MarkdownSpan[] {
+    const original = this.columns.blockAt(cutOffset);
+    const body =
+      block.kind === 'heading' && original
+        ? Math.max(cutOffset, this.headingRange(original).start)
+        : this.columns.bodyStart(cutOffset, cutOffset + block.source.length);
+    const end =
+      block.kind === 'heading' ? body + block.text.length : cutOffset + block.source.length;
+    return this.inline.project(block.text, body, end);
+  }
+
+  private pendingTabSpaces(cutOffset: number): number[] {
     const semanticTabs = new Map(
       this.inline.tabEntries(cutOffset, this.sourceLength).map((tab) => [tab.position, tab.spaces]),
     );
@@ -3470,123 +3561,232 @@ export class MarkdownStream {
     const tabSpaces: number[] = [];
     for (const tab of sourceTabs) {
       const kind = this.columns.blockAt(tab.position)?.block.kind;
-      const spaces = this.pendingTable
-        ? tab.spaces
-        : kind === 'code' || kind === 'literal' || kind === 'rule'
+      if (this.pendingTable) {
+        tabSpaces.push(tab.spaces);
+        continue;
+      }
+      const spaces =
+        kind === 'code' || kind === 'literal' || kind === 'rule'
           ? blockTabs.get(tab.position)
           : semanticTabs.get(tab.position);
       if (spaces !== undefined) tabSpaces.push(spaces);
     }
-    const blocks: MarkdownBlock[] = [];
-    const headingRange = (line: SourceLine): { start: number; end: number } => {
-      const pending = this.headingContent;
-      return pending?.offset === line.start
-        ? {
-            start: line.start + pending.body + pending.content.start,
-            end: line.start + pending.body + pending.content.end,
-          }
-        : this.columns.headingRange(line);
-    };
-    const headingFragment = (source: string, offset: number, line: SourceLine): string => {
-      const range = headingRange(line);
-      const start = Math.max(offset, range.start);
-      return this.columns.originalSource(
-        start,
-        Math.max(start, Math.min(offset + source.length, range.end)),
-      );
-    };
-    const parsePending = (source: string, offset: number): MarkdownBlock[] => {
-      const original = this.columns.blockAt(offset);
-      if (original?.start !== offset) return [...parseMarkdown(source)];
-      // This bounded window can begin after a literal owner has been peeled
-      // away. Its remaining lines still belong to their classified containers.
-      const projected: MarkdownBlock[] = [];
-      let code: { block: MarkdownBlock; source: string[]; body: string[] } | undefined;
-      const flushCode = (): void => {
-        if (code)
-          projected.push({
-            ...code.block,
-            source: code.source.join('\n'),
-            text: code.body.join('\n'),
-          });
-        code = undefined;
-      };
-      let position = offset;
-      for (const line of source.split('\n')) {
-        const metadata = this.columns.blockAt(position);
-        const implicit = position === this.sourceLength && !line;
-        const classified = implicit ? this.blockClassifier.preview('') : metadata;
-        if (!classified || (!implicit && metadata?.start !== position)) {
-          flushCode();
-          projected.push(...parseMarkdown(source.slice(position - offset)));
-          break;
-        }
-        const template = classified.block;
-        let block: MarkdownBlock = {
-          ...template,
-          source: line,
-          text: this.columns.renderSource(position, position + line.length).replace(/\0/g, ''),
-        };
-        if (template.kind === 'heading') {
-          block = {
-            ...block,
-            text: metadata ? headingFragment(line, position, metadata) : template.text,
-          };
-        }
-        if (template.kind === 'code') {
-          if (classified.fenceBoundary === 'open' || !code) {
-            flushCode();
-            const marker = /`{3,}|~{3,}/.exec(line);
-            const info =
-              marker && classified.fenceBoundary === 'open'
-                ? parseMarkdown(line.slice(marker.index))[0]?.info
-                : template.info;
-            code = {
-              block: { ...block, ...(info !== undefined ? { info } : {}) },
-              source: [line],
-              body: classified.fenceBoundary === 'open' ? [] : [block.text],
-            };
-          } else {
-            code.source.push(line);
-            if (classified.fenceBoundary !== 'close') code.body.push(block.text);
-          }
-          if (classified.fenceBoundary === 'close') flushCode();
-        } else {
-          flushCode();
-          const previous = projected.at(-1);
-          if (classified.continuesParagraph && previous?.kind === 'paragraph')
-            projected[projected.length - 1] = {
-              ...previous,
-              source: previous.source + '\n' + line,
-              text: previous.text + '\n' + block.text,
-            };
-          else projected.push(block);
-        }
-        position += line.length + 1;
-      }
-      flushCode();
-      return projected;
-    };
-    const projectFirst = (block: MarkdownBlock): MarkdownSpan[] => {
-      const original = this.columns.blockAt(cutOffset);
-      const body =
-        block.kind === 'heading' && original
-          ? Math.max(cutOffset, headingRange(original).start)
-          : this.columns.bodyStart(cutOffset, cutOffset + block.source.length);
-      const end =
-        block.kind === 'heading' ? body + block.text.length : cutOffset + block.source.length;
-      return this.inline.project(block.text, body, end);
-    };
-    const selected: Preview[] = [];
-    let budget =
-      viewport && this.pendingSize > LIVE_SOURCE_LIMIT ? 0 : LIVE_SOURCE_LIMIT - pending.length;
-    for (let i = this.previews.length - 1; i >= 0 && budget > 0; i--) {
-      const preview = this.previews[i];
-      if (!preview) continue;
-      selected.push(preview);
-      budget -= preview.size;
+    return tabSpaces;
+  }
+
+  private appendClassifiedFence(
+    blocks: MarkdownBlock[],
+    pending: string,
+    cutOffset: number,
+    opening: Fence,
+  ): void {
+    let position = cutOffset;
+    const body: string[] = [];
+    for (const line of pending.split('\n')) {
+      const metadata = this.columns.blockAt(position);
+      const current = position + line.length === this.sourceLength;
+      const closing = current ? this.pendingClosingLine() : metadata?.fenceBoundary === 'close';
+      if (!closing && metadata?.fenceBoundary !== 'open')
+        body.push(
+          current && metadata?.fenceBoundary === 'close'
+            ? line.slice(Math.max(0, metadata.block.source.indexOf(opening.marker[0] ?? '`')))
+            : this.columns.renderSource(position, position + line.length).replace(/\0/g, ''),
+        );
+      position += line.length + 1;
     }
-    selected.reverse();
+    blocks.push({
+      ...opening.block,
+      kind: 'code',
+      source: pending,
+      text: body.join('\n'),
+      info: opening.info,
+    });
+  }
+
+  private appendFence(
+    blocks: MarkdownBlock[],
+    pending: string,
+    cutOffset: number,
+    opening: Fence,
+  ): void {
+    const cut = this.pendingSize > LIVE_SOURCE_LIMIT;
+
+    if (opening.classified) {
+      this.appendClassifiedFence(blocks, pending, cutOffset, opening);
+    } else {
+      let position = cutOffset;
+      const body = pending
+        .split('\n')
+        .flatMap((line, index) => {
+          const start = position;
+          position += line.length + 1;
+          if (start + line.length === this.sourceLength && this.pendingClosingLine()) return [];
+          if (
+            index === 0 &&
+            this.sourceWindow[this.sourceWindow.length - pending.length - 1] !== '\n'
+          )
+            return [line];
+          const content = fenceContent(line, opening) ?? line;
+          if (closesMarkdownFence(content, opening.marker)) return [];
+          let indentation = 0;
+          while (indentation < opening.indent && content[indentation] === ' ') indentation++;
+          return [content.slice(indentation)];
+        })
+        .join('\n');
+      const parsed = cut
+        ? [
+            {
+              ...opening.block,
+              kind: 'code',
+              source: pending,
+              text: body,
+              info: '',
+              highlightInfo: opening.info.slice(0, HIGHLIGHT_INFO_LIMIT),
+            } satisfies MarkdownBlock,
+          ]
+        : parseMarkdown(pending);
+      blocks.push(...parsed);
+    }
+  }
+
+  private appendLiteral(blocks: MarkdownBlock[], pending: string, cutOffset: number): void {
+    // A container's lazy fallback remains literal after its fence/body has
+    // been finalized. Parsing the detached suffix would invent a fresh
+    // paragraph and merge independently literal physical rows.
+    let position = cutOffset;
+    let remainder = pending;
+    while (remainder) {
+      const metadata = this.columns.blockAt(position);
+      if (metadata?.block.kind !== 'literal') break;
+      const newline = remainder.indexOf('\n');
+      const length = newline < 0 ? remainder.length : newline;
+      const source = remainder.slice(0, length);
+      blocks.push({
+        ...metadata.block,
+        source,
+        text: this.columns.renderSource(position, position + length).replace(/\0/g, ''),
+      });
+      const consumed = length + (newline < 0 ? 0 : 1);
+      position += consumed;
+      remainder = remainder.slice(consumed);
+    }
+    if (remainder) blocks.push(...this.parsePending(remainder, position));
+    else if (pending.endsWith('\n')) {
+      // An implicit EOF line can leave a quote while still belonging to a
+      // list-owned raw region. Ask the same bounded physical-line state.
+      const empty = this.blockClassifier.preview('');
+      blocks.push(empty.htmlLine ? empty.block : literal(''));
+    }
+  }
+
+  private truncateFirst(
+    parsed: MarkdownBlock[],
+    pending: string,
+    cutOffset: number,
+    template: MarkdownBlock,
+  ): MarkdownBlock {
+    const newline = pending.indexOf('\n');
+    const semantic = template.kind === 'paragraph' || template.kind === 'list';
+    // Use the original scope's actual boundary, rather than treating
+    // the first clipped physical newline as a new paragraph boundary.
+    // This also retains list continuation and quoted soft-line state.
+    let length = newline < 0 ? pending.length : newline;
+    if (semantic) length = Math.min(pending.length, this.inline.scopeEnd(cutOffset) - cutOffset);
+    const trailing = /\n[ \t]*$/.exec(pending.slice(0, length));
+    if (semantic && trailing) length = trailing.index;
+    const fragment = pending.slice(0, length);
+    const first: MarkdownBlock =
+      template.kind === 'code'
+        ? {
+            kind: 'paragraph',
+            source: fragment,
+            text: fragment.replace(/[\t\n]+/g, ' '),
+            spans: [{ text: fragment.replace(/[\t\n]+/g, ' '), dim: true }],
+            ...(template.prefix ? { prefix: template.prefix } : {}),
+          }
+        : { ...template, source: fragment, text: fragment };
+    const remainderStart = length + (pending[length] === '\n' ? 1 : 0);
+    let remainder: MarkdownBlock[] = [];
+    if (remainderStart < pending.length)
+      remainder = this.parsePending(pending.slice(remainderStart), cutOffset + remainderStart);
+    else if (pending.endsWith('\n')) remainder.push(literal(''));
+    parsed.splice(0, parsed.length, first, ...remainder);
+    return first;
+  }
+
+  private projectPending(
+    parsed: MarkdownBlock[],
+    pending: string,
+    cutOffset: number,
+    midLine: boolean,
+    template: MarkdownBlock | undefined,
+    forceHeading: boolean,
+  ): void {
+    if (this.pendingSize > LIVE_SOURCE_LIMIT) {
+      let first = parsed[0];
+      if (midLine && template && !forceHeading) {
+        first = this.truncateFirst(parsed, pending, cutOffset, template);
+      }
+      if (
+        first &&
+        first.kind !== 'literal' &&
+        first.kind !== 'table' &&
+        first.kind !== 'code' &&
+        first.kind !== 'rule'
+      ) {
+        const spans = first.spans ?? this.projectFirst(first, cutOffset);
+        parsed[0] = { ...first, spans };
+      } else if (first) parsed[0] = first;
+    }
+    if (this.inline.deferredUnderscore() && this.pendingSize <= LIVE_SOURCE_LIMIT) {
+      const first = parsed[0];
+      if (
+        first &&
+        first.kind !== 'literal' &&
+        first.kind !== 'code' &&
+        first.kind !== 'table' &&
+        first.kind !== 'rule'
+      )
+        parsed[0] = { ...first, spans: this.projectFirst(first, cutOffset) };
+    }
+  }
+
+  private appendProse(blocks: MarkdownBlock[], pending: string, cutOffset: number): void {
+    const original = this.columns.blockAt(cutOffset);
+    const midLine = original !== undefined && original.start < cutOffset;
+    const template = original?.block;
+    const forceHeading = midLine && template?.kind === 'heading';
+    const newline = pending.indexOf('\n');
+    const headingSource = newline < 0 ? pending : pending.slice(0, newline);
+    const parsed =
+      forceHeading && original
+        ? [
+            {
+              ...template,
+              source: headingSource,
+              text: this.headingFragment(headingSource, cutOffset, original),
+            },
+            ...(newline < 0
+              ? []
+              : this.parsePending(pending.slice(newline + 1), cutOffset + newline + 1)),
+          ]
+        : this.parsePending(pending, cutOffset);
+    this.projectPending(parsed, pending, cutOffset, midLine, template, forceHeading);
+    blocks.push(...parsed.map((block) => (block.kind === 'table' ? literal(block.source) : block)));
+  }
+
+  private pendingBlocks(pending: string, cutOffset: number, columns: number): MarkdownBlock[] {
+    const blocks: MarkdownBlock[] = [];
+    const current =
+      this.pendingFence && this.lineLength
+        ? this.columns.blockAt(this.sourceLength - this.lineLength)
+        : undefined;
+    // A possible raw parent header delays stabilization until the next line
+    // commits. Its current canonical owner still controls the live projection.
+    const pendingFence =
+      current && (current.block.kind !== 'code' || current.fenceBoundary === 'open')
+        ? undefined
+        : this.pendingFence;
     if (pending) {
       if (
         !pendingFence &&
@@ -3599,176 +3799,21 @@ export class MarkdownStream {
       // A pending table is table source, so its wrapped lines start at their text, as the finished table's do (ADR-0143).
       else if (this.pendingTable) blocks.push({ ...literal(pending), tableSource: true });
       else if (pendingFence) {
-        const cut = this.pendingSize > LIVE_SOURCE_LIMIT;
-        const opening = pendingFence;
-        if (opening.classified) {
-          let position = cutOffset;
-          const body: string[] = [];
-          for (const line of pending.split('\n')) {
-            const metadata = this.columns.blockAt(position);
-            const current = position + line.length === this.sourceLength;
-            const closing = current
-              ? this.pendingClosingLine()
-              : metadata?.fenceBoundary === 'close';
-            if (!closing && metadata?.fenceBoundary !== 'open')
-              body.push(
-                current && metadata?.fenceBoundary === 'close'
-                  ? line.slice(Math.max(0, metadata.block.source.indexOf(opening.marker[0] ?? '`')))
-                  : this.columns.renderSource(position, position + line.length).replace(/\0/g, ''),
-              );
-            position += line.length + 1;
-          }
-          blocks.push({
-            ...opening.block,
-            kind: 'code',
-            source: pending,
-            text: body.join('\n'),
-            info: opening.info,
-          });
-        } else {
-          let position = cutOffset;
-          const body = pending
-            .split('\n')
-            .flatMap((line, index) => {
-              const start = position;
-              position += line.length + 1;
-              if (start + line.length === this.sourceLength && this.pendingClosingLine()) return [];
-              if (
-                index === 0 &&
-                this.sourceWindow[this.sourceWindow.length - pending.length - 1] !== '\n'
-              )
-                return [line];
-              const content = fenceContent(line, opening) ?? line;
-              if (closesMarkdownFence(content, opening.marker)) return [];
-              let indentation = 0;
-              while (indentation < opening.indent && content[indentation] === ' ') indentation++;
-              return [content.slice(indentation)];
-            })
-            .join('\n');
-          const parsed = cut
-            ? [
-                {
-                  ...opening.block,
-                  kind: 'code',
-                  source: pending,
-                  text: body,
-                  info: '',
-                  highlightInfo: opening.info.slice(0, HIGHLIGHT_INFO_LIMIT),
-                } satisfies MarkdownBlock,
-              ]
-            : parseMarkdown(pending);
-          blocks.push(...parsed);
-        }
+        this.appendFence(blocks, pending, cutOffset, pendingFence);
       } else if (this.columns.blockAt(cutOffset)?.block.kind === 'literal') {
-        // A container's lazy fallback remains literal after its fence/body has
-        // been finalized. Parsing the detached suffix would invent a fresh
-        // paragraph and merge independently literal physical rows.
-        let position = cutOffset;
-        let remainder = pending;
-        while (remainder) {
-          const metadata = this.columns.blockAt(position);
-          if (metadata?.block.kind !== 'literal') break;
-          const newline = remainder.indexOf('\n');
-          const length = newline < 0 ? remainder.length : newline;
-          const source = remainder.slice(0, length);
-          blocks.push({
-            ...metadata.block,
-            source,
-            text: this.columns.renderSource(position, position + length).replace(/\0/g, ''),
-          });
-          const consumed = length + (newline < 0 ? 0 : 1);
-          position += consumed;
-          remainder = remainder.slice(consumed);
-        }
-        if (remainder) blocks.push(...parsePending(remainder, position));
-        else if (pending.endsWith('\n')) {
-          // An implicit EOF line can leave a quote while still belonging to a
-          // list-owned raw region. Ask the same bounded physical-line state.
-          const empty = this.blockClassifier.preview('');
-          blocks.push(empty.htmlLine ? empty.block : literal(''));
-        }
+        this.appendLiteral(blocks, pending, cutOffset);
       } else {
-        const original = this.columns.blockAt(cutOffset);
-        const midLine = original !== undefined && original.start < cutOffset;
-        const template = original?.block;
-        const forceHeading = midLine && template?.kind === 'heading';
-        const newline = pending.indexOf('\n');
-        const headingSource = newline < 0 ? pending : pending.slice(0, newline);
-        const parsed =
-          forceHeading && original
-            ? [
-                {
-                  ...template,
-                  source: headingSource,
-                  text: headingFragment(headingSource, cutOffset, original),
-                },
-                ...(newline < 0
-                  ? []
-                  : parsePending(pending.slice(newline + 1), cutOffset + newline + 1)),
-              ]
-            : parsePending(pending, cutOffset);
-        if (this.pendingSize > LIVE_SOURCE_LIMIT) {
-          let first = parsed[0];
-          if (midLine && template && !forceHeading) {
-            const newline = pending.indexOf('\n');
-            const semantic = template.kind === 'paragraph' || template.kind === 'list';
-            // Use the original scope's actual boundary, rather than treating
-            // the first clipped physical newline as a new paragraph boundary.
-            // This also retains list continuation and quoted soft-line state.
-            let length = semantic
-              ? Math.min(pending.length, this.inline.scopeEnd(cutOffset) - cutOffset)
-              : newline < 0
-                ? pending.length
-                : newline;
-            const trailing = /\n[ \t]*$/.exec(pending.slice(0, length));
-            if (semantic && trailing) length = trailing.index;
-            const fragment = pending.slice(0, length);
-            first =
-              template.kind === 'code' && !pendingFence
-                ? {
-                    kind: 'paragraph',
-                    source: fragment,
-                    text: fragment.replace(/[\t\n]+/g, ' '),
-                    spans: [{ text: fragment.replace(/[\t\n]+/g, ' '), dim: true }],
-                    ...(template.prefix ? { prefix: template.prefix } : {}),
-                  }
-                : { ...template, source: fragment, text: fragment };
-            const remainderStart = length + (pending[length] === '\n' ? 1 : 0);
-            const remainder =
-              remainderStart < pending.length
-                ? parsePending(pending.slice(remainderStart), cutOffset + remainderStart)
-                : pending.endsWith('\n')
-                  ? [literal('')]
-                  : [];
-            parsed.splice(0, parsed.length, first, ...remainder);
-          }
-          if (
-            first &&
-            first.kind !== 'literal' &&
-            first.kind !== 'table' &&
-            first.kind !== 'code' &&
-            first.kind !== 'rule'
-          ) {
-            const spans = first.spans ?? projectFirst(first);
-            parsed[0] = { ...first, spans };
-          } else if (first) parsed[0] = first;
-        }
-        if (this.inline.deferredUnderscore() && this.pendingSize <= LIVE_SOURCE_LIMIT) {
-          const first = parsed[0];
-          if (
-            first &&
-            first.kind !== 'literal' &&
-            first.kind !== 'code' &&
-            first.kind !== 'table' &&
-            first.kind !== 'rule'
-          )
-            parsed[0] = { ...first, spans: projectFirst(first) };
-        }
-        blocks.push(
-          ...parsed.map((block) => (block.kind === 'table' ? literal(block.source) : block)),
-        );
+        this.appendProse(blocks, pending, cutOffset);
       }
     }
+    return blocks;
+  }
+
+  private expandBlocks(
+    blocks: MarkdownBlock[],
+    tabSpaces: number[],
+    cutOffset: number,
+  ): MarkdownBlock[] {
     const rawTabSpaces = this.columns.tabSpaces(cutOffset, this.sourceLength, true);
     let rawTab = 0;
     const expandSource = (text: string): string =>
@@ -3776,7 +3821,7 @@ export class MarkdownStream {
     let tab = 0;
     const expand = (text: string): string =>
       text.replace(/\t/g, () => ' '.repeat(tabSpaces[tab++] ?? 8));
-    const expandedBlocks = blocks.map((original): MarkdownBlock => {
+    return blocks.map((original): MarkdownBlock => {
       const block = {
         ...original,
         source: expandSource(original.source),
@@ -3800,6 +3845,38 @@ export class MarkdownStream {
       }));
       return { ...block, spans };
     });
+  }
+
+  tail(columns: number, maxRows: number, viewport = false): readonly MarkdownDisplayLine[] {
+    if (!Number.isFinite(columns) || columns < 1 || !Number.isFinite(maxRows) || maxRows < 1)
+      return [];
+    const rows = Math.floor(maxRows);
+    if (
+      this.cached?.generation === this.generation &&
+      this.cached.viewport === viewport &&
+      this.cached.columns === columns &&
+      this.cached.rows === rows
+    )
+      return this.cached.lines;
+    const pending = this.pendingSize
+      ? this.visibleSource(viewport && this.pendingSize > LIVE_SOURCE_LIMIT).slice(
+          -Math.min(this.pendingSize, LIVE_SOURCE_LIMIT),
+        )
+      : '';
+    const cutOffset = this.sourceLength - pending.length;
+    const tabSpaces = this.pendingTabSpaces(cutOffset);
+    const selected: Preview[] = [];
+    let budget =
+      viewport && this.pendingSize > LIVE_SOURCE_LIMIT ? 0 : LIVE_SOURCE_LIMIT - pending.length;
+    for (let i = this.previews.length - 1; i >= 0 && budget > 0; i--) {
+      const preview = this.previews[i];
+      if (!preview) continue;
+      selected.push(preview);
+      budget -= preview.size;
+    }
+    selected.reverse();
+    const blocks = this.pendingBlocks(pending, cutOffset, columns);
+    const expandedBlocks = this.expandBlocks(blocks, tabSpaces, cutOffset);
     const stableLines = selected.flatMap((preview, index) => {
       if (preview.layout?.columns !== columns)
         preview.layout = { columns, lines: layoutMarkdown([preview.block], columns) };

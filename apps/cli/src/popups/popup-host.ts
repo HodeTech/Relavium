@@ -1432,6 +1432,19 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
     if (offered) tellRefused(record, 'typed');
   };
 
+  const modifiedWorkerEnter = (record: FrameRecord, input: string, key: PopupKey) =>
+    key.return && record.frame.spec.id.startsWith('activity-worker-') && !isBareEnter(input, key);
+  const pastedLine = (spec: ReturnType<typeof currentStep>['spec'], text: string) => {
+    if (spec.integerEntry === true)
+      return /^\d{1,32}$/u.test(text.trim()) ? text.trim() : 'Invalid input';
+    const clean = sanitizeInline(text);
+    return spec.textEntry === true ? clean : clean.replace(/\s+/gu, ' ').slice(0, PASTE_LIMIT);
+  };
+  const rejectChordPaste = (record: FrameRecord) => {
+    const offered = lineOffer(record) !== 'nothing';
+    disarm(record);
+    if (offered) tellRefused(record, 'typed');
+  };
   const host: PopupHost = {
     handoffFailed: (text) => {
       if (!disposed) notify(text);
@@ -1463,11 +1476,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       // Every key a popup takes is the person's hand at the keyboard: a card that opens next sees it (one key history per host).
       const stamp = chord.stamp();
       chord.foreign(stamp);
-      if (
-        key.return &&
-        record.frame.spec.id.startsWith('activity-worker-') &&
-        !isBareEnter(input, key)
-      ) {
+      if (modifiedWorkerEnter(record, input, key)) {
         chord.resolved(stamp);
         return true;
       }
@@ -1515,9 +1524,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
       record.typing = true;
       // A paste answers nothing: on a confirmation line it disarms it, seen or not (so it never has to be counted against an answer).
       if (onChordStep(record.frame)) {
-        const offered = lineOffer(record) !== 'nothing';
-        disarm(record);
-        if (offered) tellRefused(record, 'typed');
+        rejectChordPaste(record);
         return true;
       }
       // Typed text goes only into a text field (§3): a step with no filter takes no paste, and one that is not on screen takes none.
@@ -1532,14 +1539,7 @@ export function createPopupHost(options: PopupHostOptions): PopupHost {
         notify(ENTRY_OVERFLOW_NOTICE);
         return true;
       }
-      const line =
-        spec.integerEntry === true
-          ? /^[0-9]{1,32}$/u.test(text.trim())
-            ? text.trim()
-            : 'Invalid input'
-          : spec.textEntry === true
-            ? sanitizeInline(text)
-            : sanitizeInline(text).replace(/\s+/gu, ' ').slice(0, PASTE_LIMIT);
+      const line = pastedLine(spec, text);
       if (spec.exactPaste && line !== text) {
         notify(
           spec.entryLabel === 'Command'

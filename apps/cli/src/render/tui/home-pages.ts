@@ -370,11 +370,10 @@ const REVIEW_DRAFT = exitKey.close('Ctrl+C', 'review draft');
 const REVIEW_EXIT = exitKey.close('Ctrl+C', 'review exit');
 function landingInterrupt(state: LandingHintState) {
   if (state.draft.text || state.hasAttachments) return REVIEW_DRAFT;
-  return state.recovery
-    ? REVIEW_EXIT
-    : state.runCanBeShown || state.counts.attention + state.counts.runs + state.counts.sessions > 0
-      ? EXIT_TWICE
-      : exitKey.leave('exit', 'Ctrl+D');
+  if (state.recovery) return REVIEW_EXIT;
+  if (state.runCanBeShown || state.counts.attention + state.counts.runs + state.counts.sessions > 0)
+    return EXIT_TWICE;
+  return exitKey.leave('exit', 'Ctrl+D');
 }
 /** The same key once it is armed: the second press leaves. */
 export const EXIT_AGAIN = exitKey.leave('exit (again)', 'Ctrl+C');

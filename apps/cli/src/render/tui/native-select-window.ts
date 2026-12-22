@@ -48,7 +48,11 @@ export function selectLegend(back: boolean, windowed: boolean, guarded = false):
 export function selectRowText(snapshot: NativePromptSnapshot, index: number): string {
   const option = snapshot.options[index];
   if (option === undefined) return '';
-  const hint = option.hint ? ` ${plainFormInForce() ? '-' : '—'} ${option.hint}` : '';
+  const optionHint = () => {
+    if (option.hint) return ` ${plainFormInForce() ? '-' : '—'} ${option.hint}`;
+    return '';
+  };
+  const hint = optionHint();
   return `${index === snapshot.selected ? cursor() : GUTTER}${option.label}${hint}`;
 }
 

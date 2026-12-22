@@ -278,16 +278,20 @@ export function providerKeysCheck(
     unchecked.length === 0
       ? ''
       : `; ${String(unchecked.length)} could not be checked (${unchecked.map(providerDisplayName).join(', ')})`;
-  const issues: string[] = [];
-  for (const [id, status] of states ?? []) {
-    const name = providerDisplayName(id);
-    if (status === 'unavailable') issues.push(name + ' · OS keychain unavailable');
-    if (status === 'present-standard-not-allowed')
-      issues.push(name + ' · Key found · Review source');
-    if (status === 'repair-required') issues.push(name + ' · Interrupted key change');
-    if (status === 'ineligible-custom-endpoint')
-      issues.push(name + ' · Key ineligible for custom address');
-  }
+  const keyIssues = () => {
+    const issues: string[] = [];
+    for (const [id, status] of states ?? []) {
+      const name = providerDisplayName(id);
+      if (status === 'unavailable') issues.push(name + ' · OS keychain unavailable');
+      if (status === 'present-standard-not-allowed')
+        issues.push(name + ' · Key found · Review source');
+      if (status === 'repair-required') issues.push(name + ' · Interrupted key change');
+      if (status === 'ineligible-custom-endpoint')
+        issues.push(name + ' · Key ineligible for custom address');
+    }
+    return issues;
+  };
+  const issues = keyIssues();
   if (issues.length || (unchecked.length && !usable))
     return {
       id: PROVIDER_KEYS_ID,

@@ -40,28 +40,31 @@ export function editGateInput(field: GateInput, input: string, key: ChordKey): G
   // The composer interprets both deletion keys as a backward code-point
   // deletion. Never fall through from a modified field key to that action.
   if (key.backspace || key.delete) return field;
-  const action = reduceEditorMotion(input, key);
-  if (!action || action.kind === 'newline') return field;
-  const original = field.editor;
-  if (action.kind === 'append') return accept(insertField(original, action.char));
-  const next = applyEditorAction(original, action);
-  if (action.kind === 'move')
-    return accept(alignField(next, next.cursor < original.cursor ? 'left' : 'right'));
-  if (action.kind === 'kill' && action.motion === 'word-back') {
-    // A selector on a symbol can look like the first character of the
-    // following word. Keep the whole symbol unless it is the last cell.
-    const at = { ...original, cursor: next.cursor };
-    const right = alignField(at, 'right');
-    const start = right.cursor === original.cursor ? alignField(at, 'left') : right;
-    return accept(
-      insertField(
-        {
-          ...start,
-          text: original.text.slice(0, start.cursor) + original.text.slice(original.cursor),
-        },
-        '',
-      ),
-    );
-  }
-  return accept(alignField(next, 'right'));
+  const applyMotion = (): GateInput => {
+    const action = reduceEditorMotion(input, key);
+    if (!action || action.kind === 'newline') return field;
+    const original = field.editor;
+    if (action.kind === 'append') return accept(insertField(original, action.char));
+    const next = applyEditorAction(original, action);
+    if (action.kind === 'move')
+      return accept(alignField(next, next.cursor < original.cursor ? 'left' : 'right'));
+    if (action.kind === 'kill' && action.motion === 'word-back') {
+      // A selector on a symbol can look like the first character of the
+      // following word. Keep the whole symbol unless it is the last cell.
+      const at = { ...original, cursor: next.cursor };
+      const right = alignField(at, 'right');
+      const start = right.cursor === original.cursor ? alignField(at, 'left') : right;
+      return accept(
+        insertField(
+          {
+            ...start,
+            text: original.text.slice(0, start.cursor) + original.text.slice(original.cursor),
+          },
+          '',
+        ),
+      );
+    }
+    return accept(alignField(next, 'right'));
+  };
+  return applyMotion();
 }

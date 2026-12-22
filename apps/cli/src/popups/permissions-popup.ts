@@ -237,28 +237,35 @@ function profileRows(state: ConfinementState | undefined): PopupListRow[] {
           : []),
       ];
     }
-    case 'unavailable':
+    case 'unavailable': {
+      const requiredEffect = () => {
+        if (state.homeAccessWithdrawn) return HOME_ACCESS_WITHDRAWN + ' ';
+        if (state.currentProjectRequired === true) return 'Eligible Auto commands stop. ';
+        return '';
+      };
       return [
         section('confinement', 'Confinement · unavailable'),
         ...sentence(
           'confinement-body',
-          `Not confined: ${unavailableDetail(state)}. ${state.homeAccessWithdrawn ? HOME_ACCESS_WITHDRAWN + ' ' : state.currentProjectRequired === true ? 'Eligible Auto commands stop. ' : ''}/doctor has the details.`,
+          `Not confined: ${unavailableDetail(state)}. ${requiredEffect()}/doctor has the details.`,
         ),
       ];
-    case 'off':
+    }
+
+    case 'off': {
+      const disabledEffect = () => {
+        if (state.homeAccessWithdrawn) return HOME_ACCESS_WITHDRAWN;
+        if (state.currentProjectRequired === true)
+          return 'Turned off in your settings. Eligible Auto commands stop under the project grant.';
+        if (state.commandIsolation && state.commandIsolation !== 'standard')
+          return 'Node isolation is off. Required tests stop.';
+        return 'Turned off in your settings. Commands run unconfined.';
+      };
       return [
         section('confinement', 'Confinement · off'),
-        ...sentence(
-          'confinement-body',
-          state.homeAccessWithdrawn
-            ? HOME_ACCESS_WITHDRAWN
-            : state.currentProjectRequired === true
-              ? 'Turned off in your settings. Eligible Auto commands stop under the project grant.'
-              : state.commandIsolation && state.commandIsolation !== 'standard'
-                ? 'Node isolation is off. Required tests stop.'
-                : 'Turned off in your settings. Commands run unconfined.',
-        ),
+        ...sentence('confinement-body', disabledEffect()),
       ];
+    }
   }
 }
 
@@ -593,16 +600,18 @@ export function permissionReview(
     entry.kind === 'session'
       ? permissionText(scrubbedCommandDisplay(entry.row.argv))
       : entryText(entry);
-  const impact =
-    entry.kind === 'kind-grant'
-      ? entry.row.state === 'paused'
-        ? 'This kind is paused. Exact approvals still apply.'
-        : 'Other exact approvals still apply.'
-      : entry.kind === 'session' && snapshot.kindGrant
-        ? snapshot.kindGrant.state === 'paused'
-          ? 'The verify kind remains paused.'
-          : 'The verify kind can still cover a matching command.'
-        : WITHDRAW_EFFECT[entry.kind];
+  const withdrawalImpact = () => {
+    if (entry.kind === 'kind-grant') {
+      if (entry.row.state === 'paused') return 'This kind is paused. Exact approvals still apply.';
+      return 'Other exact approvals still apply.';
+    }
+    if (entry.kind === 'session' && snapshot.kindGrant) {
+      if (snapshot.kindGrant.state === 'paused') return 'The verify kind remains paused.';
+      return 'The verify kind can still cover a matching command.';
+    }
+    return WITHDRAW_EFFECT[entry.kind];
+  };
+  const impact = withdrawalImpact();
   return {
     kind: 'report',
     page: true,

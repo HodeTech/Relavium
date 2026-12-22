@@ -311,7 +311,7 @@ it.each(['home', 'home-chat', 'standalone-chat'] as const)(
         .sort();
     expect(placed('instant')).toEqual(instant.sort());
     expect(placed('popup')).toEqual(Object.keys(witnesses).sort());
-    expect(commands.length).toBe(instant.length + Object.keys(witnesses).length);
+    expect(commands).toHaveLength(instant.length + Object.keys(witnesses).length);
     requireWitnesses(
       host,
       witnesses,

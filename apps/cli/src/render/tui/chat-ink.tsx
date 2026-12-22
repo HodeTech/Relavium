@@ -1,3 +1,4 @@
+import { withRowKeys } from './row-keys.js';
 import { withDiagnosticStatus, useDiagnosticStatus } from './diagnostic-status.js';
 import { opensPreferences } from './chat-input.js';
 import { launchText } from './launch-summary.js';
@@ -148,9 +149,15 @@ import { createNativePromptAcknowledgement } from './native-prompt-acknowledgeme
 import type { NativePromptSnapshot, NativePromptUi } from './native-prompt-channel.js';
 import { openDoctor, type DoctorPort } from '../../popups/doctor-port.js';
 import { turnInFlight, type TurnFacts } from '../../popups/turn-in-flight.js';
-import type { BudgetPause, OnBudgetPause } from '../../popups/report-port.js';
+
 import { pauseForBudget } from '../../popups/budget-pause.js';
-import { chatHelpPort, openReport, type ReportsPort } from '../../popups/report-port.js';
+import {
+  type BudgetPause,
+  type OnBudgetPause,
+  chatHelpPort,
+  openReport,
+  type ReportsPort,
+} from '../../popups/report-port.js';
 import { bindModelSwitch, openSettings, type SettingsPort } from '../../popups/settings-port.js';
 import { bindPopupHost, type PopupSheetSources } from '../../popups/popup-bind.js';
 import { popupRefusal } from '../../popups/popup-refusal.js';
@@ -1131,20 +1138,15 @@ interface PromptBlockProps {
   readonly live: ReactElement | undefined;
 }
 
-/** The hint row's words: a notification or the hint of the state (running or idle), with the exit retained inline; the open palette's block draws its own legend there. */
-function hintFor(
+function interruptHint(
   props: PromptBlockProps,
   plain: boolean,
+  draft: boolean,
+  hasQueue: boolean,
 ): LegendRender & { readonly lead?: string } {
   const exitRow = inProfile(plain);
-  if (props.queueControls?.kind === 'prefix')
-    return queuePrefixHint(plain, !!props.queueControls.head, props.queueControls.rename);
-  if (props.queueControls?.kind === 'remove')
-    return props.queueRemovalVisible ? queueRemoveHint(plain) : queueBackHint(plain);
-  const hasQueue = props.queueCount > 0;
-  const draft = props.editor.text !== '' || props.attachments.length > 0 || !!props.resultChips;
-  if (props.interruptArmed) {
-    if (draft) {
+  if (draft) {
+    const draftWarning = () => {
       const waiting = hasQueue ? ' + ' + String(props.queueCount) + ' waiting' : '';
       const warning = 'Lose draft' + waiting;
       const full = exitRow([{ text: warning }], leavesAgain(props.host));
@@ -1155,79 +1157,74 @@ function hintFor(
         [{ text: hasQueue ? 'Lose all' : 'Lose draft' }],
         exitKey.leave(props.host === 'home-chat' ? 'Home' : 'end', 'Ctrl+C'),
       );
-    }
-    if (!hasQueue) return runningHintRow(true, props.host, plain, props.grid.content);
-    const warning = {
-      text: `${props.queueCount} queued message${props.queueCount === 1 ? '' : 's'} will be discarded`,
     };
-    const full = exitRow([warning], leavesAgain(props.host));
-    if (displayWidth(full.text) <= props.grid.content) return full;
-    const destination = props.host === 'home-chat' ? 'Home' : 'end';
+    return draftWarning();
+  }
+  if (!hasQueue) return runningHintRow(true, props.host, plain, props.grid.content);
+  const warning = {
+    text: `${props.queueCount} queued message${props.queueCount === 1 ? '' : 's'} will be discarded`,
+  };
+  const full = exitRow([warning], leavesAgain(props.host));
+  if (displayWidth(full.text) <= props.grid.content) return full;
+  const destination = props.host === 'home-chat' ? 'Home' : 'end';
+  return exitRow(
+    [],
+    exitKey.leave(
+      `${destination}${plain ? ' | ' : ' · '}drop ${props.queueCount} queued`,
+      'Ctrl+C',
+    ),
+  );
+}
+
+function turnLimitHint(
+  props: PromptBlockProps,
+  plain: boolean,
+  empty: boolean,
+): LegendRender & { readonly lead?: string } {
+  const exitRow = inProfile(plain);
+  const cap = { text: `Turn limit ${props.state.sessionTurnCap} reached` };
+  const capped = (exit: LegendExit) => {
+    const row = exitRow([cap], exit);
+    if (displayWidth(row.text) <= props.grid.content) return row;
+    if (!props.copied && props.state.warnings.length === 0)
+      return { lead: cap.text, ...exitRow([], exit) };
+    return exitRow([], exit);
+  };
+  if (empty && props.canTakeBack) {
+    const exit = exitKey.close('Ctrl+C', 'review queue');
+    const required = [cap, { keys: '↑', verb: 'take back' }];
+    if (displayWidth(legend(required, exit, plain)) > props.grid.content) return capped(exit);
+    const optional = props.queueActions
+      ? [{ item: { keys: QUEUE_KEYS, verb: 'Queue' }, priority: 1 }]
+      : [];
     return exitRow(
-      [],
-      exitKey.leave(
-        `${destination}${plain ? ' | ' : ' · '}drop ${props.queueCount} queued`,
-        'Ctrl+C',
-      ),
-    );
-  }
-  const empty = !draft;
-  if (props.notification !== undefined && !props.running) {
-    if (!props.inline)
-      return sentenceRow(clipLine(props.notification, props.grid.content, plain ? '...' : '…'));
-    const exit = !empty
-      ? exitKey.close('Ctrl+C', 'review draft')
-      : hasQueue && props.queuePaused
-        ? exitKey.close('Ctrl+C', 'review queue')
-        : leavesTwice(props.host);
-    return noticeWithExit(
-      props.notification,
+      fitLegend(required, optional, exit, props.grid.content, displayWidth, plain),
       exit,
-      props.grid.content,
-      plain,
-      !props.copied && props.state.warnings.length === 0,
     );
   }
-  if (props.running && !hasQueue && !props.notification)
-    return runningHintRow(false, props.host, plain, props.grid.content);
-  if (!props.running && props.state.sessionTurnCap !== undefined) {
-    const cap = { text: `Turn limit ${props.state.sessionTurnCap} reached` };
-    const capped = (exit: LegendExit) => {
-      const row = exitRow([cap], exit);
-      if (displayWidth(row.text) <= props.grid.content) return row;
-      if (!props.copied && props.state.warnings.length === 0)
-        return { lead: cap.text, ...exitRow([], exit) };
-      return exitRow([], exit);
-    };
-    if (empty && props.canTakeBack) {
-      const exit = exitKey.close('Ctrl+C', 'review queue');
-      const required = [cap, { keys: '↑', verb: 'take back' }];
-      if (displayWidth(legend(required, exit, plain)) > props.grid.content) return capped(exit);
-      const optional = props.queueActions
-        ? [{ item: { keys: QUEUE_KEYS, verb: 'Queue' }, priority: 1 }]
-        : [];
-      return exitRow(
-        fitLegend(required, optional, exit, props.grid.content, displayWidth, plain),
-        exit,
-      );
+  const exit = empty ? exitKey.close('/', 'commands') : exitKey.close('Ctrl+C', 'review draft');
+  return capped(exit);
+}
+
+function queueHint(
+  props: PromptBlockProps,
+  plain: boolean,
+  empty: boolean,
+  hasQueue: boolean,
+): LegendRender & { readonly lead?: string } {
+  const exitRow = inProfile(plain);
+  const queueExit = () => {
+    if (props.running) {
+      if (props.queuePreparing) return exitKey.close('Esc', 'pauses the queue');
+      return props.queueContinuesOnStop ? exitKey.close('Esc', 'stop & continue') : STOP_THE_TURN;
     }
-    const exit = empty ? exitKey.close('/', 'commands') : exitKey.close('Ctrl+C', 'review draft');
-    return capped(exit);
-  }
-  if (props.running || (hasQueue && (empty || props.queueActions))) {
-    const exit = props.running
-      ? props.queuePreparing
-        ? exitKey.close('Esc', 'pauses the queue')
-        : props.queueContinuesOnStop
-          ? exitKey.close('Esc', 'stop & continue')
-          : STOP_THE_TURN
-      : !empty
-        ? exitKey.close('Ctrl+C', 'review draft')
-        : props.queuePaused
-          ? exitKey.close('Ctrl+C', 'review queue')
-          : leavesTwice(props.host);
-    const stop = { keys: 'Ctrl+C', verb: hasQueue ? 'stop, pause & arm' : 'stop & arm exit' };
-    if (props.notification !== undefined) {
+    if (!empty) return exitKey.close('Ctrl+C', 'review draft');
+    return props.queuePaused ? exitKey.close('Ctrl+C', 'review queue') : leavesTwice(props.host);
+  };
+  const exit = queueExit();
+  const stop = { keys: 'Ctrl+C', verb: hasQueue ? 'stop, pause & arm' : 'stop & arm exit' };
+  if (props.notification !== undefined) {
+    const notifyRunning = (notification: string): LegendRender => {
       // Keep both live controls visible even when a transient message
       // occupies the hint. The mode notice normally carries its own Esc.
       const shortExit = hasQueue ? exit : exitKey.close('Esc', 'stop');
@@ -1235,32 +1232,78 @@ function hintFor(
       const exitHint = exitRow([compact], shortExit);
       const space =
         props.grid.content - displayWidth(exitHint.text) - displayWidth(legendSeparator(plain));
-      const notice =
-        props.notification === MODE_CHANGE_RUNNING_NOTICE
-          ? 'Mode changes apply between turns'
-          : props.notification === QUEUE_REMOVED_NOTICE
-            ? 'Message removed'
-            : props.notification;
+      const runningNotice = () => {
+        if (notification === MODE_CHANGE_RUNNING_NOTICE) return 'Mode changes apply between turns';
+        if (notification === QUEUE_REMOVED_NOTICE) return 'Message removed';
+        return notification;
+      };
+      const notice = runningNotice();
       return space > 0
         ? exitRow(
             [{ text: clipLine(inertLegendText(notice), space, plain ? '...' : '…') }, compact],
             shortExit,
           )
         : editorActions(plain, props.grid.content)([compact], shortExit);
-    }
-    const required = [
-      { keys: 'Enter', verb: props.running ? 'queue' : empty ? 'send waiting' : 'send draft' },
-      ...(props.running ? [stop] : []),
-    ];
-    if (displayWidth(legend(required, exit, plain)) > props.grid.content) return exitRow([], exit);
-    const optional: OptionalItem[] =
-      empty && props.canTakeBack ? [{ item: { keys: '↑', verb: 'take back' }, priority: 1 }] : [];
-    if (props.queueActions && !props.running)
-      optional.unshift({ item: { keys: QUEUE_KEYS, verb: 'Queue' }, priority: 2 });
-    return exitRow(
-      fitLegend(required, optional, exit, props.grid.content, displayWidth, plain),
-      exit,
-    );
+    };
+    return notifyRunning(props.notification);
+  }
+  const enterVerb = () => {
+    if (props.running) return 'queue';
+    return empty ? 'send waiting' : 'send draft';
+  };
+  const required = [{ keys: 'Enter', verb: enterVerb() }, ...(props.running ? [stop] : [])];
+  if (displayWidth(legend(required, exit, plain)) > props.grid.content) return exitRow([], exit);
+  const optional: OptionalItem[] =
+    empty && props.canTakeBack ? [{ item: { keys: '↑', verb: 'take back' }, priority: 1 }] : [];
+  if (props.queueActions && !props.running)
+    optional.unshift({ item: { keys: QUEUE_KEYS, verb: 'Queue' }, priority: 2 });
+  return exitRow(
+    fitLegend(required, optional, exit, props.grid.content, displayWidth, plain),
+    exit,
+  );
+}
+/** The hint row's words: a notification or the hint of the state (running or idle), with the exit retained inline; the open palette's block draws its own legend there. */
+function hintFor(
+  props: PromptBlockProps,
+  plain: boolean,
+): LegendRender & { readonly lead?: string } {
+  if (props.queueControls?.kind === 'prefix')
+    return queuePrefixHint(plain, !!props.queueControls.head, props.queueControls.rename);
+  if (props.queueControls?.kind === 'remove')
+    return props.queueRemovalVisible ? queueRemoveHint(plain) : queueBackHint(plain);
+  const hasQueue = props.queueCount > 0;
+  const draft = props.editor.text !== '' || props.attachments.length > 0 || !!props.resultChips;
+  if (props.interruptArmed) {
+    return interruptHint(props, plain, draft, hasQueue);
+  }
+  const empty = !draft;
+  if (props.notification !== undefined && !props.running) {
+    const noticeHint = (notification: string) => {
+      if (!props.inline)
+        return sentenceRow(clipLine(notification, props.grid.content, plain ? '...' : '…'));
+      const noticeExit = () => {
+        if (!empty) return exitKey.close('Ctrl+C', 'review draft');
+        if (hasQueue && props.queuePaused) return exitKey.close('Ctrl+C', 'review queue');
+        return leavesTwice(props.host);
+      };
+      const exit = noticeExit();
+      return noticeWithExit(
+        notification,
+        exit,
+        props.grid.content,
+        plain,
+        !props.copied && props.state.warnings.length === 0,
+      );
+    };
+    return noticeHint(props.notification);
+  }
+  if (props.running && !hasQueue && !props.notification)
+    return runningHintRow(false, props.host, plain, props.grid.content);
+  if (!props.running && props.state.sessionTurnCap !== undefined) {
+    return turnLimitHint(props, plain, empty);
+  }
+  if (props.running || (hasQueue && (empty || props.queueActions))) {
+    return queueHint(props, plain, empty, hasQueue);
   }
   return idleHintRow(props.interruptArmed, empty, props.host, props.grid.content, plain);
 }
@@ -1356,8 +1399,8 @@ function PromptBlock(props: Readonly<PromptBlockProps>): ReactElement {
           />
         )}
         {props.promptShown &&
-          props.queueRows.map((row, index) => (
-            <DecisionLegend key={index} row={row} color={color} />
+          withRowKeys(props.queueRows, (row) => row.text).map(({ row, key }) => (
+            <DecisionLegend key={key} row={row} color={color} />
           ))}
         {/* The multi-line input prompt (idle) with the cursor at its position, in a box of EXACTLY the content column: the editor's own hard wrap
           (`columns`, its windowed draft) and Ink's wrap of an unbounded draft are then the same width. Every segment is sanitized inside
@@ -1938,6 +1981,12 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
       host,
     ],
   );
+  const scrollHint = () => {
+    if (!viewport || viewport.scroll.following) return undefined;
+    if (props.cardDocked === true) return props.readingKey;
+    if (state.transcript.length > lastSeen.current) return 'Ctrl+End';
+    return undefined;
+  };
   return (
     <Box
       display={props.hidden === true ? 'none' : 'flex'}
@@ -1951,15 +2000,7 @@ export function ChatView(props: Readonly<ChatViewProps>): ReactElement {
           title={title}
           columns={viewport.cols}
           color={color}
-          reading={
-            viewport.scroll.following
-              ? undefined
-              : props.cardDocked === true
-                ? props.readingKey
-                : state.transcript.length > lastSeen.current
-                  ? 'Ctrl+End'
-                  : undefined
-          }
+          reading={scrollHint()}
           newContent={state.transcript.length > lastSeen.current}
           accent
         />
@@ -2173,6 +2214,10 @@ function LiveTurn(
   const { state, color, reasoning } = props;
   const plain = usePlainGlyphs(color);
   const calls = state.liveToolCalls.filter((call) => state.liveObserver !== true || !call.resolved);
+  const toolMargin = (index: number, text: string) => {
+    if (index === 0) return 'toolCall';
+    return startsWithMarginWord(text) ? 'agent' : undefined;
+  };
   const toolRows = calls.flatMap((call, position) =>
     // laid out by the repo's measure in rows of the content column (ink would wrap a conjunct by its own narrower count: review round 4,
     // R4-S-1); the call's first row carries the mark, a row after it hangs, and one that starts with a margin word carries the reply's word
@@ -2181,7 +2226,7 @@ function LiveTurn(
     ).map((row, index) => (
       <MarginRow
         key={String(position) + ':' + call.id + ':' + String(index)}
-        role={index === 0 ? 'toolCall' : startsWithMarginWord(row.text) ? 'agent' : undefined}
+        role={toolMargin(index, row.text)}
         grid={props.grid}
         form={props.marginForm}
         mark={dimProps(color)}
@@ -2202,29 +2247,31 @@ function LiveTurn(
   ).length;
   const fits = room === undefined || toolRows.length + (panel ? 1 : 0) <= room;
   const keep = Math.max(0, (room ?? 0) - (panel ? 2 : 1));
-  const top = fits
-    ? fitLiveTop(toolRows, panel, room)
-    : fitLiveTop(
-        calls.length
-          ? [
-              <ContentColumn key="live-omitted" grid={props.grid} budget="content">
-                <Text
-                  {...colorProps(color, attention ? ROLE_COLOUR.attention : ROLE_COLOUR.secondary)}
-                  wrap="truncate-end"
-                >
-                  {String(calls.length)} tool {calls.length === 1 ? 'call' : 'calls'}
-                  {attention
-                    ? (plain ? ' | ' : ' · ') + String(attention) + ' unfinished or need review'
-                    : ''}
-                  {plain ? ' | ' : ' · '}/details
-                </Text>
-              </ContentColumn>,
-              ...(keep ? toolRows.slice(-keep) : []),
-            ]
-          : [],
-        panel,
-        room,
-      );
+  const visibleToolRows = () => {
+    if (fits) return fitLiveTop(toolRows, panel, room);
+    return fitLiveTop(
+      calls.length
+        ? [
+            <ContentColumn key="live-omitted" grid={props.grid} budget="content">
+              <Text
+                {...colorProps(color, attention ? ROLE_COLOUR.attention : ROLE_COLOUR.secondary)}
+                wrap="truncate-end"
+              >
+                {String(calls.length)} tool {calls.length === 1 ? 'call' : 'calls'}
+                {attention
+                  ? legendSeparator(plain) + String(attention) + ' unfinished or need review'
+                  : ''}
+                {plain ? ' | ' : ' · '}/details
+              </Text>
+            </ContentColumn>,
+            ...(keep ? toolRows.slice(-keep) : []),
+          ]
+        : [],
+      panel,
+      room,
+    );
+  };
+  const top = visibleToolRows();
   return (
     <Box flexDirection="column">
       {top}
@@ -2272,6 +2319,11 @@ function reasoningRows(
     reasoning.body === undefined ? [] : wrapText(reasoning.body, Math.max(1, grid.content), true);
   const tail = (limit: number): readonly ReactElement[] => {
     const start = Math.max(0, rows.length - limit);
+    const ellipsis = plain ? '...' : '…';
+    const reasoningText = (row: string, index: number) => {
+      if (index === 0 && start > 0) return clipLine(ellipsis + row, grid.content, ellipsis);
+      return row || ' ';
+    };
     return rows.slice(start).map((row, index) => (
       <MarginRow
         key={`reasoning:${String(start + index)}`}
@@ -2279,13 +2331,7 @@ function reasoningRows(
         grid={grid}
         form={form}
       >
-        <Text wrap="truncate-end">
-          {index === 0 && start > 0
-            ? clipLine((plain ? '...' : '…') + row, grid.content, plain ? '...' : '…')
-            : row === ''
-              ? ' '
-              : row}
-        </Text>
+        <Text wrap="truncate-end">{reasoningText(row, index)}</Text>
       </MarginRow>
     ));
   };
@@ -3160,10 +3206,13 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             editorRef.current.text !== '' ||
             attachmentsRef.current.length > 0 ||
             !!snap.resultChips;
-          if (target.refreshTools === undefined && draft) {
-            const message = 'Draft kept. Switch models with an empty prompt.';
+          const notify = (message: string) => {
             if (notifications) notifications.notify(message);
             else props.store.notice(message);
+          };
+          if (target.refreshTools === undefined && draft) {
+            const message = 'Draft kept. Switch models with an empty prompt.';
+            notify(message);
             return;
           }
           if (target.refreshTools !== undefined) {
@@ -3176,8 +3225,7 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
             ) {
               const message =
                 (draft ? 'Draft kept. ' : '') + 'Refresh tools when idle with an empty prompt.';
-              if (notifications) notifications.notify(message);
-              else props.store.notice(message);
+              notify(message);
               return;
             }
           }
@@ -3227,17 +3275,20 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       if (props.doctor !== undefined)
         opening = openDoctor({ host, port: props.doctor, deep: route.deep, origin: 'chat' });
     } else if (route.kind === 'settings' || route.kind === 'operator-settings') {
-      if (settingsPort !== undefined)
-        opening = openSettings({
-          host,
-          port: settingsPort,
-          command: route.kind === 'settings' ? route.command : 'operator',
-          ...(route.kind === 'operator-settings' ? { section: route.section } : {}),
-          ...(route.kind === 'settings' && route.risksFirst === true
-            ? { risksFirst: true as const }
-            : {}),
-          origin: 'chat',
-        });
+      const showSettings = () => {
+        if (settingsPort !== undefined)
+          opening = openSettings({
+            host,
+            port: settingsPort,
+            command: route.kind === 'settings' ? route.command : 'operator',
+            ...(route.kind === 'operator-settings' ? { section: route.section } : {}),
+            ...(route.kind === 'settings' && route.risksFirst === true
+              ? { risksFirst: true as const }
+              : {}),
+            origin: 'chat',
+          });
+      };
+      showSettings();
     } else if (props.reports !== undefined) {
       opening = openReport({
         host,
@@ -3362,27 +3413,29 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       },
       { admitted: () => release?.(true) },
     );
-    const submitted = reviewedResult
-      ? reviewedResult.chips.submit({
+    const submitMessage = () => {
+      if (reviewedResult)
+        return reviewedResult.chips.submit({
           text: message,
           display: display ?? message,
           source,
           sent: reviewedResult.sent,
           pause: onPause,
-        })
-      : restore && props.reports?.cost?.checkBudget
-        ? props.onSubmit(
-            message,
-            display,
-            isSlashCommandLine(message) ? undefined : source,
-            undefined,
-            onPause,
-          )
-        : admit !== undefined
-          ? props.onSubmit(message, display, source, admit)
-          : source === undefined || message.trim() === '' || isSlashCommandLine(message)
-            ? props.onSubmit(message, display)
-            : props.onSubmit(message, display, source);
+        });
+      if (restore && props.reports?.cost?.checkBudget)
+        return props.onSubmit(
+          message,
+          display,
+          isSlashCommandLine(message) ? undefined : source,
+          undefined,
+          onPause,
+        );
+      if (admit !== undefined) return props.onSubmit(message, display, source, admit);
+      if (source === undefined || message.trim() === '' || isSlashCommandLine(message))
+        return props.onSubmit(message, display);
+      return props.onSubmit(message, display, source);
+    };
+    const submitted = submitMessage();
     return submitted
       .then(
         () => {
@@ -3643,24 +3696,27 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       return;
     }
     if (snap.queueControls !== undefined) return;
-    const path = pathPastedInPalette(paletteRef.current, pasted);
-    const overlayPaste = pasteFlagsFrom(liveOverlays());
-    const editable = pasteIsEditable({
-      ...overlayPaste,
-      paletteOpen: path === undefined && overlayPaste.paletteOpen,
-    });
-    if (!editable) return;
-    if (path !== undefined && retainPaletteFile()) return;
-    if (lossy) invalidateNoteInput();
-    else if (ineligible) noteEvidenceIneligible.current = true;
-    if (path !== undefined) {
-      if (paletteRef.current?.state.unmarkedBulk === true) reviewerBulkInput.current = true;
-      applyPalette(undefined);
-      submitGenRef.current += 1;
-      applyEditor(() => editorFromText(path));
-      return;
-    }
-    applyEditor((cur) => insertAtCursor(cur, pasted));
+    const pasteIntoEditor = () => {
+      const path = pathPastedInPalette(paletteRef.current, pasted);
+      const overlayPaste = pasteFlagsFrom(liveOverlays());
+      const editable = pasteIsEditable({
+        ...overlayPaste,
+        paletteOpen: path === undefined && overlayPaste.paletteOpen,
+      });
+      if (!editable) return;
+      if (path !== undefined && retainPaletteFile()) return;
+      if (lossy) invalidateNoteInput();
+      else if (ineligible) noteEvidenceIneligible.current = true;
+      if (path !== undefined) {
+        if (paletteRef.current?.state.unmarkedBulk === true) reviewerBulkInput.current = true;
+        applyPalette(undefined);
+        submitGenRef.current += 1;
+        applyEditor(() => editorFromText(path));
+        return;
+      }
+      applyEditor((cur) => insertAtCursor(cur, pasted));
+    };
+    pasteIntoEditor();
   });
 
   /**

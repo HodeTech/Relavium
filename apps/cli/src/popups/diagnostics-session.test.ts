@@ -161,7 +161,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         t.select('e0');
         t.select('incident');
         await t.settle();
-        expect(copies.length).toBe(1);
+        expect(copies).toHaveLength(1);
         expect(copies[0]).toContain('Delivery not sent');
         t.enter();
         expect(t.step().state.chordArmed).not.toBe(true);
@@ -170,7 +170,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         const names = readdirSync(directory);
         const file = names.find((name) => name.endsWith('.txt'));
         if (!file) throw new Error('missing report');
-        expect(readFileSync(join(directory, file), 'utf8') === copies[0]).toBe(true);
+        expect(readFileSync(join(directory, file), 'utf8')).toBe(copies[0]);
         expect(t.step().state.content.safetyNotice).toBe(warning);
         t.esc();
         t.select('logs');
@@ -180,7 +180,7 @@ describe.runIf(process.platform === 'darwin' || process.platform === 'linux')(
         t.select('remove');
         await t.consent();
         expect(readdirSync(directory).some((name) => name.endsWith('.jsonl'))).toBe(false);
-        expect(readFileSync(join(directory, file), 'utf8') === copies[0]).toBe(true);
+        expect(readFileSync(join(directory, file), 'utf8')).toBe(copies[0]);
         t.esc();
         t.select('logs');
         await t.settle();

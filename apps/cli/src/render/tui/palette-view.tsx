@@ -117,9 +117,11 @@ function EntryRow(
 ): ReactElement {
   const { entry, selected, color } = props;
   const plain = usePlainGlyphs(color);
-  const words = entry.enabled
-    ? sanitizeInline(entry.description)
-    : `${plain ? 'unavailable | ' : UNAVAILABLE_PREFIX}${sanitizeInline(entry.reason ?? '')}`;
+  const entryDescription = () => {
+    if (entry.enabled) return sanitizeInline(entry.description);
+    return `${plain ? 'unavailable | ' : UNAVAILABLE_PREFIX}${sanitizeInline(entry.reason ?? '')}`;
+  };
+  const words = entryDescription();
   // the same cut as every other free text of the chat's chrome: the start kept, the host's one `…`, a wide character never split
   const fullName = nameLabel(entry);
   const expanded =
@@ -128,11 +130,13 @@ function EntryRow(
     ? fullName
     : withGlyphForm(plain, () => keepStart(fullName, props.nameColumn));
   const padding = ' '.repeat(Math.max(0, props.nameColumn - displayWidth(name)));
+  const entryStyle = () => {
+    if (selected) return colorProps(color, ROLE_COLOUR.accent);
+    if (entry.enabled) return {};
+    return dimProps(color);
+  };
   return (
-    <Text
-      {...(selected ? colorProps(color, ROLE_COLOUR.accent) : entry.enabled ? {} : dimProps(color))}
-      wrap="truncate-end"
-    >
+    <Text {...entryStyle()} wrap="truncate-end">
       <SelectableText selected={selected}>
         {`${selectionMarker(selected, !plain)} ${name}${padding}  `}
       </SelectableText>

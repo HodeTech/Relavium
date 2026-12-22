@@ -102,7 +102,7 @@ export function Text(props: Readonly<TextProps>): ReactElement | null {
 }
 
 type Display = import('../surface-display.js').SurfaceDisplay;
-function PaintRoot({ display, children }: { display: Display; children: ReactNode }) {
+function PaintRoot({ display, children }: Readonly<{ display: Display; children: ReactNode }>) {
   const { palette, plainGlyphs, mouse } = useSyncExternalStore(display.subscribe, display.snapshot);
   return (
     <PlainGlyphContext.Provider value={plainGlyphs}>

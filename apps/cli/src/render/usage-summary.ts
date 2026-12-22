@@ -20,9 +20,7 @@ export type UsageRow = Pick<
 const grouped = new Intl.NumberFormat('en-US');
 const natural = (v: number) => Number.isSafeInteger(v) && v >= 0;
 
-/** Fold normalized receipt rows, never display strings or estimates. Cache
- * meters exclude net input. Reasoning is already included in output. */
-export function observedUsage(rows: readonly UsageRow[], coverage?: UsageCoverage) {
+function collectUsage(rows: readonly UsageRow[]) {
   let input = 0,
     output = 0,
     read = 0,
@@ -34,6 +32,7 @@ export function observedUsage(rows: readonly UsageRow[], coverage?: UsageCoverag
     held = false,
     overflow = false,
     pricesUnavailable = false;
+
   for (const row of rows) {
     if (row.isLegacy) {
       legacy = true;
@@ -60,9 +59,68 @@ export function observedUsage(rows: readonly UsageRow[], coverage?: UsageCoverag
     unknown += row.unpricedCalls;
     cost += row.costMicrocents;
   }
+
   const total = input + output + read + written;
   overflow ||= !natural(total) || !natural(calls);
   pricesUnavailable ||= !natural(cost) || !natural(unknown);
+  return {
+    input,
+    output,
+    read,
+    written,
+    calls,
+    total,
+    unknown,
+    cost,
+    legacy,
+    held,
+    overflow,
+    pricesUnavailable,
+  };
+}
+
+function observedPrice(calls: number, unknown: number, cost: number, complete: boolean): string {
+  const priced = calls - unknown;
+  // ADR-0089 §4: an unpriced modality may still contribute a token subtotal.
+  if (priced === 0 && cost === 0) return 'price unknown';
+  const estimate = 'Est. ' + formatUsdExact(cost);
+  if (priced === 0)
+    return (
+      estimate +
+      ' recorded · price unknown for ' +
+      grouped.format(unknown) +
+      (unknown === 1 ? ' call' : ' calls')
+    );
+  if (unknown > 0)
+    return (
+      estimate +
+      ' recorded · ' +
+      grouped.format(priced) +
+      ' of ' +
+      grouped.format(calls) +
+      ' calls fully priced · price unknown for ' +
+      grouped.format(unknown)
+    );
+  return complete ? estimate : estimate + ' recorded';
+}
+
+/** Fold normalized receipt rows, never display strings or estimates. Cache
+ * meters exclude net input. Reasoning is already included in output. */
+export function observedUsage(rows: readonly UsageRow[], coverage?: UsageCoverage) {
+  const {
+    input,
+    output,
+    read,
+    written,
+    calls,
+    total,
+    unknown,
+    cost,
+    legacy,
+    held,
+    overflow,
+    pricesUnavailable,
+  } = collectUsage(rows);
   const complete =
     !legacy && !overflow && coverage?.unverified === false && isUsageCoverageComplete(coverage);
   // A refusal before content retires its invocation without a usage row.
@@ -70,44 +128,20 @@ export function observedUsage(rows: readonly UsageRow[], coverage?: UsageCoverag
   const noRecordedUsage =
     complete && calls === 0 && !held && cost === 0 && total === 0 && !pricesUnavailable;
   const hasUsage = calls > 0 || total > 0;
-  const tokens = overflow
-    ? 'Token total out of range'
-    : noRecordedUsage
-      ? 'No recorded usage'
-      : !hasUsage
-        ? coverage?.pendingInvocations
-          ? 'Usage pending'
-          : 'Usage unavailable'
-        : grouped.format(total) + (complete ? ' tokens' : ' known tokens · incomplete');
-  let price: string | undefined;
-  if (calls > 0 && !overflow && !pricesUnavailable) {
-    const priced = calls - unknown;
-    // ADR-0089 §4: an unpriced modality may still contribute a token subtotal.
-    if (priced === 0)
-      price =
-        cost === 0
-          ? 'price unknown'
-          : 'Est. ' +
-            formatUsdExact(cost) +
-            ' recorded · price unknown for ' +
-            grouped.format(unknown) +
-            (unknown === 1 ? ' call' : ' calls');
-    else {
-      const estimate = 'Est. ' + formatUsdExact(cost);
-      price =
-        unknown > 0
-          ? estimate +
-            ' recorded · ' +
-            grouped.format(priced) +
-            ' of ' +
-            grouped.format(calls) +
-            ' calls fully priced · price unknown for ' +
-            grouped.format(unknown)
-          : complete
-            ? estimate
-            : estimate + ' recorded';
+  const usageTokens = () => {
+    if (overflow) return 'Token total out of range';
+    if (noRecordedUsage) return 'No recorded usage';
+    if (!hasUsage) {
+      if (coverage?.pendingInvocations) return 'Usage pending';
+      return 'Usage unavailable';
     }
-  }
+    return grouped.format(total) + (complete ? ' tokens' : ' known tokens · incomplete');
+  };
+  const tokens = usageTokens();
+  const price =
+    calls > 0 && !overflow && !pricesUnavailable
+      ? observedPrice(calls, unknown, cost, complete)
+      : undefined;
   return {
     complete,
     tokens,
@@ -296,20 +330,23 @@ export function meterForms(
   const incomplete =
     meter.incomplete || coverage === undefined || !isUsageCoverageComplete(coverage);
   const partial = unknown > 0 || incomplete;
-  const count = !natural(tokens)
-    ? 'Token total out of range'
-    : calls === 0
-      ? coverage?.pendingInvocations
-        ? 'Usage pending'
-        : incomplete || amount > 0
-          ? 'Usage unavailable'
-          : 'No recorded usage'
-      : grouped.format(tokens) + (incomplete ? ' known tokens · incomplete' : ' tokens');
+  const tokenCount = () => {
+    if (!natural(tokens)) return 'Token total out of range';
+    if (calls === 0) {
+      if (coverage?.pendingInvocations) return 'Usage pending';
+      if (incomplete || amount > 0) return 'Usage unavailable';
+      return 'No recorded usage';
+    }
+    return grouped.format(tokens) + (incomplete ? ' known tokens · incomplete' : ' tokens');
+  };
+  const count = tokenCount();
   const short = count + (unknown > 0 ? ' · price unknown' : '');
   const showCost = natural(amount) && natural(unknown) && (calls > unknown || amount > 0);
-  const price = showCost
-    ? 'Est. ' + formatUsdExact(amount) + (partial ? ' recorded' : '')
-    : undefined;
+  const recordedPrice = () => {
+    if (showCost) return 'Est. ' + formatUsdExact(amount) + (partial ? ' recorded' : '');
+    return undefined;
+  };
+  const price = recordedPrice();
   const details = usageQualification(coverage);
   if (unknown > 0)
     details.push(

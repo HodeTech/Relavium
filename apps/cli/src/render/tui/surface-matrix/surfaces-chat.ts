@@ -529,34 +529,32 @@ function chooser(
     landmark,
     popup: reportPopupBox,
     setup: () => {
-      const port =
-        command === 'skills'
-          ? { skills: { read: () => undefined } }
-          : command === 'undo'
-            ? {
-                undo: {
-                  session: new ChatUndo({
-                    home: '',
-                    workspace: '',
-                    sessionId: 'matrix',
-                    config: {
-                      enabled: false,
-                      retentionDays: 14,
-                      maxSessionMb: 256,
-                      maxStoreMb: 1024,
-                    },
-                  }),
-                  markMutation: () => {},
-                  applied: () => {},
-                  needsInspection: () => {},
+      const commandPort = () => {
+        if (command === 'skills') return { skills: { read: () => undefined } };
+        if (command === 'undo')
+          return {
+            undo: {
+              session: new ChatUndo({
+                home: '',
+                workspace: '',
+                sessionId: 'matrix',
+                config: {
+                  enabled: false,
+                  retentionDays: 14,
+                  maxSessionMb: 256,
+                  maxStoreMb: 1024,
                 },
-              }
-            : {
-                [command]: createAuthoringPort(
-                  { cwd: '', home: '' },
-                  createNativePromptChannel().flow,
-                ),
-              };
+              }),
+              markMutation: () => {},
+              applied: () => {},
+              needsInspection: () => {},
+            },
+          };
+        return {
+          [command]: createAuthoringPort({ cwd: '', home: '' }, createNativePromptChannel().flow),
+        };
+      };
+      const port = commandPort();
       return { seed: SHORT_CONVERSATION, reports: { surface: 'standalone-chat', ...port } };
     },
     open: async (m) => {

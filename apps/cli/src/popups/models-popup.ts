@@ -319,31 +319,33 @@ function effectiveEffort(entry: ModelPickerEntry, effort: ReasoningEffort | unde
 export function priceBasis(entry: ModelPickerEntry): string {
   if (entry.creditVerificationRequired === true) return CREDIT_UNVERIFIED;
   const source = entry.routePriceSource ?? entry.pricingSource;
-  return source === 'user' ? 'operator' : source === 'none' ? 'unknown' : source;
+  if (source === 'user') return 'operator';
+  if (source === 'none') return 'unknown';
+  return source;
 }
 
 export function supportOf(entry: ModelPickerEntry): string {
   const known = entry.connectionCapabilities;
-  const tool =
-    entry.toolRestriction !== undefined
-      ? 'restricted'
-      : entry.toolAttempt
-        ? 'unconfirmed'
-        : known?.tools === false
-          ? 'unsupported'
-          : entry.toolsQualified === true
-            ? 'verified'
-            : known?.tools === true ||
-                (known === undefined && modelViewFeatures(entry).includes('tools'))
-              ? 'declared'
-              : 'unverified';
-  const stream = entry.streamAttempt
-    ? 'unconfirmed'
-    : known?.streaming === true
-      ? 'declared'
-      : known?.streaming === false
-        ? 'unsupported'
-        : 'unverified';
+  const toolSupport = () => {
+    if (entry.toolRestriction !== undefined) return 'restricted';
+    if (entry.toolAttempt) return 'unconfirmed';
+    if (known?.tools === false) return 'unsupported';
+    if (entry.toolsQualified === true) return 'verified';
+    if (
+      known?.tools === true ||
+      (known === undefined && modelViewFeatures(entry).includes('tools'))
+    )
+      return 'declared';
+    return 'unverified';
+  };
+  const tool = toolSupport();
+  const streamSupport = () => {
+    if (entry.streamAttempt) return 'unconfirmed';
+    if (known?.streaming === true) return 'declared';
+    if (known?.streaming === false) return 'unsupported';
+    return 'unverified';
+  };
+  const stream = streamSupport();
   return 'Tools ' + tool + ' · Streaming ' + stream;
 }
 
@@ -357,16 +359,17 @@ function selectionEffect(
     status.scope === 'chat' &&
     (!isCurrent || entry.nativeApi !== undefined || entry.deployment !== undefined);
   const scope = status.scope === 'chat' ? 'This chat' : 'New chats';
+  const scopeDetails = () => {
+    if (switching) return SWITCH_EFFECT;
+    if (isCurrent) return [scope + ' · Effort · ' + effectiveEffort(entry, status.effort)];
+    return [];
+  };
   return {
     effect:
       supportOf(entry) +
       ' · ' +
       (entry.creditVerificationRequired ? CREDIT_UNVERIFIED : 'Price ' + priceBasis(entry)),
-    effectDetails: switching
-      ? SWITCH_EFFECT
-      : isCurrent
-        ? [scope + ' · Effort · ' + effectiveEffort(entry, status.effort)]
-        : [],
+    effectDetails: scopeDetails(),
   };
 }
 
@@ -435,28 +438,32 @@ export function modelRows(
       return cached.row;
     const reason = entry.available ? undefined : unavailableModelReason(entry, nameOf, scrub);
     const reference = scrub(entry.provider) + '/' + scrub(entry.modelId);
+    const searchTerms = () =>
+      [
+        isCurrent ? 'current' : '',
+        scrub(entry.displayName),
+        reference,
+        scrub(name),
+        entry.routeId === undefined ? '' : scrub(entry.routeId),
+      ].join(' ');
+    const rowLabel = () => {
+      if (!qualify) return label;
+      return [
+        scrub(entry.provider),
+        ...(entry.routeId ? [scrub(entry.routeId)] : []),
+        label === model ? model : label + ' · ' + model,
+      ].join(' / ');
+    };
     const row: PopupListRow = {
       id: modelRowId(entry),
-      label: qualify
-        ? [
-            scrub(entry.provider),
-            ...(entry.routeId ? [scrub(entry.routeId)] : []),
-            label === model ? model : label + ' · ' + model,
-          ].join(' / ')
-        : label,
+      label: rowLabel(),
       enterVerb: entry.available && entry.hidden !== true ? 'review' : 'details',
       ...(isCurrent && (entry.available || inspection) ? { tag: 'current' } : {}),
       ...(inspection && reason !== undefined
         ? { effect: reason }
         : selectionEffect(entry, isCurrent, status)),
       detail: rowFacts(entry, qualify ? undefined : scrub(name)).join(' · '),
-      match: [
-        isCurrent ? 'current' : '',
-        scrub(entry.displayName),
-        reference,
-        scrub(name),
-        entry.routeId === undefined ? '' : scrub(entry.routeId),
-      ].join(' '),
+      match: searchTerms(),
       exactMatch: reference,
       ...(reason === undefined
         ? {}
@@ -961,6 +968,14 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
     // The chats to come start on the other provider: said as the Home says it (it is the scope a provider change opens on).
     warning: warnForFutureChats,
   };
+  const startupWarning = () => {
+    if (facts.canSaveDefault) return undefined;
+    if (additional.length === 0 && (!sameScopeModel(facts) || facts.reapplyConnection))
+      return ['Startup mode may be Auto. Session approvals reset.', thisChat.warning]
+        .filter(Boolean)
+        .join(' ');
+    return thisChat.warning;
+  };
   return {
     kind: 'form',
     summary,
@@ -982,13 +997,7 @@ export function scopeForm(facts: ScopeFacts): PopupForm {
           }
         : undefined,
     // A chat that cannot save a default has no radio: `Enter` applies to this chat, and the line about it is the form's own.
-    warning: facts.canSaveDefault
-      ? undefined
-      : additional.length === 0 && (!sameScopeModel(facts) || facts.reapplyConnection)
-        ? ['Startup mode may be Auto. Session approvals reset.', thisChat.warning]
-            .filter(Boolean)
-            .join(' ')
-        : thisChat.warning,
+    warning: startupWarning(),
     ...guarded,
   };
 }

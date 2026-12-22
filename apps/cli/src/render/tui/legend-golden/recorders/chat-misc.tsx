@@ -239,6 +239,12 @@ const chatView = (item: ChatCase, color: boolean) => {
     head === undefined && item.queueControls === undefined
       ? undefined
       : createChatStore(color, undefined, FULLSCREEN_TRANSCRIPT_BOUND);
+  const queueControls = () => {
+    if (item.queueControls === 'prefix' && !item.running)
+      return { kind: 'prefix', head, rename: true } as const;
+    if (head === undefined || item.queueControls === undefined) return undefined;
+    return { kind: item.queueControls, head } as const;
+  };
   return (
     <ChatView
       state={{ ...base(), ...item.patch }}
@@ -263,13 +269,7 @@ const chatView = (item: ChatCase, color: boolean) => {
           : undefined
       }
       queueStore={store}
-      queueControls={
-        item.queueControls === 'prefix' && !item.running
-          ? { kind: 'prefix', head, rename: true }
-          : head === undefined || item.queueControls === undefined
-            ? undefined
-            : { kind: item.queueControls, head }
-      }
+      queueControls={queueControls()}
       mode="ask"
       reasoningVisible={item.reasoningVisible === true}
       interruptArmed={item.armed === true}

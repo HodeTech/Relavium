@@ -128,6 +128,11 @@ function nameOf(mode: ChatMode): string {
 export function modeContent(facts: ModeListFacts): PopupContent {
   const reviewerOn =
     facts.reviewerOn === true && (facts.confinement?.commandIsolation ?? 'standard') === 'standard';
+  const confinementNotes = () => {
+    if (!facts.confinement) return [];
+    if (facts.confinement.commandIsolation) return [isolationSummary(facts.confinement)];
+    return [`Confinement is ${confinementDetail(facts.confinement)}. See /doctor.`];
+  };
   const rows: PopupListRow[] = [
     {
       id: INTRO_ROW,
@@ -152,11 +157,7 @@ export function modeContent(facts: ModeListFacts): PopupContent {
               effectDetails: [
                 ...autoModeRisks(facts.autoAccepted === true),
                 ...(reviewerOn ? [REVIEWER_RISK_ROW] : []),
-                ...(facts.confinement === undefined
-                  ? []
-                  : facts.confinement.commandIsolation
-                    ? [isolationSummary(facts.confinement)]
-                    : [`Confinement is ${confinementDetail(facts.confinement)}. See /doctor.`]),
+                ...confinementNotes(),
               ],
             }
           : {}),

@@ -40,14 +40,16 @@ const LEDGER_UNREADABLE = 'Saved approvals could not be checked.';
 const NUMBER = new Intl.NumberFormat('en-US');
 
 function managedStatus(item: ManagedContextRow, list = false): string {
+  const automaticNotes = () => {
+    if (item.automatic !== undefined) return [sourceStatus(item.automatic)];
+    if (item.automaticAtLoad !== undefined)
+      return ['auto-accepted at load · ' + NUMBER.format(item.automaticAtLoad) + ' changed lines'];
+    return [];
+  };
   return [
     item.status === 'not approved' ? 'not approved in this chat' : item.status,
     ...(item.exactSaved ? ['exact approval saved'] : []),
-    ...(item.automatic !== undefined
-      ? [sourceStatus(item.automatic)]
-      : item.automaticAtLoad !== undefined
-        ? ['auto-accepted at load · ' + NUMBER.format(item.automaticAtLoad) + ' changed lines']
-        : []),
+    ...automaticNotes(),
     ...(item.omitted
       ? ['omitted from request']
       : item.tokens === undefined
@@ -85,7 +87,7 @@ export function managedContextDetails(
 }
 
 function managedDrift(row: ContextRow | undefined, reading: ContextReading): string[] {
-  if (row === undefined || row.entry.source.kind !== 'source') return [];
+  if (row?.entry.source.kind !== 'source') return [];
   const lines = ['SHA-256 ' + row.entry.source.sha256.slice(0, 12)];
   if (row.diff?.kind === 'known') {
     lines.push(
@@ -116,15 +118,14 @@ export function contextHeading(reading: ContextReading): string {
   return `Instructions · ${NUMBER.format(totals.sources)} loaded · ${fraction} estimated tokens`;
 }
 
+function skippedStatus(reason: keyof typeof INSTRUCTION_SKIP_LABEL, approved: boolean): string {
+  if (reason === 'revoked')
+    return approved ? 'withdrawn from this chat · approved again' : 'withdrawn from this chat';
+  return 'skipped · ' + INSTRUCTION_SKIP_LABEL[reason];
+}
 function sourceStatus(row: ContextRow): string {
-  if (row.entry.status === 'skipped') {
-    if (row.entry.reason === 'revoked') {
-      return row.exact === undefined
-        ? 'withdrawn from this chat'
-        : 'withdrawn from this chat · approved again';
-    }
-    return `skipped · ${INSTRUCTION_SKIP_LABEL[row.entry.reason]}`;
-  }
+  if (row.entry.status === 'skipped')
+    return skippedStatus(row.entry.reason, row.exact !== undefined);
   if (row.omitted) return 'skipped · no room in the budget';
   const { verdict } = row.entry;
   let base: string;
@@ -165,103 +166,114 @@ interface ContextSection {
   readonly lines: readonly string[];
 }
 
+function notesSection(notes: NonNullable<ContextReading['notes']>): ContextSection {
+  const { global, project, inbox, tokens, stale, omitted, form } = notes;
+  const counts = project + ' project · ' + global + ' global · ' + inbox + ' waiting';
+  const alerts = [stale ? stale + ' stale' : '', omitted ? omitted + ' omitted' : ''].filter(
+    Boolean,
+  );
+  const textForm = () => {
+    if (form === 'none') return 'No text';
+    if (form === 'full') return 'Full text';
+    return 'Summaries';
+  };
+  const sent = textForm();
+  return {
+    id: 'notes',
+    label: 'Notes',
+    detail: [...alerts, counts].join(' · '),
+    tag: '~' + formatTokensCompact(tokens) + ' tokens',
+    lines: [
+      counts,
+      sent + ' · ' + NUMBER.format(tokens) + ' estimated tokens',
+      ...alerts,
+      'Open /notes to review saved notes and suggestions.',
+    ],
+  };
+}
+
+function skillsSection(skills: NonNullable<ContextReading['skills']>): ContextSection {
+  const {
+    catalog,
+    tokens,
+    shortened,
+    omitted,
+    active,
+    activeRules,
+    activeOmitted,
+    invalid,
+    limited,
+  } = skills;
+  const activeItems = (count: number) => count + (count === 1 ? ' active item' : ' active items');
+  const alerts = [
+    limited ? 'Scan limit reached' : '',
+    invalid ? invalid + ' invalid' : '',
+    activeOmitted.size ? activeItems(activeOmitted.size) + ' omitted from request' : '',
+    omitted ? omitted + ' omitted' : '',
+  ].filter(Boolean);
+  const counts = catalog + ' listed · ' + activeItems(active);
+  return {
+    id: 'skills',
+    label: 'Skills',
+    detail: [...alerts, counts].join(' · '),
+    tag: '~' + formatTokensCompact(tokens) + ' catalog tokens',
+    lines: [
+      counts,
+      NUMBER.format(tokens) + ' estimated catalog tokens',
+      activeRules + ' active ' + (activeRules === 1 ? 'rule' : 'rules'),
+      ...(shortened ? [shortened + ' descriptions shortened'] : []),
+      ...alerts,
+      'Open /skills to review skills and rules.',
+    ],
+  };
+}
+
+function undoSection(undo: NonNullable<ContextReading['undo']>): ContextSection {
+  const {
+    status,
+    files,
+    turns,
+    bytes,
+    retentionDays,
+    maxSessionMb,
+    maxStoreMb,
+    cleanupIncomplete,
+    indexFull,
+  } = undo;
+  const detail = [
+    status,
+    indexFull ? 'index full' : '',
+    cleanupIncomplete ? 'cleanup pending' : '',
+    turns + (turns === 1 ? ' turn' : ' turns'),
+    files + (files === 1 ? ' change' : ' changes'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return {
+    id: 'undo',
+    label: 'Undo',
+    detail,
+    lines: [
+      detail,
+      NUMBER.format(bytes) + ' saved bytes',
+      'Copies kept up to ' +
+        retentionDays +
+        ' days · ' +
+        maxSessionMb +
+        ' MiB per chat · ' +
+        maxStoreMb +
+        ' MiB total',
+      ...(cleanupIncomplete ? ['Undo cleanup will continue on a later start.'] : []),
+      UNDO_SCOPE,
+    ],
+  };
+}
+
 function contextSections(reading: ContextReading): ContextSection[] {
   const sections: ContextSection[] = [];
-  if (reading.notes) {
-    const { global, project, inbox, tokens, stale, omitted, form } = reading.notes;
-    const counts = project + ' project · ' + global + ' global · ' + inbox + ' waiting';
-    const alerts = [stale ? stale + ' stale' : '', omitted ? omitted + ' omitted' : ''].filter(
-      Boolean,
-    );
-    const sent = form === 'none' ? 'No text' : form === 'full' ? 'Full text' : 'Summaries';
-    sections.push({
-      id: 'notes',
-      label: 'Notes',
-      detail: [...alerts, counts].join(' · '),
-      tag: '~' + formatTokensCompact(tokens) + ' tokens',
-      lines: [
-        counts,
-        sent + ' · ' + NUMBER.format(tokens) + ' estimated tokens',
-        ...alerts,
-        'Open /notes to review saved notes and suggestions.',
-      ],
-    });
-  }
-  if (reading.skills) {
-    const {
-      catalog,
-      tokens,
-      shortened,
-      omitted,
-      active,
-      activeRules,
-      activeOmitted,
-      invalid,
-      limited,
-    } = reading.skills;
-    const activeItems = (count: number) => count + (count === 1 ? ' active item' : ' active items');
-    const alerts = [
-      limited ? 'Scan limit reached' : '',
-      invalid ? invalid + ' invalid' : '',
-      activeOmitted.size ? activeItems(activeOmitted.size) + ' omitted from request' : '',
-      omitted ? omitted + ' omitted' : '',
-    ].filter(Boolean);
-    const counts = catalog + ' listed · ' + activeItems(active);
-    sections.push({
-      id: 'skills',
-      label: 'Skills',
-      detail: [...alerts, counts].join(' · '),
-      tag: '~' + formatTokensCompact(tokens) + ' catalog tokens',
-      lines: [
-        counts,
-        NUMBER.format(tokens) + ' estimated catalog tokens',
-        activeRules + ' active ' + (activeRules === 1 ? 'rule' : 'rules'),
-        ...(shortened ? [shortened + ' descriptions shortened'] : []),
-        ...alerts,
-        'Open /skills to review skills and rules.',
-      ],
-    });
-  }
-  if (reading.undo) {
-    const {
-      status,
-      files,
-      turns,
-      bytes,
-      retentionDays,
-      maxSessionMb,
-      maxStoreMb,
-      cleanupIncomplete,
-      indexFull,
-    } = reading.undo;
-    const detail = [
-      status,
-      indexFull ? 'index full' : '',
-      cleanupIncomplete ? 'cleanup pending' : '',
-      turns + (turns === 1 ? ' turn' : ' turns'),
-      files + (files === 1 ? ' change' : ' changes'),
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    sections.push({
-      id: 'undo',
-      label: 'Undo',
-      detail,
-      lines: [
-        detail,
-        NUMBER.format(bytes) + ' saved bytes',
-        'Copies kept up to ' +
-          retentionDays +
-          ' days · ' +
-          maxSessionMb +
-          ' MiB per chat · ' +
-          maxStoreMb +
-          ' MiB total',
-        ...(cleanupIncomplete ? ['Undo cleanup will continue on a later start.'] : []),
-        UNDO_SCOPE,
-      ],
-    });
-  }
+  if (reading.notes) sections.push(notesSection(reading.notes));
+  if (reading.skills) sections.push(skillsSection(reading.skills));
+  if (reading.undo) sections.push(undoSection(reading.undo));
   return sections;
 }
 

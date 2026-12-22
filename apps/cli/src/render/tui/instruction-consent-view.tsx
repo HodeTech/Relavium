@@ -1,3 +1,4 @@
+import { withRowKeys } from './row-keys.js';
 import { ROLE_COLOUR } from './display-colours.js';
 import { DecisionLegend } from './decision-legend.js';
 import { Box, useApp, useStdout, type DOMElement } from 'ink';
@@ -50,15 +51,16 @@ export function InstructionConsentHost(
     card?.screen === 'sheet' ? snapshot.state.approvalSinceMs : undefined,
     props.waitClock,
   );
+  const reviewLabel = () => {
+    if (card?.request.projectReview) return 'Review project work';
+    if (card?.request.modelReview) return 'Review models';
+    return 'Review instructions';
+  };
   useInlineDecision(
     props.waitClock,
     clock,
     card?.screen === 'sheet' ? card.request : undefined,
-    card?.request.projectReview
-      ? 'Review project work'
-      : card?.request.modelReview
-        ? 'Review models'
-        : 'Review instructions',
+    reviewLabel(),
     0,
     props.hasCustody,
   );
@@ -150,13 +152,13 @@ export function InstructionConsentHost(
   });
   if (card === undefined || projection === undefined) return null;
   if (!reviewTerminalFits(props.size) || blocked === frame) {
-    const escape = card.request.modelReview
-      ? exitKey.decide('cancel', 'Ctrl+N')
-      : card.request.projectReview
-        ? exitKey.decide('cancel', ['Ctrl+N', 'Esc'])
-        : card.screen === 'sheet'
-          ? exitKey.decide('skips for now', ['Ctrl+N', 'Esc'])
-          : exitKey.step(['b', 'Esc']);
+    const consentExit = () => {
+      if (card.request.modelReview) return exitKey.decide('cancel', 'Ctrl+N');
+      if (card.request.projectReview) return exitKey.decide('cancel', ['Ctrl+N', 'Esc']);
+      if (card.screen === 'sheet') return exitKey.decide('skips for now', ['Ctrl+N', 'Esc']);
+      return exitKey.step(['b', 'Esc']);
+    };
+    const escape = consentExit();
     return (
       <Text>
         {legendRows(
@@ -169,20 +171,16 @@ export function InstructionConsentHost(
       </Text>
     );
   }
+  const sheetTitle = () => {
+    if (card.request.projectReview) return 'Project workflow';
+    if (card.request.modelReview) return 'Review models for this task';
+    return 'Instruction files';
+  };
   const rule =
     card.screen === 'sheet'
       ? withGlyphForm(
           plain,
-          () =>
-            sheetRule(
-              card.request.projectReview
-                ? 'Project workflow'
-                : card.request.modelReview
-                  ? 'Review models for this task'
-                  : 'Instruction files',
-              clock ?? '',
-              Math.min(96, cols - 2),
-            ).text,
+          () => sheetRule(sheetTitle(), clock ?? '', Math.min(96, cols - 2)).text,
         )
       : undefined;
   return (
@@ -197,8 +195,8 @@ export function InstructionConsentHost(
           {row}
         </Text>
       ))}
-      {projection.keyRows.map((row, index) => (
-        <DecisionLegend key={index} row={row} color={color} />
+      {withRowKeys(projection.keyRows, (row) => row.text).map(({ row, key }) => (
+        <DecisionLegend key={key} row={row} color={color} />
       ))}
     </Box>
   );

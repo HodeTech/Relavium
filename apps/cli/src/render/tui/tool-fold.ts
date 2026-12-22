@@ -143,15 +143,15 @@ function workflowOverview(
     .filter(([, n]) => n)
     .map(([label, n]) => n + ' ' + label)
     .join(' · ');
+  const workflowOutcome = () => {
+    if (counts.unknown) return 'unknown' as const;
+    if (counts.failed) return 'failure' as const;
+    if (counts.denied || counts.refused) return 'denied' as const;
+    return 'success' as const;
+  };
   return {
     summary: 'Workflows · ' + summary,
-    outcome: counts.unknown
-      ? 'unknown'
-      : counts.failed
-        ? 'failure'
-        : counts.denied || counts.refused
-          ? 'denied'
-          : 'success',
+    outcome: workflowOutcome(),
     accepted: counts.accepted > 0,
   };
 }
@@ -205,45 +205,50 @@ export function groupToolCalls(
     pending = [];
     first = undefined;
   };
+  const appendText = (entry: TranscriptEntry, index: number) => {
+    if (entry.role === 'notice' && entry.retainedBoundary && output.length === 1) {
+      const firstRow = output[0];
+      if (firstRow?.role === 'notice' && firstRow.disclosure?.id === 'resume:history')
+        output[0] = { ...firstRow, text: firstRow.text + '\n' + entry.text };
+      else output.push(entry);
+    } else output.push(entry.role === 'notice' ? projectNote(entry, mode, expanded, index) : entry);
+  };
+  const appendCall = (entry: ToolEntry, call: ToolCallView) => {
+    const display = displays?.get(call.id);
+    const identity = parseSessionToolCallId(call.id);
+    const turn = identity?.turnKey;
+    const nextKind = foldKind(call, display);
+    if (
+      turn !== lastTurn ||
+      kind !== nextKind ||
+      // Restoration lifts successful delegations into a separate notice.
+      // A gap still breaks the workflow sequence in both views.
+      (nextKind === 'workflow' && (lastSlot === undefined || identity?.slot !== lastSlot + 1))
+    )
+      flush();
+    lastTurn = turn;
+    lastSlot = identity?.slot;
+    kind = nextKind;
+    if (kind) {
+      first ??= entry;
+      pending.push(call);
+    } else {
+      flush();
+      output.push(
+        entry.calls.length === 1 && !entry.omitted
+          ? entry
+          : { role: 'tools', text: '', calls: [call] },
+      );
+    }
+  };
   for (const [index, entry] of transcript.entries()) {
     if (entry.role !== 'tools') {
       flush();
-      if (entry.role === 'notice' && entry.retainedBoundary && output.length === 1) {
-        const firstRow = output[0];
-        if (firstRow?.role === 'notice' && firstRow.disclosure?.id === 'resume:history')
-          output[0] = { ...firstRow, text: firstRow.text + '\n' + entry.text };
-        else output.push(entry);
-      } else
-        output.push(entry.role === 'notice' ? projectNote(entry, mode, expanded, index) : entry);
+      appendText(entry, index);
       continue;
     }
     for (const call of entry.calls) {
-      const display = displays?.get(call.id);
-      const identity = parseSessionToolCallId(call.id);
-      const turn = identity?.turnKey;
-      const nextKind = foldKind(call, display);
-      if (
-        turn !== lastTurn ||
-        kind !== nextKind ||
-        // Restoration lifts successful delegations into a separate notice.
-        // A gap still breaks the workflow sequence in both views.
-        (nextKind === 'workflow' && (lastSlot === undefined || identity?.slot !== lastSlot + 1))
-      )
-        flush();
-      lastTurn = turn;
-      lastSlot = identity?.slot;
-      kind = nextKind;
-      if (kind) {
-        first ??= entry;
-        pending.push(call);
-      } else {
-        flush();
-        output.push(
-          entry.calls.length === 1 && !entry.omitted
-            ? entry
-            : { role: 'tools', text: '', calls: [call] },
-        );
-      }
+      appendCall(entry, call);
     }
     if (entry.omitted) {
       flush();
@@ -278,22 +283,34 @@ export function detailRows(
 ): readonly DetailRow[] {
   const result: DetailRow[] = [];
   const recorded = new Set<string>();
-  for (const item of groupToolCalls(transcript, expanded, displays)) {
-    if (item.role === 'assistant' && item.summary?.recovery) {
-      result.push({ toolId: 'Stopped turn', outcome: 'unknown', stop: item.summary });
-      continue;
-    }
-    if (item.role === 'notice' && item.disclosure) {
-      const { id, expanded, summary } = item.disclosure;
-      result.push({
-        toolId: 'Note',
-        outcome: 'unknown',
-        group: { id, expanded: !!expanded, size: 1 },
-        disclosure: { summary, note: true, ...(expanded ? { body: item.text } : {}) },
-      });
-      continue;
-    }
-    if (item.role !== 'tools') continue;
+  const workflowDetails = (call: ToolCallView, display: ToolDisplay | undefined) => {
+    if (
+      call.toolId !== 'run_workflow' ||
+      !call.resolved ||
+      toolOutcome(call, display) === 'running'
+    )
+      return {};
+    const disclosure =
+      call.workflowStatus === 'queued'
+        ? { summary: 'Workflow · queued for confirmation', accepted: true }
+        : workflowOverview([call], displays);
+    return { disclosure };
+  };
+  const appendDetail = (call: ToolCallView, group: DetailRow['group']) => {
+    recorded.add(call.id);
+    const display = displays.get(call.id);
+    result.push({
+      callId: display?.callId,
+      toolId: call.toolId,
+      outcome: toolOutcome(call, display),
+      ...(call.searchSkipped || display?.searchSkipped ? { searchSkipped: true as const } : {}),
+      ...workflowDetails(call, display),
+      ...(display?.target === undefined ? {} : { target: display.target }),
+      ...(display?.stats === undefined ? {} : { stats: display.stats }),
+      group,
+    });
+  };
+  const appendGroup = (item: ToolEntry) => {
     const group = item.group && { ...item.group, size: item.calls.length };
     const calls = item.calls;
     if (group && !group.expanded) {
@@ -311,30 +328,28 @@ export function detailRows(
       });
     } else {
       for (const call of calls) {
-        recorded.add(call.id);
-        const display = displays.get(call.id);
-        result.push({
-          callId: display?.callId,
-          toolId: call.toolId,
-          outcome: toolOutcome(call, display),
-          ...(call.searchSkipped || display?.searchSkipped ? { searchSkipped: true as const } : {}),
-          ...(call.toolId === 'run_workflow' &&
-          call.resolved &&
-          toolOutcome(call, display) !== 'running'
-            ? {
-                disclosure:
-                  call.workflowStatus === 'queued'
-                    ? { summary: 'Workflow · queued for confirmation', accepted: true }
-                    : workflowOverview([call], displays),
-              }
-            : {}),
-          ...(display?.target === undefined ? {} : { target: display.target }),
-          ...(display?.stats === undefined ? {} : { stats: display.stats }),
-          group,
-        });
+        appendDetail(call, group);
       }
     }
     if (item.omitted) result.push({ toolId: item.omitted + ' omitted', outcome: 'unknown' });
+  };
+  for (const item of groupToolCalls(transcript, expanded, displays)) {
+    if (item.role === 'assistant' && item.summary?.recovery) {
+      result.push({ toolId: 'Stopped turn', outcome: 'unknown', stop: item.summary });
+      continue;
+    }
+    if (item.role === 'notice' && item.disclosure) {
+      const { id, expanded, summary } = item.disclosure;
+      result.push({
+        toolId: 'Note',
+        outcome: 'unknown',
+        group: { id, expanded: !!expanded, size: 1 },
+        disclosure: { summary, note: true, ...(expanded ? { body: item.text } : {}) },
+      });
+      continue;
+    }
+    if (item.role !== 'tools') continue;
+    appendGroup(item);
   }
   for (const entry of displays.values()) if (!recorded.has(entry.callId)) result.push(entry);
   return result;

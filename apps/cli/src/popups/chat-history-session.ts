@@ -270,6 +270,24 @@ export function openChatHistory(
     const signal = AbortSignal.any([ctx.signal, reviewing.signal]);
     ctx.setContent(step, { kind: 'loading', what: 'Checking eligible ' + copy.plural }, [], false);
     ctx.goToStep(step);
+    const preparationFailed = (cause: unknown) => {
+      if (signal.aborted) return;
+      if (
+        selection !== 'all' &&
+        cause instanceof HistoryArchiveError &&
+        cause.code === 'unsettled' &&
+        cause.unsettledPositions.length
+      ) {
+        const kept = cause.unsettledPositions.flatMap((index) => selection[index] ?? []);
+        if (kept.length) {
+          for (const row of kept) selected.delete(row.id);
+          ctx.goToStep(LIST);
+          ctx.setContent(LIST, unsettledSelection(kept, selected.size), [reread], false);
+          return;
+        }
+      }
+      fail(ctx, cause);
+    };
     startPopupWork(
       owner,
       async () => {
@@ -301,22 +319,7 @@ export function openChatHistory(
             scope.action === 'move' ? 'confirm move' : 'confirm restore',
           );
         } catch (cause) {
-          if (signal.aborted) return;
-          if (
-            selection !== 'all' &&
-            cause instanceof HistoryArchiveError &&
-            cause.code === 'unsettled' &&
-            cause.unsettledPositions.length
-          ) {
-            const kept = cause.unsettledPositions.flatMap((index) => selection[index] ?? []);
-            if (kept.length) {
-              for (const row of kept) selected.delete(row.id);
-              ctx.goToStep(LIST);
-              ctx.setContent(LIST, unsettledSelection(kept, selected.size), [reread], false);
-              return;
-            }
-          }
-          fail(ctx, cause);
+          preparationFailed(cause);
         }
       },
       (cause) => {
@@ -431,6 +434,31 @@ export function openChatHistory(
 
   const focused = (row?: PopupListRow) =>
     data.rows.find((_item, index) => String(index) === row?.id);
+  function toggleSelected(ctx: PopupContext, row?: PopupListRow) {
+    const target = focused(row);
+    if (!target) return;
+    if (target.blocked) {
+      ctx.notify('Only settled ' + copy.plural + ' can be selected.');
+      return;
+    }
+    if (!selected.delete(target.id) && !select(ctx, [target])) return;
+    showList(ctx);
+  }
+  function reviewSelected(ctx: PopupContext, row?: PopupListRow) {
+    if (retryAvailable) return;
+    const target = focused(row);
+    if (selected.size) review(ctx, [...selected.values()]);
+    else if (target && !target.blocked) review(ctx, [target]);
+  }
+  function acceptSelection(ctx: PopupContext, step: number, review: ChatHistoryReview) {
+    if (!ctx.reportRead()) {
+      ctx.notify('Read every page before confirming.');
+      return;
+    }
+    ctx.discardNotices();
+    ctx.setContent(step, confirmChats(scope.action, review, port.projectRoot, kind), [], false);
+    ctx.armReviewedChord();
+  }
   const opened = parent.openChild(
     {
       id: kind === 'chats' ? 'chat-history' : kind + '-history',
@@ -474,14 +502,7 @@ export function openChatHistory(
           return;
         }
         if (key === ' ') {
-          const target = focused(row);
-          if (!target) return;
-          if (target.blocked) {
-            ctx.notify('Only settled ' + copy.plural + ' can be selected.');
-            return;
-          }
-          if (!selected.delete(target.id) && !select(ctx, [target])) return;
-          showList(ctx);
+          toggleSelected(ctx, row);
         } else if (key === 'a') {
           actionTarget = focused(row);
           ctx.setContent(ACTIONS, selectionActions(view(), actionTarget), [], 'choose');
@@ -495,10 +516,7 @@ export function openChatHistory(
       enter(ctx, row, entry) {
         const step = ctx.stepIndex();
         if (step === LIST) {
-          if (retryAvailable) return;
-          const target = focused(row);
-          if (selected.size) review(ctx, [...selected.values()]);
-          else if (target && !target.blocked) review(ctx, [target]);
+          reviewSelected(ctx, row);
         } else if (step === ACTIONS) choose(ctx, row?.id);
         else if (step === FILTER && entry !== undefined) {
           if (chatNameQuery(entry) === undefined) {
@@ -514,18 +532,7 @@ export function openChatHistory(
             changeScope(ctx, next);
           } else ctx.goToStep(LIST);
         } else if ((step === MOVE || step === RESTORE) && prepared) {
-          if (!ctx.reportRead()) {
-            ctx.notify('Read every page before confirming.');
-            return;
-          }
-          ctx.discardNotices();
-          ctx.setContent(
-            step,
-            confirmChats(scope.action, prepared, port.projectRoot, kind),
-            [],
-            false,
-          );
-          ctx.armReviewedChord();
+          acceptSelection(ctx, step, prepared);
         }
       },
       stepChanged(ctx, from) {

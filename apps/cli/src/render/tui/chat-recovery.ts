@@ -19,12 +19,12 @@ function home(advice: TurnAdvice | undefined): string {
       ? 'Use /exit to return to the Home, then open /providers.'
       : 'End with /exit. Start Relavium without arguments and open /providers.';
   if (advice.saved === 'saved') return path + ' Then use /resume for saved turns.';
-  const warning =
-    advice.saved === 'failed'
-      ? 'Saving failed. Copy what you need before leaving.'
-      : advice.saved === 'empty'
-        ? 'No saved turns yet. Copy your draft before leaving.'
-        : 'Copy your draft before leaving.';
+  const savingWarning = () => {
+    if (advice.saved === 'failed') return 'Saving failed. Copy what you need before leaving.';
+    if (advice.saved === 'empty') return 'No saved turns yet. Copy your draft before leaving.';
+    return 'Copy your draft before leaving.';
+  };
+  const warning = savingWarning();
   return warning + ' ' + path;
 }
 
@@ -140,11 +140,9 @@ export function limitSource(
     limit !== undefined &&
     configured &&
     (configured.value === undefined || limit < configured.value);
-  return tighter
-    ? 'The agent sets a lower limit. '
-    : configured && configured.value === limit
-      ? configured.source + ' limit. '
-      : '';
+  if (tighter) return 'The agent sets a lower limit. ';
+  if (configured && configured.value === limit) return configured.source + ' limit. ';
+  return '';
 }
 
 export function turnAdvice(message?: string, cap?: number, advice?: TurnAdvice) {

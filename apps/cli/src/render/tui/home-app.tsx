@@ -1249,18 +1249,21 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
         popup: props.popups?.getSnapshot().open === true,
       })
     ) {
-      if (mouse.kind === 'wheel') {
-        groups.cancelClick();
-        routeWheel(mouse.direction);
-      } else {
-        routeSelection(mouse);
-        observeSelectionDrag(mouse);
-        const anchor = groups.routeClick(mouse, scrollGeomRef.current, scrollRef.current);
-        if (anchor !== undefined) {
-          applySelection(undefined);
-          applyScroll(anchor);
+      const routeChatPointer = () => {
+        if (mouse.kind === 'wheel') {
+          groups.cancelClick();
+          routeWheel(mouse.direction);
+        } else {
+          routeSelection(mouse);
+          observeSelectionDrag(mouse);
+          const anchor = groups.routeClick(mouse, scrollGeomRef.current, scrollRef.current);
+          if (anchor !== undefined) {
+            applySelection(undefined);
+            applyScroll(anchor);
+          }
         }
-      }
+      };
+      routeChatPointer();
     } else {
       cancelSelectionDrag();
     }
@@ -1719,7 +1722,7 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
           )}
           {state.startupRecovery && (
             <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
-              {`Exit loses${separator}drafts ${state.startupRecovery.drafts}${separator}waiting ${state.startupRecovery.messages}${separator}attachments ${state.startupRecovery.files}${state.startupRecovery.reading ? `${separator}reading ${state.startupRecovery.reading}` : ''}`}
+              {`Exit loses${separator}drafts ${state.startupRecovery.drafts}${separator}waiting ${state.startupRecovery.messages}${separator}attachments ${state.startupRecovery.files}${state.startupRecovery.reading ? separator + 'reading ' + String(state.startupRecovery.reading) : ''}`}
             </Text>
           )}
           {state.exitGuard === undefined ? (
@@ -1846,9 +1849,11 @@ export function RootApp(props: Readonly<RootAppProps>): ReactElement {
 
 /** The line under the echo of a message while the first chat is built: `Ctrl+C` leaves the Home from here (ADR-0145 §3). Exported for the legend golden. */
 export function startingMessageLine(files: number, plain = false): string {
-  const loss =
-    'loses message' +
-    (files ? ' + ' + String(files) + (files === 1 ? ' attachment' : ' attachments') : '');
+  const attachmentLoss = () => {
+    if (files) return ' + ' + String(files) + (files === 1 ? ' attachment' : ' attachments');
+    return '';
+  };
+  const loss = 'loses message' + attachmentLoss();
   return startingChatLine(plain, 'exits Relavium and ' + loss);
 }
 

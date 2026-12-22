@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { LEGEND_SEPARATOR, exitKey, legend, legendItems, type LegendItem } from './legend.js';
+import { withRowKeys } from './row-keys.js';
 import { exitRow, rowSegments, sentenceRow } from './legend-row.js';
 
 const ITEMS: readonly LegendItem[] = [
@@ -63,4 +64,12 @@ describe('a key row of a card (ADR-0145 §3)', () => {
       { text: 'c', role: 'dim' },
     ]);
   });
+});
+
+it('keeps repeated legend segment keys unique and stable when unrelated content moves', () => {
+  const keys = (rows: string[]) => withRowKeys(rows, (row) => row).map((item) => item.key);
+  const displayed = ['Move', ' · ', 'Select', ' · ', 'Close'];
+  const first = keys(displayed);
+  expect(new Set(first).size).toBe(displayed.length);
+  expect(keys(['Commands', ...displayed]).slice(1)).toEqual(first);
 });

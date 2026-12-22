@@ -1,3 +1,4 @@
+import { withRowKeys } from './row-keys.js';
 import { ROLE_COLOUR } from './display-colours.js';
 import { PromptEditor } from './prompt-view.js';
 import { DecisionLegend } from './decision-legend.js';
@@ -109,28 +110,29 @@ export function RunCardView(props: Readonly<RunCardViewProps>): ReactElement {
           {projection.tooSmall}
         </Text>
       )}
-      {projection.rows.map((row, index) =>
-        row.role === 'field' && props.snapshot.field ? (
-          <PromptEditor
-            key="value"
-            editor={fieldEditorView(props.snapshot.field.editor)}
-            color={color}
-            maxRows={3}
-            columns={props.columns - 2}
-          />
-        ) : row.legend ? (
-          <DecisionLegend key={index} row={row.legend} color={color} />
-        ) : (
+      {withRowKeys(projection.rows, (row) => row.role + ':' + row.text).map(({ row, key }) => {
+        if (row.role === 'field' && props.snapshot.field)
+          return (
+            <PromptEditor
+              key="value"
+              editor={fieldEditorView(props.snapshot.field.editor)}
+              color={color}
+              maxRows={3}
+              columns={props.columns - 2}
+            />
+          );
+        if (row.legend) return <DecisionLegend key={key} row={row.legend} color={color} />;
+        return (
           <EmphText
-            key={`${String(index)}:${row.role}:${row.text}`}
+            key={key}
             {...rowProps(color, row, projection)}
             emphasis={rowEmphasis(row)}
             wrap="truncate-end"
           >
             {row.text}
           </EmphText>
-        ),
-      )}
+        );
+      })}
     </Box>
   );
 }

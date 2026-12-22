@@ -110,29 +110,30 @@ function routes(
                 ? 'Finish setup'
                 : 'Limited free access';
   const readiness = state.route === 'exa-api' ? state.keyed?.readiness : state.readiness;
-  const status =
-    state.recovery && !state.route && state.offReview && state.publicSearch?.enable
-      ? 'Permission store changed · Review Search for this project'
-      : state.publicSearch?.active
-        ? state.readiness === 'model'
-          ? modelHint
-          : state.readiness === 'refresh'
-            ? 'Enabled · Refresh tools or start a new chat'
-            : state.readiness === 'auto-blocked'
-              ? 'Auto needs risk acceptance · Open /mode'
-              : 'Exa MCP · No account · Connects when you search'
-        : state.route === 'exa-api'
-          ? (state.keyed?.status ?? 'Saved · Keyed search unavailable')
-          : state.readiness === 'model'
-            ? modelHint
-            : state.selected
-              ? origin === 'home'
-                ? 'Selected for this project · Check at chat start'
-                : (activeStatus(state) ??
-                  (actions?.refresh
-                    ? 'Selected · Refresh tools to reconnect'
-                    : 'Selected · Check tools in a new chat'))
-              : 'Project Search · ' + (state.route === 'exa-mcp' ? 'Needs review' : state.previous);
+  const publicSearchStatus = () => {
+    if (state.readiness === 'model') return modelHint;
+    if (state.readiness === 'refresh') return 'Enabled · Refresh tools or start a new chat';
+    if (state.readiness === 'auto-blocked') return 'Auto needs risk acceptance · Open /mode';
+    return 'Exa MCP · No account · Connects when you search';
+  };
+  const searchStatus = () => {
+    if (state.recovery && !state.route && state.offReview && state.publicSearch?.enable)
+      return 'Permission store changed · Review Search for this project';
+    if (state.publicSearch?.active) return publicSearchStatus();
+    if (state.route === 'exa-api') return state.keyed?.status ?? 'Saved · Keyed search unavailable';
+    if (state.readiness === 'model') return modelHint;
+    if (state.selected) {
+      if (origin === 'home') return 'Selected for this project · Check at chat start';
+      return (
+        activeStatus(state) ??
+        (actions?.refresh
+          ? 'Selected · Refresh tools to reconnect'
+          : 'Selected · Check tools in a new chat')
+      );
+    }
+    return 'Project Search · ' + (state.route === 'exa-mcp' ? 'Needs review' : state.previous);
+  };
+  const status = searchStatus();
   return {
     kind: 'list',
     lead: state.unavailable ? 'Unavailable · Check eligible services and model support' : status,

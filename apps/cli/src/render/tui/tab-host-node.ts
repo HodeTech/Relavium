@@ -257,14 +257,15 @@ function toolLines(model: NodeDetailModel): readonly NodeLine[] {
 }
 
 /** Only host-formatted usage, never model names, identifiers or authored text. */
-export function usageText(text: string, plain = plainFormInForce()): string {
-  return plain
-    ? text.replaceAll('↑', 'in ').replaceAll('↓', 'out ').replaceAll(' · ', ' | ')
-    : text;
+function plainUsage(text: string): string {
+  return text.replaceAll('↑', 'in ').replaceAll('↓', 'out ').replaceAll(' · ', ' | ');
+}
+export function usageText(text: string): string {
+  return plainFormInForce() ? plainUsage(text) : text;
 }
 
 /** Keep the same physical rows for navigation and both glyph forms. */
-const usageWidth = (text: string) => displayWidth(usageText(text, true));
+const usageWidth = (text: string) => displayWidth(plainUsage(text));
 
 /**
  * Both detail pages count rows before a terminal width is known. Keep the compact line when

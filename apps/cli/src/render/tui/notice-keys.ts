@@ -26,9 +26,14 @@ export function createNoticeKeys() {
   let last = Number.NEGATIVE_INFINITY;
   return (input: string, key: Partial<Key>, now: number): boolean => {
     if (key.eventType === 'release') return false;
-    const kind =
-      navigation.find((name) => key[name]) ??
-      (input.length === 1 ? (key.ctrl ? 'control' : 'text') : undefined);
+    const inputKind = () => {
+      if (input.length === 1) {
+        if (key.ctrl) return 'control';
+        return 'text';
+      }
+      return undefined;
+    };
+    const kind = navigation.find((name) => key[name]) ?? inputKind();
     if (!kind || (input.includes('\x1b') && !key.escape)) return false;
     const fresh =
       key.eventType === 'press' || previous !== kind || now - last > OPENER_FIRST_REPEAT_MAX_MS;

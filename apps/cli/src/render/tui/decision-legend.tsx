@@ -1,3 +1,4 @@
+import { withRowKeys } from './row-keys.js';
 import { ROLE_COLOUR } from './display-colours.js';
 import type { ReactElement } from 'react';
 import { emphasisDescription, type EmphasisSet } from './emphasis.js';
@@ -44,9 +45,9 @@ export function DecisionLegend({
     );
   return (
     <Text wrap="truncate-end">
-      {rowSegments(row).map((segment, index) => (
+      {withRowKeys(rowSegments(row), (segment) => segment.text).map(({ row: segment, key }) => (
         <EmphText
-          key={index}
+          key={key}
           {...keyColour(segment.role, color)}
           emphasis={keyEmphasis(segment.role)}
         >

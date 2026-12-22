@@ -13,6 +13,12 @@ const MAX_ENTRIES = 500;
 const MAX_TEXT = 256 * 1024;
 const MAX_LINES = 8192;
 
+function entryDocument(entry: ReturnType<TranscriptPort['read']>['transcript'][number]) {
+  // Mask the original before transcript formatting removes control boundaries.
+  return transcriptDocument([
+    entry.role === 'tools' ? entry : { ...entry, text: sanitizeUntrusted(entry.text) },
+  ]);
+}
 // Keep only complete entries. Scrub the entire document for each entry before
 // splitting lines, measuring a preview or building the filter's search fields.
 function transcriptIndex({ transcript, viewBoundary }: ReturnType<TranscriptPort['read']>) {
@@ -23,10 +29,7 @@ function transcriptIndex({ transcript, viewBoundary }: ReturnType<TranscriptPort
   for (let i = transcript.length - 1; i >= 0 && rows.length < MAX_ENTRIES; i--) {
     const entry = transcript[i];
     if (!entry || entry.text.length > remaining) break;
-    // Mask the original before transcript formatting removes control boundaries.
-    const document = transcriptDocument([
-      entry.role === 'tools' ? entry : { ...entry, text: sanitizeUntrusted(entry.text) },
-    ]);
+    const document = entryDocument(entry);
     if (document.length > remaining) break;
     const lines = sanitizeUntrusted(document).split('\n', remainingLines + 1);
     if (lines.length > remainingLines) break;
@@ -51,17 +54,16 @@ function transcriptIndex({ transcript, viewBoundary }: ReturnType<TranscriptPort
   ]
     .filter(Boolean)
     .join(' · ');
-  const content: PopupContent = rows.length
-    ? { kind: 'list', rows, lead }
-    : {
-        kind: 'empty',
-        what: transcript.length
-          ? 'Latest entry too large for search.'
-          : 'This view has no messages yet.',
-        next: transcript.length
-          ? ['Use /scrollback to read the current view.', viewBoundary].filter(Boolean).join(' ')
-          : (viewBoundary ?? 'Send a message, then open /edit again.'),
-      };
+  const emptyIndex = (): PopupContent => ({
+    kind: 'empty',
+    what: transcript.length
+      ? 'Latest entry too large for search.'
+      : 'This view has no messages yet.',
+    next: transcript.length
+      ? ['Use /scrollback to read the current view.', viewBoundary].filter(Boolean).join(' ')
+      : (viewBoundary ?? 'Send a message, then open /edit again.'),
+  });
+  const content: PopupContent = rows.length ? { kind: 'list', rows, lead } : emptyIndex();
   return { entries, content };
 }
 

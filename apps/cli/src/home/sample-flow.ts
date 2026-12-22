@@ -13,7 +13,7 @@ const invalidWho = (value: string) =>
     ? 'Use 1 to 24 plain characters for the name.'
     : undefined;
 const invalidTimes = (value: string) =>
-  !/^[+-]?(?:\d+\.?\d*|\.\d+)$/u.test(value.trim()) || Math.abs(Number(value)) > 999999
+  !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/u.test(value.trim()) || Math.abs(Number(value)) > 999999
     ? 'Enter a number between -999999 and 999999.'
     : undefined;
 
@@ -85,32 +85,36 @@ export async function sampleFlow(
     : 'Read inputs → make a greeting and double the count → show the result';
   let done: Extract<SampleRun, { kind: 'completed' }> | undefined;
   let failure: string | undefined;
+  const confirmAndRun = async (): Promise<SampleRun> => {
+    const answer = await flow.chord({
+      message: failure ?? 'Run sample workflow?',
+      details: [
+        steps,
+        `who (text) = ${scrubSetupText(inputs.who)}    times (number) = ${String(inputs.times)}`,
+        'Runs on this device. No files or run history saved.',
+      ],
+      allow: 'Run sample',
+      deny: 'Back',
+      escape: 'back',
+    });
+    if (answer !== 'allow' || signal.aborted) return { kind: 'cancelled' };
+    return executeSample(flow, signal, inputs);
+  };
+  const recordRun = (run: SampleRun): boolean => {
+    if (run.kind === 'cancelled') return false;
+    if (run.kind === 'completed') done = run;
+    else
+      failure =
+        run.kind === 'timeout'
+          ? 'Sample timed out. Try again or go back.'
+          : 'Sample unavailable. Try again or go back.';
+    return true;
+  };
   while (!signal.aborted) {
     if (!done) {
-      const answer = await flow.chord({
-        message: failure ?? 'Run sample workflow?',
-        details: [
-          steps,
-          `who (text) = ${scrubSetupText(inputs.who)}    times (number) = ${String(inputs.times)}`,
-          'Runs on this device. No files or run history saved.',
-        ],
-        allow: 'Run sample',
-        deny: 'Back',
-        escape: 'back',
-      });
-      if (answer !== 'allow' || signal.aborted) return 'back';
-      const run = await executeSample(flow, signal, inputs);
-      if (run.kind === 'cancelled') return 'back';
-      if (run.kind !== 'completed') {
-        failure =
-          run.kind === 'timeout'
-            ? 'Sample timed out. Try again or go back.'
-            : 'Sample unavailable. Try again or go back.';
-        continue;
-      }
-      done = run;
+      if (!recordRun(await confirmAndRun())) return 'back';
+      continue;
     }
-    if (signal.aborted) return 'back';
     const choice = await flow.select({
       message: 'Local sample · no model used · not saved',
       details: [

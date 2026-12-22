@@ -39,10 +39,14 @@ export function ReverseSearchView(
   const plain = usePlainGlyphs(color);
   const match = reverseSearchMatchText(entries, state);
   const failed = state.query.length > 0 && match === undefined;
+  const searchMatch = () => {
+    if (match === undefined) return '';
+    return ` ${plain ? '->' : '→'} ${screenName(match)}`;
+  };
   const pieces = [
     failed ? '(failed reverse-i-search) ' : '(reverse-i-search) ',
     screenName(state.query),
-    match === undefined ? '' : ` ${plain ? '->' : '→'} ${screenName(match)}`,
+    searchMatch(),
   ];
   const [lead = '', query = '', found = ''] =
     props.columns === undefined ? pieces : clipPieces(pieces, Math.max(1, props.columns));

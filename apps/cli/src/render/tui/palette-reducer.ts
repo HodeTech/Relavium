@@ -228,46 +228,49 @@ export function stepPalette(palette: OpenPalette, action: PaletteKeyAction): Pal
     case 'cancel':
       return { kind: 'close' };
     case 'select': {
-      // An exact typed /rename at Home has no entry there. Keep it
-      // literal even when another row's description happens to match.
-      if (
-        !state.navigated &&
-        state.query === 'rename' &&
-        list.rows[state.index]?.command.name !== 'rename'
-      )
-        return { kind: 'run', command: undefined };
-      const typed = state.query.trim();
-      // Dropping --here would send the transcript to an external editor.
-      // Preserve even invalid arguments for validation after Home/End or a move.
-      if (/^edit\s/iu.test(typed)) return { kind: 'run', command: undefined };
-      if (
-        list.entries.some(
-          ({ skill }) =>
-            skill !== undefined &&
-            typed.startsWith(skill) &&
-            /\s/u.test(typed.charAt(skill.length)),
+      const selectEntry = (): PaletteStep => {
+        // An exact typed /rename at Home has no entry there. Keep it
+        // literal even when another row's description happens to match.
+        if (
+          !state.navigated &&
+          state.query === 'rename' &&
+          list.rows[state.index]?.command.name !== 'rename'
         )
-      )
-        return { kind: 'run', command: undefined };
-      const row = list.rows[state.index];
-      if (row === undefined) return { kind: 'run', command: undefined };
-      if (state.changed && row.skill === undefined)
-        return { kind: 'unavailable', reason: 'list changed. Move to the row again' };
-      if (mustTypeName(row, typed))
-        return { kind: 'unavailable', reason: 'type the command name to review it' };
-      // A host pointer and an explicit command line with arguments take precedence
-      // over a match in another description. A skill with this name still wins.
-      if (
-        !state.navigated &&
-        !isExactNameMatch(row, typed) &&
-        (typed === 'runs' ||
-          homeOnlyPointer(typed, 'standalone-chat') !== undefined ||
-          /\s/u.test(typed))
-      )
-        return { kind: 'run', command: undefined };
-      if (!row.enabled) return { kind: 'unavailable', reason: row.reason ?? 'unavailable' };
-      if (row.skill !== undefined) return { kind: 'draft', text: `/${row.skill} ` };
-      return { kind: 'run', command: row.command };
+          return { kind: 'run', command: undefined };
+        const typed = state.query.trim();
+        // Dropping --here would send the transcript to an external editor.
+        // Preserve even invalid arguments for validation after Home/End or a move.
+        if (/^edit\s/iu.test(typed)) return { kind: 'run', command: undefined };
+        if (
+          list.entries.some(
+            ({ skill }) =>
+              skill !== undefined &&
+              typed.startsWith(skill) &&
+              /\s/u.test(typed.charAt(skill.length)),
+          )
+        )
+          return { kind: 'run', command: undefined };
+        const row = list.rows[state.index];
+        if (row === undefined) return { kind: 'run', command: undefined };
+        if (state.changed && row.skill === undefined)
+          return { kind: 'unavailable', reason: 'list changed. Move to the row again' };
+        if (mustTypeName(row, typed))
+          return { kind: 'unavailable', reason: 'type the command name to review it' };
+        // A host pointer and an explicit command line with arguments take precedence
+        // over a match in another description. A skill with this name still wins.
+        if (
+          !state.navigated &&
+          !isExactNameMatch(row, typed) &&
+          (typed === 'runs' ||
+            homeOnlyPointer(typed, 'standalone-chat') !== undefined ||
+            /\s/u.test(typed))
+        )
+          return { kind: 'run', command: undefined };
+        if (!row.enabled) return { kind: 'unavailable', reason: row.reason ?? 'unavailable' };
+        if (row.skill !== undefined) return { kind: 'draft', text: `/${row.skill} ` };
+        return { kind: 'run', command: row.command };
+      };
+      return selectEntry();
     }
     case 'append':
       return edited(

@@ -84,11 +84,12 @@ export function formatManagedCommandAttention(
       return 'Private install failed. Command not started. Check local engine cleanup before retrying.';
     if (offline === 'retired')
       return 'Offline environment removed. Command outcome unknown. Check before retrying.';
-    const status = progress
-      ? 'Command exited with code ' + String(progress.exitCode) + '.'
-      : offline === 'not-sent'
-        ? 'Command not sent.'
-        : 'Command outcome unknown.';
+    const executionStatus = () => {
+      if (progress) return 'Command exited with code ' + String(progress.exitCode) + '.';
+      if (offline === 'not-sent') return 'Command not sent.';
+      return 'Command outcome unknown.';
+    };
+    const status = executionStatus();
     return (
       status +
       ' No files applied. Check the local engine for jobs labeled dev.relavium.temporary-job before retrying.'
@@ -222,13 +223,13 @@ function writeNotice(summary: TurnSummary, dash: string): string | undefined {
   const messages: string[] = [];
   if (facts.uncertain) messages.push(WRITE_FACTS.uncertain);
   if (facts.written) {
-    messages.push(
-      facts.uncertain
-        ? 'An earlier write completed. Inspect that change too.'
-        : summary.stopReason === 'aborted'
-          ? 'File written before the stop. Inspect the change.'
-          : 'File written. A later step failed. Inspect the change.',
-    );
+    const writtenNotice = () => {
+      if (facts.uncertain) return 'An earlier write completed. Inspect that change too.';
+      if (summary.stopReason === 'aborted')
+        return 'File written before the stop. Inspect the change.';
+      return 'File written. A later step failed. Inspect the change.';
+    };
+    messages.push(writtenNotice());
   }
   if (facts.refusal) {
     const scope = facts.written || facts.uncertain ? `Last write attempt ${dash} ` : '';
@@ -254,31 +255,37 @@ function saveStatus(detail: StopDetails): string {
   }
 }
 
-/** Frozen at the stop. A conversation receipt never proves a later model
- * invocation, a worker delivery, or a file effect. No error body is copied. */
-export function stoppedTurnFields(summary: TurnSummary, detail: StopDetails) {
-  const memory = summary.memoryPolicy;
-  const eligible = !detail.retained
-    ? 'This exchange is absent from history.'
-    : memory?.type === 'none'
-      ? 'Memory was off. Prior turns are excluded.'
-      : memory?.type === 'window'
-        ? 'Only turns in the history window are eligible.'
-        : memory?.type === 'summary'
-          ? 'A summary may replace earlier text and omit details.'
-          : 'History selection is unknown.';
-  const earlier =
-    detail.earlier === undefined
-      ? 'History unavailable.'
-      : detail.earlier
-        ? 'Earlier exchanges saved.'
-        : 'No earlier saved exchanges.';
-  const records = detail.retained
-    ? (detail.history() === 'saved' ? 'Saved' : 'In memory at the stop') +
+function memoryEligibility(memory: TurnSummary['memoryPolicy'], detail: StopDetails): string {
+  if (!detail.retained) return 'This exchange is absent from history.';
+  if (memory?.type === 'none') return 'Memory was off. Prior turns are excluded.';
+  if (memory?.type === 'window') return 'Only turns in the history window are eligible.';
+  if (memory?.type === 'summary') return 'A summary may replace earlier text and omit details.';
+  return 'History selection is unknown.';
+}
+
+function previousExchanges(detail: StopDetails): string {
+  if (detail.earlier === undefined) return 'History unavailable.';
+  if (detail.earlier) return 'Earlier exchanges saved.';
+  return 'No earlier saved exchanges.';
+}
+
+function callRecords(detail: StopDetails): string {
+  if (detail.retained)
+    return (
+      (detail.history() === 'saved' ? 'Saved' : 'In memory at the stop') +
       ' · ' +
       detail.records +
       (detail.records === 1 ? ' call record.' : ' call records.')
-    : 'No call records kept with the chat. Check effects separately.';
+    );
+  return 'No call records kept with the chat. Check effects separately.';
+}
+
+/** Frozen at the stop. A conversation receipt never proves a later model
+ * invocation, a worker delivery, or a file effect. No error body is copied. */
+export function stoppedTurnFields(summary: TurnSummary, detail: StopDetails) {
+  const eligible = memoryEligibility(summary.memoryPolicy, detail);
+  const earlier = previousExchanges(detail);
+  const records = callRecords(detail);
   const incomplete =
     summary.incomplete !== undefined ||
     hasUnconfirmedProviderOutcome(summary.errorCode, summary.errorMessage) ||
@@ -308,7 +315,7 @@ export function stoppedTurnFields(summary: TurnSummary, detail: StopDetails) {
         : 'Delivery unknown. No Activity view in this chat.',
     },
     { name: 'What a new message can include', value: eligible },
-    ...(detail.retained && memory?.type !== 'none'
+    ...(detail.retained && summary.memoryPolicy?.type !== 'none'
       ? [
           { name: '', value: 'Selected turns may include receipts and answered questions.' },
           { name: '', value: 'Ordinary arguments and results stay out of receipts.' },
@@ -322,6 +329,60 @@ export function stoppedTurnFields(summary: TurnSummary, detail: StopDetails) {
     { name: '', value: metrics },
     { name: 'Calls', value: detail.calls },
   ];
+}
+
+function summaryReason(summary: TurnSummary): string {
+  if (summary.errorMessage === undefined) return '';
+  return summary.errorCode === 'tool_denied'
+    ? projectDenialExplanation(summary.errorMessage)
+    : sanitizeInline(summary.errorMessage).replace(/\s+/gu, ' ').trim();
+}
+
+function toolFailure(summary: TurnSummary, plain: boolean, gap: string): string {
+  // Counts name the observed failures. They cannot establish why the turn stopped.
+  const failed = (summary.failedTools ?? [])
+    .map(({ toolId, count }) => {
+      const name = [...sanitizeInline(toolId)].slice(0, 40).join('');
+      if (count > 1) return `${name} ${plain ? 'x' : '×'}${count}`;
+      return name;
+    })
+    .filter((entry) => entry.length > 0);
+  const limit = summary.toolStop?.limit;
+  const failureReason = () => {
+    if (limit === 'correction_limit') return 'Stopped after repeated tool errors.';
+    if (limit === 'corrections_disabled') return 'Tool error. Corrections are disabled.';
+    if (limit === 'stopped_commands') return 'Too many commands stopped.';
+    if (summary.toolStop?.uncertain || summary.toolStop?.refusal) return undefined;
+    return 'A tool failed. The outcome is unclear.';
+  };
+  const cause = failureReason();
+  const unsuccessfulCalls = () => {
+    if (failed.length)
+      return 'Unsuccessful calls ' + (summary.recovery ? '(recent) ' : '') + failed.join(', ');
+    return undefined;
+  };
+  return [cause, 'error: tool_failed', unsuccessfulCalls()].filter(Boolean).join(gap);
+}
+
+function localStop(summary: TurnSummary, notice?: string): string | undefined {
+  if (summary.errorCode === undefined) {
+    return (
+      notice ??
+      (summary.stopReason === 'stop' && summary.toolsRan === false
+        ? 'No tool calls'
+        : summary.stopReason)
+    );
+  } else if (summary.errorCode === 'turn_limit' && summary.stoppedAtCheckpoint !== undefined) {
+    // The person answered the continue checkpoint "stop" (ADR-0136 §2): say that, not "error: turn_limit".
+    return `stopped at a checkpoint after ${summary.stoppedAtCheckpoint} tool round${summary.stoppedAtCheckpoint === 1 ? '' : 's'}`;
+  } else if (
+    summary.errorCode === 'validation' &&
+    (summary.errorMessage === NETWORK_RESULT_WITHHELD ||
+      summary.errorMessage === 'The request exceeds the approved route limit.')
+  ) {
+    return summary.errorMessage;
+  }
+  return undefined;
 }
 
 /**
@@ -339,101 +400,66 @@ export function formatTurnSummary(summary: TurnSummary, plain = false, notice?: 
     summary.errorCode === 'validation' && summary.errorMessage === ROUTE_CHARGE_HELD;
   const incomplete =
     chargeHeld || summary.incomplete !== undefined || unconfirmed || rejection !== undefined;
-  let reason = '';
-  if (summary.errorMessage !== undefined) {
-    reason =
-      summary.errorCode === 'tool_denied'
-        ? projectDenialExplanation(summary.errorMessage)
-        : sanitizeInline(summary.errorMessage).replace(/\s+/gu, ' ').trim();
-  }
-  let head: string;
-  if (summary.errorCode === undefined) {
-    head =
-      notice ??
-      (summary.stopReason === 'stop' && summary.toolsRan === false
-        ? 'No tool calls'
-        : summary.stopReason);
-  } else if (summary.errorCode === 'turn_limit' && summary.stoppedAtCheckpoint !== undefined) {
-    // The person answered the continue checkpoint "stop" (ADR-0136 §2): say that, not "error: turn_limit".
-    head = `stopped at a checkpoint after ${summary.stoppedAtCheckpoint} tool round${summary.stoppedAtCheckpoint === 1 ? '' : 's'}`;
-  } else if (
-    summary.errorCode === 'validation' &&
-    (summary.errorMessage === NETWORK_RESULT_WITHHELD ||
-      summary.errorMessage === 'The request exceeds the approved route limit.')
-  ) {
-    head = summary.errorMessage;
-  } else if (rejection !== undefined) {
-    head = rejection;
-  } else if (refusal !== undefined) {
-    head = refusal;
-  } else if (chargeHeld) {
-    head = ROUTE_CHARGE_HELD;
-  } else if (unconfirmed) {
-    head =
-      summary.errorCode === 'provider_rate_limit'
+  const reason = summaryReason(summary);
+
+  const headline = (): string => {
+    const stopMessage = localStop(summary, notice);
+    if (stopMessage !== undefined) {
+      return stopMessage;
+    } else if (rejection !== undefined) {
+      return rejection;
+    } else if (refusal !== undefined) {
+      return refusal;
+    } else if (chargeHeld) {
+      return ROUTE_CHARGE_HELD;
+    } else if (unconfirmed) {
+      return summary.errorCode === 'provider_rate_limit'
         ? `Provider rate limit${gap}request outcome unconfirmed`
         : ['Provider request outcome unconfirmed', responseProtocolNotice(summary.errorMessage)]
             .filter(Boolean)
             .join(gap);
-  } else if (summary.errorCode === 'provider_rate_limit') {
-    head = `error: provider_rate_limit ${dash} ${providerLimitNotice(summary.errorMessage)}`;
-  } else if (
-    reason.length > 0 &&
-    (SAFE_MESSAGE_CODES.has(summary.errorCode) || PROVIDER_MESSAGE_CODES.has(summary.errorCode))
-  ) {
-    // Explain only vetted families. A denial's fixed framing does not make its optional user text trusted.
-    head = `error: ${summary.errorCode} ${dash} ${reason}`;
-  } else if (summary.errorCode === 'tool_failed' && summary.exhaustedWeb) {
-    head = `error: tool_failed ${dash} ${webLimitLabel(summary.exhaustedWeb)}. No tool corrections remain.`;
-  } else if (summary.errorCode === 'tool_failed') {
-    // Counts name the observed failures. They cannot establish why the turn stopped.
-    const failed = (summary.failedTools ?? [])
-      .map(({ toolId, count }) => {
-        const name = [...sanitizeInline(toolId)].slice(0, 40).join('');
-        return count > 1 ? `${name} ${plain ? 'x' : '×'}${count}` : name;
-      })
-      .filter((entry) => entry.length > 0);
-    const limit = summary.toolStop?.limit;
-    const cause =
-      limit === 'correction_limit'
-        ? 'Stopped after repeated tool errors.'
-        : limit === 'corrections_disabled'
-          ? 'Tool error. Corrections are disabled.'
-          : limit === 'stopped_commands'
-            ? 'Too many commands stopped.'
-            : summary.toolStop?.uncertain || summary.toolStop?.refusal
-              ? undefined
-              : 'A tool failed. The outcome is unclear.';
-    head = [
-      cause,
-      'error: tool_failed',
-      failed.length
-        ? 'Unsuccessful calls ' + (summary.recovery ? '(recent) ' : '') + failed.join(', ')
-        : undefined,
-    ]
-      .filter(Boolean)
-      .join(gap);
-  } else {
-    head = `error: ${summary.errorCode}`;
-  }
+    } else if (summary.errorCode === 'provider_rate_limit') {
+      return `error: provider_rate_limit ${dash} ${providerLimitNotice(summary.errorMessage)}`;
+    } else if (
+      summary.errorCode !== undefined &&
+      reason.length > 0 &&
+      (SAFE_MESSAGE_CODES.has(summary.errorCode) || PROVIDER_MESSAGE_CODES.has(summary.errorCode))
+    ) {
+      // Explain only vetted families. A denial's fixed framing does not make its optional user text trusted.
+      return `error: ${summary.errorCode} ${dash} ${reason}`;
+    } else if (summary.errorCode === 'tool_failed' && summary.exhaustedWeb) {
+      return `error: tool_failed ${dash} ${webLimitLabel(summary.exhaustedWeb)}. No tool corrections remain.`;
+    } else if (summary.errorCode === 'tool_failed') {
+      return toolFailure(summary, plain, gap);
+    } else {
+      return `error: ${summary.errorCode}`;
+    }
+  };
+  let head = headline();
   if (summary.errorCode === 'context_overflow') {
     head += ` ${contextOverflowRemedy(summary.memoryPolicy, summary.toolsRan ?? true)}`;
   }
+  const usageMetrics = () => {
+    if (summary.recovery) {
+      if (incomplete) return ['usage incomplete'];
+      return [];
+    }
+    return turnMetrics(summary, plain, incomplete);
+  };
+  const deniedCount = () => {
+    if (summary.deniedCalls)
+      return `${summary.deniedCalls} tool call${summary.deniedCalls === 1 ? '' : 's'} denied`;
+    return undefined;
+  };
   const parts = [
     writeNotice(summary, dash),
-    summary.deniedCalls
-      ? `${summary.deniedCalls} tool call${summary.deniedCalls === 1 ? '' : 's'} denied`
-      : undefined,
+    deniedCount(),
     head,
     summary.recovery ? 'History in /details' : undefined,
     // The producing model (2.5.H) — present ONLY on a within-turn failover (the view-model omits it when it equals
     // the bound model), so it surfaces exactly when attribution differs from the footer. Sanitized like every id.
     summary.model === undefined ? undefined : `via ${sanitizeInline(summary.model)}`,
-    ...(summary.recovery
-      ? incomplete
-        ? ['usage incomplete']
-        : []
-      : turnMetrics(summary, plain, incomplete)),
+    ...usageMetrics(),
   ].filter((part): part is string => part !== undefined);
   return parts.join(gap);
 }
@@ -442,12 +468,15 @@ function turnMetrics(summary: TurnSummary, plain: boolean, incomplete: boolean) 
   const partial =
     summary.incomplete &&
     tokenComponents(summary.incomplete).replaceAll(' · ', legendSeparator(plain));
+  const tokenMetrics = () => {
+    if (incomplete && summary.tokensUsed.input === 0 && summary.tokensUsed.output === 0) {
+      if (partial) return undefined;
+      return 'token usage unconfirmed';
+    }
+    return formatTokens(summary.tokensUsed, plain);
+  };
   return [
-    incomplete && summary.tokensUsed.input === 0 && summary.tokensUsed.output === 0
-      ? partial
-        ? undefined
-        : 'token usage unconfirmed'
-      : formatTokens(summary.tokensUsed, plain),
+    tokenMetrics(),
     partial ? 'partial ' + partial : undefined,
     incomplete && (partial || summary.tokensUsed.input > 0 || summary.tokensUsed.output > 0)
       ? 'usage incomplete'
@@ -665,29 +694,33 @@ function entryContent(
   plain: boolean,
 ): DisplayLine[] {
   if (entry.role === 'tools') {
-    const lines: DisplayLine[] = [];
-    for (let start = 0; start < entry.calls.length; start += 4)
-      lines.push({
-        style: 'notice',
-        text: entry.calls
-          .slice(start, start + 4)
-          .map((call) => formatToolCall(call, displays?.get(call.id)))
-          .join(' · '),
-      });
-    if ((entry.omitted ?? 0) > 0) {
-      const last = lines.at(-1);
-      if (last !== undefined)
-        lines[lines.length - 1] = {
-          ...last,
-          text: last.text + ` · ${entry.omitted} omitted ${entry.omitted === 1 ? 'call' : 'calls'}`,
-        };
-      else
+    const toolContent = (): DisplayLine[] => {
+      const lines: DisplayLine[] = [];
+      for (let start = 0; start < entry.calls.length; start += 4)
         lines.push({
           style: 'notice',
-          text: `${entry.omitted} omitted ${entry.omitted === 1 ? 'call' : 'calls'}`,
+          text: entry.calls
+            .slice(start, start + 4)
+            .map((call) => formatToolCall(call, displays?.get(call.id)))
+            .join(' · '),
         });
-    }
-    return lines;
+      if ((entry.omitted ?? 0) > 0) {
+        const last = lines.at(-1);
+        if (last !== undefined)
+          lines[lines.length - 1] = {
+            ...last,
+            text:
+              last.text + ` · ${entry.omitted} omitted ${entry.omitted === 1 ? 'call' : 'calls'}`,
+          };
+        else
+          lines.push({
+            style: 'notice',
+            text: `${entry.omitted} omitted ${entry.omitted === 1 ? 'call' : 'calls'}`,
+          });
+      }
+      return lines;
+    };
+    return toolContent();
   }
   if (entry.role === 'user') {
     return [{ text: `${TEXT_FORM_YOUR_TURN}${stripTerminalControls(entry.text)}`, style: 'user' }];
@@ -766,23 +799,27 @@ function pinPaintedRows(rows: DisplayLine[], frame: PaintedReply): DisplayLine[]
     tail.every((row, i) => row.text === rows[rows.length - tail.length + i]?.text)
   )
     return rows;
-  const code = tail.every((row) => row.text.startsWith(CODE_GUTTER));
-  const suffix = tail
-    .map((row) => (code ? row.text.slice(CODE_GUTTER.length) : row.text))
-    .join('')
-    .replace(/ /gu, '');
+  const paintedSuffix = () => {
+    const code = tail.every((row) => row.text.startsWith(CODE_GUTTER));
+    const suffix = tail
+      .map((row) => (code ? row.text.slice(CODE_GUTTER.length) : row.text))
+      .join('')
+      .replaceAll(' ', '');
+    return { code, suffix };
+  };
+  const { code, suffix } = paintedSuffix();
   let left = suffix.length;
   if (!left) return rows;
-  for (let index = rows.length - 1; index >= 0; index--) {
-    const row = rows[index];
-    if (!row) return rows;
+  const matchSuffix = (row: DisplayLine) => {
     let at = row.text.length;
     const start = code && row.text.startsWith(CODE_GUTTER) ? CODE_GUTTER.length : 0;
     while (at > start && left > 0) {
       const c = row.text.charAt(--at);
-      if (c !== ' ' && c !== suffix.charAt(--left)) return rows;
+      if (c !== ' ' && c !== suffix.charAt(--left)) return undefined;
     }
-    if (left) continue;
+    return { start, at };
+  };
+  const replaceTail = (row: DisplayLine, index: number, start: number, at: number) => {
     const before = rows.slice(0, index);
     if (row.text.slice(start, at).trim()) {
       const text = row.text.slice(0, at);
@@ -796,6 +833,15 @@ function pinPaintedRows(rows: DisplayLine[], frame: PaintedReply): DisplayLine[]
       before.push({ ...row, text, ...(spans ? { spans } : {}) });
     }
     return before.concat(tail);
+  };
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index];
+    if (!row) return rows;
+    const match = matchSuffix(row);
+    if (!match) return rows;
+    const { start, at } = match;
+    if (left) continue;
+    return replaceTail(row, index, start, at);
   }
   return rows;
 }
@@ -1101,50 +1147,53 @@ function entryRows(
       'yourTurn',
     );
   if (entry.role === 'notice') {
-    // Fit the complete receipt first, using the same cells as the viewport.
-    // A resize may remove or restore the disclosure without changing its state.
-    if (entry.disclosure) {
-      const original = screenText(first).replaceAll(' · ', legendSeparator(plainFormInForce()));
-      if (
-        entry.disclosure.expanded === undefined ||
-        (!original.includes('\n') && displayWidth(original) <= cols)
-      )
-        return hangingRows(original, 'notice', cols, 'notice').map((line) => ({
-          ...line,
-          muted: true,
-        }));
-    }
-    const header = entry.disclosure ? noteHeading(entry.disclosure, cols) : [];
-    if (entry.disclosure?.expanded === false) {
-      const warning = entry.disclosure.warning;
-      if (warning)
-        header.push(
-          ...hangingRows(
-            warning.replaceAll(' · ', legendSeparator(plainFormInForce())),
-            'hint',
-            cols,
+    const noticeContent = (): DisplayLine[] => {
+      // Fit the complete receipt first, using the same cells as the viewport.
+      // A resize may remove or restore the disclosure without changing its state.
+      if (entry.disclosure) {
+        const original = screenText(first).replaceAll(' · ', legendSeparator(plainFormInForce()));
+        if (
+          entry.disclosure.expanded === undefined ||
+          (!original.includes('\n') && displayWidth(original) <= cols)
+        )
+          return hangingRows(original, 'notice', cols, 'notice').map((line) => ({
+            ...line,
+            muted: true,
+          }));
+      }
+      const header = entry.disclosure ? noteHeading(entry.disclosure, cols) : [];
+      if (entry.disclosure?.expanded === false) {
+        const warning = entry.disclosure.warning;
+        if (warning)
+          header.push(
+            ...hangingRows(
+              warning.replaceAll(' · ', legendSeparator(plainFormInForce())),
+              'hint',
+              cols,
+              'notice',
+            ),
+          );
+        return header;
+      }
+      return header.concat(
+        noticeLines(
+          entry.launches
+            ? launchText(entry.launches, cols, legendSeparator(plainFormInForce()))
+            : first,
+          entry.hostLead,
+        ).flatMap((line, index) =>
+          hangingRows(
+            line.text,
             'notice',
+            cols,
+            line.margin ?? (index === 0 && header.length === 0 ? 'notice' : undefined),
+          ).map((row) =>
+            !entry.informational && !entry.disclosure ? row : { ...row, muted: true as const },
           ),
-        );
-      return header;
-    }
-    return header.concat(
-      noticeLines(
-        entry.launches
-          ? launchText(entry.launches, cols, legendSeparator(plainFormInForce()))
-          : first,
-        entry.hostLead,
-      ).flatMap((line, index) =>
-        hangingRows(
-          line.text,
-          'notice',
-          cols,
-          line.margin ?? (index === 0 && header.length === 0 ? 'notice' : undefined),
-        ).map((row) =>
-          !entry.informational && !entry.disclosure ? row : { ...row, muted: true as const },
         ),
-      ),
-    );
+      );
+    };
+    return noticeContent();
   }
   // Markdown can consume the last visible characters. Judge the body
   // after layout and marker removal so a lone summary keeps full contrast.
@@ -1153,7 +1202,7 @@ function entryRows(
   // Measure a copy only, keeping the original graphemes for display and selection.
   if (!rows.some((row) => displayWidth(screenModelText(row.text).replace(/\s/gu, '')) > 0))
     rows.length = 0;
-  for (const line of summaryLines(entry.summary, plainFormInForce(), rows.length > 0)) {
+  const appendSummary = (line: ReturnType<typeof summaryLines>[number]) => {
     const text = contentOfLine(line);
     const code = entry.summary?.errorCode;
     if (line.style === 'summary' && code !== undefined) {
@@ -1174,6 +1223,9 @@ function entryRows(
         ...hangingRows(text, line.style, cols).map((row) => ({ ...row, muted: true as const })),
       );
     } else rows.push(...hangingRows(text, line.style, cols));
+  };
+  for (const line of summaryLines(entry.summary, plainFormInForce(), rows.length > 0)) {
+    appendSummary(line);
   }
   const head = rows[0];
   if (head !== undefined) rows[0] = { ...head, margin: 'agent' };
@@ -1256,8 +1308,7 @@ function wrapEntry(
   plain: boolean,
 ): DisplayLine[] {
   const frame = readingFrames.get(entry);
-  const sameGrid =
-    frame && frame.columns === Math.min(cols, CHAT_PROSE_COLUMNS) && frame.color === color;
+  const sameGrid = frame?.columns === Math.min(cols, CHAT_PROSE_COLUMNS) && frame.color === color;
   // A short, clipped preview has history above it. Inserting the hidden head here
   // would move both that history and the selected row under the pointer.
   if (sameGrid && frame.previewOnly) return frame.rows.slice();
@@ -1993,7 +2044,14 @@ export function formatReasoningPanel(input: {
     input.columns,
   );
   const elided = input.liveReasoningTruncated || tailed;
-  return { header, body: `${elided ? (input.plain ? '...' : '…') : ''}${body}` };
+  const reasoningPrefix = () => {
+    if (elided) {
+      if (input.plain) return '...';
+      return '…';
+    }
+    return '';
+  };
+  return { header, body: `${reasoningPrefix()}${body}` };
 }
 
 /**
@@ -2086,17 +2144,13 @@ export function describeCall(
   // here, where the words are built, for every consumer of this string (ADR-0145 §6). The target is sanitised by the store that built it; the row
   // strips terminal controls from it again (and makes it one line) rather than trust that. The screen's filter is the drawing site's (`screenText`).
   const name = blankMarkerGlyphs(sanitizeInline(stripTerminalControls(call.toolId)));
-  const label = (
-    status: string,
-    suffix = '',
-    role: OutcomeSpan['role'] = outcome === 'denied'
-      ? 'failure'
-      : outcome === 'running'
-        ? 'accent'
-        : outcome === 'unknown'
-          ? 'attention'
-          : outcome,
-  ) => {
+  const outcomeRole = (): OutcomeSpan['role'] => {
+    if (outcome === 'denied') return 'failure';
+    if (outcome === 'running') return 'accent';
+    if (outcome === 'unknown') return 'attention';
+    return outcome;
+  };
+  const label = (status: string, suffix = '', role: OutcomeSpan['role'] = outcomeRole()) => {
     const start = screenText(name).length + 1;
     return {
       style: toolLineStyle(call, display, role),
@@ -2109,80 +2163,92 @@ export function describeCall(
   // History retains only success/error. A successful saved launch request
   // can still be waiting for confirmation, so never infer execution there.
   if (call.toolId === 'run_workflow') {
-    if (outcome === 'success' && call.workflowStatus !== 'completed')
-      return label(
-        glyph('completed') +
-          (call.workflowStatus === 'queued' ? ' queued for confirmation' : ' request accepted'),
-        '',
-        'attention',
-      );
-    if (outcome === 'failure' && call.workflowStatus === 'failed') {
-      const action = call.workflowCause === 'response_call_limit' ? 'Use smaller batches. ' : '';
-      return label(
-        glyph('failed') + ' failed',
-        legendSeparator(plainFormInForce()) + action + 'See /activity',
-      );
-    }
-    if (outcome === 'failure' && call.workflowStatus === 'refused')
-      return label(glyph('failed') + ' refused');
+    const workflowLabel = () => {
+      if (outcome === 'success' && call.workflowStatus !== 'completed')
+        return label(
+          glyph('completed') +
+            (call.workflowStatus === 'queued' ? ' queued for confirmation' : ' request accepted'),
+          '',
+          'attention',
+        );
+      if (outcome === 'failure' && call.workflowStatus === 'failed') {
+        const action = call.workflowCause === 'response_call_limit' ? 'Use smaller batches. ' : '';
+        return label(
+          glyph('failed') + ' failed',
+          legendSeparator(plainFormInForce()) + action + 'See /activity',
+        );
+      }
+      if (outcome === 'failure' && call.workflowStatus === 'refused')
+        return label(glyph('failed') + ' refused');
+      return undefined;
+    };
+    const workflow = workflowLabel();
+    if (workflow) return workflow;
   }
   const gap = legendSeparator(plainFormInForce());
-  if (call.commandExecution?.route === 'blocked')
-    return label(
-      'not started',
-      gap +
-        (call.commandExecution.privateInstallFailed
-          ? 'private install failed'
-          : call.commandExecution.inspection
-            ? 'check program and folder'
-            : 'access required'),
-      'attention',
-    );
-  if (call.commandExecution) {
-    const { route, exitCode, offline } = call.commandExecution;
-    const suffix =
-      gap +
-      (route === 'local'
-        ? 'local'
-        : 'isolated' + gap + (offline ? 'private network only' : 'network off')) +
-      (offline?.review ? gap + String(offline.review) + ' to review' : '') +
-      (offline?.omitted ? gap + 'outputs skipped' : '') +
-      (call.reviewed || display?.reviewed ? gap + 'reviewed' : '') +
-      toolTarget(call, display, outcome);
-    if ((outcome === 'success' || outcome === 'failure') && exitCode !== 0)
-      return label('exit ' + String(exitCode), suffix, 'failure');
-    return label(marks[outcome], suffix);
+  if (call.commandExecution?.route === 'blocked') {
+    const execution = call.commandExecution;
+    const blockedReason = () => {
+      if (execution.privateInstallFailed) return 'private install failed';
+      if (execution.inspection) return 'check program and folder';
+      return 'access required';
+    };
+    return label('not started', gap + blockedReason(), 'attention');
   }
-  if (call.searchSkipped && outcome === 'denied')
-    return label(
-      glyph('cancelled') + ' skipped',
-      gap + 'Previous search failed' + gap + 'not sent',
-    );
-  if (call.webLimit && outcome === 'denied')
-    return label(
-      marks[outcome],
-      gap +
-        (call.webLimit === 'search' ? 'Search limit' : 'Page limit') +
+  if (call.commandExecution) {
+    const execution = call.commandExecution;
+    const commandLabel = () => {
+      const { route, exitCode, offline } = execution;
+      const executionRoute = () => {
+        if (route === 'local') return 'local';
+        return 'isolated' + gap + (offline ? 'private network only' : 'network off');
+      };
+      const suffix =
         gap +
-        'skipped this turn' +
+        executionRoute() +
+        (offline?.review ? gap + String(offline.review) + ' to review' : '') +
+        (offline?.omitted ? gap + 'outputs skipped' : '') +
+        (call.reviewed || display?.reviewed ? gap + 'reviewed' : '') +
+        toolTarget(call, display, outcome);
+      if ((outcome === 'success' || outcome === 'failure') && exitCode !== 0)
+        return label('exit ' + String(exitCode), suffix, 'failure');
+      return label(marks[outcome], suffix);
+    };
+    return commandLabel();
+  }
+  const resultLabel = () => {
+    if (call.searchSkipped && outcome === 'denied')
+      return label(
+        glyph('cancelled') + ' skipped',
+        gap + 'Previous search failed' + gap + 'not sent',
+      );
+    if (call.webLimit && outcome === 'denied')
+      return label(
+        marks[outcome],
         gap +
-        'not sent',
-    );
-  const target = toolTarget(call, display, outcome);
-  const limit = call.webLimit ? gap + webLimitLabel(call.webLimit) : '';
-  const stats =
-    display?.stats === undefined
-      ? ''
-      : `${gap}+${display.stats.addedLines} -${display.stats.removedLines}`;
-  const uncovered = display?.undoUncovered ?? call.undoUncovered;
-  const undo = uncovered === undefined ? '' : `${gap}not undoable${gap}${UNDO_REASON[uncovered]}`;
-  // A fixed word, never a command or a verdict's text: the reviewer approved this one in place of a card (ADR-0158 section 10).
-  const reviewed = display?.reviewed === true || call.reviewed === true ? gap + 'reviewed' : '';
-  const write =
-    call.writeOutcome && call.writeOutcome !== 'written'
-      ? gap + WRITE_FACTS[call.writeOutcome]
-      : '';
-  return label(marks[outcome], write + target + limit + stats + undo + reviewed);
+          (call.webLimit === 'search' ? 'Search limit' : 'Page limit') +
+          gap +
+          'skipped this turn' +
+          gap +
+          'not sent',
+      );
+    const target = toolTarget(call, display, outcome);
+    const limit = call.webLimit ? gap + webLimitLabel(call.webLimit) : '';
+    const stats =
+      display?.stats === undefined
+        ? ''
+        : `${gap}+${display.stats.addedLines} -${display.stats.removedLines}`;
+    const uncovered = display?.undoUncovered ?? call.undoUncovered;
+    const undo = uncovered === undefined ? '' : `${gap}not undoable${gap}${UNDO_REASON[uncovered]}`;
+    // A fixed word, never a command or a verdict's text: the reviewer approved this one in place of a card (ADR-0158 section 10).
+    const reviewed = display?.reviewed === true || call.reviewed === true ? gap + 'reviewed' : '';
+    const write =
+      call.writeOutcome && call.writeOutcome !== 'written'
+        ? gap + WRITE_FACTS[call.writeOutcome]
+        : '';
+    return label(marks[outcome], write + target + limit + stats + undo + reviewed);
+  };
+  return resultLabel();
 }
 
 function toolTarget(
@@ -2196,11 +2262,16 @@ function toolTarget(
   if (call.networkNotSent) return gap + 'Request not sent';
   if (call.keyedSearch === 'not-sent') return gap + 'Search not sent';
   if (call.keyedSearch) {
-    const cost = gap + 'May use credits';
-    if (outcome === 'unknown') return cost;
-    if (['timeout', 'cancelled', 'unavailable'].includes(call.keyedSearch))
-      return gap + 'Outcome unknown' + cost;
-    return gap + 'Sent' + gap + searchLabel(call.keyedSearch) + cost;
+    const keyedSearchLabel = (
+      search: Exclude<ToolCallView['keyedSearch'], undefined | 'not-sent'>,
+    ): string => {
+      const cost = gap + 'May use credits';
+      if (outcome === 'unknown') return cost;
+      if (['timeout', 'cancelled', 'unavailable'].includes(search))
+        return gap + 'Outcome unknown' + cost;
+      return gap + 'Sent' + gap + searchLabel(search) + cost;
+    };
+    return keyedSearchLabel(call.keyedSearch);
   }
   // The preview names the service for review. Only show facts about the request here.
   if (call.toolId === 'web_search')

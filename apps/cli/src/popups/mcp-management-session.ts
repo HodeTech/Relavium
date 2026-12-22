@@ -195,6 +195,11 @@ export function openMcpManagement(
       );
       return;
     }
+    const attachmentReason = () => {
+      if (item.state === 'disabled') return 'Enable first';
+      if (item.transport === 'stdio') return 'Repair the connection';
+      return 'Review key and built-in chat availability';
+    };
     context.setContent(
       ACTIONS,
       {
@@ -248,11 +253,7 @@ export function openMcpManagement(
                   id: 'test-unavailable',
                   label: 'Test connection',
                   enabled: false,
-                  reason: parent
-                    ? 'Open Manage in /mcp'
-                    : item.state === 'disabled'
-                      ? 'Enable first'
-                      : 'Review connection settings',
+                  reason: item.state === 'disabled' ? 'Enable first' : 'Review connection settings',
                 },
               ]),
           ...(!prepare && !prepareCredential
@@ -317,13 +318,7 @@ export function openMcpManagement(
                   id: 'attach-unavailable',
                   label: 'Attach tools',
                   enabled: false,
-                  reason: parent
-                    ? 'Open Manage in /mcp'
-                    : item.state === 'disabled'
-                      ? 'Enable first'
-                      : item.transport === 'stdio'
-                        ? 'Repair the connection'
-                        : 'Review key and built-in chat availability',
+                  reason: parent ? 'Open Manage in /mcp' : attachmentReason(),
                 },
               ]),
           ...(item.transport !== 'stdio' &&
@@ -435,21 +430,33 @@ export function openMcpManagement(
         previousOffset = result.previousOffset;
         nextOffset = result.nextOffset;
         const saved = items.find((item) => idFor(item) === justSaved);
+        const catalogLead = () => {
+          if (saved) return 'Saved · No tools checked yet.';
+          if (result.conflicted)
+            return 'MCP registration collision. Select an operator row to review repair.';
+          if (items.length === 0) {
+            if (lookup) return 'No matching servers. Clear the filter.';
+            return 'No MCP servers registered.';
+          }
+          if (result.total === items.length)
+            return result.total + ' servers · Filter by name, source or transport.';
+          return `${offset + 1}–${offset + items.length} of ${result.total} matches. Filter all servers.`;
+        };
+        const lastCheckLabel = (item: (typeof items)[number]) => {
+          if (item.lastCheck === 'never') return 'No complete check';
+          if (item.checkedAt === undefined) return item.lastCheck;
+          return 'Checked ' + formatTimestamp(item.checkedAt);
+        };
+        const transportAlias = (item: (typeof items)[number]) => {
+          if (item.transport === 'http') return 'https';
+          if (item.transport === 'stdio') return 'local program';
+          return undefined;
+        };
         context.setContent(
           LIST,
           {
             kind: 'list',
-            lead: saved
-              ? 'Saved · No tools checked yet.'
-              : result.conflicted
-                ? 'MCP registration collision. Select an operator row to review repair.'
-                : items.length === 0
-                  ? lookup
-                    ? 'No matching servers. Clear the filter.'
-                    : 'No MCP servers registered.'
-                  : result.total === items.length
-                    ? result.total + ' servers · Filter by name, source or transport.'
-                    : `${offset + 1}–${offset + items.length} of ${result.total} matches. Filter all servers.`,
+            lead: catalogLead(),
             initialRow: selected ?? (items[0] === undefined ? undefined : idFor(items[0])),
             ...(revealSaved ? { revealInitialRow: true } : {}),
             rows: [
@@ -480,11 +487,7 @@ export function openMcpManagement(
                 effect: [
                   item.source,
                   item.transport,
-                  item.lastCheck === 'never'
-                    ? 'No complete check'
-                    : item.checkedAt === undefined
-                      ? item.lastCheck
-                      : 'Checked ' + formatTimestamp(item.checkedAt),
+                  lastCheckLabel(item),
                   'Key ' + item.credential.replaceAll('_', ' '),
                   item.state === 'disabled' ? 'Manage to enable' : 'Open to inspect tools',
                 ].join(' · '),
@@ -504,12 +507,7 @@ export function openMcpManagement(
                 ]
                   .filter((part) => part !== undefined)
                   .join(' · '),
-                match:
-                  item.transport === 'http'
-                    ? 'https'
-                    : item.transport === 'stdio'
-                      ? 'local program'
-                      : undefined,
+                match: transportAlias(item),
                 tag: repairTag(item) ?? (item.transport === 'stdio' ? undefined : summary(item)),
               })),
               ...(parent && restore && port.operator?.mcpPrepare
@@ -822,18 +820,18 @@ export function openMcpManagement(
               (error) => {
                 if (signal.aborted || context.stepIndex() !== TEST || version !== generation)
                   return;
+                const registrationFailure = () => {
+                  if (error instanceof McpAuthorityDatabaseError)
+                    return 'The registration or approval changed.';
+                  if (item.transport === 'stdio')
+                    return 'Program unavailable. Check the executable and working directory.';
+                  if (item.credential !== 'none')
+                    return 'Credential unavailable. Review the key and binding.';
+                  return 'Review the destination, transport and current registration.';
+                };
                 context.setContent(
                   TEST,
-                  report([
-                    error instanceof McpAuthorityDatabaseError
-                      ? 'The registration or approval changed.'
-                      : item.transport === 'stdio'
-                        ? 'Program unavailable. Check the executable and working directory.'
-                        : item.credential !== 'none'
-                          ? 'Credential unavailable. Review the key and binding.'
-                          : 'Review the destination, transport and current registration.',
-                    'Go back to edit or reload local records.',
-                  ]),
+                  report([registrationFailure(), 'Go back to edit or reload local records.']),
                   [],
                   false,
                 );
@@ -1222,6 +1220,19 @@ export function openMcpManagement(
               const warning = cleanupWarning;
               cleanupWarning = undefined;
               testReady = !warning;
+              const discoveryNotice = () => {
+                if (warning) return [warning];
+                if (outcome.cached) return ['Complete discovery saved locally.'];
+                if (temporary) return ['Available this time only. Names were not saved.'];
+                return [
+                  'Names unavailable for this check. Inspect the last saved check separately.',
+                ];
+              };
+              const discoveryVerb = (): string | false => {
+                if (warning) return false;
+                if (outcome.cached || temporary) return 'view tools';
+                return 'inspect last check';
+              };
               context.setContent(
                 TEST_RESULT,
                 report([
@@ -1234,33 +1245,28 @@ export function openMcpManagement(
                   ...(outcome.skipped
                     ? ['Some tools unavailable. This check cannot replace a complete list.']
                     : []),
-                  ...(warning
-                    ? [warning]
-                    : outcome.cached
-                      ? ['Complete discovery saved locally.']
-                      : temporary
-                        ? ['Available this time only. Names were not saved.']
-                        : [
-                            'Names unavailable for this check. Inspect the last saved check separately.',
-                          ]),
+                  ...discoveryNotice(),
                   'Chat availability requires a current attachment.',
                 ]),
                 [],
-                warning ? false : outcome.cached || temporary ? 'view tools' : 'inspect last check',
+                discoveryVerb(),
               );
             },
             (error) => {
               if (!signal.aborted && context.stepIndex() === TEST_RESULT) {
                 const warning = cleanupWarning;
                 cleanupWarning = undefined;
+                const testFailure = () => {
+                  if (error instanceof McpConnectionFailedError && error.timedOut)
+                    return 'Connection test timed out.';
+                  if (error instanceof McpAuthorityDatabaseError)
+                    return 'Connection evidence changed.';
+                  return 'The connection test could not complete.';
+                };
                 context.setContent(
                   TEST_RESULT,
                   report([
-                    error instanceof McpConnectionFailedError && error.timedOut
-                      ? 'Connection test timed out.'
-                      : error instanceof McpAuthorityDatabaseError
-                        ? 'Connection evidence changed.'
-                        : 'The connection test could not complete.',
+                    testFailure(),
                     warning ??
                       'Inspect the last check in Tools. Test connection requires a new review.',
                   ]),

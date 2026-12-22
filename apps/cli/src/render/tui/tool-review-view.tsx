@@ -97,12 +97,12 @@ function inputDisplay(text: string, plain: boolean): string {
     output += token;
     count++;
   }
-  return (
-    output +
-    (count < chars.length
-      ? `${plain ? '...' : '…'} (${chars.length - count} input characters omitted)`
-      : '')
-  );
+  const omission = () => {
+    if (count < chars.length)
+      return `${plain ? '...' : '…'} (${chars.length - count} input characters omitted)`;
+    return '';
+  };
+  return output + omission();
 }
 
 /** Identity is mandatory, never abbreviated into another tool's apparent grant scope. */
@@ -1191,8 +1191,14 @@ function ReviewScreen({
   const targetText = withoutLabel(target?.rows[0] ?? '', 'target');
   const drawn = page?.rows.length ?? 0;
   const body = compact ? drawn : fullBodyRows(rows, chrome.rows);
-  const targetEllipsis =
-    target?.next !== undefined || (target?.rows.length ?? 0) > 1 ? (plain ? ' ...' : ' …') : '';
+  const targetSuffix = () => {
+    if (target?.next !== undefined || (target?.rows.length ?? 0) > 1) {
+      if (plain) return ' ...';
+      return ' …';
+    }
+    return '';
+  };
+  const targetEllipsis = targetSuffix();
   return (
     <>
       {keyed(chrome.header, (row) => row).map(({ key, item: row, index }) => (

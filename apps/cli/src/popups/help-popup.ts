@@ -2,7 +2,7 @@
  * placements, cached availability and keys. Only product copy below
  * can introduce shortcut labels, never arbitrary text from a port.
  */
-import { keyToken } from '../render/tui/legend.js';
+import { keyToken, inertLegendText } from '../render/tui/legend.js';
 import {
   commandHeadings,
   commandExamples,
@@ -11,7 +11,6 @@ import {
 import type { PaletteContext } from '../render/tui/palette-entries.js';
 import { sanitizeUntrustedInline } from '../render/sanitize.js';
 import { blankHostGlyphs } from '../render/tui/glyphs.js';
-import { inertLegendText } from '../render/tui/legend.js';
 import { buildPaletteEntries } from '../render/tui/palette-entries.js';
 import type { PopupContent, PopupOrigin } from './frame-model.js';
 import { copyControlsFor } from './popup-copy.js';
@@ -57,11 +56,7 @@ function commandLines(surface: PaletteSurface, availability: PaletteContext): st
 export function helpLines(
   surface: PaletteSurface,
   keys: HelpPort['keys'],
-  availability: PaletteContext = {
-    hasSession: surface !== 'home',
-    hasKey: true,
-    turnRunning: false,
-  },
+  availability?: PaletteContext,
 ): readonly string[] {
   const home = surface === 'home';
   const labels = keys.map((key) => keyLabel(key.keys));
@@ -80,7 +75,10 @@ export function helpLines(
     ),
     ...(home ? ['Forced exit loses unsent work.'] : []),
     '',
-    ...commandLines(surface, availability),
+    ...commandLines(
+      surface,
+      availability ?? { hasSession: !home, hasKey: true, turnRunning: false },
+    ),
     '',
     'Elsewhere',
     ...paragraph(

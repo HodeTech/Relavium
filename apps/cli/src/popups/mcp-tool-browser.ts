@@ -39,14 +39,13 @@ export function browseTools(item: Item) {
     const changed = !!id && !!selected?.retiredToolIds.includes(id);
     const guided = selected?.networkPurpose === 'guided-search';
     const decision = selected?.auto;
-    const auto =
-      !id || attached === undefined
-        ? undefined
-        : !attached || item.transport === 'stdio' || decision?.state === 'off'
-          ? false
-          : decision?.ids.length
-            ? decision.ids.includes(id)
-            : undefined;
+    const autoAccess = () => {
+      if (!id || attached === undefined) return undefined;
+      if (!attached || item.transport === 'stdio' || decision?.state === 'off') return false;
+      if (decision?.ids.length) return decision.ids.includes(id);
+      return undefined;
+    };
+    const auto = autoAccess();
     const review =
       changed ||
       attached === undefined ||
@@ -65,17 +64,16 @@ export function browseTools(item: Item) {
       if (decision?.state !== 'approved') return 'Check in built-in chat';
       return eligible ? 'Allowed' : 'Saved';
     })();
-    const status = changed
-      ? 'Changed · Review'
-      : review
-        ? 'Needs review'
-        : !attached
-          ? 'Not attached'
-          : guided
-            ? 'Search only'
-            : selected?.networkPurpose
-              ? 'Attached · Auto ' + autoState + (chatState && !eligible ? ' · ' + chatState : '')
-              : 'Attached here';
+    const toolStatus = () => {
+      if (changed) return 'Changed · Review';
+      if (review) return 'Needs review';
+      if (!attached) return 'Not attached';
+      if (guided) return 'Search only';
+      if (selected?.networkPurpose)
+        return 'Attached · Auto ' + autoState + (chatState && !eligible ? ' · ' + chatState : '');
+      return 'Attached here';
+    };
+    const status = toolStatus();
     const label = 'name' in tool ? tool.name : 'Name withheld';
     return {
       row: {
@@ -99,7 +97,7 @@ export function browseTools(item: Item) {
 
 // Only these volatile, bounded fields cross the discovery-to-render boundary.
 // The server cannot supply a status, action, schema default or parameter value.
-function toolNotes(tool: DiscoveredTool) {
+function descriptionLines(tool: DiscoveredTool) {
   const lines: string[] = [];
   const description = tool.description;
   if (description && description.length > 1024)
@@ -116,6 +114,18 @@ function toolNotes(tool: DiscoveredTool) {
       if (rows.length > 6) lines.push('Remaining server description omitted.');
     }
   }
+  return lines;
+}
+function inputType(schema: unknown) {
+  const type: unknown =
+    schema && typeof schema === 'object' && 'type' in schema ? schema.type : undefined;
+  return typeof type === 'string' &&
+    ['object', 'string', 'number', 'integer', 'array', 'boolean', 'null'].includes(type)
+    ? type
+    : 'unspecified type';
+}
+function toolNotes(tool: DiscoveredTool) {
+  const lines = descriptionLines(tool);
   const properties = tool.inputSchema['properties'];
   const required = tool.inputSchema['required'];
   if (properties && typeof properties === 'object' && !Array.isArray(properties)) {
@@ -127,13 +137,7 @@ function toolNotes(tool: DiscoveredTool) {
         scrubPopupText(name) !== name
       )
         continue;
-      const type: unknown =
-        schema && typeof schema === 'object' && 'type' in schema ? schema.type : undefined;
-      const safeType =
-        typeof type === 'string' &&
-        ['object', 'string', 'number', 'integer', 'array', 'boolean', 'null'].includes(type)
-          ? type
-          : 'unspecified type';
+      const safeType = inputType(schema);
       lines.push(
         'Input · ' +
           name +
@@ -195,8 +199,12 @@ export function createMcpToolBrowser(
     const matching = all.filter(
       (t) => !query || [t.label, t.id].some((value) => value?.toLowerCase().includes(query)),
     );
-    const matches = (t: (typeof all)[number], label: Filter) =>
-      label === 'All' || (label === 'Auto' ? t.auto : label === 'Attached' ? t.attached : t.review);
+    const matches = (t: (typeof all)[number], label: Filter) => {
+      if (label === 'All') return true;
+      if (label === 'Auto') return t.auto;
+      if (label === 'Attached') return t.attached;
+      return t.review;
+    };
     const subset = matching.filter((t) => matches(t, filter));
     const count = (label: Filter) => {
       const known = matching.filter((tool) => matches(tool, label)).length;
@@ -207,20 +215,17 @@ export function createMcpToolBrowser(
       return known ? known + ' known · ' + unknown + ' unknown' : 'Unknown';
     };
     const date = formatTimestamp(current.checkedAt);
-    const state =
-      current.state === 'disabled'
-        ? 'Disabled. Enable and review this server.'
-        : current.lastCheck === 'never'
-          ? 'No complete check. Use Test connection.'
-          : current.lastCheck === 'not_supported'
-            ? 'This server does not support tools.'
-            : current.lastCheck === 'stale'
-              ? 'Check expired. Use Test connection.'
-              : !current.display
-                ? String(current.tools ?? 0) + ' tools · ' + date + ' · Check to see names'
-                : all.length === 0
-                  ? 'No tools listed · ' + date
-                  : filter + ' · ' + count(filter) + ' of ' + all.length + ' · ' + date;
+    const discoveryState = () => {
+      if (current.state === 'disabled') return 'Disabled. Enable and review this server.';
+      if (current.lastCheck === 'never') return 'No complete check. Use Test connection.';
+      if (current.lastCheck === 'not_supported') return 'This server does not support tools.';
+      if (current.lastCheck === 'stale') return 'Check expired. Use Test connection.';
+      if (!current.display)
+        return String(current.tools ?? 0) + ' tools · ' + date + ' · Check to see names';
+      if (all.length === 0) return 'No tools listed · ' + date;
+      return filter + ' · ' + count(filter) + ' of ' + all.length + ' · ' + date;
+    };
+    const state = discoveryState();
     const rows: PopupListRow[] = [
       ...subset.map((t) => t.row),
       ...filters.map((label) => ({
@@ -244,6 +249,11 @@ export function createMcpToolBrowser(
       current.attachmentScope === 'operator'
         ? 'Operator default · projects without a project decision'
         : 'This project';
+    const attachmentState = () => {
+      if (tool.attached === undefined) return 'Unknown';
+      if (tool.attached) return 'Attached';
+      return 'Not attached';
+    };
     context.setContent(
       detail,
       report([
@@ -254,9 +264,7 @@ export function createMcpToolBrowser(
           : ['Unsafe or ambiguous name. No selection from this row.']),
         'Checked · ' + formatTimestamp(current.display?.checkedAt),
         'Scope · ' + scope,
-        'Saved · ' +
-          (tool.attached === undefined ? 'Unknown' : tool.attached ? 'Attached' : 'Not attached') +
-          (tool.guided ? ' · Guided Search only' : ''),
+        'Saved · ' + attachmentState() + (tool.guided ? ' · Guided Search only' : ''),
         'Status · ' + tool.status,
         current.transport === 'stdio'
           ? 'Local program policy applies separately.'

@@ -89,9 +89,12 @@ export class RunReceiptText {
     if (event.type !== 'cost:attempt_settled' && event.type !== 'cost:usage_disposition') return;
     const key = receiptKey(event);
     if (event.type === 'cost:attempt_settled') {
-      if (key !== undefined) this.#pending.delete(key);
-      this.#complete = addReceipt(this.#complete, event);
-      if (!event.priced) this.#unpriced++;
+      const settleReceipt = () => {
+        if (key !== undefined) this.#pending.delete(key);
+        this.#complete = addReceipt(this.#complete, event);
+        if (!event.priced) this.#unpriced++;
+      };
+      settleReceipt();
       return;
     }
     if (event.disposition.kind === 'official_refusal') this.#refused = true;
@@ -159,12 +162,14 @@ export function receiptParts(
   )
     return ['No model calls'];
   const incomplete = reasons.length > 0 || partial.calls > 0 || !wholeStream;
-  const tokens =
-    !valid(known) || partial.incomplete || settled.incomplete
-      ? 'Token total out of range'
-      : hasCalls
-        ? count.format(known) + (incomplete ? ' known tokens · incomplete' : ' tokens')
-        : 'Usage unavailable';
+  const tokenCount = () => {
+    if (!valid(known) || partial.incomplete || settled.incomplete)
+      return 'Token total out of range';
+    if (hasCalls)
+      return count.format(known) + (incomplete ? ' known tokens · incomplete' : ' tokens');
+    return 'Usage unavailable';
+  };
+  const tokens = tokenCount();
   // A resumed, verified zero run amount can be shown without reconstructing
   // earlier token receipts. An empty live prefix cannot establish a zero.
   const inherited = !hasBasis && !options.live && reasons.length === 0;

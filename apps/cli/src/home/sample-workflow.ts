@@ -88,7 +88,7 @@ export async function runSample(
   try {
     if (signal.aborted) stop();
     const observe = observeStream(handle);
-    for await (const event of handle.events) {
+    const projectEvent = (event: import('@relavium/shared').RunEvent) => {
       if (event.runId === handle.runId) observe?.(event);
       if (event.type === 'node:completed') steps.push(event.nodeId);
       if (event.type === 'run:timeout') result = { kind: 'timeout' };
@@ -97,7 +97,8 @@ export async function runSample(
         if (parsed.success && steps.join() === 'start,greet,out')
           result = { kind: 'completed', ...parsed.data.out, steps };
       }
-    }
+    };
+    for await (const event of handle.events) projectEvent(event);
   } catch {
     stop();
     result = { kind: 'failed' };

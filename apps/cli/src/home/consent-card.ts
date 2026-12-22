@@ -91,9 +91,11 @@ export function consentCardText(subject: ConsentSubject): ConsentCardText {
     )
   )
     throw new CliError('invalid_invocation', CONSENT_PATH_REFUSED);
+  const program =
+    subject.total > 1 ? `Program ${String(subject.index)} of ${String(subject.total)} · ` : '';
   const details = [
     'Remember this declaration in this folder · mcp-consent.ndjson',
-    `${subject.total > 1 ? `Program ${String(subject.index)} of ${String(subject.total)} · ` : ''}${label('server')}${authorLine(subject.serverId)} (${authorLine(subject.provenance)})`,
+    `${program}${label('server')}${authorLine(subject.serverId)} (${authorLine(subject.provenance)})`,
   ];
   if (subject.artifact !== undefined)
     details.push(`${label('declared in')}${authorLine(subject.artifact)}`);

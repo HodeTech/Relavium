@@ -88,7 +88,7 @@ const brushes = new Map<string, (text: string) => string>();
 for (const [tone, code] of Object.entries(ANSI)) brushes.set(tone, brush(String(code)));
 for (const profile of Object.values(PROFILES)) {
   for (const hex of Object.values(profile)) {
-    const components = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const components = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
     brushes.set(hex, brush('38;2;' + components.join(';')));
   }
 }

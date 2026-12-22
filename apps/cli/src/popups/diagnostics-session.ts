@@ -1,5 +1,6 @@
 import { dirname } from 'node:path';
 import { DIAGNOSTIC_SITES, type DiagnosticRecord } from '@relavium/shared';
+import type { Health } from '../diagnostics/controller.js';
 import type { diagnosticsAccess } from '../diagnostics/entry.js';
 
 import { classified } from '../diagnostics/source.js';
@@ -131,13 +132,12 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
     // The overview's transient receipt describes one snapshot. A fresh
     // event, peer change or navigation can supersede it before timeout.
     if (ctx.stepIndex() === MAIN) ctx.discardNotices();
-    ctx.setContent(
-      step,
-      content,
-      controls,
-      enter,
-      value === undefined ? undefined : step === INTERVAL ? { value, min: 1, max: 300 } : { value },
-    );
+    const inputOptions = () => {
+      if (value === undefined) return undefined;
+      if (step === INTERVAL) return { value, min: 1, max: 300 };
+      return { value };
+    };
+    ctx.setContent(step, content, controls, enter, inputOptions());
     if (ctx.stepIndex() !== step) ctx.goToStep(step);
   }
   function receipt(...lines: string[]) {
@@ -313,7 +313,12 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
     const link = access,
       original = state;
     if (!link || !original || original.degraded) return;
-    const change = start ? 'start' : original.active ? 'change' : 'preferences';
+    const reviewChange = (): 'start' | 'change' | 'preferences' => {
+      if (start) return 'start';
+      if (original.active) return 'change';
+      return 'preferences';
+    };
+    const change = reviewChange();
     work(async (current) => {
       const reply = await link.controller.request({
         kind: 'prepare',
@@ -336,21 +341,20 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       }
       const previous = incomplete ? link.controller.health() : undefined;
       const discard = previous?.pending;
+      const reviewPrompt = () => {
+        if (discard === 0) return 'Change settings with the previous end unconfirmed?';
+        if (discard !== undefined)
+          return 'Discard ' + String(discard) + ' pending events and apply this change?';
+        if (start) return 'Start local recording with the reviewed settings?';
+        if (change === 'change') return 'Apply these changes to the recording?';
+        return 'Save these preferences and keep recording off?';
+      };
       review(
         {
           step: discard === undefined ? APPROVE : DISCARD,
           ticket: reply.ticket,
           settings: reply.settings,
-          prompt:
-            discard === 0
-              ? 'Change settings with the previous end unconfirmed?'
-              : discard !== undefined
-                ? 'Discard ' + String(discard) + ' pending events and apply this change?'
-                : start
-                  ? 'Start local recording with the reviewed settings?'
-                  : change === 'change'
-                    ? 'Apply these changes to the recording?'
-                    : 'Save these preferences and keep recording off?',
+          prompt: reviewPrompt(),
           ...(previous === undefined ? {} : { previous: resultSummary(previous) }),
         },
         reviewLines(reply, original, previous),
@@ -409,6 +413,26 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
         ...(item.previous !== undefined ? { discard: true } : {}),
       });
       if (!current()) return;
+      function updateRecord(
+        previous: Health,
+        was: Snapshot['active'] | undefined,
+        active: Snapshot['active'],
+      ) {
+        const recordingNotice = () => {
+          if (active) {
+            if (was) return 'Recording updated.';
+            return 'Recording started on this device.';
+          }
+          if (was) return 'Recording ended.';
+          return 'Saved. Recording stays off.';
+        };
+        if (was && was.generation !== active?.generation && incomplete(previous))
+          receipt(
+            'Recording settings changed. Previous recording in this CLI',
+            resultSummary(previous),
+          );
+        else ctx.notify(recordingNotice(), 'success');
+      }
       switch (reply.kind) {
         case 'view': {
           const was = state?.active;
@@ -424,23 +448,7 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
             );
             return;
           }
-          const previous = link.controller.previousHealth();
-          if (was && was.generation !== state.active?.generation && incomplete(previous))
-            receipt(
-              'Recording settings changed. Previous recording in this CLI',
-              resultSummary(previous),
-            );
-          else
-            ctx.notify(
-              state.active
-                ? was
-                  ? 'Recording updated.'
-                  : 'Recording started on this device.'
-                : was
-                  ? 'Recording ended.'
-                  : 'Saved. Recording stays off.',
-              'success',
-            );
+          updateRecord(link.controller.previousHealth(), was, state.active);
           return;
         }
         case 'removed':
@@ -568,21 +576,24 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
     const focus = choices.some((c) => c.id === value) ? value : 'custom';
     show(PREF, menu(choices, title[field], focus, focus));
   }
+  function chooseInterval(id: string, s: Options) {
+    const interval = Number(id);
+    if (id === 'custom')
+      show(
+        INTERVAL,
+        page(['Whole seconds from 1 to 300. The oldest pending event sets the next write.']),
+        'review',
+        [],
+        String(s.interval),
+      );
+    else if ([1, 5, 10, 30, 60].includes(interval)) prepare({ ...s, interval });
+  }
   function choosePreference(id: string) {
     if (!state || !access) return;
     const s = state.settings;
     switch (field) {
       case 'interval': {
-        const interval = Number(id);
-        if (id === 'custom')
-          show(
-            INTERVAL,
-            page(['Whole seconds from 1 to 300. The oldest pending event sets the next write.']),
-            'review',
-            [],
-            String(s.interval),
-          );
-        else if ([1, 5, 10, 30, 60].includes(interval)) prepare({ ...s, interval });
+        chooseInterval(id, s);
         break;
       }
       case 'days': {
@@ -636,6 +647,39 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
     place = index;
     collection = undefined;
     show(LIBRARY, waiting, false);
+    function showCollection(reply: Reply<'collection'>, rows: PopupListRow[], path: string) {
+      collection = reply;
+      for (const [i, item] of reply.logs.entries()) {
+        const fileStatus = () => {
+          if (!item.closed) return 'In use';
+          if (item.unconfirmed) return 'End unknown';
+          return 'Closed';
+        };
+        const detail = fileStatus() + (partial(item.lost) ? ' · Partial' : '');
+        rows.push({
+          id: 'l' + String(i),
+          label: 'Log ' + String(i + 1) + ' · ' + when(item.at),
+          detail,
+          effect: String(item.bytes) + ' bytes. Inspect a saved incident or remove a closed log.',
+          enterVerb: 'inspect',
+        });
+      }
+      for (const [i, item] of reply.reports.entries())
+        rows.push({
+          id: 'r' + String(i),
+          label: 'Report ' + String(i + 1) + ' · ' + when(item.at),
+          detail: String(item.bytes) + ' bytes',
+          effect: 'Separate local copy. Review the complete path before removal.',
+          enterVerb: 'review removal',
+        });
+      const empty = !reply.logs.length && !reply.reports.length;
+      const lead = empty ? 'No saved logs or reports in this folder.' : concisePath(path, 56);
+      const libraryContent = () => {
+        if (rows.length) return menu(rows, lead, reply.logs.length ? 'l0' : undefined);
+        return page([lead, 'Idle intervals create no files.']);
+      };
+      show(LIBRARY, libraryContent(), rows.length ? 'open' : 'back', [refresh]);
+    }
     work(async (current) => {
       const reply = await link.controller.request({ kind: 'collection', ...scope() });
       if (!current()) return;
@@ -658,37 +702,7 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
         show(LIBRARY, menu(rows, 'Could not verify this location. Review other folders.'));
         return;
       }
-      collection = reply;
-      for (const [i, item] of reply.logs.entries()) {
-        const detail =
-          (!item.closed ? 'In use' : item.unconfirmed ? 'End unknown' : 'Closed') +
-          (partial(item.lost) ? ' · Partial' : '');
-        rows.push({
-          id: 'l' + String(i),
-          label: 'Log ' + String(i + 1) + ' · ' + when(item.at),
-          detail,
-          effect: String(item.bytes) + ' bytes. Inspect a saved incident or remove a closed log.',
-          enterVerb: 'inspect',
-        });
-      }
-      for (const [i, item] of reply.reports.entries())
-        rows.push({
-          id: 'r' + String(i),
-          label: 'Report ' + String(i + 1) + ' · ' + when(item.at),
-          detail: String(item.bytes) + ' bytes',
-          effect: 'Separate local copy. Review the complete path before removal.',
-          enterVerb: 'review removal',
-        });
-      const empty = !reply.logs.length && !reply.reports.length;
-      const lead = empty ? 'No saved logs or reports in this folder.' : concisePath(target, 56);
-      show(
-        LIBRARY,
-        rows.length
-          ? menu(rows, lead, reply.logs.length ? 'l0' : undefined)
-          : page([lead, 'Idle intervals create no files.']),
-        rows.length ? 'open' : 'back',
-        [refresh],
-      );
+      showCollection(reply, rows, target);
     });
   }
   function readLog(item: Log, start: number) {
@@ -937,23 +951,20 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
     environment = false;
     chooseIncident(selected);
   }
+  function confirmReview(step: number, prompt: string) {
+    if (!ctx.reportRead()) {
+      ctx.notify('Read every page before confirming.');
+      return;
+    }
+    ctx.discardNotices();
+    ctx.setContent(step, { kind: 'report', lines: [prompt], safetyNotice: warning }, [], false);
+    if (!ctx.armReviewedChord()) problem('changed');
+  }
   function answer(id: string, entry?: string) {
     if (running) return;
     const step = ctx.stepIndex();
     if (pending && step === pending.step) {
-      if (!ctx.reportRead()) {
-        ctx.notify('Read every page before confirming.');
-        return;
-      }
-      ctx.discardNotices();
-      ctx.setContent(
-        step,
-        { kind: 'report', lines: [pending.prompt], safetyNotice: warning },
-        [],
-        false,
-      );
-      if (!ctx.armReviewedChord()) problem('changed');
-      return;
+      return confirmReview(step, pending.prompt);
     }
     switch (step) {
       case MAIN:

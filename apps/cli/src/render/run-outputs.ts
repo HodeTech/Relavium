@@ -72,7 +72,7 @@ export function formatRunOutputs(
   let budget = MAX_TOTAL_CHARS;
   let truncated = false;
   let masked = false;
-  for (const key of keys) {
+  const appendOutput = (key: string) => {
     // Labels are leaves too; keep the original display order and mask before joining.
     const safeKey = leafRedactor === undefined ? key : leafRedactor(key);
     if (safeKey !== key) masked = true;
@@ -80,7 +80,7 @@ export function formatRunOutputs(
     if (budget <= 0) {
       lines.push(`${label} ${ellipsis}`);
       truncated = true;
-      continue;
+      return;
     }
     const output = renderOutput(
       key,
@@ -95,6 +95,9 @@ export function formatRunOutputs(
     budget -= output.chars;
     masked ||= output.masked;
     truncated ||= output.truncated;
+  };
+  for (const key of keys) {
+    appendOutput(key);
   }
   if (truncated || masked) {
     const record =

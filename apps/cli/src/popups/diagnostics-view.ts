@@ -57,7 +57,12 @@ export function destination(path: string) {
   return full;
 }
 export function folder(home: string, value: string) {
-  const expanded = value === '~' ? home : value.startsWith('~/') ? home + value.slice(1) : value;
+  const expandHome = () => {
+    if (value === '~') return home;
+    if (value.startsWith('~/')) return home + value.slice(1);
+    return value;
+  };
+  const expanded = expandHome();
   if (
     !isAbsolute(expanded) ||
     expanded !== expanded.trim() ||
@@ -100,7 +105,22 @@ export function resultSummary(h: Health) {
   if (h.endUnconfirmed) notes.push('End unconfirmed');
   return notes.join(' · ');
 }
+function saveRow(h: Health): PopupListRow {
+  return {
+    id: 'save',
+    label: h.paused ? 'Retry write' : 'Save now',
+    detail: String(h.pending) + ' pending',
+    effect: 'Write pending diagnostics from this CLI only. Never repeat the failed operation.',
+    enterVerb: h.paused ? 'retry' : 'save',
+    deliberateEnter: true,
+  };
+}
 export function overview(state: Snapshot, h: Health): PopupContent {
+  const repairDetail = () => {
+    if (state.repair === 'both') return 'Preferences and consent unreadable';
+    if (state.repair === 'settings') return 'Preferences unreadable';
+    return 'Consent unreadable';
+  };
   if (state.repair)
     return {
       kind: 'list',
@@ -110,12 +130,7 @@ export function overview(state: Snapshot, h: Health): PopupContent {
         {
           id: 'repair',
           label: 'Repair diagnostic settings',
-          detail:
-            state.repair === 'both'
-              ? 'Preferences and consent unreadable'
-              : state.repair === 'settings'
-                ? 'Preferences unreadable'
-                : 'Consent unreadable',
+          detail: repairDetail(),
           effect:
             'Review a local reset. Recording stays off. Saved logs and reports stay in place.',
           deliberateEnter: true,
@@ -124,19 +139,16 @@ export function overview(state: Snapshot, h: Health): PopupContent {
       ],
     };
   const { settings, active } = state;
-  const status = !active
-    ? 'Off'
-    : !h.active
-      ? 'On for new commands'
-      : h.paused
-        ? 'Paused'
-        : partial(h.lost)
-          ? 'Partial'
-          : h.pending
-            ? 'Pending'
-            : h.saved
-              ? 'Saved'
-              : 'Ready';
+  const recordingStatus = () => {
+    if (!active) return 'Off';
+    if (!h.active) return 'On for new commands';
+    if (h.paused) return 'Paused';
+    if (partial(h.lost)) return 'Partial';
+    if (h.pending) return 'Pending';
+    if (h.saved) return 'Saved';
+    return 'Ready';
+  };
+  const status = recordingStatus();
   const end = active?.until ? 'Until ' + when(active.until) : 'Until stopped';
   const rows: PopupListRow[] = [
     {
@@ -150,15 +162,7 @@ export function overview(state: Snapshot, h: Health): PopupContent {
       enterVerb: active ? 'stop and save' : 'review start',
     },
   ];
-  if (active && h.active)
-    rows.push({
-      id: 'save',
-      label: h.paused ? 'Retry write' : 'Save now',
-      detail: String(h.pending) + ' pending',
-      effect: 'Write pending diagnostics from this CLI only. Never repeat the failed operation.',
-      enterVerb: h.paused ? 'retry' : 'save',
-      deliberateEnter: true,
-    });
+  if (active && h.active) rows.push(saveRow(h));
   if (!state.degraded)
     rows.push(
       {
@@ -195,37 +199,43 @@ export function overview(state: Snapshot, h: Health): PopupContent {
       },
     );
   const previous = active && !h.active && incomplete(h);
-  const lead = state.degraded
-    ? 'Preferences unreadable. You can still stop recording.'
-    : previous
-      ? 'This CLI is not recording. Previous · ' + resultSummary(h)
-      : h.intakeSuspended && active
-        ? 'Recording paused until consent is verified. ' + String(h.pending) + ' pending.'
-        : h.paused && active
-          ? message(h.paused) + ' ' + String(h.pending) + ' pending.'
-          : active
-            ? end +
-              ' · ' +
-              (h.active
-                ? h.saved || h.pending || partial(h.lost)
-                  ? resultSummary(h)
-                  : 'Ready · No warnings or errors yet'
-                : 'This CLI is not recording.')
-            : h.saved || incomplete(h)
-              ? resultSummary(h)
-              : 'Local only · Nothing is sent to support.';
+  const recordingLead = () => {
+    if (state.degraded) return 'Preferences unreadable. You can still stop recording.';
+    if (previous) return 'This CLI is not recording. Previous · ' + resultSummary(h);
+    if (h.intakeSuspended && active)
+      return 'Recording paused until consent is verified. ' + String(h.pending) + ' pending.';
+    if (h.paused && active) return message(h.paused) + ' ' + String(h.pending) + ' pending.';
+    if (active) {
+      if (!h.active) return end + ' · This CLI is not recording.';
+      const detail =
+        h.saved || h.pending || partial(h.lost)
+          ? resultSummary(h)
+          : 'Ready · No warnings or errors yet';
+      return end + ' · ' + detail;
+    }
+    if (h.saved || incomplete(h)) return resultSummary(h);
+    return 'Local only · Nothing is sent to support.';
+  };
+  const lead = recordingLead();
   return { kind: 'list', safetyNotice: warning, lead, rows, preserveChoice: true };
 }
 
 export function reviewLines(review: Reply<'review'>, state: Snapshot, previous?: Health) {
   const { settings, change, until } = review;
   const old = state.settings;
+  const reviewHeading = () => {
+    if (change === 'start') return 'Start Diagnose mode';
+    if (change === 'change') return 'Change current recording';
+    return 'Save preferences · Recording stays off';
+  };
+  const reviewDeadline = () => {
+    if (change === 'preferences') return 'Next recording · ' + duration(settings.minutes);
+    if (until === null) return 'Persistent · Recording continues until you stop it.';
+    if (until <= Date.now()) return 'This shorter limit ends recording now.';
+    return 'Stop at ' + when(until) + '.';
+  };
   return [
-    change === 'start'
-      ? 'Start Diagnose mode'
-      : change === 'change'
-        ? 'Change current recording'
-        : 'Save preferences · Recording stays off',
+    reviewHeading(),
     'Private log folder',
     destination(settings.folder),
     'Write every ' +
@@ -233,13 +243,7 @@ export function reviewLines(review: Reply<'review'>, state: Snapshot, previous?:
       ' · Keep logs ' +
       days(settings.days) +
       ' or up to 20 MiB.',
-    change === 'preferences'
-      ? 'Next recording · ' + duration(settings.minutes)
-      : until === null
-        ? 'Persistent · Recording continues until you stop it.'
-        : until <= Date.now()
-          ? 'This shorter limit ends recording now.'
-          : 'Stop at ' + when(until) + '.',
+    reviewDeadline(),
     ...(change === 'preferences' &&
     review.affected !== undefined &&
     !state.places.includes(settings.folder)

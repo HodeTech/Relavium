@@ -167,8 +167,7 @@ export function checkNoScrollbackClear(observation: Observation): Violation[] {
 export function stylesBefore(raw: string, index: number): ReadonlySet<string> {
   const rowStart = raw.lastIndexOf('\n', index - 1) + 1;
   const active = new Set<string>();
-  for (const match of raw.slice(rowStart, index).matchAll(SGR)) {
-    const parameters = (match[1] ?? '').split(';');
+  const applyStyle = (parameters: string[]) => {
     for (let i = 0; i < parameters.length; i++) {
       const part = parameters[i] ?? '';
       // A colon subparameter belongs to its selector. Semicolon-form
@@ -211,6 +210,10 @@ export function stylesBefore(raw: string, index: number): ReadonlySet<string> {
         default:
       }
     }
+  };
+  for (const match of raw.slice(rowStart, index).matchAll(SGR)) {
+    const parameters = (match[1] ?? '').split(';');
+    applyStyle(parameters);
   }
   return active;
 }

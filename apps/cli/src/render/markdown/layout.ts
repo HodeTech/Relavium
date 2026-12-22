@@ -634,9 +634,12 @@ export function layoutMarkdown(
       continue;
     }
     const depth = block.kind === 'heading' ? (block.heading ?? 1) : 0;
-    const prefix =
-      containerPrefix +
-      (block.kind === 'code' ? CODE_GUTTER : depth >= 3 ? '#'.repeat(depth) + ' ' : '');
+    const blockPrefix = () => {
+      if (block.kind === 'code') return CODE_GUTTER;
+      if (depth >= 3) return '#'.repeat(depth) + ' ';
+      return '';
+    };
+    const prefix = containerPrefix + blockPrefix();
     if (prefix && displayWidth(prefix) >= columns) {
       appendRows(
         result,

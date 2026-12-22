@@ -111,50 +111,45 @@ export function pageControls(
         ctx.goToStep(PAGES);
         return;
       }
+      const siteAction = (item: Site) => {
+        if (stopOnEnter(item)) return 'Stop using here';
+        if (state?.canSelect) return tag(item);
+        return state?.profileAvailable ? 'Check /models' : 'Unavailable';
+      };
+      const siteVerb = (item: Site) => {
+        if (stopOnEnter(item)) return 'stop';
+        if (!state?.canSelect) return 'check';
+        return item.selected ? 'review' : 'use here';
+      };
       const rows: PopupListRow[] = state.destinations.map((item) => ({
         id: origin(item),
         label: origin(item),
         tag: mode === 'public' ? 'Restrict to site' : item.status,
-        effect:
-          origin(item) +
-          ' · ' +
-          (stopOnEnter(item)
-            ? 'Stop using here'
-            : state?.canSelect
-              ? tag(item)
-              : state?.profileAvailable
-                ? 'Check /models'
-                : 'Unavailable'),
+        effect: origin(item) + ' · ' + siteAction(item),
         controls: [
           refresh,
           ...(item.port === 443 && state?.canSelect ? [{ key: 'p', verb: 'other port' }] : []),
           ...(item.selected ? [{ key: 'd', verb: 'stop here' }] : []),
         ],
-        enterVerb: stopOnEnter(item)
-          ? 'stop'
-          : !state?.canSelect
-            ? 'check'
-            : item.selected
-              ? 'review'
-              : 'use here',
+        enterVerb: siteVerb(item),
       }));
       if (focus) ctx.setContent(PAGES, { kind: 'loading', what: 'Reading permissions' });
+      const pageAccessLead = (current: PageSettings) => {
+        if (mode === 'public')
+          return current.publicPages?.status ?? 'Available on request · Paste an HTTPS URL in chat';
+        if (mode === 'disabled')
+          return 'Off for this project · Choose a site or enable public reads';
+        if (!current.profileAvailable)
+          return 'Page reads unavailable. You can still stop saved choices.';
+        if (!current.canSelect) return 'Select a supported model in /models to enable reads.';
+        if (rows.length) return 'Project · HTTPS GET only · Select each origin separately';
+        return 'No domains yet · Save a domain first, then select it here.';
+      };
       ctx.setContent(
         PAGES,
         {
           kind: 'list',
-          lead:
-            mode === 'public'
-              ? (state.publicPages?.status ?? 'Available on request · Paste an HTTPS URL in chat')
-              : mode === 'disabled'
-                ? 'Off for this project · Choose a site or enable public reads'
-                : !state.profileAvailable
-                  ? 'Page reads unavailable. You can still stop saved choices.'
-                  : !state.canSelect
-                    ? 'Select a supported model in /models to enable reads.'
-                    : rows.length
-                      ? 'Project · HTTPS GET only · Select each origin separately'
-                      : 'No domains yet · Save a domain first, then select it here.',
+          lead: pageAccessLead(state),
           initialRow:
             focus &&
             (rows.some((row) => row.id === focus) || ['domain', 'link', 'recent'].includes(focus))
@@ -215,18 +210,22 @@ export function pageControls(
       }));
       if (ctx.stepIndex() !== RECENT)
         ctx.setContent(RECENT, { kind: 'loading', what: 'Reading live results' });
+      const selectionLead = () => {
+        if (names.length)
+          return (
+            String(selected.size) +
+            ' selected · ' +
+            (removed ? removed + ' · ' : '') +
+            'Global allowance only'
+          );
+        if (removed) return removed + '. Nothing added.';
+        return 'No structured links · Type a hostname or paste a link';
+      };
       ctx.setContent(
         RECENT,
         {
           kind: 'list',
-          lead: names.length
-            ? String(selected.size) +
-              ' selected · ' +
-              (removed ? removed + ' · ' : '') +
-              'Global allowance only'
-            : removed
-              ? removed + '. Nothing added.'
-              : 'No structured links · Type a hostname or paste a link',
+          lead: selectionLead(),
           initialRow: focus ?? rows[0]?.id,
           rows: [
             ...rows,

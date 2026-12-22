@@ -1004,12 +1004,13 @@ function detailLine(
     // Never let the clipping of an identifier cut a price or a qualification.
     const identity = [scrubbedBounded(row.id), row.projectRoot].filter(Boolean).join(separator);
     const room = width - displayWidth(facts + separator);
+    const historyLabel = () => {
+      if (room < 8) return facts;
+      return facts + separator + clipLine(identity, room, plainFormInForce() ? '...' : '…');
+    };
     return {
       kind: 'text',
-      text:
-        room < 8
-          ? facts
-          : facts + separator + clipLine(identity, room, plainFormInForce() ? '...' : '…'),
+      text: historyLabel(),
     };
   }
   const money = costSentence(cost, row);
@@ -1069,20 +1070,19 @@ function listBody(state: HistoryTabState, width: number, room: number): readonly
   const read = state.read;
   if (read === undefined) return [{ kind: 'failed', text: HISTORY_UNREADABLE }];
   const status: SheetLine = { kind: 'hint', text: clipLine(statusLine(read), width) };
-  const footer: SheetLine =
-    state.message === undefined
-      ? {
-          kind: 'hint',
-          text: clipLine(
-            read.hasNext
-              ? plainFormInForce()
-                ? HISTORY_HINT_MORE.replace('↓', 'Down')
-                : HISTORY_HINT_MORE
-              : HISTORY_HINT,
-            width,
-          ),
-        }
-      : { kind: 'notice', text: clipLine(state.message, width) };
+  const pageHint = () => {
+    if (!read.hasNext) return HISTORY_HINT;
+    return plainFormInForce() ? HISTORY_HINT_MORE.replace('↓', 'Down') : HISTORY_HINT_MORE;
+  };
+  const historyFooter = (): SheetLine => {
+    if (state.message === undefined)
+      return {
+        kind: 'hint',
+        text: clipLine(pageHint(), width),
+      };
+    return { kind: 'notice', text: clipLine(state.message, width) };
+  };
+  const footer: SheetLine = historyFooter();
   const count = read.pinned.length + read.rows.length;
   if (count === 0) {
     const empty: SheetLine = { kind: 'text', text: clipLine(emptyText(read), width) };

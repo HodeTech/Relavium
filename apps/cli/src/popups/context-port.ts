@@ -37,8 +37,7 @@ export function skillWithdrawal(
   publish?: () => void,
 ): SkillWithdrawal | undefined {
   if (
-    !session ||
-    session.option.mode !== 'interactive' ||
+    session?.option.mode !== 'interactive' ||
     'builtin' in entry ||
     (!('manifest' in entry) && !('file' in entry))
   )
@@ -173,7 +172,7 @@ function managedSources(
   ): Pick<ManagedContextRow, 'automatic' | 'automaticAtLoad' | 'exactSaved'> {
     const verdict = session.loader.automaticDecision(source);
     const current = disk.get(source.path);
-    if (!current || current.ledgerPath !== source.ledgerPath || !sameActiveVersion(source, current))
+    if (current?.ledgerPath !== source.ledgerPath || !sameActiveVersion(source, current))
       return { automaticAtLoad: verdict?.changed };
     const limit = session.option.mode === 'off' ? 0 : session.option.config.silentDriftLines;
     const comparison = session.loader.approvalComparison(current, verdict, consent, limit);

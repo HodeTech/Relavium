@@ -4,7 +4,7 @@ export function wrapEstimate(
   room: number,
   wrap: (grouped: string) => readonly string[],
 ): string[] {
-  const grouped = text.replace(/Est\. \$[0-9]{1,8}\.[0-9]{4,8}/gu, (pair) =>
+  const grouped = text.replace(/Est\. \$\d{1,8}\.\d{4,8}/gu, (pair) =>
     pair.length > room ? '' : pair.replace(' ', '\ue000'),
   );
   const rows = wrap(grouped);

@@ -1368,8 +1368,7 @@ export function createPortableProviderSetup(ports: ProviderSetupPorts) {
         connection,
         ports.now,
         ui.signal,
-        ports.egressWork,
-        ui.assertAdmitting,
+        { work: ports.egressWork, assertAdmitting: ui.assertAdmitting },
       );
       if (superseded) {
         const message = 'A newer account check finished. Reopen the connection to see its models.';

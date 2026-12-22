@@ -1,5 +1,6 @@
+import { withRowKeys } from './row-keys.js';
 import { ROLE_COLOUR } from './display-colours.js';
-import { clipLine } from './sheet-frame.js';
+import { clipLine, sheetRule } from './sheet-frame.js';
 import { DecisionLegend } from './decision-legend.js';
 import { Box, type DOMElement } from 'ink';
 import { Text, usePlainGlyphs } from './text.js';
@@ -63,7 +64,7 @@ import {
   paletteRowBudget,
 } from './palette-window.js';
 import { colorProps } from './projection.js';
-import { sheetRule } from './sheet-frame.js';
+
 import {
   homeContentColumns,
   homePromptRows,
@@ -197,19 +198,21 @@ export function ExitGuardCard(
       <Text {...colorProps(props.color, ROLE_COLOUR.attention)} wrap="truncate-end">
         {rule}
       </Text>
-      {lines.map((line, row) =>
-        typeof line !== 'string' ? (
-          <DecisionLegend key={row} row={line} color={props.color} />
-        ) : (
-          <EmphText
-            key={line}
-            {...(row === 0 ? colorProps(props.color, ROLE_COLOUR.attention) : {})}
-            emphasis={row === 0 ? 'bold' : undefined}
-            wrap="truncate-end"
-          >
-            {clipLine(line, width, plain ? '...' : '…')}
-          </EmphText>
-        ),
+      {withRowKeys(lines, (line) => (typeof line === 'string' ? line : line.text)).map(
+        ({ row: line, key }, row) => {
+          if (typeof line !== 'string')
+            return <DecisionLegend key={key} row={line} color={props.color} />;
+          return (
+            <EmphText
+              key={key}
+              {...(row === 0 ? colorProps(props.color, ROLE_COLOUR.attention) : {})}
+              emphasis={row === 0 ? 'bold' : undefined}
+              wrap="truncate-end"
+            >
+              {clipLine(line, width, plain ? '...' : '…')}
+            </EmphText>
+          );
+        },
       )}
     </Box>
   );
@@ -556,43 +559,47 @@ function workPage(input: PageInput, frame: RefObject<DOMElement | null> | undefi
   const cue = rowCueOf(focus, view, parked);
   const promptFocused = input.page === 'work' && cue === undefined;
   const editor = promptFocused ? view.editor : withoutCursor(view.editor);
-  const bottom = workBottomBlock({
-    exitGuard,
-    hostedRun: view.hostedRun,
-    palette,
-    paletteMaxRows: palette === undefined ? 0 : chatPaletteRows(rows, palette.list),
-    mention:
-      mention === undefined
-        ? undefined
-        : { state: mention, listRows: mentionListRows(rows, MENTION_WINDOW) },
-    editor,
-    cols,
-    rows,
-    color: color && !plainFormInForce(),
-  });
-  // The notice leaves an open palette what its block needs beyond the docked prompt's.
-  const docked = workBottomBlock({
-    exitGuard: undefined,
-    hostedRun: undefined,
-    palette: undefined,
-    paletteMaxRows: 0,
-    editor,
-    cols,
-    rows,
-    color: color && !plainFormInForce(),
-  });
-  const noticeLayout = layoutHomeNotice({
-    notice: exitGuard === undefined ? view.notice : undefined,
-    editor,
-    cols,
-    rows,
-    showBanner: view.showBanner,
-    onLanding: false,
-    hasSessions: view.snapshot.recentSessions.length > 0,
-    ...stripReach(parked, view.snapshot),
-    reservedRows: Math.max(0, bottom.rows - docked.rows),
-    ...(view.noticePage === undefined ? {} : { page: view.noticePage }),
-  });
+  const layoutWorkPage = () => {
+    const bottom = workBottomBlock({
+      exitGuard,
+      hostedRun: view.hostedRun,
+      palette,
+      paletteMaxRows: palette === undefined ? 0 : chatPaletteRows(rows, palette.list),
+      mention:
+        mention === undefined
+          ? undefined
+          : { state: mention, listRows: mentionListRows(rows, MENTION_WINDOW) },
+      editor,
+      cols,
+      rows,
+      color: color && !plainFormInForce(),
+    });
+    // The notice leaves an open palette what its block needs beyond the docked prompt's.
+    const docked = workBottomBlock({
+      exitGuard: undefined,
+      hostedRun: undefined,
+      palette: undefined,
+      paletteMaxRows: 0,
+      editor,
+      cols,
+      rows,
+      color: color && !plainFormInForce(),
+    });
+    const noticeLayout = layoutHomeNotice({
+      notice: exitGuard === undefined ? view.notice : undefined,
+      editor,
+      cols,
+      rows,
+      showBanner: view.showBanner,
+      onLanding: false,
+      hasSessions: view.snapshot.recentSessions.length > 0,
+      ...stripReach(parked, view.snapshot),
+      reservedRows: Math.max(0, bottom.rows - docked.rows),
+      ...(view.noticePage === undefined ? {} : { page: view.noticePage }),
+    });
+    return { bottom, noticeLayout };
+  };
+  const { bottom, noticeLayout } = layoutWorkPage();
   const enterIsTaken =
     cue !== undefined || input.slashDraft || (input.runCanBeShown && view.editor.text.length === 0);
   const hint: HintRow =
@@ -688,17 +695,18 @@ function HomeViewBody(props: Readonly<HomeViewProps>): ReactElement {
   // Below the minimum, render ONLY the resize line (+ the exit affordance) — the RootApp suspends the pages
   // until a resize arrives. A destructive decision requires its visible frame.
   if (!homeFitsTerminal(cols, rows)) {
+    const resizeNotice = () => {
+      if (props.editor.text || props.hasAttachments || props.recovery)
+        return 'Work kept. Resize to review before leaving.';
+      return legend([], interruptArmed ? EXIT_AGAIN : EXIT_TWICE);
+    };
     return (
       <Box flexDirection="column">
         <Text {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
           {tooSmallMessage(cols, rows, true)}
         </Text>
         {exitGuard === undefined ? (
-          <Text>
-            {props.editor.text || props.hasAttachments || props.recovery
-              ? 'Work kept. Resize to review before leaving.'
-              : legend([], interruptArmed ? EXIT_AGAIN : EXIT_TWICE)}
-          </Text>
+          <Text>{resizeNotice()}</Text>
         ) : (
           <ExitGuardCard
             suspended

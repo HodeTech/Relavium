@@ -1,3 +1,4 @@
+import { withRowKeys } from './row-keys.js';
 import { ROLE_COLOUR } from './display-colours.js';
 import { Box, useWindowSize } from 'ink';
 import { Text, usePlainGlyphs } from './text.js';
@@ -151,8 +152,8 @@ export function RunApp(props: Readonly<{ store: RunStore; columns?: number }>): 
       {/* Warnings (gap / budget / gate / timeout) */}
       {state.warnings.length > 0 ? (
         <Box flexDirection="column" marginTop={1}>
-          {state.warnings.map((w, i) => (
-            <Text key={i} {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
+          {withRowKeys(state.warnings, sanitizeInline).map(({ row: w, key }) => (
+            <Text key={key} {...colorProps(color, ROLE_COLOUR.attention)} wrap="truncate-end">
               {modelRow(`${glyphOf('warning', plain)} ${sanitizeInline(w)}`)}
             </Text>
           ))}

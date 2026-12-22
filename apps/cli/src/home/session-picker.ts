@@ -1,13 +1,15 @@
 import type { NameResult } from '../chat/rename.js';
-import { createChatNameStore, type Db } from '@relavium/db';
+import {
+  createChatNameStore,
+  type Db,
+  type SessionPageRow,
+  type SessionStore,
+  type SessionPageCursor,
+  type SessionPageOptions,
+} from '@relavium/db';
 import { chatReference, safeChatTitle, chatHistoryTitlePolicy } from '../chat/session-title.js';
 import { createHash } from 'node:crypto';
-import type {
-  SessionPageRow,
-  SessionStore,
-  SessionPageCursor,
-  SessionPageOptions,
-} from '@relavium/db';
+
 import type { NativePromptFlow, NativePromptOption } from '../render/tui/native-prompt-channel.js';
 import {
   NATIVE_PICKER_PAGE_SIZE,
@@ -137,7 +139,11 @@ function references(values: readonly string[]): Map<string, string> {
   for (const value of new Set(values)) {
     const prefix = createHash('sha256').update(value).digest('hex').slice(0, 8);
     let ref = prefix;
-    for (let i = 2; used.has(ref); i++) ref = prefix + '-' + String(i);
+    let suffix = 2;
+    while (used.has(ref)) {
+      ref = prefix + '-' + String(suffix);
+      suffix++;
+    }
     used.add(ref);
     result.set(value, ref);
   }
@@ -208,104 +214,113 @@ export function createSessionPickerSource(deps: SessionPickerDeps): NativePicker
       deps.assertAdmitting();
       return result;
     };
-    const readPage = (
+    const loadPage = (
       requested: PageAddress,
       target?: SessionPosition,
       restoredNotice?: string,
-    ): Promise<NativePickerResult> =>
-      deps.runRead(() =>
-        Promise.resolve().then((): NativePickerResult => {
-          try {
-            let address = requested;
-            let result = list(address);
-            const stale = address.cursor !== undefined && result.sessions.length === 0;
-            if (stale) {
-              // A keyset anchor may outlive every row beyond it.
-              address = first;
-              result = list(first);
-            }
-            const { sessions, next, previous } = result;
-            const page = address.page;
-            const matched =
-              target !== undefined && !stale && sameRow(target.row, sessions[target.index]);
-            const changed = target !== undefined && !matched;
-            const notice =
-              changed && restoredNotice
-                ? restoredNotice +
-                  (sessions.length
-                    ? ' Results changed. Use arrows to choose again.'
-                    : ' No matches. Edit the filter.')
-                : changed
-                  ? !sessions.length
-                    ? 'This chat is no longer listed. No matches remain.'
-                    : sessions.some((row) => row.id === target.row.id)
-                      ? 'Chat changed. Use arrows to choose again.'
-                      : 'This chat is no longer listed. Use arrows to choose again.'
-                  : stale
-                    ? 'No more chats there. Results refreshed.'
-                    : restoredNotice;
-            const position = (index: number, row: SessionPageRow): SessionPosition => ({
-              ...address,
-              query,
-              allDirectories,
-              row,
-              index,
-            });
-            return {
-              options: sessionRows(sessions, deps, allDirectories),
-              ...(changed ? { chooseAgain: true } : {}),
-              ...(notice ? { notice } : {}),
-              ...(target || stale
-                ? { position: { page, value: target?.row.id ?? requested.cursor?.id ?? '' } }
-                : {}),
-              ...(matched && target.row.workingDir === deps.cwd
-                ? {
-                    verified: {
-                      id: target.row.id,
-                      remember: (queryCursor) => {
-                        if (deps.memory) {
-                          deps.memory.current = { ...target, queryCursor };
-                          deps.memory.confirmed = true;
-                          delete deps.memory.notice;
-                        }
-                      },
-                    },
-                  }
-                : {}),
-              onLeave: (index, queryCursor) => {
-                const row = sessions[index];
-                if (deps.memory && row) {
-                  deps.memory.current = { ...position(index, row), queryCursor };
-                  delete deps.memory.confirmed;
-                  delete deps.memory.notice;
-                }
-              },
-              verify: (id) => {
-                const index = sessions.findIndex((row) => row.id === id);
-                const row = sessions[index];
-                return readPage(address, row ? position(index, row) : undefined);
-              },
-              ...(next === undefined
-                ? {}
-                : { next: () => readPage({ page: page + 1, cursor: next, direction: 'forward' }) }),
-              ...(previous === undefined
-                ? {}
-                : {
-                    previous: () =>
-                      readPage({
-                        page: Math.max(1, page - 1),
-                        cursor: previous,
-                        direction: 'backward',
-                      }),
-                  }),
-            };
-          } catch {
-            return { unavailable: true };
+    ): NativePickerResult => {
+      try {
+        let address = requested;
+        let result = list(address);
+        const stale = address.cursor !== undefined && result.sessions.length === 0;
+        if (stale) {
+          // A keyset anchor may outlive every row beyond it.
+          address = first;
+          result = list(first);
+        }
+        const { sessions, next, previous } = result;
+        const page = address.page;
+        const matched =
+          target !== undefined && !stale && sameRow(target.row, sessions[target.index]);
+        const changed = target !== undefined && !matched;
+        const resolveNotice = () => {
+          if (changed && restoredNotice)
+            return (
+              restoredNotice +
+              (sessions.length
+                ? ' Results changed. Use arrows to choose again.'
+                : ' No matches. Edit the filter.')
+            );
+          if (changed) {
+            if (!sessions.length) return 'This chat is no longer listed. No matches remain.';
+            if (sessions.some((row) => row.id === target.row.id))
+              return 'Chat changed. Use arrows to choose again.';
+            return 'This chat is no longer listed. Use arrows to choose again.';
           }
-        }),
+          if (stale) return 'No more chats there. Results refreshed.';
+          return restoredNotice;
+        };
+        const notice = resolveNotice();
+        const position = (index: number, row: SessionPageRow): SessionPosition => ({
+          ...address,
+          query,
+          allDirectories,
+          row,
+          index,
+        });
+        return {
+          options: sessionRows(sessions, deps, allDirectories),
+          ...(changed ? { chooseAgain: true } : {}),
+          ...(notice ? { notice } : {}),
+          ...(target || stale
+            ? { position: { page, value: target?.row.id ?? requested.cursor?.id ?? '' } }
+            : {}),
+          ...(matched && target.row.workingDir === deps.cwd
+            ? {
+                verified: {
+                  id: target.row.id,
+                  remember: (queryCursor) => {
+                    if (deps.memory) {
+                      deps.memory.current = { ...target, queryCursor };
+                      deps.memory.confirmed = true;
+                      delete deps.memory.notice;
+                    }
+                  },
+                },
+              }
+            : {}),
+          onLeave: (index, queryCursor) => {
+            const row = sessions[index];
+            if (deps.memory && row) {
+              deps.memory.current = { ...position(index, row), queryCursor };
+              delete deps.memory.confirmed;
+              delete deps.memory.notice;
+            }
+          },
+          verify: (id) => {
+            const index = sessions.findIndex((row) => row.id === id);
+            const row = sessions[index];
+            return readPage(address, row ? position(index, row) : undefined);
+          },
+          ...(next === undefined
+            ? {}
+            : { next: () => readPage({ page: page + 1, cursor: next, direction: 'forward' }) }),
+          ...(previous === undefined
+            ? {}
+            : {
+                previous: () =>
+                  readPage({
+                    page: Math.max(1, page - 1),
+                    cursor: previous,
+                    direction: 'backward',
+                  }),
+              }),
+        };
+      } catch {
+        return { unavailable: true };
+      }
+    };
+    function readPage(
+      requested: PageAddress,
+      target?: SessionPosition,
+      restoredNotice?: string,
+    ): Promise<NativePickerResult> {
+      return deps.runRead(() =>
+        Promise.resolve().then(() => loadPage(requested, target, restoredNotice)),
       );
+    }
     const saved = initial;
-    if (saved && saved.query === query && saved.allDirectories === allDirectories) {
+    if (saved?.query === query && saved.allDirectories === allDirectories) {
       const { page, cursor, direction } = saved;
       // A busy first read must not turn a retry into a fresh selection.
       return readPage(cursor ? { page, cursor, direction } : first, saved, initialNotice).then(
@@ -320,6 +335,30 @@ export function createSessionPickerSource(deps: SessionPickerDeps): NativePicker
   };
 }
 
+function rememberName(
+  memory: SessionPickerMemory,
+  current: SessionPosition,
+  result: NameResult,
+  deps: SessionPickerDeps,
+) {
+  if (result.notice) memory.notice = result.notice;
+  if (result.updated?.title !== undefined) {
+    memory.current = {
+      ...current,
+      row: {
+        ...current.row,
+        title: result.updated.title,
+        nameRevision: result.updated.revision,
+        clipped: false,
+      },
+    };
+    try {
+      deps.onNameChanged?.();
+    } catch {
+      memory.notice = 'Name saved. Reopen Home to refresh the list.';
+    }
+  }
+}
 /**
  * The picker as a stage of a flow: it begins and ends `flow` itself, so it stands alone on the stand-alone chat's pre-chat card (the raw
  * flow) and, inside the Home's `/resume` popup, nests in the popup's own begin and end (`framedFlow`), which keeps ONE frame from the picker to
@@ -332,6 +371,16 @@ export async function runSessionPicker(
   const signal = deps.flow.begin();
   try {
     const memory = deps.memory ?? {};
+    const resumePosition = () => {
+      if (!memory.current) return {};
+      return {
+        initialQuery: memory.current.query,
+        ...(memory.current.queryCursor === undefined
+          ? {}
+          : { initialQueryCursor: memory.current.queryCursor }),
+        initialAllDirectories: memory.current.allDirectories,
+      };
+    };
     for (;;) {
       let action: 'rename' | 'actions' | undefined;
       const choice = await deps.flow.pick({
@@ -343,15 +392,7 @@ export async function runSessionPicker(
               },
             }
           : {}),
-        ...(memory.current
-          ? {
-              initialQuery: memory.current.query,
-              ...(memory.current.queryCursor === undefined
-                ? {}
-                : { initialQueryCursor: memory.current.queryCursor }),
-              initialAllDirectories: memory.current.allDirectories,
-            }
-          : {}),
+        ...resumePosition(),
         load: createSessionPickerSource({ ...deps, memory }),
       });
       if (typeof choice !== 'string' || signal.aborted) return undefined;
@@ -364,23 +405,7 @@ export async function runSessionPicker(
       const result = await deps.actions(action, current.row, signal);
       if (signal.aborted) return undefined;
       deps.assertAdmitting();
-      if (result.notice) memory.notice = result.notice;
-      if (result.updated?.title !== undefined) {
-        memory.current = {
-          ...current,
-          row: {
-            ...current.row,
-            title: result.updated.title,
-            nameRevision: result.updated.revision,
-            clipped: false,
-          },
-        };
-        try {
-          deps.onNameChanged?.();
-        } catch {
-          memory.notice = 'Name saved. Reopen Home to refresh the list.';
-        }
-      }
+      rememberName(memory, current, result, deps);
     }
   } finally {
     await deps.flow.end();

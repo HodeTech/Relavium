@@ -904,6 +904,40 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
     let keySample: readonly DoctorKeySample[] = [];
     let observations: ReturnType<typeof sampleProviderSetup> = [];
     let selectedChat = () => applyProjectModelDefault(initialConfig, opened.db).config.chat;
+    const defaultChatAvailable = (hasNativeConnection: boolean): boolean => {
+      const chat = selectedChat();
+      const next = nextChatSettings(chat, config.chat);
+      const { defaultProvider, defaultModel, defaultDeployment } = next;
+      if (defaultModel === undefined && hasNativeConnection) {
+        const starter = defaultChatModel({
+          defaultModel,
+          ...(defaultProvider === undefined ? {} : { defaultProvider }),
+          hasKey: (id) => keySample.some((entry) => entry.id === id && entry.usable),
+        });
+        return (
+          keySample.some((entry) => entry.id === starter.provider && entry.usable) &&
+          (!requiresVerifiedChatPricing(chat) ||
+            reviewedModelSatisfiesChatCap(providers, defaultDeployment))
+        );
+      }
+      if (defaultModel === undefined) return false;
+      const legacy =
+        defaultProvider === undefined
+          ? legacyDefaultModel(defaultModel, homeDir, providers)
+          : undefined;
+      const model = legacy?.modelId ?? defaultModel;
+      const provider = defaultProvider ?? legacy?.provider ?? inferProviderFromModel(model);
+      return (
+        provider !== undefined &&
+        (!requiresVerifiedChatPricing(chat) ||
+          reviewedModelSatisfiesChatCap(providers, defaultDeployment)) &&
+        providerModelAvailable(
+          bindSessionModelDeployment(providers, defaultDeployment),
+          provider,
+          model,
+        )
+      );
+    };
     const sampleProviderState = (checked?: ReturnType<typeof sampleProviderSetup>) => {
       let connectionIssue: HomeConnectionIssue | undefined;
       try {
@@ -923,37 +957,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
       if (connectionIssue === 'unchecked')
         return { keyless: true, modelSetupRequired: false, connectionIssue };
       try {
-        const chat = selectedChat();
-        const next = nextChatSettings(chat, config.chat);
-        const { defaultProvider, defaultModel, defaultDeployment } = next;
-        if (defaultModel === undefined && hasNativeConnection) {
-          const starter = defaultChatModel({
-            defaultModel,
-            ...(defaultProvider === undefined ? {} : { defaultProvider }),
-            hasKey: (id) => keySample.some((entry) => entry.id === id && entry.usable),
-          });
-          defaultAvailable =
-            keySample.some((entry) => entry.id === starter.provider && entry.usable) &&
-            (!requiresVerifiedChatPricing(chat) ||
-              reviewedModelSatisfiesChatCap(providers, defaultDeployment));
-        }
-        if (defaultModel !== undefined) {
-          const legacy =
-            defaultProvider === undefined
-              ? legacyDefaultModel(defaultModel, homeDir, providers)
-              : undefined;
-          const model = legacy?.modelId ?? defaultModel;
-          const provider = defaultProvider ?? legacy?.provider ?? inferProviderFromModel(model);
-          defaultAvailable =
-            provider !== undefined &&
-            (!requiresVerifiedChatPricing(chat) ||
-              reviewedModelSatisfiesChatCap(providers, defaultDeployment)) &&
-            providerModelAvailable(
-              bindSessionModelDeployment(providers, defaultDeployment),
-              provider,
-              model,
-            );
-        }
+        defaultAvailable = defaultChatAvailable(hasNativeConnection);
       } catch (cause) {
         if (cause instanceof CliError && cause.code === 'invalid_invocation')
           defaultAvailable = false;
@@ -1153,8 +1157,11 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
           (next.defaultModel
             ? inferProviderFromModel(next.defaultModel)
             : keySample.find((item) => item.usable)?.id);
-        const match = (id: string | undefined) =>
-          id === undefined ? 'unknown' : id === provider ? 'this provider' : 'other provider';
+        const match = (id: string | undefined) => {
+          if (id === undefined) return 'unknown';
+          if (id === provider) return 'this provider';
+          return 'other provider';
+        };
         const globalReference =
           prefs?.default_model === undefined && prefs?.default_provider === undefined
             ? 'unset'
@@ -2520,7 +2527,7 @@ async function driveHomeBody(deps: HomeDeps, ownership?: SessionHomeLifetime): P
               get observed() {
                 if (!previousWriter) return loaded;
                 const ended = previousWriter.terminal();
-                if (!ended || ended.id !== sessionId || ended.status !== 'ended')
+                if (ended?.id !== sessionId || ended.status !== 'ended')
                   throw new CliError(
                     'invalid_invocation',
                     'The previous chat did not finish saving.',

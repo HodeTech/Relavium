@@ -459,32 +459,41 @@ export function reduceQuestionKey(
   if (isInterruptKey(input, key)) return { kind: 'stop' };
   if (key.eventType === 'release') return { kind: 'none' };
   if (key.escape === true) {
-    if (state.skipFocused) return { kind: 'state', state: { ...state, skipFocused: false } };
-    if (state.field === undefined) return { kind: 'stop' };
-    return { kind: 'state', state: withEntry(state, { draft: undefined }, { field: undefined }) };
+    const escapeQuestion = (): QuestionKeyAction => {
+      if (state.skipFocused) return { kind: 'state', state: { ...state, skipFocused: false } };
+      if (state.field === undefined) return { kind: 'stop' };
+      return { kind: 'state', state: withEntry(state, { draft: undefined }, { field: undefined }) };
+    };
+    return escapeQuestion();
   }
   if (!visible) return { kind: 'none' };
   if (key.return && !isBareEnter(input, key)) return { kind: 'none' };
-  const digit = state.field === undefined && /^[0-9]$/u.test(input);
-  if (
-    key.eventType === 'repeat' &&
-    (digit || key.tab || key.ctrl || (input === ' ' && !state.field))
-  )
-    return { kind: 'none' };
-  if (key.meta || key.super || key.hyper || (key.shift && digit)) return { kind: 'none' };
-  if (key.ctrl) return !key.shift && input === 's' ? { kind: 'skip' } : { kind: 'none' };
-  if (state.skipFocused) {
-    if (key.return) return { kind: 'skip' };
-    return key.tab || key.leftArrow || key.upArrow
-      ? { kind: 'state', state: { ...state, skipFocused: false } }
-      : { kind: 'none' };
-  }
-  if (key.tab && !key.shift && !state.field && (isReview(state) || !hasReview(state)))
-    return { kind: 'state', state: { ...state, skipFocused: true } };
-  if (isReview(state)) return reduceReviewKey(state, input, key, reviewPages);
-  return state.field === undefined
-    ? reduceListKey(state, input, key)
-    : reduceFieldKey(state, state.field, input, key);
+  const visibleKey = (): QuestionKeyAction => {
+    const digit = state.field === undefined && /^\d$/u.test(input);
+    if (
+      key.eventType === 'repeat' &&
+      (digit || key.tab || key.ctrl || (input === ' ' && !state.field))
+    )
+      return { kind: 'none' };
+    if (key.meta || key.super || key.hyper || (key.shift && digit)) return { kind: 'none' };
+    if (key.ctrl) return !key.shift && input === 's' ? { kind: 'skip' } : { kind: 'none' };
+    if (state.skipFocused) {
+      const confirmSkip = (): QuestionKeyAction => {
+        if (key.return) return { kind: 'skip' };
+        return key.tab || key.leftArrow || key.upArrow
+          ? { kind: 'state', state: { ...state, skipFocused: false } }
+          : { kind: 'none' };
+      };
+      return confirmSkip();
+    }
+    if (key.tab && !key.shift && !state.field && (isReview(state) || !hasReview(state)))
+      return { kind: 'state', state: { ...state, skipFocused: true } };
+    if (isReview(state)) return reduceReviewKey(state, input, key, reviewPages);
+    return state.field === undefined
+      ? reduceListKey(state, input, key)
+      : reduceFieldKey(state, state.field, input, key);
+  };
+  return visibleKey();
 }
 
 /**

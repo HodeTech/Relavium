@@ -305,7 +305,11 @@ function sessionHead(row: HomeSessionRow): readonly RowField[] {
       { text: 'Untitled #' + chatReference(row.sessionId), role: 'keep' },
       { text: cutRow(agent, 20), role: 'name' },
     ];
-  const text = row.titleClipped ? title + (plainFormInForce() ? '...' : '…') : title;
+  const displayTitle = () => {
+    if (row.titleClipped) return title + (plainFormInForce() ? '...' : '…');
+    return title;
+  };
+  const text = displayTitle();
   if (row.agentSlug === DEFAULT_CHAT_AGENT_ID) return [{ text, role: 'name' }];
   return [
     { text, role: 'name' },

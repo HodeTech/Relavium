@@ -182,12 +182,12 @@ export function headerRow(title: string | SavedHeaderTitle, columns: number): He
     : 0;
   // Saved punctuation belongs to the author. Only the separate compact
   // cut belongs to the host and changes with the glyph style.
-  const cleaned =
-    typeof title === 'string'
-      ? trailingEllipsis(flowLine(title).trim())
-      : safeChatTitle(title.value)
-        ? title.value + (title.clipped ? cutMark() : '')
-        : '';
+  const cleanTitle = () => {
+    if (typeof title === 'string') return trailingEllipsis(flowLine(title).trim());
+    if (safeChatTitle(title.value)) return title.value + (title.clipped ? cutMark() : '');
+    return '';
+  };
+  const cleaned = cleanTitle();
   const cut = room >= 1 && cleaned !== '' ? keepStart(cleaned, room) : '';
   if (cut === '') return { wordmark: WORDMARK, gap: '', title: '' };
   const gap = Math.max(HEADER_TITLE_GAP, Math.floor(columns) - wordmarkWidth - displayWidth(cut));

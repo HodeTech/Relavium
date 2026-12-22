@@ -150,7 +150,7 @@ export function homeConfinementReadiness(
         closed = true;
         retire(probe);
       }
-      await Promise.all([...retiring]);
+      await Promise.all(retiring);
       if (cleanupFailed) throw new Error('Home confinement cleanup failed.');
     },
   };

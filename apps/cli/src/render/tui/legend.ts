@@ -119,8 +119,10 @@ const BLANK_CELLS = String.raw`\s\u2800\u115F\u1160\u3164\uFFA0`;
  * U+2E33 and the bullet U+2022, with the bullets of the same class: U+2023, U+2043, U+25E6, U+2981 and U+25CF) with a whitespace character of
  * any kind (a no-break or a thin space too) on each side. The whitespace is looked at and left, so two dots in a row (`a · · b`) are both found.
  */
+const SEPARATOR_MARK =
+  /[|\u00B7\u2219\u22C5\u2027\u30FB\u2E31\uA78F\u16EB\u2E33\u2022\u2023\u2043\u25E6\u2981\u25CF]/u;
 const SEPARATOR_LOOKALIKE = new RegExp(
-  `(?<=[${BLANK_CELLS}])[|\\u00B7\\u2219\\u22C5\\u2027\\u30FB\\u2E31\\uA78F\\u16EB\\u2E33\\u2022\\u2023\\u2043\\u25E6\\u2981\\u25CF](?=[${BLANK_CELLS}])`,
+  `(?<=[${BLANK_CELLS}])${SEPARATOR_MARK.source}(?=[${BLANK_CELLS}])`,
   'gu',
 );
 

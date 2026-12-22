@@ -92,7 +92,7 @@ import {
 } from './type-ahead-queue.js';
 import type { LaunchObservation } from '../../delegation/port.js';
 import { createLaunchSummary } from './launch-summary.js';
-import { redactSourceExcerpt, sanitizeUntrustedInline } from '../sanitize.js';
+
 import {
   REVIEWER_BOUNDS,
   type AbortSignalLike,
@@ -115,7 +115,12 @@ import {
   hasUnconfirmedProviderOutcome,
   stoppedTurnFields,
 } from './chat-projection.js';
-import { sanitizeInline, stripTerminalControls } from '../sanitize.js';
+import {
+  redactSourceExcerpt,
+  sanitizeUntrustedInline,
+  sanitizeInline,
+  stripTerminalControls,
+} from '../sanitize.js';
 import { withGlyphForm } from './glyphs.js';
 import { ScreenStream, screenText } from './screen-text.js';
 import {
@@ -585,13 +590,13 @@ export function createChatStore(
   let questionChoiceHeld = false;
   function observeQuestionChoice(input: string, key: ChordKey, now: number): boolean {
     if (!question && !lastChoice) return false;
-    const choice = key.return
-      ? 'Enter'
-      : key.ctrl && input === 's'
-        ? 'Ctrl+S'
-        : !question?.field && /^[1-4]$/u.test(input)
-          ? input
-          : undefined;
+    const choiceKey = () => {
+      if (key.return) return 'Enter';
+      if (key.ctrl && input === 's') return 'Ctrl+S';
+      if (!question?.field && /^[1-4]$/u.test(input)) return input;
+      return undefined;
+    };
+    const choice = choiceKey();
     if (!choice || key.eventType === 'release') {
       lastChoice = undefined;
       return false;
@@ -858,6 +863,13 @@ export function createChatStore(
     }
     if (isQueueReleasing(snapshot.queue) && !isQueueReleasing(queue))
       state = { ...state, warnings: afterBusy(state) };
+    const heldQuestion = () => {
+      if (question !== undefined && questionChoiceHeld)
+        return { ...question, heldChoice: true } as const;
+      if (question !== undefined && questionTypingPending(performance.now()))
+        return { ...question, hint: 'Typed keys are ignored for a moment' } as const;
+      return question;
+    };
     snapshot = {
       chatTitle,
       resultChips: reports,
@@ -872,12 +884,7 @@ export function createChatStore(
       approval,
       review,
       alwaysConfirm: alwaysAsked(performance.now()),
-      question:
-        question !== undefined && questionChoiceHeld
-          ? { ...question, heldChoice: true }
-          : question !== undefined && questionTypingPending(performance.now())
-            ? { ...question, hint: 'Typed keys are ignored for a moment' }
-            : question,
+      question: heldQuestion(),
       questionFrame,
       checkpoint,
       checkpointFrame,
@@ -1144,11 +1151,12 @@ export function createChatStore(
       plainQueueKey(key)
         ? input
         : undefined;
+    const first = input.at(0);
     const heldQueueLetter =
-      input[0] !== undefined &&
-      claimedQueueLetters.has(input[0]) &&
+      first !== undefined &&
+      claimedQueueLetters.has(first) &&
       (key.eventType !== 'press' || claimedQueueLetterIsStale) &&
-      input === input[0].repeat(input.length) &&
+      input === first.repeat(input.length) &&
       plainQueueKey(key) &&
       claimedQueueInput.holds(now);
     if (reportedLetter !== undefined && key.eventType === 'press') {
@@ -1240,18 +1248,21 @@ export function createChatStore(
         if (renameAllowed()) renameChat('/rename');
       };
       if (bundled) {
-        if (
-          renameNow &&
-          plainQueueKey(key) &&
-          !key.return &&
-          key.eventType !== 'repeat' &&
-          key.eventType !== 'release' &&
-          controls === undefined &&
-          renameAllowed() &&
-          canRename()
-        )
-          launchRename();
-        return true;
+        const handleBundled = () => {
+          if (
+            renameNow &&
+            plainQueueKey(key) &&
+            !key.return &&
+            key.eventType !== 'repeat' &&
+            key.eventType !== 'release' &&
+            controls === undefined &&
+            renameAllowed() &&
+            canRename()
+          )
+            launchRename();
+          return true;
+        };
+        return handleBundled();
       }
       const head =
         queue.release === undefined && queue.opening === undefined ? queue.items[0] : undefined;
@@ -1260,54 +1271,66 @@ export function createChatStore(
       const plain = plainQueueKey(key);
       const press = key.eventType !== 'repeat' && key.eventType !== 'release';
       if (controls === undefined) {
-        const editing = !open && renameAllowed() && canRename();
-        if (press && (frameMatches || editing)) {
-          if (open && plain) reportedQueueLetters.add('q');
-          queueControls =
-            open && plain && head
-              ? { kind: 'remove', head }
-              : { kind: 'prefix', head, ...(editing ? { rename: true } : {}) };
+        const showQueueControls = () => {
+          const editing = !open && renameAllowed() && canRename();
+          if (press && (frameMatches || editing)) {
+            if (open && plain) reportedQueueLetters.add('q');
+            queueControls =
+              open && plain && head
+                ? { kind: 'remove', head }
+                : { kind: 'prefix', head, ...(editing ? { rename: true } : {}) };
+            flush();
+          }
+          return true;
+        };
+        return showQueueControls();
+      }
+      const routeQueueControls = () => {
+        if (key.eventType === 'press' && plain && (input === 'q' || input === 'd'))
+          reportedQueueLetters.add(input);
+        const interrupt = isInterruptKey(input, key);
+        if (key.escape === true || key.return === true || interrupt) {
+          if (key.return === true) claimedEnter.chosen(performance.now());
+          if (key.escape === true) claimQueueEscape(performance.now());
+          if (interrupt) reportedQueueInterruptClaimed = true;
+          queueControls = undefined;
           flush();
+        } else if (
+          plain &&
+          press &&
+          controls.kind === 'prefix' &&
+          controls.rename &&
+          input === 'r'
+        ) {
+          launchRename();
+        } else if (
+          plain &&
+          press &&
+          controls.kind === 'prefix' &&
+          input === 'q' &&
+          controls.head &&
+          frameMatches
+        ) {
+          claimQueueLetter('prefix');
+          queueControls = { kind: 'remove', head: controls.head };
+          flush();
+        } else if (
+          plain &&
+          press &&
+          controls.kind === 'remove' &&
+          input === 'd' &&
+          frameMatches &&
+          queueFrame?.visible() === true
+        ) {
+          queueControls = undefined;
+          claimQueueLetter('remove');
+          queue = removeQueuedHead(queue, controls.head);
+          flush();
+          onRemoved();
         }
         return true;
-      }
-      if (key.eventType === 'press' && plain && (input === 'q' || input === 'd'))
-        reportedQueueLetters.add(input);
-      const interrupt = isInterruptKey(input, key);
-      if (key.escape === true || key.return === true || interrupt) {
-        if (key.return === true) claimedEnter.chosen(performance.now());
-        if (key.escape === true) claimQueueEscape(performance.now());
-        if (interrupt) reportedQueueInterruptClaimed = true;
-        queueControls = undefined;
-        flush();
-      } else if (plain && press && controls.kind === 'prefix' && controls.rename && input === 'r') {
-        launchRename();
-      } else if (
-        plain &&
-        press &&
-        controls.kind === 'prefix' &&
-        input === 'q' &&
-        controls.head &&
-        frameMatches
-      ) {
-        claimQueueLetter('prefix');
-        queueControls = { kind: 'remove', head: controls.head };
-        flush();
-      } else if (
-        plain &&
-        press &&
-        controls.kind === 'remove' &&
-        input === 'd' &&
-        frameMatches &&
-        queueFrame?.visible() === true
-      ) {
-        queueControls = undefined;
-        claimQueueLetter('remove');
-        queue = removeQueuedHead(queue, controls.head);
-        flush();
-        onRemoved();
-      }
-      return true;
+      };
+      return routeQueueControls();
     },
     bindQueueFrame: (head, controls, visible) => {
       const frame = { head, controls, visible };
@@ -1899,14 +1922,17 @@ export function createChatStore(
       const refuse = (refusal: ApprovalRefusal): void => {
         if (refusal === 'dwell' || refusalNoted || review === undefined) return;
         refusalNoted = true;
+        const refusalMessage = () => {
+          if (refusal === 'lockout') {
+            if (privateGrant)
+              return 'Release the keys and wait for (wait) to clear before approving.';
+            return CARD_LOCKOUT_NOTE;
+          }
+          return CARD_TYPEAHEAD_NOTE;
+        };
         review = {
           ...review,
-          message:
-            refusal === 'lockout'
-              ? privateGrant
-                ? 'Release the keys and wait for (wait) to clear before approving.'
-                : CARD_LOCKOUT_NOTE
-              : CARD_TYPEAHEAD_NOTE,
+          message: refusalMessage(),
         };
         reviewPage = undefined;
         flush();
@@ -2150,26 +2176,28 @@ export function createChatStore(
           screen.reset();
         }
       }
-      state = fresh
-        ? {
-            ...next,
-            ...(recorded && event.cumulativeCostMicrocents !== undefined
-              ? { meter: recorded }
-              : event.type === 'cost:updated'
-                ? { meter: addReceipt(state.meter ?? seedMeter([]), event) }
-                : {}),
-            ...('usageCoverage' in event && event.usageCoverage !== undefined
-              ? { usageCoverage: event.usageCoverage }
-              : {}),
-            ...(event.cumulativeCostMicrocents === undefined
-              ? {}
-              : { cumulativeCostMicrocents: event.cumulativeCostMicrocents }),
-            unpricedCalls:
-              event.cumulativeUnpricedCalls ??
-              (state.unpricedCalls ?? 0) +
-                (event.type === 'cost:updated' && event.priced === false ? 1 : 0),
-          }
-        : next;
+      if (fresh) {
+        const meterUpdate = () => {
+          if (recorded && event.cumulativeCostMicrocents !== undefined) return { meter: recorded };
+          if (event.type === 'cost:updated')
+            return { meter: addReceipt(state.meter ?? seedMeter([]), event) };
+          return {};
+        };
+        state = {
+          ...next,
+          ...meterUpdate(),
+          ...('usageCoverage' in event && event.usageCoverage !== undefined
+            ? { usageCoverage: event.usageCoverage }
+            : {}),
+          ...(event.cumulativeCostMicrocents === undefined
+            ? {}
+            : { cumulativeCostMicrocents: event.cumulativeCostMicrocents }),
+          unpricedCalls:
+            event.cumulativeUnpricedCalls ??
+            (state.unpricedCalls ?? 0) +
+              (event.type === 'cost:updated' && event.priced === false ? 1 : 0),
+        };
+      } else state = next;
       if (
         fresh &&
         event.type === 'session:compaction_failed' &&
@@ -2230,19 +2258,16 @@ export function createChatStore(
     },
     notice: (text, hostLead, summary) => {
       // Strip control sequences (keep intended newlines) — command output can't inject ANSI/OSC into the view.
-      state = appendNotice(
-        state,
-        stripTerminalControls(text),
-        hostLead,
-        summary === undefined || (typeof summary === 'object' && 'informational' in summary)
-          ? summary
-          : typeof summary === 'string'
-            ? sanitizeInline(summary)
-            : {
-                summary: sanitizeInline(summary.summary),
-                compact: sanitizeInline(summary.compact),
-              },
-      );
+      const noticeHeading = () => {
+        if (summary === undefined || (typeof summary === 'object' && 'informational' in summary))
+          return summary;
+        if (typeof summary === 'string') return sanitizeInline(summary);
+        return {
+          summary: sanitizeInline(summary.summary),
+          compact: sanitizeInline(summary.compact),
+        };
+      };
+      state = appendNotice(state, stripTerminalControls(text), hostLead, noticeHeading());
       flush();
     },
     tick: (animate = true) => {
@@ -2354,12 +2379,12 @@ export function createChatStore(
           });
           return;
         }
-        const disclosure =
-          live?.privateReview === undefined
-            ? undefined
-            : workflow
-              ? workflowReviewDocument(live.privateReview)
-              : networkReviewDocument(live.privateReview);
+        const reviewDocument = () => {
+          if (live?.privateReview === undefined) return undefined;
+          if (workflow) return workflowReviewDocument(live.privateReview);
+          return networkReviewDocument(live.privateReview);
+        };
+        const disclosure = reviewDocument();
         if (
           disclosure !== undefined &&
           (!disclosure.valid || disclosure.masks.length !== 0 || !disclosure.preview.target)
@@ -2407,13 +2432,16 @@ export function createChatStore(
           resolve(answer);
         };
         cancelPendingApproval = onAbort;
-        approval = {
-          request,
-          cacheable: disclosure === undefined && cacheable,
-          ...(live === undefined ? {} : { live: { callId: live.callId, preview: live.preview } }),
-          ...(facts === undefined ? {} : { facts }),
-          ...(presentation === undefined ? {} : { why: presentation.why }),
+        const installApproval = () => {
+          approval = {
+            request,
+            cacheable: disclosure === undefined && cacheable,
+            ...(live === undefined ? {} : { live: { callId: live.callId, preview: live.preview } }),
+            ...(facts === undefined ? {} : { facts }),
+            ...(presentation === undefined ? {} : { why: presentation.why }),
+          };
         };
+        installApproval();
         alwaysAsk = undefined;
         // A first repeat can arrive after the ordinary typing window.
         if (disclosure && keyHistory.lastAllowChordAt !== undefined)
@@ -2770,7 +2798,34 @@ function updateToolDisplay(
       ...(document === undefined ? {} : { document }),
     };
   }
-  if (event.phase === 'completed')
+  if (event.phase === 'completed') {
+    const completionSummary = () => {
+      const command = event.commandExecution;
+      if (!command) {
+        if (
+          event.summary === undefined ||
+          (event.outcome === 'success' && observation?.guidedSearch === 'Server text')
+        )
+          return {};
+        return { summary: boundedDisplayText(event.summary, 2048) };
+      }
+      if (command.route === 'blocked') {
+        if (command.privateInstallFailed) return { summary: PRIVATE_INSTALL_FAILURE };
+        return {
+          summary: command.inspection
+            ? 'Not started. Check the program installation and working directory.'
+            : 'Not started. Review Command isolation in /settings safeguards.',
+        };
+      }
+      let location = 'Local · files and network may be accessible.';
+      if (command.route === 'isolated')
+        location = command.offline ? offlineSummary(command.offline) : 'Isolated · network off.';
+      const extra =
+        event.summary && (event.outcome === 'success' || event.outcome === 'failure')
+          ? '\n' + boundedDisplayText(event.summary, 1900)
+          : '';
+      return { summary: location + ' Exit ' + String(command.exitCode) + '.' + extra };
+    };
     return {
       ...next,
       outcome: commandOutcome(event),
@@ -2781,33 +2836,10 @@ function updateToolDisplay(
       ...(observation?.target ? { target: observation.target } : {}),
       // The typed search observation already supplies a readable Outcome in /details.
       // Do not repeat the network journal's technical label above it.
-      ...(event.commandExecution
-        ? {
-            summary:
-              event.commandExecution.route === 'blocked'
-                ? event.commandExecution.privateInstallFailed
-                  ? PRIVATE_INSTALL_FAILURE
-                  : event.commandExecution.inspection
-                    ? 'Not started. Check the program installation and working directory.'
-                    : 'Not started. Review Command isolation in /settings safeguards.'
-                : (event.commandExecution.route === 'isolated'
-                    ? event.commandExecution.offline
-                      ? offlineSummary(event.commandExecution.offline)
-                      : 'Isolated · network off.'
-                    : 'Local · files and network may be accessible.') +
-                  ' Exit ' +
-                  String(event.commandExecution.exitCode) +
-                  '.' +
-                  (event.summary && (event.outcome === 'success' || event.outcome === 'failure')
-                    ? '\n' + boundedDisplayText(event.summary, 1900)
-                    : ''),
-          }
-        : event.summary === undefined ||
-            (event.outcome === 'success' && observation?.guidedSearch === 'Server text')
-          ? {}
-          : { summary: boundedDisplayText(event.summary, 2048) }),
+      ...completionSummary(),
       ...(event.undoUncovered === undefined ? {} : { undoUncovered: event.undoUncovered }),
     };
+  }
   return next;
 }
 function offlineSummary(receipt: {
@@ -2833,17 +2865,23 @@ function offlineSummary(receipt: {
 }
 function detailsDocument(selected: ToolDisplay, sources?: LiveSources) {
   const retained = sources?.details(selected.callId) ?? [];
-  const unavailable = selected.networkNotSent
-    ? 'Request not sent.'
-    : selected.hadSources
-      ? (selected.expiredSummary ? selected.expiredSummary + ' ' : '') +
+  const missingSources = () => {
+    if (selected.networkNotSent) return 'Request not sent.';
+    if (selected.hadSources)
+      return (
+        (selected.expiredSummary ? selected.expiredSummary + ' ' : '') +
         'Source details expired or unavailable. No request repeated.'
-      : selected.outcome !== 'running' &&
-          (selected.toolId === 'web_search' || selected.toolId === 'http_request')
-        ? selected.outcome === 'denied'
-          ? 'Request denied. No sources retained.'
-          : 'No live sources retained. No request repeated.'
-        : undefined;
+      );
+    if (
+      selected.outcome !== 'running' &&
+      (selected.toolId === 'web_search' || selected.toolId === 'http_request')
+    ) {
+      if (selected.outcome === 'denied') return 'Request denied. No sources retained.';
+      return 'No live sources retained. No request repeated.';
+    }
+    return undefined;
+  };
+  const unavailable = missingSources();
   const evidence = retained.length
     ? retained
     : unavailable

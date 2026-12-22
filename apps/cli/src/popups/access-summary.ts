@@ -12,17 +12,18 @@ export function searchState(data: GuidedSetup): string {
     if (data.unavailable) return 'Unavailable';
     return data.previous === 'Off' ? 'Off' : 'Needs review';
   }
+  return readinessState(data);
+}
+function readinessState(data: GuidedSetup) {
   const readiness = data.route === 'exa-api' ? data.keyed?.readiness : data.readiness;
   if (readiness === 'refresh') return 'Refresh tools';
   if (readiness === 'plan') return 'Off in Plan';
   if (readiness === 'model') return 'Check /models';
   if (readiness === 'auto-blocked') return 'Off in Auto';
   if (readiness && readiness !== 'ready') return 'Needs review';
-  return data.publicSearch?.active
-    ? 'Available on request'
-    : readiness
-      ? 'Ready'
-      : 'Check at chat start';
+  if (data.publicSearch?.active) return 'Available on request';
+  if (readiness) return 'Ready';
+  return 'Check at chat start';
 }
 function pageState(page: PageSettings) {
   const choice = page.publicPages;
@@ -61,21 +62,20 @@ export async function inspectAccess(
   const page = inspect(() => (port.inspect ? summary?.pages?.() : port.pages?.()));
   const domains = inspect(() => (port.inspect ? summary?.domains() : port.refresh()));
   const pending = domains?.saved.filter((name) => !domains.effective.includes(name)).length;
+  const unavailable = (source: unknown) => (source ? 'Cannot verify' : 'Unavailable');
+  const searchService = () => {
+    if (search?.route === 'exa-api') return 'Exa API · Uses credits';
+    if (search?.route === 'exa-mcp') return 'Exa MCP · Saved connection';
+    if (search?.publicSearch?.active) return 'Exa MCP · Without an account';
+    return undefined;
+  };
+  const restart = pending ? ' · ' + pending + ' pending restart' : '';
   return {
     project: search?.projectLocation ?? page?.project,
-    search: search ? searchState(search) : port.search ? 'Cannot verify' : 'Unavailable',
-    service:
-      search?.route === 'exa-api'
-        ? 'Exa API · Uses credits'
-        : search?.route === 'exa-mcp'
-          ? 'Exa MCP · Saved connection'
-          : search?.publicSearch?.active
-            ? 'Exa MCP · Without an account'
-            : undefined,
-    pages: page ? pageState(page) : port.pages ? 'Cannot verify' : 'Unavailable',
-    domains: domains
-      ? domains.saved.length + ' saved' + (pending ? ' · ' + pending + ' pending restart' : '')
-      : 'Cannot verify',
+    search: search ? searchState(search) : unavailable(port.search),
+    service: searchService(),
+    pages: page ? pageState(page) : unavailable(port.pages),
+    domains: domains ? domains.saved.length + ' saved' + restart : 'Cannot verify',
   };
 }
 export function accessContent(

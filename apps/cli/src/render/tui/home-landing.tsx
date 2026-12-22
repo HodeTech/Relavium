@@ -101,34 +101,38 @@ function LandingBlock({
   unavailable,
 }: Readonly<Pick<HomeLandingProps, 'color' | 'counts' | 'unavailable'>>): ReactElement {
   const sep = legendSeparator(usePlainGlyphs(color));
-  const summary = unavailable
-    ? ['History unavailable', 'retrying']
-    : counts
-      ? [
-          'This folder',
-          String(counts.attention) +
-            (counts.attention === 1 ? ' needs attention' : ' need attention'),
-          String(counts.sessions) + (counts.sessions === 1 ? ' chat' : ' chats'),
-          String(counts.runs) + (counts.runs === 1 ? ' run' : ' runs'),
-        ]
-      : ['Chat with an agent or run a workflow on this device.'];
+  const landingSummary = () => {
+    if (unavailable) return ['History unavailable', 'retrying'];
+    if (counts)
+      return [
+        'This folder',
+        String(counts.attention) +
+          (counts.attention === 1 ? ' needs attention' : ' need attention'),
+        String(counts.sessions) + (counts.sessions === 1 ? ' chat' : ' chats'),
+        String(counts.runs) + (counts.runs === 1 ? ' run' : ' runs'),
+      ];
+    return ['Chat with an agent or run a workflow on this device.'];
+  };
+  const summary = landingSummary();
+  const landingHint = () => {
+    if (unavailable) {
+      if (counts) return 'Last known history only.';
+      return 'Waiting for history in this folder.';
+    }
+    if (counts) return 'Down to continue work in this folder';
+    return [
+      'Other folders',
+      `/resume then ${keyToken('Tab')}`,
+      `Runs via /workflows ${keyToken('h')}`,
+    ].join(sep);
+  };
   return (
     <Box flexDirection="column">
       <LandingTitle color={color} />
       <Text wrap="truncate-end">{summary.join(sep)}</Text>
       <Blank rows={1} />
       <Text {...dimProps(color)} wrap="truncate-end">
-        {unavailable
-          ? counts
-            ? 'Last known history only.'
-            : 'Waiting for history in this folder.'
-          : counts
-            ? 'Down to continue work in this folder'
-            : [
-                'Other folders',
-                `/resume then ${keyToken('Tab')}`,
-                `Runs via /workflows ${keyToken('h')}`,
-              ].join(sep)}
+        {landingHint()}
       </Text>
       <Text {...dimProps(color)} wrap="truncate-end">
         {['Screen reader', 'restart with --no-alt-screen'].join(sep)}
@@ -330,17 +334,20 @@ export function HomeLanding(props: Readonly<HomeLandingProps>): ReactElement {
   // a line), but only because of that constant, so the count stays true to what is drawn.
   const noticeRows =
     notice === undefined ? 0 : notice.lines.length + (notice.footer === undefined ? 0 : 1);
-  return (
-    <Box flexDirection="column" marginTop={props.topGap} marginLeft={homeMargin(cols)}>
-      {showBlock ? (
-        <LandingBlock counts={props.counts} unavailable={props.unavailable} color={color} />
-      ) : props.unavailable ? (
+  const landingHeading = () => {
+    if (showBlock)
+      return <LandingBlock counts={props.counts} unavailable={props.unavailable} color={color} />;
+    if (props.unavailable)
+      return (
         <Text wrap="truncate-end">
           {['History unavailable', 'retrying'].join(legendSeparator(plain))}
         </Text>
-      ) : (
-        <LandingTitle color={color} />
-      )}
+      );
+    return <LandingTitle color={color} />;
+  };
+  return (
+    <Box flexDirection="column" marginTop={props.topGap} marginLeft={homeMargin(cols)}>
+      {landingHeading()}
       <Blank rows={landingGapRows(showBlock, noticeRows) - noticeRows} />
       {notice !== undefined && <NoticeRows notice={notice} color={color} />}
       {props.promptShown && (

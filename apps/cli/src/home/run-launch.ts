@@ -1605,8 +1605,30 @@ function runSession(options: {
     loadedAdvisory = fresh.advisory;
   }
 
-  async function askField(effect: Extract<LaunchEffect, { kind: 'ask' }>): Promise<void> {
+  function recordField(
+    effect: Extract<LaunchEffect, { kind: 'ask' }>,
+    answer: string | symbol,
+  ): void {
     const { field, turn } = effect;
+    if (answer === NATIVE_PROMPT_BACK) {
+      dispatch({ kind: 'back', turn });
+      return;
+    }
+    if (typeof answer !== 'string') {
+      dispatch({ kind: 'stop' });
+      return;
+    }
+    if (field.secret) {
+      // The value goes into the hold and nowhere else: the event carries none.
+      if (answer !== '') hold.set(field.name, answer);
+      dispatch({ kind: 'answered', turn, value: undefined });
+      return;
+    }
+    drafts.delete(field.name);
+    dispatch({ kind: 'answered', turn, value: answer });
+  }
+  async function askField(effect: Extract<LaunchEffect, { kind: 'ask' }>): Promise<void> {
+    const { field } = effect;
     const def = loaded;
     if (def === undefined) throw new CliError('cli_internal', 'launch form has no workflow');
     const revisiting = visited.has(field.name);
@@ -1649,22 +1671,7 @@ function runSession(options: {
         escape: FIELD_PROMPT_ESCAPE,
       });
     }
-    if (answer === NATIVE_PROMPT_BACK) {
-      dispatch({ kind: 'back', turn });
-      return;
-    }
-    if (typeof answer !== 'string') {
-      dispatch({ kind: 'stop' });
-      return;
-    }
-    if (field.secret) {
-      // The value goes into the hold and nowhere else: the event carries none.
-      if (answer !== '') hold.set(field.name, answer);
-      dispatch({ kind: 'answered', turn, value: undefined });
-      return;
-    }
-    drafts.delete(field.name);
-    dispatch({ kind: 'answered', turn, value: answer });
+    recordField(effect, answer);
   }
 
   async function confirm(effect: Extract<LaunchEffect, { kind: 'confirm' }>): Promise<void> {

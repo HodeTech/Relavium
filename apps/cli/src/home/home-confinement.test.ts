@@ -56,10 +56,10 @@ describe('Home confinement readiness for new chats', () => {
       expect(home.offline).toBe(profiles[0]);
       preference = 'protected';
       await home.refresh();
-      expect(home.offline === profiles[1]).toBe(true);
+      expect(home.offline).toBe(profiles[1]);
       preference = 'isolated';
       await home.refresh();
-      expect(home.offline === profiles[2]).toBe(true);
+      expect(home.offline).toBe(profiles[2]);
     } finally {
       await home.close();
     }

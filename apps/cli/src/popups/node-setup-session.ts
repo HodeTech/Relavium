@@ -107,11 +107,8 @@ function architecture(offer: NodeDownload): string {
   return offer.architecture;
 }
 
-function choices(scan: NodeScan, message?: string): PopupContent {
+function setupRows(scan: NodeScan, retryFirst: boolean, current: boolean): PopupListRow[] {
   const rows: PopupListRow[] = [];
-  const current = scan.choices.find((item) => item.current);
-  const retryFirst =
-    scan.gitIssue !== undefined || scan.incomplete || scan.issue?.kind === 'unknown';
   if (retryFirst)
     rows.push(
       scan.more ? { ...RETRY, label: 'Continue checking this Mac', enterVerb: 'continue' } : RETRY,
@@ -149,15 +146,22 @@ function choices(scan: NodeScan, message?: string): PopupContent {
       enterVerb: 'review',
     });
   rows.push(BACK);
-  const heading = scan.gitIssue
-    ? 'Download unavailable · Git isolation'
-    : retryFirst
-      ? 'Check incomplete · ' + flowLine(scan.incompleteSource ?? 'Check again')
-      : current
-        ? 'Current Node verified'
-        : scan.choices.length === 0
-          ? 'No verified copy found in the locations checked.'
-          : 'Choose a verified copy';
+  return rows;
+}
+function choices(scan: NodeScan, message?: string): PopupContent {
+  const current = scan.choices.some((item) => item.current);
+  const retryFirst =
+    scan.gitIssue !== undefined || scan.incomplete || scan.issue?.kind === 'unknown';
+  const rows = setupRows(scan, retryFirst, current);
+  const offer = scan.download;
+  const scanHeading = () => {
+    if (scan.gitIssue) return 'Download unavailable · Git isolation';
+    if (retryFirst) return 'Check incomplete · ' + flowLine(scan.incompleteSource ?? 'Check again');
+    if (current) return 'Current Node verified';
+    if (scan.choices.length === 0) return 'No verified copy found in the locations checked.';
+    return 'Choose a verified copy';
+  };
+  const heading = scanHeading();
   const lead = [
     message,
     scan.gitIssue,
@@ -527,11 +531,17 @@ export function openNodeSetup(input: NodeSetupInput): void {
   function publish(context: PopupContext, change: Exclude<Change, { kind: 'download' }>): void {
     const { choice } = change;
     const removing = change.kind === 'remove';
-    const what = removing
-      ? 'Removing downloaded copy'
-      : choice.current
-        ? 'Checking readiness'
-        : 'Saving choice';
+    const choiceAction = () => {
+      if (removing) return 'Removing downloaded copy';
+      if (choice.current) return 'Checking readiness';
+      return 'Saving choice';
+    };
+    const what = choiceAction();
+    const choiceFailure = () => {
+      if (removing) return 'Couldn’t confirm removal.';
+      if (choice.current) return CANNOT_VERIFY;
+      return 'Not saved.';
+    };
     run(
       context,
       choice.current ? REVIEW : RESULT,
@@ -557,12 +567,7 @@ export function openNodeSetup(input: NodeSetupInput): void {
           ...runtimeLines(reviewedPath(choice.path)),
         ]);
       },
-      (message) =>
-        finish(context, [
-          removing ? 'Couldn’t confirm removal.' : choice.current ? CANNOT_VERIFY : 'Not saved.',
-          message,
-          NEW_CHECK,
-        ]),
+      (message) => finish(context, [choiceFailure(), message, NEW_CHECK]),
     );
   }
 

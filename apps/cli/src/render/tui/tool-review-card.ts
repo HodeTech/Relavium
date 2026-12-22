@@ -252,39 +252,45 @@ export function commandFactRows(
   const label = 'Runs in: ';
   const rows: string[] = [];
   const combineAccess = dense && !compact && facts.access === 'local' && columns >= 70;
-  if (facts.access === 'local' && !combineAccess)
-    rows.push('Local access · may change files and use your network.');
-  if (facts.access === 'offline')
-    rows.push('Linux · private copy and workers · loopback only · no automatic writes.');
-  if (facts.access === 'node')
-    rows.push('Private copy · network off · checked changes may reach the project.');
+  const appendAccess = () => {
+    if (facts.access === 'local' && !combineAccess)
+      rows.push('Local access · may change files and use your network.');
+    if (facts.access === 'offline')
+      rows.push('Linux · private copy and workers · loopback only · no automatic writes.');
+    if (facts.access === 'node')
+      rows.push('Private copy · network off · checked changes may reach the project.');
+  };
+  appendAccess();
   // While the reason box is open the card has no room to spare: the warnings stay, the plain rows go (the box is for typing).
-  if (!compact) {
-    const standing = combineAccess
-      ? [
-          'Local files + network',
-          facts.standing === 'allowlisted' ? 'Project allowlist' : 'Not pre-approved',
-        ].join(separator())
-      : commandStandingRow(facts);
-    // Shortened, made safe, guarded and bounded by the one helper (keeping the END of the path); an empty directory is the workspace. The
-    // project's own directory names its folder (`. (project root: app)`): a resumed chat's project is the session's directory, which is
-    // not always the one the person launched from, so "the project root" alone would not say where the command runs.
-    const inProjectRoot =
-      paths !== undefined && placeLabel(facts.cwd, paths) === PROJECT_ROOT_WORDS;
-    const directory = (bound: number): string =>
-      keepEnd(
-        (inProjectRoot
-          ? namedProjectRoot(paths, bound, cardPlace(bound))
-          : placeForDisplay(facts.cwd, paths, bound, cardPlace(bound))) || '(the workspace)',
-        bound,
-      );
-    // One row when the directory still has room to say where it is, else two: a row saved is a row of the command.
-    const joiner = separator();
-    const room = columns - displayWidth(standing) - joiner.length - label.length;
-    if (room >= (combineAccess ? 12 : 24))
-      rows.push(`${standing}${joiner}${label}${directory(room)}`);
-    else rows.push(standing, `${label}${directory(Math.max(8, columns - label.length))}`);
-  }
+  const appendLocation = () => {
+    if (!compact) {
+      const standing = combineAccess
+        ? [
+            'Local files + network',
+            facts.standing === 'allowlisted' ? 'Project allowlist' : 'Not pre-approved',
+          ].join(separator())
+        : commandStandingRow(facts);
+      // Shortened, made safe, guarded and bounded by the one helper (keeping the END of the path); an empty directory is the workspace. The
+      // project's own directory names its folder (`. (project root: app)`): a resumed chat's project is the session's directory, which is
+      // not always the one the person launched from, so "the project root" alone would not say where the command runs.
+      const inProjectRoot =
+        paths !== undefined && placeLabel(facts.cwd, paths) === PROJECT_ROOT_WORDS;
+      const directory = (bound: number): string =>
+        keepEnd(
+          (inProjectRoot
+            ? namedProjectRoot(paths, bound, cardPlace(bound))
+            : placeForDisplay(facts.cwd, paths, bound, cardPlace(bound))) || '(the workspace)',
+          bound,
+        );
+      // One row when the directory still has room to say where it is, else two: a row saved is a row of the command.
+      const joiner = separator();
+      const room = columns - displayWidth(standing) - joiner.length - label.length;
+      if (room >= (combineAccess ? 12 : 24))
+        rows.push(`${standing}${joiner}${label}${directory(room)}`);
+      else rows.push(standing, `${label}${directory(Math.max(8, columns - label.length))}`);
+    }
+  };
+  appendLocation();
   // One row each: the key that is not offered is already missing from the legend, so these say why in few words.
   if (!compact && facts.commandClass === 'C1')
     rows.push(
@@ -400,15 +406,15 @@ export function cardWarnings(input: CardWarningInput): readonly string[] {
     const count = document.masks.length;
     // A command's masked value can show up in two places (its quoted line and its own row), and it is not a "change".
     const values = `${count} masked value${count === 1 ? '' : 's'} in this ${input.commandFacts === undefined ? 'change' : 'command'}.`;
-    warnings.push(
-      denseCommand && !input.inspected
-        ? `${glyph('warning')} ${count} masked value${count === 1 ? '' : 's'}. Press ${keyToken('v')}, then ${keyToken('r')} to inspect ${count === 1 ? 'it' : 'them'}. Allow locked.`
-        : folders.length && !input.inspected
-          ? `${glyph('warning')} ${values} ${keyToken('v')} then ${keyToken('r')} inspect before Allow.`
-          : input.inspected
-            ? `${glyph('warning')} ${values}`
-            : `${glyph('warning')} ${values} Press ${keyToken('v')}, then ${keyToken('r')} to inspect ${count === 1 ? 'it' : 'them'}; Allow stays locked until you do.`,
-    );
+    const maskedValuesWarning = () => {
+      if (denseCommand && !input.inspected)
+        return `${glyph('warning')} ${count} masked value${count === 1 ? '' : 's'}. Press ${keyToken('v')}, then ${keyToken('r')} to inspect ${count === 1 ? 'it' : 'them'}. Allow locked.`;
+      if (folders.length && !input.inspected)
+        return `${glyph('warning')} ${values} ${keyToken('v')} then ${keyToken('r')} inspect before Allow.`;
+      if (input.inspected) return `${glyph('warning')} ${values}`;
+      return `${glyph('warning')} ${values} Press ${keyToken('v')}, then ${keyToken('r')} to inspect ${count === 1 ? 'it' : 'them'}; Allow stays locked until you do.`;
+    };
+    warnings.push(maskedValuesWarning());
   }
   // A change the body cannot reach is the one thing the person must not approve unseen, so it is named — with the
   // way to read it — whenever it is true. (The card also offers no Allow-all then: `cardKeyRows`' caller.)

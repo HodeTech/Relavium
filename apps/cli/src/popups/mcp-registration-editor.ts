@@ -341,20 +341,16 @@ export function openMcpRegistrationEditor(
       edit.action === 'edit'
         ? ['Current: ' + edit.connection, 'Leave blank to keep this destination.']
         : [];
+    const connectionHint = () => {
+      if (localProgram) return 'Use an executable name or path. Arguments go on the next step.';
+      if (websocket) return 'Use a local ws:// or wss:// URL and its full path.';
+      return (
+        (edit.action === 'add' ? '3 of 5 · ' : '') +
+        'Use the full HTTPS server URL. A local HTTP endpoint needs approval.'
+      );
+    };
     const destination = addStep(
-      textStep(
-        localProgram ? 'Executable' : 'Server URL',
-        [
-          localProgram
-            ? 'Use an executable name or path. Arguments go on the next step.'
-            : websocket
-              ? 'Use a local ws:// or wss:// URL and its full path.'
-              : (edit.action === 'add' ? '3 of 5 · ' : '') +
-                'Use the full HTTPS server URL. A local HTTP endpoint needs approval.',
-          ...keep,
-        ],
-        back,
-      ),
+      textStep(localProgram ? 'Executable' : 'Server URL', [connectionHint(), ...keep], back),
       (context, _row, text) => {
         const value = text?.trim() ?? '';
         if (value === '' && edit.action !== 'edit') {
