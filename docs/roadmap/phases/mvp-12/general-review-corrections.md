@@ -1,0 +1,72 @@
+# General review corrections for PR #110
+
+The review used the development tree at `c05c119ab` as its correction
+baseline on 23 December 2026. The rows below group related observations
+from the 75-item register. Evidence links point to tracked contracts and
+tests. The original private reports stay outside the published tree.
+
+## Runtime and CLI
+
+| IDs | Decision and regression evidence |
+| --- | --- |
+| R01, R11 | Check all generated template sites with the engine's reference collector, including agent system prompts. Test grant, route, size and serialization boundaries in [reviewed drafts](../../../../packages/authoring/src/reviewed-draft.test.ts). Check dynamic MCP grants against the namespace, allowlist and available host inventory. Preserve hand-written authoring and the built-in `mcp_call`. |
+| R02, R03 | Keep opaque JSON keys through durable events and vendor data, reject ambiguous snapshot identifiers, and share bounded canonical encoding for schema comparisons. See [run events](../../../../packages/shared/src/run-event.test.ts) and [canonical values](../../../../packages/shared/src/canonical.ts). |
+| R04, R05, R36, R37 | Count normalized fan-out once, keeping the raw limit. Refuse invalid stream capacities and unmeasurable ordinary events. Repeated clock failure ends local iteration with an uncertain outcome. Retain invocation attribution and positive acknowledgement for host retirement. See [delivery tests](../../../../packages/core/src/engine/engine-event-consumption.test.ts). |
+| R06, R17 | Exercise interleaved Responses replay, malformed layouts and streamed adapter endings. Keep late usage evidence without letting a later frame change the answer or selected tool. See [provider tests](../../../../packages/llm/src/adapters/openai-responses.test.ts). |
+| R07, R08 | The observed catalog axis is `context`. A `tokens` discriminator would discard valid prices. Exclude unsupported axes, guard the output cap and retain context size as metadata. Round whole charges exactly and keep unsafe costs unpriced with the estimate reserved once. See [snapshot checks](../../../../packages/llm/src/catalog/snapshot-guard.test.ts) and [allowance tests](../../../../packages/core/src/engine/agent-runner-allowance-settlement.test.ts). |
+| R09 | Preserve the [protocol limits](../../../reference/shared-core/provider-protocol-profiles.md). An explicit operator ceiling also applies to Responses streams. Test both an omitted limit and an explicit 8 MiB in [route transport](../../../../apps/cli/src/providers/route-transport.test.ts). |
+| R10, R13 | Stop an overbroad name lookup with guidance to narrow the filter. Limit each backfill batch. Keep a failed reconciliation visible in Home and on stderr without losing machine output or revealing raw exceptions. See [run startup](../../../../apps/cli/src/run-core/prepare-run.test.ts). |
+| R12, R43, R46, R66 | Built-in account removal now enforces the documented confirmation even at the command boundary. Explain non-interactive flags, reject repeated path overrides, check working directories at execution and refuse saved unsupported endpoints. Re-adding the built-in account repairs the route. See [provider commands](../../../../apps/cli/src/commands/provider.test.ts) and [CLI contract](../../../reference/cli/commands.md). |
+| R14–R16, R39–R41, R69, R70 | Clip while scanning, unify native prompt measurement and rendering, preserve Unicode boundaries, dismiss selection state with its popup and withhold invalid times. The landing already recomputed its editor window after measuring the notice. Pin that behavior and test [prompt wrapping](../../../../apps/cli/src/popups/wrap-estimate.test.ts). |
+| R31–R33, R47 | See the [resource review](#literal-search-resource-review). Keep the Git approval requirement and require explicit literal project files at the CLI. Model commands still use preparation. Share a minimal child environment and omit unused clipboard pipes. See [process checks](../../../../apps/cli/src/engine/tool-host/process.test.ts). |
+| R34, R35 | Keep primary and cleanup failures distinguishable, preserve billed receipts and await actual host retirement. Refuse a busy migration under [ADR-0270](../../../decisions/0270-refuse-contended-migration-after-timeout.md). A real second connection stopped with SQLite busy after 10.3 s, with zero tables migrated. The retry applied all 67 migrations after release. |
+| R38, R45 | Find fitting compaction boundaries by growth and refinement. Admit dependent instruction files only after their parent receives capacity. Distinguish skipped children from budget omissions in the [instruction footer](../../../reference/cli/instruction-files.md#10-budget-and-loud-truncation). |
+| R42, R44, R67 | Give domain, endpoint, symlink and local-consent failures typed, specific recovery. Check registration URLs before reading fields. Bound stdio credentials, recheck retired network custody and enforce [MCP result limits](../../../reference/shared-core/mcp-integration.md#discovery-and-result-ingress-bounds) including empty parts. |
+| R50, R51, R75 | Share skill limits, history batch constants, exit codes, connection restoration and migration cutoffs. Test [journal parity](../../../../packages/db/src/migration-stamp.test.ts), genuine predecessor schemas, [two-process startup](../../../../packages/db/src/migrate-lock.e2e.test.ts), origin, quoting, parser depth, catalog digest, model kinds, credential masking, provider conformance and draft bounds. Migration 0066 was already implemented. No migration bytes changed. |
+| R61–R65, R68 | Name the reviewer exports, remove unused retention and delegation paths, keep public compatibility arguments and the documented adapter composition boundary. Extract shared leaves for rendering and macOS identity. Expose media fixtures via `@relavium/shared/test-vectors`. Replace unchecked projections with typed construction. |
+| R71, R72 | Keep the original stop marker and distinguish partial run attempts. Test complete counts beyond the displayed tools, mandate identity, summary reduction and receipt disagreement. Keep the exercised name-edit branch and existing YAML selection. Fix display helpers and remove stale comments. |
+
+### Additional decisions from the individual reports
+
+- [Exact command matching](../../../../packages/shared/src/command-line.test.ts)
+  preserves quoted whitespace. A direct Node process on macOS successfully
+  launched a temporary executable named with two spaces. Unquoted whitespace
+  still supplies no program. This also keeps the publisher's catalog contract
+  unchanged.
+- Keep the [Responses qualification harness](../../../../apps/cli/src/engine/official-responses-pilot.ts).
+  Its fixture-only path is deliberate. Keep the deprecated parser parameter for
+  callers, even though the CLI no longer supplies it.
+- Scope the [route review layout](../../../../apps/cli/src/providers/route-review-pages.ts)
+  to interactive paths. Offline provider definitions remain usable without a
+  terminal renderer. The bundle closure check guards that separation.
+- Keep the existing private-address policy and document the exact ranges.
+  The [tool host](../../../../apps/cli/src/engine/tool-host/process.ts)
+  checks literal Git files against project policy and the physical workspace
+  even though the gate is currently unavailable.
+
+## Literal search resource review
+
+On 23 December 2026 a separate reviewer examined the file access lifecycle,
+cancellation, match positions and work accounting under
+[ADR-0142](../../../decisions/0142-a-literal-search-is-linear-and-its-work-budget-charges-what-it-reads.md).
+The line cursor advances past each LF, charging the final empty line too.
+It avoids a whole-file array and yields to the host every 16,384 lines.
+The reviewer confirmed the file, scan, match and ignore ceilings and the
+existing path and cleanup checks. Four focused suites passed 185 tests.
+A subsequent [cancellation test](../../../../apps/cli/src/engine/tool-host/fs-mvp3.test.ts)
+schedules an abort inside one dense file and checks the number of polls
+before it takes effect.
+
+For a local comparison, write 64 files of 1 MiB apiece into a temporary
+workspace. Search case-insensitively for the absent literal `needle`.
+Each row records a single observation. Both runs reported the work limit
+and no matches.
+
+| Repeated content | Files fully searched / read | Before | After |
+| --- | --- | ---: | ---: |
+| LF | 63 / 64 | 4,587 ms | 1,056 ms |
+| `a` then LF | 42 / 43 | 1,815 ms | 794 ms |
+
+Keep the existing charge. One long ASCII line can still occupy a synchronous
+pass up to the per-file limit. Work units bound the algorithm per call.
+Wall time, total memory and concurrent calls require separate measurement.

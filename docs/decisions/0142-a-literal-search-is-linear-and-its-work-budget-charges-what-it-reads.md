@@ -50,3 +50,10 @@ Observed on 2026-11-23. Two of these figures are not measurements of the reposit
 - `fs-mvp3.test.ts`: a long adversarial line is read once and rejects every non-word occurrence; about 4 MB of ordinary text completes with `incomplete: false`; a case-insensitive search over forty 1 MiB files stops in exactly the file the charge predicts (a mutation check, not a committed test, showed that count changes when the pattern is charged per line again); a late binary file is refused at the 64 MiB byte ceiling; a match after a character that folds to two units maps back to its source span; `find_files` stops at its own 1,000 files when it meets 1,000 hard links. Mutants that use an identity fold map, or let `find_files` use the search ceiling, are killed. The check that skips folding a line which cannot fit the ceiling saves work and changes no result, so no test can pin it.
 - Linearity of the matcher is pinned by a read-count test in `literal-search.test.ts` (the matcher reads exactly the haystack's length). Linearity of the search around it, in `firstLiteralStart` and the fold, is not: a quadratic loop substituted there still passes the suite, and the evidence is the scratch benchmark above. The work counter is the only integration-level bound.
 - The `fs.test.ts` and `fs-discovery-ignore-work.test.ts` suites pass, which keeps the adversarial ignore-rule ceiling in place.
+
+## Follow-up on 2026-12-23
+
+The [separate resource review](../roadmap/phases/mvp-12/general-review-corrections.md#literal-search-resource-review)
+records current cancellation and dense-line measurements. The implementation
+now walks lines without a full split. The per-line charge is unchanged.
+The original acceptance record above describes the earlier implementation.
