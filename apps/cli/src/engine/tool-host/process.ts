@@ -407,15 +407,18 @@ export function createNodeProcessCapability(
           },
         };
       }
-      // A current-project grant selects its own verified runtime. A command that
-      // uses it must go through wrap(), even if the host has no Node on PATH.
+      // Standard keeps the ordinary executable for local approvals. Only
+      // a confined launch can use the verified private runtime instead.
       const major = command === 'node' ? inProcessNodeTestMajor(args) : undefined;
       const confinement = config.confinement;
+      const checkLocal = route === 'standard' && major && confinement?.projectTestRuntime;
+      const localNode = checkLocal ? await findOnPath(command) : undefined;
       let projectRuntime: string | undefined;
       if (
         major &&
         confinement?.projectTestRuntime &&
-        (route === 'node' || (await confinement.requiresCurrentProjectConfinement?.()))
+        (route === 'node' ||
+          (!localNode && (await confinement.requiresCurrentProjectConfinement?.())))
       ) {
         await confinement.detect(signal);
         throwIfAborted(signal);
@@ -423,7 +426,9 @@ export function createNodeProcessCapability(
       }
       let selected: string;
       try {
-        selected = projectRuntime ?? (await resolveExecutable(command));
+        if (checkLocal && !localNode && !projectRuntime)
+          return unavailable('the command was not found on PATH');
+        selected = projectRuntime ?? localNode ?? (await resolveExecutable(command));
       } catch (error) {
         if (error instanceof ProcessDeniedError) return unavailable(error.message);
         throw error;
@@ -504,9 +509,11 @@ export function createNodeProcessCapability(
               .digest('hex')
           : undefined;
       const facts = Object.freeze<PreparedCommandFacts>({
-        ...(route === 'standard'
-          ? { localCandidate: true }
-          : { isolation: { route, ...(binding ? { binding } : {}) } }),
+        ...(projectRuntime !== undefined
+          ? { isolation: { route: 'node' as const } }
+          : route === 'standard'
+            ? { localCandidate: true }
+            : { isolation: { route, ...(binding ? { binding } : {}) } }),
         cwd,
         executableTrusted: projectRuntime !== undefined || trustedRoots !== undefined,
         operands: admitted ? 'admitted' : 'protected',

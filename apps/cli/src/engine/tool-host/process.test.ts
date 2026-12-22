@@ -21,9 +21,9 @@ import { trustedExecutableRoute, windowsExecutablePath } from './executable-rout
 
 const NODE = process.execPath;
 
-it.skipIf(process.platform === 'win32')(
-  'inspects only the reviewed project runtime without PATH, never releasing it locally',
-  async () => {
+it.skipIf(process.platform === 'win32').each(['standard', 'protected', 'isolated'] as const)(
+  '%s inspects only the reviewed project runtime without PATH, never releasing it locally',
+  async (commandIsolation) => {
     const state = {
       kind: 'active',
       mechanism: 'seatbelt',
@@ -33,8 +33,9 @@ it.skipIf(process.platform === 'win32')(
     } as const;
     const wrap = vi.fn(() => Promise.reject(new Error('fixture stop')));
     const host = proc({
-      commandIsolation: 'isolated',
+      commandIsolation,
       confinement: {
+        requiresCurrentProjectConfinement: () => true,
         projectTestRuntime: (major) => (major === '22' ? NODE : undefined),
         detect: () => Promise.resolve(state),
         peek: () => state,
@@ -54,6 +55,21 @@ it.skipIf(process.platform === 'win32')(
       expect(test?.facts).toMatchObject({ executableTrusted: true, isolation: { route: 'node' } });
       await expect(test?.dispatch(undefined, { kind: 'release' })).rejects.toThrow();
       expect(wrap).not.toHaveBeenCalled();
+      if (commandIsolation === 'standard') {
+        await writeFile(join(workspace, 'node'), '#!/bin/sh\necho local-node\n', { mode: 0o700 });
+        const local = await host.prepareCommand?.(
+          'node',
+          ['--test', '--experimental-test-isolation=none'],
+          {},
+          {},
+        );
+        expect(local?.facts.localCandidate).toBe(true);
+        await expect(local?.dispatch(undefined, { kind: 'release' })).resolves.toMatchObject({
+          stdout: 'local-node\n',
+        });
+        expect(wrap).not.toHaveBeenCalled();
+        await rm(join(workspace, 'node'));
+      }
       await expect(test?.dispatch(undefined, { kind: 'require' })).rejects.toThrow();
       expect(wrap).toHaveBeenCalledWith(
         expect.objectContaining({ executable: NODE }),
