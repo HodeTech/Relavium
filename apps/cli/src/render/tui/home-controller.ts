@@ -6610,7 +6610,9 @@ export function createHomeController(deps: HomeControllerDeps): HomeController {
     focusJustDropped = false;
     pickEnter.observe(
       key,
-      state.mode === 'loading' || overlayOwnsKeyboard(homeOverlayFlags(state)),
+      state.mode === 'loading' || overlayOwnsKeyboard(homeOverlayFlags(state))
+        ? 'overlay'
+        : 'input',
       interruptNow,
     );
     // The exit-guard card (ADR-0139 §6) owns every key while it is open, `Ctrl+C` included: there it is a cancel, not the keymap's.

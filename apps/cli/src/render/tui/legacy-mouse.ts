@@ -13,6 +13,22 @@ const PASTE = ESC + '[200~';
 const END = ESC + '[201~';
 const INK_ESCAPE_FLUSH_MS = 20;
 
+function packetEnd(text: string, index: number, previouslyDecoded: boolean) {
+  // The button is offset by 32 and both coordinates start at one.
+  let end = index + LEGACY.length;
+
+  for (const minimum of [32, 33, 33]) {
+    if ((text.codePointAt(end) ?? minimum) < minimum) {
+      return undefined;
+    }
+    // A prior UTF-8 reader turns an isolated high coordinate byte
+    // into U+FFFD. Its three re-encoded bytes occupy one slot.
+    // Never apply this heuristic to raw input or bracketed paste.
+    end += previouslyDecoded && text.startsWith('\xef\xbf\xbd', end) ? 3 : 1;
+  }
+  return end;
+}
+
 export function legacyMouseFilter() {
   let partial = '';
   let pasting = false;
@@ -31,21 +47,6 @@ export function legacyMouseFilter() {
       forwarded = '';
     }
     return false;
-  }
-  function packetEnd(text: string, index: number, previouslyDecoded: boolean) {
-    // The button is offset by 32 and both coordinates start at one.
-    let end = index + LEGACY.length;
-
-    for (const minimum of [32, 33, 33]) {
-      if ((text.codePointAt(end) ?? minimum) < minimum) {
-        return undefined;
-      }
-      // A prior UTF-8 reader turns an isolated high coordinate byte
-      // into U+FFFD. Its three re-encoded bytes occupy one slot.
-      // Never apply this heuristic to raw input or bracketed paste.
-      end += previouslyDecoded && text.startsWith('\xef\xbf\xbd', end) ? 3 : 1;
-    }
-    return end;
   }
   function push(chunk: string, previouslyDecoded = false): string {
     // Remember a flushed prefix only for matching, never return it twice.

@@ -396,6 +396,27 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
       );
     });
   }
+  function updateRecord(
+    previous: Health,
+    was: Snapshot['active'] | undefined,
+    active: Snapshot['active'],
+  ) {
+    const recordingNotice = () => {
+      if (active) {
+        if (was) return 'Recording updated.';
+        return 'Recording started on this device.';
+      }
+      if (was) return 'Recording ended.';
+      return 'Saved. Recording stays off.';
+    };
+    if (was && was.generation !== active?.generation && incomplete(previous))
+      receipt(
+        'Recording settings changed. Previous recording in this CLI',
+        resultSummary(previous),
+      );
+    else ctx.notify(recordingNotice(), 'success');
+  }
+
   function confirm() {
     const item = pending,
       link = access;
@@ -413,26 +434,6 @@ export function openDiagnostics(request: SettingsOpenRequest, port: OperatorSett
         ...(item.previous !== undefined ? { discard: true } : {}),
       });
       if (!current()) return;
-      function updateRecord(
-        previous: Health,
-        was: Snapshot['active'] | undefined,
-        active: Snapshot['active'],
-      ) {
-        const recordingNotice = () => {
-          if (active) {
-            if (was) return 'Recording updated.';
-            return 'Recording started on this device.';
-          }
-          if (was) return 'Recording ended.';
-          return 'Saved. Recording stays off.';
-        };
-        if (was && was.generation !== active?.generation && incomplete(previous))
-          receipt(
-            'Recording settings changed. Previous recording in this CLI',
-            resultSummary(previous),
-          );
-        else ctx.notify(recordingNotice(), 'success');
-      }
       switch (reply.kind) {
         case 'view': {
           const was = state?.active;

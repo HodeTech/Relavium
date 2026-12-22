@@ -49,9 +49,9 @@ export class WorkflowSharing implements WorkflowNamesPort {
   readonly #saved = new Map<string, Origin>();
   // Lexical history can roll over. The isolation requirement of this
   // chat's published workflows must survive that and a catalog outage.
-  #generated = new Set<string>();
+  readonly #generated = new Set<string>();
   #isolateAll = false;
-  #pins = new Map<string, Pin>();
+  readonly #pins = new Map<string, Pin>();
   #epoch = 0;
   bind(owner: Owner) {
     this.close();

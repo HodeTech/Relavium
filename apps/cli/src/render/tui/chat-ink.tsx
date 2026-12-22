@@ -4071,7 +4071,11 @@ export function ChatApp(props: Readonly<ChatAppProps>): ReactElement {
       attachmentsRef.current.length > 0 ||
       !!props.store.getSnapshot().resultChips ||
       props.store.getSnapshot().queue.items.length > 0;
-    pickEnter.observe(key, protectsDraft && (overlay || !acceptsInput()), () => performance.now());
+    pickEnter.observe(
+      key,
+      protectsDraft && (overlay || !acceptsInput()) ? 'overlay' : 'input',
+      () => performance.now(),
+    );
     if (!plainTypedSpace(char, key) || overlay) doubleSpace.reset();
     if (popupReads()) {
       routePopupKey(char, key);

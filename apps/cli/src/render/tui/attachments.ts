@@ -151,7 +151,7 @@ export interface PickEnterLock {
    * that leaves the picker open can precede an unmarked repeat on return. */
   readonly observe: (
     key: Pick<ChatKey, 'return' | 'eventType'>,
-    overlay: boolean,
+    owner: 'overlay' | 'input',
     now: () => number,
   ) => void;
   /** An `Enter` chose a file in the picker at `at`. */
@@ -165,9 +165,10 @@ export interface PickEnterLock {
 export function createPickEnterLock(): PickEnterLock {
   let since: number | undefined;
   return {
-    observe: (key, overlay, now) => {
-      if (key.return && overlay) since = now();
-      else if (!overlay && (!key.return || key.eventType === 'press')) since = undefined;
+    observe: (key, owner, now) => {
+      if (owner === 'overlay') {
+        if (key.return) since = now();
+      } else if (!key.return || key.eventType === 'press') since = undefined;
     },
     chosen: (at) => {
       since = at;
